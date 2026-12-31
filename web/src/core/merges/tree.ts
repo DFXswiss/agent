@@ -9,6 +9,7 @@ import { isBranch, isSha } from './model';
 
 export const STATES = ['met', 'open', 'running', 'unknown', 'not_needed'] as const;
 export type EntryState = (typeof STATES)[number];
+const PULL_STATES = ['open', 'closed', 'merged'] as const;
 const LINKS = ['pull', 'files', 'checks', 'run', 'review', 'settings'] as const;
 
 /** The most levels, and the most entries of one level. */
@@ -31,7 +32,7 @@ export interface Entry {
   readonly name: string | null;
   readonly found: { readonly code: string; readonly values: Readonly<Record<string, string>> };
   readonly readAt: string | null;
-  /** What it says is of facts the hub reads again now: it is never met then. */
+  /** What it says is of facts the hub reads again now, as the hub stored it: it is never met then. Never of a group. */
   readonly refreshing: boolean;
   readonly link: EntryLink | null;
   readonly children: readonly Entry[];
@@ -39,12 +40,16 @@ export interface Entry {
 
 export interface ConditionTree {
   readonly headSha: string;
-  /** Whether the hub's stored decision judges exactly this head. */
+  /** Whether the hub's stored decision judges exactly this head for this base. */
   readonly judged: boolean;
-  /** Whether the hub ever read facts of this head. */
+  /** Whether the hub ever read facts of this head for this base. */
   readonly read: boolean;
-  /** When the facts shown were read while the hub reads them again, else null. */
-  readonly outdatedSince: string | null;
+  /** When the facts shown were read, as the hub stored it; null while it never read any, or for a hub that names none. */
+  readonly factsAt: string | null;
+  /** Whether the hub reads these facts again, as it stored it with them. */
+  readonly outdated: boolean;
+  /** Whether the pull request is closed or merged, by the stored state: what is shown is its last state then. */
+  readonly ended: boolean;
   /** The points that are met or need nothing, as the hub counted them. */
   readonly done: number;
   readonly points: readonly Entry[];
@@ -127,6 +132,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
   if (
     !(factsAt === undefined || isTime(factsAt)) ||
     typeof outdated !== 'boolean' ||
+    !oneOf(PULL_STATES, answer.state) ||
     answer.number !== number ||
     !isSha(headSha) ||
     !isBranch(answer.base) ||
@@ -138,15 +144,34 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     (done as number) > points.length
   )
     return null;
-  const outdatedSince = outdated ? (factsAt ?? null) : null;
-  return { headSha, judged, read: factsAt !== null, outdatedSince, done: done as number, points };
+  return {
+    headSha,
+    judged,
+    read: factsAt !== null,
+    factsAt: factsAt ?? null,
+    outdated,
+    ended: answer.state !== 'open',
+    done: done as number,
+    points,
+  };
 }
 
-/** Whether an entry runs only because the hub reads its facts again: nothing else of it is on its way. */
-export const isUpdating = (entry: Entry): boolean =>
-  entry.refreshing &&
-  entry.state === 'running' &&
-  entry.children.filter((child) => child.state === 'running').every(isUpdating);
+/** The one condition of the tree that holds a pull request whose reviews, checks and merge state are clean
+ *  (`agent_hub.pulls.review_source.held_by`), as the lists of pull requests carry it (`merge_hold`). */
+export type MergeHold = Pick<Entry, 'kind' | 'found'>;
+
+/** The `merge_hold` of an answer: null while nothing holds the pull request and for a hub from before the field,
+ *  undefined for one out of form. */
+export function holdOf(value: unknown): MergeHold | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value) || !isRecord(value.found)) return undefined;
+  const { kind } = value;
+  const { code } = value.found;
+  const values = valuesOf(value.found.values);
+  if (typeof kind !== 'string' || !CODE.test(kind) || typeof code !== 'string' || !CODE.test(code) || values === null)
+    return undefined;
+  return { kind, found: { code, values } };
+}
 
 /** Whether the entry counts as fulfilled: met, or without a meaning for this pull request. */
 export const isDone = (entry: Pick<Entry, 'state'>): boolean => entry.state === 'met' || entry.state === 'not_needed';

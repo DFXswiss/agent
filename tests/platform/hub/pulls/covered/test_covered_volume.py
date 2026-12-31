@@ -11,6 +11,7 @@ machine is asserted: each statement ran, and none of them read all pull requests
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -21,7 +22,7 @@ from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Pull, Repo
 from agent_hub.http import timing
 from agent_hub.pulls import shown, states
-from agent_hub.pulls.covered import delivery, repos, store
+from agent_hub.pulls.covered import created, delivery, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
 from tests.platform.hub.quiet import quiet
@@ -111,6 +112,16 @@ def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
     return world
 
 
+def told_twice(connection: Any, org: UUID, now: Any) -> None:
+    """GitHub archives a repository and takes it out of the archive again, twice: the delivery's own statement, with
+    the stored row of the repositories outside the figures in the same transaction."""
+    # 70: GitHub's ID of it as the hub's row keeps it once it is listed (`store.write_listed` below)
+    archived = gh.repository(Repo("Second-Org", "app-1", 70, 70, "Organization", True, "main", None, 0))
+    for action in ("archived", "unarchived", "archived", "unarchived"):
+        with connection.transaction():
+            assert delivery.repository_told(connection, action, archived, now, now) == [org]
+
+
 def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytest.MonkeyPatch) -> None:
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
@@ -138,9 +149,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         for repo_id, number in waiting:
             repo = by_id[repo_id]
             assert number in store.open_pulls(connection, repo)
-            github = Repo("Second-Org", repo.full_name.partition("/")[2], 7, 70, "Organization", True, "main", None, 0)
-            head = f"{number:040x}"
-            github.refs["refs/heads/feature"] = head
+            github = Repo("Second-Org", repo.full_name.partition("/")[2], 70, 70, "Organization", True, "main", None, 0)
+            head = github.refs["refs/heads/feature"] = f"{number:040x}"
             changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
             at = int(now.timestamp()) + 60
             with connection.transaction():
@@ -148,13 +158,14 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             with connection.transaction():
                 run = CheckRun(1, "test", head, "completed", "failure")
                 delivery.from_delivery(connection, "check_run", gh.check_run(github, run, "completed", at), now)
-            again = store.claim(connection, repo, number, now)
+            claim = store.claim(connection, repo, number, now)
             store.write_listed(connection, repo, github_id=70, private=True, default_branch="main", now=now)
             store.write_incomplete(connection, repo, now)
             store.write_reconciled(connection, repo, now, 300)
-            store.write_gone(connection, repo, number, again=again, now=now)
+            store.write_gone(connection, repo, number, claim=claim, now=now)
         # the repositories of the first page of the states, with the reconciled ones among them
         assert len(states._repos(connection, org, True)) == core + len({repo_id for repo_id, _number in waiting})
+        told_twice(connection, org, now)
     # the job: 40 batches of deliveries, the tasks and records of every open pull request, and a set that all changed
     full.pass_(60)
     assert full.one("SELECT seq FROM hub.covered_cursor") == (DELIVERIES,)
@@ -185,3 +196,31 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, given).fetchall())
     assert "covered_pull_" in plan, plan
     assert "Seq Scan on covered_pull " not in plan, plan
+
+
+REGISTRATIONS = f"""
+INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)
+SELECT {V7}, l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, 'created', %(sealed)s, %(at)s, %(at)s
+FROM hub.pr_link l
+"""
+
+
+def test_the_take_over_of_every_pull_request_the_platform_created(
+    full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session."""
+    owner.execute(REGISTRATIONS, {"sealed": "I" * 378 + "Q", "at": full.clock() - timedelta(days=1)})
+    owner.execute("ANALYZE hub.pr_involvement")
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    registered = (OPEN + ENDED) // 3
+    passes = (OPEN + ENDED) // (created.BATCH * created.BATCHES) + 2
+    for expected in (registered, 0):  # another process walks over all of them again and takes in none twice
+        monkeypatch.setattr(created, "STATE", created._State())
+        assert sum(created.run_job(full.context) for _pass in range(passes)) == expected
+    kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
+    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
+    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
+    given = {"at": created.EPOCH, "id": created.NOBODY, "limit": created.BATCH}
+    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + created.INVOLVED, given).fetchall())
+    assert "pr_involvement_created" in plan, plan

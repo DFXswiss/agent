@@ -360,7 +360,9 @@ TABLES = {
     ],
     # 0011 (KOR-23, ADR-052): the operator's token file a session is bound to
     "operator_binding": ["session_id", "file_name", "bound_at"],
-    "billing_meter": ["vm_id", "measured_through"],
+    # 20261231130500_billing_item: when the meter saw the VM first, and the runtime it has not written yet
+    "billing_meter": ["vm_id", "measured_through", "began"],
+    "billing_item": ["id", "body", "sharers"],  # sharers: 20261231165000_billing_item_sharers
     "operator_origin": ["session_id", "bound_at"],
     # actor_id: 0040; actor_typed: 20261210131328_continuation_actor_typed (ADR-636)
     "credit_pause": ["session_id", "org_id", "interrupted", "paused_at", "resumed_at", "actor_id", "actor_typed"],
@@ -416,6 +418,8 @@ TABLES = {
         "continued_at",
         "not_before",
         "not_before_seq",
+        "undecided",
+        "login_attempts",
     ],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],

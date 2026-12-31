@@ -26,10 +26,12 @@ turn).
    (`agent_hub.notices.early_stop`). A session of a hosted orchestrator (`orchestrator`), of a process analysis
    (`analysis`) or of a task with the working mode `monitor` on (`monitor`) is never continued: each has its own
    rules of when it rests. A task whose mode answers no turn end (the coordinator mode, `answer_turn_end` false of
-   `agent_hub.coordinator.turns`, read as the moved-target check reads it) is `final` `unanswered` once the hub gave it
-   a job since the last instruction of a person (`handed_job`): counted and audited, and the mode's next job continues
-   the session. Before the first job the turn was the person's own instruction, which no job of the hub finishes, so
-   the case goes on as for every task (ADR-1417 addendum "An early stop no job continues").
+   `agent_hub.coordinator.turns`, read as the moved-target check reads it) is `final` `unanswered` when the hub gave it
+   a job after the reported turn ended, whose own turn is about to begin, or when no person ever instructed the session
+   (`handed_job`): counted and audited, and that job or the mode's next one continues the session. A job the hub gave
+   before, also one whose delivery is reported only after its own turn ended, finishes no instruction of a person: what
+   it named beside is still open, so the case goes on as for every task (ADR-1417 addendum "An early stop no job
+   continues"), and a job that still runs in a subagent or an operation is a legitimate wait (step 3).
 2. **Not paused or stopped**: a session that is `suspended`, held by urgency (`hub.urgency_hold` open) or whose turn
    ended with a reason (a credit, budget or quota pause, a cut of the device: the guest's `Stop` ends a turn without
    one, and a stop by the model provider, ADR-4581, counts as none) is `final` `paused`; a session a person stopped
@@ -262,8 +264,8 @@ the session is open (`urgency_hold_open`)."""
 _NEWEST_TURN = (
     "SELECT seq FROM hub.session_transition WHERE session_id = %s AND state = 'working' ORDER BY seq DESC LIMIT 1"
 )
-_TURN_REASON = "SELECT reason FROM hub.session_transition WHERE session_id = %s AND seq = %s"
-"""The reason of the turn end the case is bound to (step 2; the primary key)."""
+_TURN_REASON = "SELECT reason, received_at FROM hub.session_transition WHERE session_id = %s AND seq = %s"
+"""The reason of the turn end the case is bound to (step 2) and the hub's time of it (`handed_job`; the primary key)."""
 _TURN_START = (
     "SELECT received_at FROM hub.session_transition WHERE session_id = %s AND state = 'working' AND seq < %s"
     " ORDER BY seq DESC LIMIT 1"
@@ -303,12 +305,13 @@ by a few rows of the hub's own steps, so one further back is one the machine wen
 _HANDED_JOB = (
     "SELECT 1 FROM (SELECT a.actor_kind, a.at, a.detail FROM hub.audit a WHERE a.org_id = %s AND a.target_id = %s"
     " AND a.action = 'task.mode_driver' ORDER BY (- a.seq) LIMIT %s) n WHERE n.actor_kind = 'device' AND n.at >= %s"
-    " AND n.detail ->> 'mode' = %s AND n.detail -> 'mid' IS NULL LIMIT 1"
+    " AND n.detail ->> 'mode' = %s AND n.detail -> 'mid' IS NULL AND n.detail -> 'begun' IS NULL LIMIT 1"
 )
 """A job of the coordinator a device reported as handed to the task's session (`agent_hub.modes.store.keep_hub_driver`,
 `delivered`) since a time, but for one handed into a turn with its own work (`mid`, ADR-3486), which that turn still has
-to carry out: read among the task's newest rows of that action, in the order `(- seq)` of the index
-`audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
+to carry out, and one whose own turn the hub knew before the report (`begun`): the row has the time of the report, which
+may come after the end of that turn. Read among the task's newest rows of that action, in the order `(- seq)` of the
+index `audit_org_target_action_newest`, so a task's long audit history is never walked (ADR-1191)."""
 _PENDING = (
     "SELECT s.id FROM unnest(%s::uuid[]) AS s(id) CROSS JOIN LATERAL (SELECT 1 FROM hub.early_stop_event f"
     " WHERE f.session_id = s.id AND f.event = 'found' AND f.turn_seq > COALESCE((SELECT t.seq"
@@ -479,9 +482,9 @@ def _session_reason(connection: Connection, case: Case) -> _Session:  # noqa: PL
     for found, reason in ((hosted, "orchestrator"), (analysis, "analysis"), (monitor, MONITOR)):
         if found:
             return _Session(reason, device)
-    if unanswered and handed_job(connection, case):
-        return _Session(UNANSWERED, device)
     ended = connection.execute(_TURN_REASON, (case.session_id, case.turn_seq)).fetchone()
+    if unanswered and handed_job(connection, case, case.at if ended is None else ended[1]):
+        return _Session(UNANSWERED, device)
     # a stop by the model provider is the reason of a turn end, not a pause (ADR-4581): such a turn had no reason
     # before, and the case goes on as it did then
     pause = None if ended is None or ended[0] in MODEL_STOP_REASONS else ended[0]
@@ -500,14 +503,14 @@ def person_at(connection: Connection, case: Case) -> datetime | None:
     return None if found is None else found[0]
 
 
-def handed_job(connection: Connection, case: Case) -> bool:
-    """Whether the coordinator gave the case's task a job since the person's last instruction (step 1) that began a turn
-    of its own (`_HANDED_JOB`), so its next job continues the session; without an
-    instruction of a person every turn is a job's."""
-    person = person_at(connection, case)
-    if person is None:
+def handed_job(connection: Connection, case: Case, ended: datetime) -> bool:
+    """Whether the coordinator gave the case's task a job since its turn ended at `ended` (step 1) whose own turn is
+    still to begin (`_HANDED_JOB`), so that job continues the session; without an instruction of a person every turn is
+    a job's. A job of before does not count, also when its report came late: the person's instruction may name more than
+    what the hub leads."""
+    if person_at(connection, case) is None:
         return True
-    params = (case.org_id, str(case.task_id), JOB_SCAN_LIMIT, person, turns.MODE)
+    params = (case.org_id, str(case.task_id), JOB_SCAN_LIMIT, ended, turns.MODE)
     return connection.execute(_HANDED_JOB, params).fetchone() is not None
 
 

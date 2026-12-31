@@ -675,8 +675,10 @@ TELL_TEXTS: Mapping[str, str] = {
     ),
     NOT_READY: (
         "Pull request {repo}#{number} is finished at head {head}, but the hub's own marking of the draft ready for"
-        " review did not happen ({code}), so it is still a draft. The hub asks for it again while the head stays"
-        " finished; nothing is left to do for it, so say in your answer that it was still a draft."
+        " review did not happen ({code}), so it is still a draft. If the hub marks this pull request ready by itself,"
+        " it asks for it again while the head stays finished, and nothing is left to do for it. If you asked for it"
+        " because the hub does not, as for a pull request of no admin, the hub does not repeat it: mark it ready once"
+        " more (github.update_pull_request with draft false). Say in your answer that it was still a draft."
     ),
 }
 """The notices of the hub's `tell` (module docstring, "Told"), written by the device: the hub never sees them."""
@@ -722,6 +724,14 @@ REASON_TEXTS: Mapping[str, str] = {
     "pr_text": "the title or text breaks the rule of CONTRIBUTING.md, section Pull request text",
     "merge_criteria": "the workgroup's merge criteria or separate duties do not hold for the merge account",
     "protected_path": "it changes a protected path of ADR-695 section 4, so a person merges it",
+    "rules_mixed": (
+        "it changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files, or the"
+        " hub could not read all its files; put the rules documents into a pull request of their own (ADR-4767)"
+    ),
+    "rules_release": (
+        "it changes rules documents, so it waits until an admin of the repository releases exactly this head"
+        " (ADR-4767); no session gives that release, so say in your last answer that it waits for it"
+    ),
     "merge_method": "GitHub allows neither a merge commit nor a squash on its base",
     NOT_ADMIN: "it comes from no admin of the organization",
 }

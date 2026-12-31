@@ -465,7 +465,49 @@ def test_a_report_registers_the_heads_its_links_mark_readied() -> None:
         ("w", 1, "unkept"): marked,
     }
     looks = automerge_store._looks({key: kept for key in states if key[2] != "unkept"}, states)
-    assert (looks.heads, looks.marks) == ([(REPO_ID, 7, HEAD)], [(REPO_ID, 7, NEXT, "h")])
+    assert (looks.heads, looks.marks, looks.drafts) == ([(REPO_ID, 7, HEAD)], [(REPO_ID, 7, NEXT, "h")], [])
+    drafted = dataclasses.replace(kept, facts={"draft": True})
+    looks = automerge_store._looks(dict.fromkeys(states, drafted), states)
+    assert looks.drafts == [(REPO_ID, 7, NEXT)] * 6  # none of them marks the head the draft is at now
+    at_head = dataclasses.replace(marked, head_sha=NEXT)
+    assert automerge_store._looks({("w", 1, "at"): drafted}, {("w", 1, "at"): at_head}).drafts == []
+
+
+def test_a_report_reads_the_drafts_whose_tries_are_used_up_together(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three finished drafts with their tries used up, one with a try left, and none marked readied: the report reads
+    the attempts of all of them once and the ends of the three once. Red before: three statements for each of the
+    three."""
+    from agent_hub.automerge import hubfacts  # noqa: PLC0415
+    from agent_hub.automerge import store as automerge_store  # noqa: PLC0415
+
+    asked: list[tuple[str, list[int]]] = []
+
+    def attempts_many(_connection: Any, heads: Any) -> dict[Any, int]:
+        asked.append(("attempts", sorted({head[1] for head in heads})))
+        return {head: 1 if head[1] == 9 else readying.MAX_ATTEMPTS for head in heads}
+
+    def failed_many(_connection: Any, heads: Any, _now: Any) -> dict[Any, str]:
+        asked.append(("failed", sorted({head[1] for head in heads})))
+        return dict.fromkeys(heads, "failed")
+
+    monkeypatch.setattr(readying, "writes_for", lambda _org: True)
+    monkeypatch.setattr(readying, "attempts_many", attempts_many)
+    monkeypatch.setattr(readying, "failed_many", failed_many)
+    read = {"draft": True, hubfacts.READY_HOLD: "none", hubfacts.REVIEW2_MODEL_READ: True}
+    kept = {("w", 1, str(n)): hubfacts.Kept(REPO_ID, n, HEAD, read, True, ()) for n in (6, 7, 8, 9)}
+    looks = automerge_store._looks(kept, dict.fromkeys(kept))
+    assert asked == []  # a report on which nothing asks adds no statement
+    facts: Any = SimpleNamespace(draft_hold="none", head_key="h")
+    connection: Any = None
+    shown = [
+        automerge_store._not_marked(connection, ORG, found, facts, None, now=NOW, looks=looks)
+        for found in kept.values()
+    ]
+    assert shown == ["ready_stopped", "ready_stopped", "ready_stopped", None]
+    assert asked == [("attempts", [6, 7, 8, 9]), ("failed", [6, 7, 8])]
+    looks.forget(REPO_ID, 7)  # what the report wrote of one pull request is read again, of that one alone
+    assert automerge_store._not_marked(connection, ORG, kept["w", 1, "7"], facts, None, now=NOW, looks=looks)
+    assert asked[2:] == [("attempts", [7]), ("failed", [7])]
 
 
 @pytest.mark.parametrize("registered", [True, False])

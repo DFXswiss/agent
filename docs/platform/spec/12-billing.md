@@ -85,6 +85,7 @@ field says USD.
   An item that names no capacity still records one: the capacity of its former size, the largest for an unknown size, and for a workgroup VM 4 cores, 8 GiB and 20 GiB; a part it leaves out follows from its cores and the class of the device.
   At the market prices of 2026-12-02 one M6 package hour computes to about 0.0311 USD (vCPU 0.0229 + 2 GiB RAM 0.0061 + 15 GiB disk 0.0021) against its price 0.072; an M5 VM computes by the RAM and disk of its row of the M5 table (16 cores and 48 GiB about 0.514 USD per hour before disk), never charged; a Mac hour to 0.65 USD against 0.864.
 - Version in force at time t: the row of `hub.price_list` with the greatest `valid_from` ≤ t (ties: highest version).
+  A runtime interval that spans a `valid_from` is split there in proportion to time, and each part is charged by the version in force while it ran; a part before the first version is free (`agent_hub.billing.prices.priced`).
 - `price-list add` refuses a list without an entry for a model the hub's model catalog offers through DFX access
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.
 
@@ -143,6 +144,9 @@ has no account).
   starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7).
   Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
+- Items: the meter measures every 5 s and sends one `runtime` item per bearer and VM for about 120 s (`ITEM_S`), earlier when the person, capacity, booking, holder or number of holders changes or the VM stops (ADR-062 §3).
+  No combined item spans a full UTC hour, the first interval of a dedicated Mac is always sent at once, and one tick sends at most 10 other items.
+  Until it is sent, the runtime is kept in `runner.billing_item`.
 - Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
   goes to its session.
@@ -236,6 +240,7 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   The balance and every other figure stay those of the organization.
 - `GET /v1/orgs/{org}/billing?part=&before=&limit=`: one page of one list, `part` being `credits`, `days`, `workgroups`, `people` or `token_prices` -> `{currency, part, <part>: [...], next_before, total}` (`limit` 1-200, default 50; `before` the `next_before` of the previous page, null at the end).
   The order is that of the answer with `limit`; `token_prices` holds the rows of `price_list.customer.tokens`, and its pages stay in the price list of the first page.
+  `credits` and `days` take `sort`, `newest` (the order without it) or `oldest`; `before` then belongs to that order and that list, and `sort` with another `part` or without one is `400 request_invalid` at `/sort` (`contracts/changes/LISTS-VIEWS-TIMES.md`).
   A `before` that names a price list that was never in force is refused like one of an unknown price list: one whose `valid_from` is still to come, and one that a higher version with the same `valid_from` replaced (section 2).
   A workgroup or person whose amount changes between two pages may move: above the cursor it is missing until the list is read again, below the cursor it comes a second time.
   Another `part`, a `before` without `part` and a malformed value answer `400 request_invalid`.

@@ -85,6 +85,10 @@
         {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "platform_ops_sources",
+          "data": "ws/sse/platform_ops_sources.json"
         }
       ],
       "from_client": []
@@ -211,6 +215,10 @@
         {
           "type": "run.renew",
           "data": "ws/device/run.renew.json"
+        },
+        {
+          "type": "run.began",
+          "data": "ws/device/run.began.json"
         },
         {
           "type": "run.ended",

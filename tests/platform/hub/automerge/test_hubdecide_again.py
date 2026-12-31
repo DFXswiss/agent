@@ -46,6 +46,7 @@ from tests.platform.hub.automerge.test_decision import (
     full,
     ready,
     setting,
+    shown,
     switch,
 )
 from tests.platform.hub.automerge.test_executor_handover import core_repo, request_of
@@ -711,8 +712,13 @@ def test_a_new_head_starts_a_link_the_hub_stopped_again(checkpoints: Checkpoints
     assert hub_pass(checkpoints) == 0
     assert (requests(checkpoints), assignment(checkpoints) is not None) == (1, True)  # assigned for its notice alone
     assert open_links(checkpoints) == 0
+    view = {name: shown(checkpoints)[name] for name in ("effective", "state", "reason", "refusals")}
+    assert view == {"effective": False, "state": "stopped", "reason": "stopped", "refusals": 3}
     finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
     assert open_links(checkpoints) == 1
+    # shown as the link the hub decides next, not as stopped (red before: effective and stopped at once)
+    view = {name: shown(checkpoints)[name] for name in view}
+    assert view == {"effective": True, "state": "waiting", "reason": "not_read_yet", "refusals": 0}
     hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 2
@@ -720,15 +726,62 @@ def test_a_new_head_starts_a_link_the_hub_stopped_again(checkpoints: Checkpoints
     assert refusals_of(checkpoints) == ("merging", 0)
 
 
-def test_a_new_head_never_lifts_a_persons_off(checkpoints: Checkpoints) -> None:
-    """A person's `off` is a setting, no end of the hub: the new head of a stopped link that was set off is neither
-    decided nor handed over."""
-    stopped_by_the_hub(checkpoints)
-    assert setting(checkpoints, "off")[0] == 200
+@pytest.mark.parametrize("told_before", [False, True])
+@pytest.mark.parametrize("build", [False, True])
+def test_a_new_head_after_a_stop_is_handed_over_by_the_first_pass_that_sees_it(
+    checkpoints: Checkpoints, build: bool, told_before: bool
+) -> None:
+    """The first pass that sees the new head hands it over and keeps its order (red before: the answer still showed the
+    link as before the decision, so the pass took its own order back): the pass of the new head's build, and the sweep
+    of a hub that started again and remembers nothing. The notice of the stop may be told already or not: it reaches the
+    session exactly once, and the device's report shows the order."""
+    stopped_by_the_hub(checkpoints)  # the hub's memory is empty from here on, as after a restart
+    if told_before:
+        told_once(checkpoints, "stopped")
     finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
-    hubdecide.WAITING.clear()
+    options: dict[str, Any] = {"pulls": [(repo_of(checkpoints), NUMBER)]} if build else {}
+    assert hub_pass(checkpoints, **options) == 1
+    assert requests(checkpoints) == 2
+    assert state_of(checkpoints)[:4] == ("merging", None, True, True)
+    assert refusals_of(checkpoints) == ("merging", 0)
+    assert [row[0] for row in hub_rows(checkpoints)].count("ordered") == 2
+    assert (untold(checkpoints) is None) is told_before
+    first = reported(checkpoints)
+    assert (first["state"], first["reason"]) == ("merging", None)
+    if told_before:
+        assert first["tell"] is None
+    else:
+        assert (first["tell"]["event"], first["tell"]["head_key"]) == ("stopped", HEAD)
+    assert reported(checkpoints)["tell"] is None
+    assert requests(checkpoints) == 2
+
+
+def test_a_new_head_after_a_stop_that_misses_a_condition_is_not_ordered_and_says_why(checkpoints: Checkpoints) -> None:
+    """The stop of the old head lifts no condition of the new one: with a failed guard nothing is ordered, and the
+    device's report names that condition (red before: `not_read_yet`, as if no decision had been made)."""
+    stopped_by_the_hub(checkpoints)
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, guard="failure", guard_source="approval"))
+    found = reported(checkpoints)
+    assert (found["state"], found["reason"]) == ("waiting", "guard")
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize("off_first", [True, False])
+def test_a_new_head_never_lifts_a_persons_off(checkpoints: Checkpoints, off_first: bool) -> None:
+    """A person's `off` is a setting, no end of the hub: the new head of a stopped link that was set off, before the
+    new head or after it, is neither decided nor handed over, by the sweep or by the pass of its build."""
+    stopped_by_the_hub(checkpoints)
+    if off_first:
+        assert setting(checkpoints, "off")[0] == 200
+    finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
+    if not off_first:
+        assert setting(checkpoints, "off")[0] == 200
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    assert hub_pass(checkpoints, pulls=[(repo_of(checkpoints), NUMBER)]) == 0
+    assert requests(checkpoints) == 1
+    assert shown(checkpoints)["effective"] is False
 
 
 def open_links(checkpoints: Checkpoints) -> int:

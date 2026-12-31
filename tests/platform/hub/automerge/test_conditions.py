@@ -5,6 +5,7 @@ Red on the old state: there was no decision of the hub - a person merged every p
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -18,9 +19,13 @@ from agent_hub.automerge.conditions import (
     CLASS_REASONS,
     CLASSES,
     DISPATCH_AFTER,
+    DRAFT_HOLDS,
+    DRAFT_NAMED,
     HAND_OVER,
     METHODS,
+    NO_READY_WRITER,
     OUTCOMES,
+    READY_ENDED,
     REASONS,
     Conditions,
     Facts,
@@ -29,7 +34,9 @@ from agent_hub.automerge.conditions import (
     class_reason,
     classed,
     dispatch_wanted,
+    draft_reason,
     first_missing,
+    holding,
     method_of,
     ready_wanted,
 )
@@ -57,6 +64,7 @@ PASSING = Facts(
     changes_requested=False,
     criteria=True,
     protected=False,
+    rules_files="none",
     approvals=0,
     named_checks="none",
     head_at=NOW - timedelta(hours=1),
@@ -215,6 +223,12 @@ CASES = [
     ("merge_criteria", {"criteria": False}),
     # ADR-695 section 4: the gate itself stays with a person
     ("protected_path", {"protected": True}),
+    # ADR-4767: rules documents with other files, or a list of files the hub did not read whole; and without a release
+    ("rules_mixed", {"rules_files": "mixed"}),
+    ("rules_mixed", {"rules_files": None}),
+    ("rules_mixed", {"rules_files": "mixed", "rules_released": True}),
+    ("rules_release", {"rules_files": "only"}),
+    ("rules_release", {"rules_files": "only", "rules_released": None}),
     # a base whose rules allow only a rebase, none at all, or methods the device did not measure
     ("merge_method", {"merge_methods": ("rebase",)}),
     ("merge_method", {"merge_methods": ()}),
@@ -278,6 +292,8 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
         ("pr_text", {"wording": False}),
         ("merge_criteria", {"criteria": False}),
         ("protected_path", {"protected": True}),
+        ("rules_mixed", {"rules_files": "mixed"}),
+        ("rules_release", {"rules_files": "only"}),
         ("merge_method", {"merge_methods": ()}),
         ("approvals", {"approvals": 0}),
         ("named_checks", {"named_checks": "failure"}),
@@ -287,7 +303,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     named: list[str | None] = []
     for position in range(len(breaks)):
         changes: dict[str, Any] = {"approvals": 1, "named_checks": "success"}
-        for _reason, change in breaks[position:]:
+        for _reason, change in reversed(breaks[position:]):  # `rules_mixed` and `rules_release` share one fact
             changes.update(change)
         named.append(missing(broken(**changes), conditions))
     assert named == [reason for reason, _change in breaks]
@@ -481,4 +497,135 @@ def test_no_start_before_every_earlier_condition_holds(missing_reason: str | Non
 
 def test_the_reasons_are_the_closed_list_of_the_contract(repo_root: Path) -> None:
     listed = json.loads((repo_root / "contracts/enums/auto-merge-reasons.json").read_text(encoding="utf-8"))
-    assert listed["reasons"] == [*REASONS, *HAND_OVER, *OUTCOMES]
+    assert listed["reasons"] == [*REASONS, *DRAFT_HOLDS, *HAND_OVER, *OUTCOMES]
+
+
+# --------------------------------------------------------------------- what a draft shows (addendum of 2026-12-31)
+
+DRAFT = broken(draft=True, checks="none", guard="missing", guard_source="approval", mergeable=False)
+"""A finished draft: nothing but its draft, and what its ready state brings, is missing."""
+HOLDS: list[tuple[str, dict[str, Any]]] = [
+    ("fork", {"fork": True}),
+    ("release_base", {"head_release": True}),
+    ("base_not_allowed", {"base_listed": False}),
+    ("draft_hold", {"draft_hold": "held"}),
+    ("not_mergeable", {"conflict": True, "rows_open": True}),  # never alone: such a draft is marked ready all the same
+    ("review1", {"review1": "missing"}),
+    ("review2", {"review2": "defects"}),
+    ("checks", {"checks": "failure", "red_checks": True, "light_open": True}),
+    ("heavy_rows", {"rows_open": True, "rows_unread": False}),
+    ("changes_requested", {"changes_requested": True}),
+    ("pr_text", {"wording": False}),
+    ("summary_missing", {"summary_both": False}),
+    ("protected_path", {"protected": True}),
+    ("merge_method", {"merge_methods": ()}),
+    ("ready_unread", {"rows_open": True, "rows_unread": True}),
+]
+"""What may hold the Ready of a draft, in the order it is named."""
+
+
+def test_every_hold_of_a_draft_names_itself() -> None:
+    """Red before: every one of them showed `draft`, whatever held it. The two left out say why the hub does not mark
+    a draft ready although nothing on its head holds it, as `ready_unread` also does: they are the store's
+    (`store._not_marked`, `test_name_wait.py`)."""
+    assert {name for name, _changes in HOLDS} | {NO_READY_WRITER, READY_ENDED} == DRAFT_NAMED
+    assert draft_reason(DRAFT, NONE, NOW) == "draft"
+    for name, changes in HOLDS:
+        held = replace(DRAFT, **changes)
+        assert missing(held) == "draft", name
+        assert ready_wanted(held, NONE, NOW, "draft") is False, name
+        assert draft_reason(held, NONE, NOW) == name
+
+
+def test_of_several_holds_the_first_one_is_named() -> None:
+    """All at once, then without the first, the second and so on: always exactly one, in the order of `HOLDS`."""
+    named = []
+    for position in range(len(HOLDS)):
+        changes: dict[str, Any] = {}
+        for _name, change in reversed(HOLDS[position:]):
+            changes.update(change)
+        named.append(draft_reason(replace(DRAFT, **changes), NONE, NOW))
+    assert named == [name for name, _changes in HOLDS]
+
+
+@pytest.mark.parametrize(
+    ("changes", "after", "named"),
+    [
+        ({"review2": "missing"}, False, "review2"),
+        ({"review2": "missing", "rows_open": True}, False, "heavy_rows"),  # a defect of Review 2 comes before them
+        ({"review2": "defects", "rows_open": True}, False, "review2"),
+        ({"review2": "missing", "light_open": True}, False, "checks"),
+        ({"light_open": True}, False, "draft"),  # the hub marks it ready all the same: its checks follow
+        ({"rows_open": True, "light_open": True}, False, "checks"),
+        ({"rows_open": True, "light_open": None}, False, "checks"),
+        ({"rows_open": None}, False, "heavy_rows"),
+        # a verdict on the rows nobody could read names no open or red run, and comes after what is known to hold
+        ({"rows_open": True, "rows_unread": True, "light_open": True}, False, "checks"),
+        ({"rows_open": True, "rows_unread": True, "review2": "missing"}, False, "review2"),
+        ({"rows_open": True, "rows_unread": True, "summary_both": False}, False, "summary_missing"),
+        ({"red_checks": True}, False, "checks"),
+        ({"red_checks": None}, False, "checks"),
+        ({"summary_both": None}, False, "summary_missing"),
+        # during a conflict no light check starts, so it comes before every step; alone it holds no Ready
+        ({"conflict": True, "review2": "missing", "light_open": True}, False, "not_mergeable"),
+        ({"conflict": True, "review1": "defects"}, False, "not_mergeable"),
+        ({"conflict": True, "draft_hold": "held"}, False, "draft_hold"),
+        ({"conflict": True}, False, "draft"),
+        # Review 2 follows the merge: a missing one holds nothing, and the checks have to pass first
+        ({"review2": "missing"}, True, "checks"),
+        ({"review2": "missing", "checks": "success"}, True, "draft"),
+        ({"review2": "defects", "checks": "success"}, True, "review2"),
+    ],
+)
+def test_the_checks_come_before_what_waits_for_them(changes: dict[str, Any], after: bool, named: str) -> None:
+    given = Conditions(review2_after=after)
+    assert draft_reason(replace(DRAFT, **changes), given, NOW) == named
+
+
+def _decisions(facts: Facts, given: Conditions) -> tuple[Any, ...]:
+    """Every decision auto-merge takes on the facts of a head."""
+    first = missing(facts, given)
+    beside = beside_author(facts, given, NOW, first)
+    return first, ready_wanted(facts, given, NOW, first), dispatch_wanted(facts, beside), holding(facts, given, NOW)
+
+
+def test_the_shown_reason_changes_no_decision() -> None:
+    """Over every combination of what holds a draft: it shows `draft` exactly when the hub marks it ready, else one hold
+    of the closed list; `first_missing` still answers `draft`, as the Ready and the start of the checks ask it; and
+    `light_open`, `rows_unread` and `conflict`, which only the shown reason reads, change none of the decisions."""
+    states: dict[str, tuple[Any, ...]] = {
+        "review1": ("clean", "missing", "defects"),
+        "review2": ("clean", "missing", "defects"),
+        "red_checks": (False, True),
+        "checks": ("success", "pending"),
+        "rows_open": (False, True),
+        "light_open": (False, True),
+        "summary_both": (True, False),
+        "draft_hold": ("none", "held"),
+        "changes_requested": (False, True),
+        "protected": (False, True),
+    }
+    seen: set[str] = set()
+    for values in itertools.product(*states.values()):
+        facts = replace(DRAFT, **dict(zip(states, values, strict=True)))
+        for given in (NONE, Conditions(review2_after=True)):
+            first = missing(facts, given)
+            assert first == "draft"
+            shown = draft_reason(facts, given, NOW)
+            assert (shown == "draft") is ready_wanted(facts, given, NOW, first), facts
+            assert shown == "draft" or shown in DRAFT_NAMED, facts
+            assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
+            unread = replace(facts, rows_unread=True)
+            assert _decisions(facts, given) == _decisions(unread, given)
+            unread_shown = draft_reason(unread, given, NOW)
+            assert unread_shown != "heavy_rows", facts
+            assert (unread_shown == "draft") is (shown == "draft"), facts
+            conflict = replace(facts, conflict=True)
+            assert _decisions(facts, given) == _decisions(conflict, given)
+            named = shown if shown in ("draft", "draft_hold") else "not_mergeable"
+            assert draft_reason(conflict, given, NOW) == named, facts
+            seen.add(shown)
+    assert seen == {
+        "draft", "draft_hold", "review1", "review2", "checks", "heavy_rows", "changes_requested", "summary_missing",
+        "protected_path",
+    }  # fmt: skip

@@ -1,6 +1,6 @@
 # ADR-3800: Re-run of workflow runs in every repository
 
-Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization; section 2: `current` asks every webhook the hub expects, and what it does not rule out)
+Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization; section 2: `current` asks every webhook the hub expects, and what it does not rule out), amended 2026-12-31 (section 3: no session re-runs a run that did heavy work in the CI)
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-76](../KONZEPT.md#e-76), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -68,7 +68,7 @@ An older run may therefore be missing; the tool says so, and a re-run takes the 
 
 ### 3. The session operation `github.rerun`
 
-The runs of the task's own pull requests stay as they were.
+The runs of the task's own pull requests stay as they were, but for those that did heavy work in the CI ([amendment of 2026-12-31](#amendment-2026-12-31-no-session-re-runs-a-run-that-did-heavy-work)).
 Beside them the hub decides, from the facts of the run the device names (`rerun_target` of the registration) and from the deliveries it keeps (check H4d, `agent_hub.operations.rerun`), whether a session may re-run a run.
 The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 
@@ -193,3 +193,31 @@ A rule of an organization about a repository, a branch or a person is a setting 
 Alternatives considered: a column of `hub.core_merge_rule` holds only for listed repositories, which H4d refuses as `coordinated` anyway; a default in the code when the row is missing is the constant again.
 
 - Contract: `contracts/changes/ADR-3800.md`.
+
+## Amendment (2026-12-31): no session re-runs a run that did heavy work
+
+Heavy work never runs in the CI, not on an order either ([ADR-4554](4554-no-workflow-runs-a-heavy-suite.md)).
+The repositories removed the workflows that did it, but their old runs stay at GitHub, and `staging` or `main` may hold a file until the next release.
+A run keeps the workflow of its commit, so `github.rerun` of an old run of the task's own pull request started the heavy work again.
+
+- **What is refused.**
+  Every run whose workflow file did heavy work, with the reason `heavy_workflow`: on every branch, however old, for its failed jobs and for every job, the task's own runs included.
+  Check H4d asks this first, before `own`.
+- **The list.**
+  `HEAVY` of `agent_hub.workflowruns.catalog` names the files per repository, beside the lists of the workflows the hub starts, because `test.yml` was heavy in `DFXswiss/agent` and is a light check in `DFXswiss/front-api`.
+  They are the files that did the heavy work, as each repository's own check of the CI or that check's test names them: `DFXswiss/agent`, `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front-api` and `DFXswiss/wallet-api`.
+- **What to do instead.**
+  The sentence of the refusal says it: the touched test runs with `test.run` and their rows, visual baselines with the script the repository names.
+- **What stays.**
+  Every other run of the task's own pull requests runs again as before, its failed jobs and all jobs alike.
+  What a person does on GitHub is not touched.
+  Outside the list of the hub an admin still orders any re-run (section 1); of a coordinated repository the hub runs again only what its reviewed list names, and no heavy workflow is on it.
+- **Cost.**
+  The repository and the file stand in the facts the device names already, so the check adds no statement and no request to GitHub.
+- **Older versions.**
+  The reason is named only to a device that announced `rerun.heavy`; an older runner gets the same refusal without it, because its parser takes no reason it does not know.
+  A runner that names no facts cannot be judged, and its task's own runs pass as before.
+
+Alternatives considered: a refusal on the device decides there what the hub can decide, against E-76; the words of a file name (`e2e`, `visual`) would miss `test.yml` and hold light checks; removing the old runs at GitHub destroys their logs.
+
+- Contract: `contracts/changes/RERUN-HEAVY.md`.

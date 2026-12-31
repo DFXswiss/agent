@@ -12,10 +12,15 @@ installations reach (`hub.installation_reach`):
    delivered later under another name is an old name of that repository, and is retired (`_take_names`).
 3. **The set** (`settle`): every reached repository of these owners that is no listed core repository is `covered`, or
    `archived` by GitHub's word. A core repository keeps its own reader and is `retired` here in the same pass.
+   GitHub's word of the archive comes at once with its `repository` delivery (`delivery.repository_told`); this pass
+   compares it with the list of the installations as the safety net and never lets an older list undo it (`_with`).
 
 Only a complete answer of this process takes a repository away (`Reach.complete`): a failed ask, an answer that may lack
 an installation and an empty one take nothing. No row is ever deleted. A row that is `retired` or `not_installed` is
 covered again only by an answer of GitHub newer than what took it out (`_state`).
+
+A repository of any other owner is kept while an open pull request in it is one the platform created
+(`Cover.created`, `agent_hub.pulls.covered.created`, ADR-4675): `only_created` where no owner webhook covers it.
 
 4. **Outside the figures** (`shown.keep_outside`): for every organization with a pull requests page the pass stores how
    many repositories the hub cannot read and how many covered ones it has not read completely yet, and the first of each
@@ -26,9 +31,10 @@ covered again only by an answer of GitHub newer than what took it out (`_state`)
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString, cast
 from uuid import UUID
 
@@ -37,10 +43,11 @@ from psycopg.types.json import Jsonb
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import shown
-from agent_hub.pulls.covered import store
+from agent_hub.pulls.covered import created, store
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks.deliveries import MAX_BIGINT
 
+LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 60.0
 BATCH = 500
 """Stored deliveries one statement of `note` reads."""
@@ -65,7 +72,7 @@ COUNTABLE: LiteralString = (
     "SELECT c.full_name, c.id, c.reconciled_at IS NOT NULL AND c.incomplete_since IS NULL AND c.read_error IS NULL"
     " AND c.read_failure IS NULL"
     " AND c.reconciled_at >= %(now)s - make_interval(secs => GREATEST(%(stale)s, 2 * c.interval_seconds))"
-    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND "
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND NOT c.only_created AND "
     + UNLISTED
     + " ORDER BY c.full_name"
 )
@@ -75,23 +82,24 @@ UNREADABLE_MAX = 500
 """The repositories `unreadable` names at most: `maxItems` of `unreadable` in the contracts of `open-counts` and
 `states`."""
 NOT_READ: LiteralString = (
-    "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND "
-    + UNLISTED
-    + " ORDER BY c.full_name LIMIT %(limit)s"
+    "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s)"
+    " AND c.read_failure IS DISTINCT FROM 'not_configured' AND " + UNLISTED + " ORDER BY c.full_name LIMIT %(limit)s"
 )
+"""Without one that lacks no installation but a reader of this hub (`created.READERLESS`): `not_installed` would be
+wrong, and the repository says so itself among those of `GET /v1/orgs/{org}/pulls/states`."""
 NOT_READ_YET, READ_FAILING, BUDGET_PAUSE = "not_read_yet", "read_failing", "budget_pause"
 PENDING_MAX = 1000
 """The repositories `pending` names at most: `maxItems` of `pending` in the same contracts."""
 PENDING: LiteralString = (
     "SELECT c.full_name, CASE WHEN c.read_failure IS NULL THEN 'not_read_yet'"
     " WHEN c.read_failure = 'rate_limited' THEN 'budget_pause' ELSE 'read_failing' END"
-    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL AND "
-    + UNLISTED
-    + " ORDER BY c.full_name LIMIT %(limit)s"
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL"
+    " AND NOT c.only_created AND " + UNLISTED + " ORDER BY c.full_name LIMIT %(limit)s"
 )
 TOTALS: LiteralString = (
-    "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s)),"
-    " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL) FROM hub.covered_repo c"
+    "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s) AND c.read_failure IS DISTINCT FROM 'not_configured'),"
+    " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL AND NOT c.only_created)"
+    " FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND c.state <> 'retired' AND " + UNLISTED
 )
 """How many repositories `NOT_READ` and `PENDING` would name without their bounds."""
@@ -173,6 +181,12 @@ class Cover:
     """Its listed core repositories."""
     listed_ids: frozenset[int] = frozenset()
     """GitHub's IDs of them, as far as the hub knows them."""
+    created: frozenset[str] = frozenset()
+    """The repositories with an open pull request the platform created (`created.names`): kept without a webhook and
+    without an installation as well (ADR-4675)."""
+    read: bool = True
+    """Whether the reader reads for this organization, the one of the hub's scope. In any other one a repository of
+    `created` is `not_installed`: nothing would ever read it (`created.READERLESS` says why)."""
 
 
 # ------------------------------------------------------------------------------------------- the names of deliveries
@@ -302,28 +316,47 @@ class Row:
     default_branch: str | None = None
     state: str = NOT_INSTALLED
     read_at: datetime | None = field(default=None, compare=False)
+    told_at: datetime | None = field(default=None, compare=False)
+    """When the hub received the `repository` delivery that said `archived` (`delivery.repository_told`); None while
+    none did."""
 
 
 ROWS: LiteralString = (
-    "SELECT full_name, github_id, private, archived, default_branch, state, read_at FROM hub.covered_repo"
-    " WHERE org_id = %s"
+    "SELECT full_name, github_id, private, archived, default_branch, state, read_at, archive_told_at"
+    " FROM hub.covered_repo WHERE org_id = %s"
 )
+TOLD_SECONDS = 60
+"""How much later than a `repository` delivery GitHub must have been asked for the list of an installation before that
+list says again whether the repository is archived: its answer is not built at the instant of the request."""
+_SAME: LiteralString = (
+    "(c.state = EXCLUDED.state"
+    " AND (c.github_id IS NULL OR EXCLUDED.github_id IS NULL OR c.github_id = EXCLUDED.github_id))"
+)
+"""The stored row and the written one are of the same repository in the same state (`KEEP`)."""
 KEEP: LiteralString = (
     "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, private, archived, default_branch, state,"
-    " due_at, first_seen_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived, v.default_branch,"
-    " v.state, %(now)s, %(now)s FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, full_name text, github_id bigint,"
-    " private boolean, archived boolean, default_branch text, state text) ORDER BY v.full_name"
+    " due_at, first_seen_at, archive_told_at) SELECT v.id, %(org)s, v.full_name, v.github_id, v.private, v.archived,"
+    " v.default_branch, v.state, %(now)s, %(now)s, v.told_at FROM jsonb_to_recordset(%(rows)s) AS v(id uuid,"
+    " full_name text, github_id bigint, private boolean, archived boolean, default_branch text, state text,"
+    " told_at timestamptz) ORDER BY v.full_name"
     " ON CONFLICT ON CONSTRAINT covered_repo_name DO UPDATE SET github_id = EXCLUDED.github_id,"
     " private = EXCLUDED.private, archived = EXCLUDED.archived, default_branch = EXCLUDED.default_branch,"
     " state = EXCLUDED.state,"
-    " due_at = CASE WHEN c.state = EXCLUDED.state THEN c.due_at ELSE EXCLUDED.due_at END,"
-    " reconciled_at = CASE WHEN c.state = EXCLUDED.state THEN c.reconciled_at END,"
-    " incomplete_since = CASE WHEN c.state = EXCLUDED.state THEN c.incomplete_since END,"
-    " read_error = CASE WHEN c.state = EXCLUDED.state THEN c.read_error END,"
-    " read_failure = CASE WHEN c.state = EXCLUDED.state THEN c.read_failure END"
+    " archive_told_at = CASE WHEN c.github_id <> EXCLUDED.github_id THEN NULL ELSE c.archive_told_at END,"
+    " due_at = CASE WHEN " + _SAME + " THEN c.due_at ELSE EXCLUDED.due_at END,"
+    " reconciled_at = CASE WHEN " + _SAME + " THEN c.reconciled_at END,"
+    " incomplete_since = CASE WHEN " + _SAME + " THEN c.incomplete_since END,"
+    " read_error = CASE WHEN " + _SAME + " THEN c.read_error END,"
+    " read_failure = CASE WHEN " + _SAME + " THEN c.read_failure END"
+    " WHERE c.archive_told_at IS NOT DISTINCT FROM EXCLUDED.archive_told_at RETURNING c.full_name"
 )
-"""Write the rows that changed. One that enters another state starts anew: due at once, and counted only after its next
-complete reconciliation."""
+"""Write the rows that changed; the names of those it wrote. One that enters another state starts anew: due at once, and
+counted only after its next complete reconciliation. So does one whose name another repository took, by GitHub's ID
+(`_SAME`): what was read of the repository before says nothing of this one, which is not read yet. A row a
+`repository` delivery wrote since the pass read it
+(`archive_told_at` is no longer what the pass saw, `v.told_at`) is left as that delivery wrote it and is not among the
+names: the next pass decides with its word. Where GitHub's ID of the name changes, another repository took it, and
+the word of a delivery of the one before is forgotten with it."""
 LOCK: LiteralString = (
     "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('covered_repo:' || %s::uuid, 0))"
 )
@@ -344,28 +377,65 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     """The state of a known repository from now on (module docstring). `ids` are those of `_reached_ids`: a repository
     that is reached or listed under another name was renamed, and its old name is retired."""
     name, reach = row.full_name, cover.reach
-    if name in cover.listed or owner_of(name) not in cover.active:
+    created = name in cover.created
+    if name in cover.listed or (owner_of(name) not in cover.active and not created):
         return RETIRED
+    if created and not cover.read:
+        return NOT_INSTALLED
     if name in reach.repos:
         if row.state in (RETIRED, NOT_INSTALLED) and row.read_at is not None and row.read_at >= reach.read_at:
-            return row.state
-        if row.archived:
-            return ARCHIVED
-        return FORBIDDEN if row.state == FORBIDDEN else COVERED
-    if row.state == RETIRED or not reach.complete:
+            return NOT_INSTALLED if created else row.state
+        readable = FORBIDDEN if row.state == FORBIDDEN else COVERED
+        return ARCHIVED if row.archived else readable
+    if (row.state == RETIRED and not created) or not reach.complete:
         return row.state
-    return RETIRED if row.github_id in ids or owner_of(name) not in cover.owners else NOT_INSTALLED
+    kept = row.github_id not in ids and (created or owner_of(name) in cover.owners)
+    return NOT_INSTALLED if kept else RETIRED
+
+
+def _moved(stored: Mapping[str, Row], cover: Cover, facts: Mapping[str, Any]) -> dict[str, str]:
+    """The present name of each repository with a pull request the platform created that GitHub reaches under another
+    name now, by the old one; a listed core repository keeps its own rows."""
+    if not cover.reach.complete:
+        return {}
+    present = {fact.github_id: name for name, fact in facts.items() if name in cover.reach.repos}
+    found: dict[str, str] = {}
+    for name in cover.created - cover.reach.repos:
+        ident = stored[name].github_id if name in stored else None
+        if ident is not None and ident in present and present[ident] not in cover.listed:
+            found[name] = present[ident]
+    return found
 
 
 def _with(row: Row, fact: Any) -> Row:
-    """`row` with GitHub's facts of the repository (`dfx_app.provider.RepositoryFacts`); as it is without any."""
+    """`row` with GitHub's facts of the repository (`dfx_app.provider.RepositoryFacts`); as it is without any.
+
+    Whether it is archived a `repository` delivery may have said since (`Row.told_at`): the row then keeps that word
+    against a list GitHub was asked for before the delivery came, or less than `TOLD_SECONDS` after it, or at a time
+    nobody kept (`RepositoryFacts.asked_at`). So an older list of the installations never takes a newer delivery's word
+    back, and a list that is newer corrects a delivery that never came.
+
+    That word is of the repository the row kept, by GitHub's ID. Where the list names another ID under the name, a
+    new repository took the name: the word of the old one says nothing of it, and the list's fact holds at once.
+
+    Unless GitHub was heard of the repository since that list was asked for (`Row.read_at`, which the reader writes
+    with the ID of its own answer, `store.write_listed`): the list is then the older word, of the repository that had
+    the name before, and the row stays as it is. Nothing of that list is taken, so the reader's newer ID is never
+    written back and the pull requests of the repository that has the name now are not ended for it. A list asked
+    later than the row was read says it anew."""
     if fact is None:
         return row
+    asked = getattr(fact, "asked_at", None)
+    newer = row.told_at is None or (asked is not None and asked >= row.told_at + timedelta(seconds=TOLD_SECONDS))
+    another = fact.github_id is not None and row.github_id is not None and row.github_id != fact.github_id
+    if another and row.read_at is not None and (asked is None or asked <= row.read_at):
+        return row
+    newer = newer or another
     return replace(
         row,
         github_id=fact.github_id,
         private=fact.private,
-        archived=fact.archived,
+        archived=fact.archived if newer else row.archived,
         default_branch=fact.default_branch or row.default_branch,
     )
 
@@ -379,7 +449,71 @@ def _written(row: Row, now: datetime) -> dict[str, Any]:
         "archived": row.archived,
         "default_branch": row.default_branch,
         "state": row.state,
+        "told_at": None if row.told_at is None else row.told_at.isoformat(),
     }
+
+
+CORRECTED = (
+    "pulls.covered_repos github_id=%s archived=%s corrected from the list of the installations:"
+    " no repository delivery said it (a defect of the event path)"
+)
+"""The log line of an archive state this job corrects (`_corrected`)."""
+
+
+def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
+    """Log every archive state of a known repository that this pass took from the list of the installations, of the
+    rows `found` it wrote (`KEEP`: a row a delivery wrote while the pass ran is none of them); how many.
+    GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
+    safety net behind it: a state it has to correct is one no delivery told, a lost event, which is logged as a defect
+    of the event path (CONTRIBUTING.md, the hard rule of events, point 6). A repository the hub sees for the first time
+    is no correction: no delivery could have told its state before. By GitHub's ID, never by a name."""
+    logged = 0
+    for row in found:
+        before = stored.get(row.full_name)
+        if before is None or before.github_id is None or before.github_id != row.github_id:
+            continue  # seen for the first time, also as another repository that took the name
+        if before.archived != row.archived:
+            LOG.warning(CORRECTED, row.github_id, row.archived)
+            logged += 1
+    return logged
+
+
+def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str, tuple[int, int]]:
+    """The names another repository took, as the pass read the rows, each with GitHub's ID the row kept and the one of
+    the name now: the two differ."""
+    names: dict[str, tuple[int, int]] = {}
+    for row in found:
+        before = stored.get(row.full_name)
+        ids = (None if before is None else before.github_id, row.github_id)
+        if ids[0] is not None and ids[1] is not None and ids[0] != ids[1]:
+            names[row.full_name] = (ids[0], ids[1])
+    return names
+
+
+KEPT_IDS: LiteralString = (
+    "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
+    " ORDER BY c.full_name FOR UPDATE"
+)
+"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends."""
+
+
+def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:
+    """Of the names of `read` (`_others_read`), looked at again under the rows' lock before the pass writes: those
+    whose row still keeps the ID the pass read, and those whose row keeps a third one.
+
+    The reader may have written an ID since the pass read the rows (`store.write_listed`) and ended the pull requests
+    of the repository before with it. Where it wrote the pass's new ID, nothing is ended a second time: what the new
+    repository's deliveries wrote since stays. Where it wrote a third ID, its answer is newer than this pass's
+    decision, which was made from a row that is no more: the pass leaves that row as it is, and the next one decides.
+    The pull requests held under a name of the first set are those of the repository before (`store.OTHER`).
+    No statement where no ID changed."""
+    if not read:
+        return set(), set()
+    rows = connection.execute(KEPT_IDS, (org_id, sorted(read))).fetchall()
+    kept = {str(name): None if ident is None else int(ident) for name, ident in rows}
+    same = {name for name, ident in kept.items() if ident == read[name][0]}
+    third = {name for name, ident in kept.items() if ident not in read[name]}
+    return same, third
 
 
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
@@ -388,14 +522,24 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
     stored = _rows(connection, reach.org_id)
+    moved = _moved(stored, cover, facts)
+    cover = replace(cover, created=cover.created | frozenset(moved.values()))
     wanted = {name for name in reach.repos if owner_of(name) in cover.owners and name not in cover.listed}
+    wanted |= {*moved.values()}
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
+    others, left = _others(connection, reach.org_id, _others_read(stored, found))
+    changed = [_written(row, now) for row in found if stored.get(row.full_name) != row and row.full_name not in left]
+    kept: set[str] = set()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
-        connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows})
+        wrote = connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows}).fetchall()
+        kept.update(str(row[0]) for row in wrote)
+    # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
+    _corrected(stored, [row for row in found if row.full_name in kept])
+    store.write_other(connection, reach.org_id, sorted(others & kept), now)
+    created.settle(connection, reach.org_id, cover.active, moved, now)
     return len(changed)
 
 
@@ -403,15 +547,11 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
 
 
 def facts_of() -> Mapping[str, Any]:
-    """GitHub's facts of the reached repositories by name, as this process last read them with the list of what its
-    installation reaches: from the provider of the one App, else from the scope of the reader App
-    (`github_access.InstalledRepositories.facts`). Either way the archive flag is among them, so an archived repository
-    is named `archived` and never read. Empty before the first answer."""
-    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports the access module
-
-    provider = shared.current()
-    if provider is not None:
-        return cast(Mapping[str, Any], provider.repository_facts())
+    """GitHub's facts of the reached repositories by name, from the scope this process reads with
+    (`github_access.Scope.facts`): the facts of the very answer whose names the scope accepted, for the one App of DFX
+    Agent (`DfxAppProvider.reach_answer`) and for the reader App (`InstalledRepositories.answer`) alike. An ask that
+    began earlier and ended later is dropped with its facts, so it never takes a newer archive state back. The archive
+    flag is among them, so an archived repository is named `archived` and never read. Empty before the first answer."""
     scope = github_access.process_scope()
     return {} if scope is None else scope.facts()
 
@@ -443,13 +583,16 @@ def run_job(context: Any) -> int:
             core = connection.execute(LISTED, (reach.org_id,)).fetchall()
             listed = frozenset(str(name) for name, _ident in core)
             core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
-            cover = Cover(reach, frozenset(active), owners, listed, core_ids)
+            platform, read = created.names(connection, reach.org_id), home in (None, str(reach.org_id))
+            cover = Cover(reach, frozenset(active), owners, listed, core_ids, platform, read)
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:
                 if not note(connection, cover, now):
                     break
         store.refresh(context, reach.org_id)
+    if changed:
+        created.wake()  # where the hub no longer reads a repository, an end a device reported counts from now on
     with transaction(context.pool) as connection:
         counted = [cast(UUID, row[0]) for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     for org_id in sorted({*counted, *(reach.org_id for reach in reaches)}):

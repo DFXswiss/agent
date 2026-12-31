@@ -5,8 +5,8 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   a run of their workflow is going and has not reached them. A required workflow without named checks stands under its
   file name.
 - `helpers`: the names of the check runs that are no check of the head: those of a workflow the lifecycle ignores (the
-  cancellers of ADR-957 among them) and the placeholders of a matrix that never expanded. A name another run carries as
-  well stays a check.
+  cancellers of ADR-957 among them), those of a skipped run of a workflow the base deleted (`hubfacts._left_out`) and
+  the placeholders of a matrix that never expanded. A name another run carries as well stays a check.
 - `time_limit`: GitHub's IDs of the check runs the time limit of their job stopped. GitHub concludes such a run like one
   a person cancelled; only its annotation says why (`agent_hub.coordinator.checks.ended_outside`).
 - `runner`: GitHub's IDs of the check runs a proven failure of their runner or of GitHub ended (the same function, only

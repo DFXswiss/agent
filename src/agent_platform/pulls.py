@@ -148,10 +148,17 @@ AUTO_MERGE_REASONS = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     "approvals",
     "named_checks",
     "quiet_time",
+    "heavy_rows",
+    "summary_missing",
+    "ready_writer_unavailable",
+    "ready_stopped",
+    "ready_unread",
     "executor_unavailable",
     "out_of_scope",
     "constraints_unjudged",
@@ -187,9 +194,34 @@ AUTO_MERGE_PERSON = {
     "release_base": "the hub merges no release by itself: a person merges it",
     "base_not_allowed": "the hub merges nothing into this base by itself: a person merges it",
     "protected_path": "it changes a protected path, or the hub could not rule that out: a person merges it",
+    "rules_release": "it changes rules documents: an admin of its repository releases it (pr release-rules)",
 }
 """Who can merge a head that waits for a reason no session can end (`auto_merge_line`): the conditions that keep the hub
 from merging and no person."""
+AUTO_MERGE_NEXT = {
+    "draft": "the hub marks it ready once nothing else holds it",
+    "draft_hold": "a person marks it ready",
+    "review1": "the task repairs what a first review found, if there is one, and gets one without a merge blocker",
+    "review2": "the task repairs what a second review found, if there is one, and gets one without a merge blocker",
+    "checks": "the task waits for the running checks and repairs a red one",
+    "not_mergeable": "the task resolves the conflict with the base, if GitHub reports one",
+    "changes_requested": "the task makes the requested changes",
+    "pr_text": "the task corrects the title or the text",
+    "merge_method": (
+        "a person allows a merge commit or a squash on the base in GitHub's settings, or the hub reads them again"
+    ),
+    "heavy_rows": "the task enters the results of the heavy test runs",
+    "summary_missing": "the task adds the summary to the text",
+    "ready_writer_unavailable": "a person marks it ready, or the hub once it can write again",
+    "ready_stopped": "a person marks it ready",
+    "ready_unread": (
+        "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
+    ),
+    "refused": "the hub tries again when the pull request changes",
+    "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
+}
+"""What comes next and who does it - the hub, the task, a person - for a reason a pull request waits or is stopped for
+(`auto_merge_line`); the web client says the same (`AUTO_MERGE_NEXT` of `core/pulls/autoMerge.ts`)."""
 READ_DETAIL_KEYS = frozenset(
     {"source", "code", "status", "message", "at", "remaining", "reset_at", "reconcile_seconds"}
 )
@@ -393,7 +425,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
     ADR-1316 P5), for example `Auto-merge: waiting - read_throttled until 2026-12-15 19:13 UTC, GitHub: rate_limited,
     HTTP 403, "API rate limit exceeded for installation ID 1."`; `not_eligible` with why the head is in no class
     (`not_eligible: <class_reason>`, ADR-1276); a head that waits for a reason only a person ends with who can merge it
-    (`AUTO_MERGE_PERSON`); null without an `auto_merge` (an older hub)."""
+    (`AUTO_MERGE_PERSON`); a head that waits or is stopped for another reason with what comes next and who does it
+    (`AUTO_MERGE_NEXT`), where there is something to say; null without an `auto_merge` (an older hub)."""
     if value is None:
         return None
     if value["state"] is None:
@@ -412,6 +445,8 @@ def auto_merge_line(value: dict[str, Any] | None) -> str | None:
         text += f" (refusals: {value['refusals']})"
     if value["state"] == "waiting" and value["reason"] in AUTO_MERGE_PERSON:
         text += f" ({AUTO_MERGE_PERSON[value['reason']]})"
+    elif value["state"] in ("waiting", "stopped") and value["reason"] in AUTO_MERGE_NEXT:
+        text += f" (next: {AUTO_MERGE_NEXT[value['reason']]})"
     return text
 
 

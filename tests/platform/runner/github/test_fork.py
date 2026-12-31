@@ -113,7 +113,8 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         sid = await r.session()
         made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
         branch = ok(made, "github.create_branch")
-        assert branch == {"branch": "work", "sha": upstream, "fork": FORK}
+        assert branch == {"branch": "work", "sha": upstream, **fork.notice(REPO, FORK)}
+        assert f"in the fork {FORK}, not in {REPO}" in branch["fork_notice"]
         assert refs(github, FORK)["refs/heads/main"] == upstream  # merge-upstream first
         assert refs(github, FORK)["refs/heads/work"] == upstream
         assert "refs/heads/work" not in refs(github, REPO)
@@ -144,7 +145,7 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": SUMMARY}
         made_pull = await r.run(sid, "github.create_pull_request", params)
         pull = ok(made_pull, "github.create_pull_request")
-        assert pull["fork"] == FORK
+        assert {name: pull[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
         # Review 2 of #4423: the fork's GitHub ID names the head's repository in this device's plain column alone;
         # the session's answer, the sealed result and the event never name it (`records.DEVICE_ONLY`)
         held = github.double.world.repo(*FORK.split("/"))
@@ -189,7 +190,7 @@ def test_without_a_fork_one_is_created_when_forks_are_allowed(
         assert refs(github, NEW_FORK)["refs/heads/work"] == commit["commit_sha"]
         # a branch from a commit needs no merge-upstream
         made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "other", "from": main})
-        assert ok(made, "github.create_branch") == {"branch": "other", "sha": main, "fork": NEW_FORK}
+        assert ok(made, "github.create_branch") == {"branch": "other", "sha": main, **fork.notice(REPO, NEW_FORK)}
         assert f"POST /repos/{NEW_FORK}/merge-upstream" not in writes(github)
         assert writes(github).count(f"POST /repos/{REPO}/forks") == 1
 

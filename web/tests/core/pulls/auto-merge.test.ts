@@ -6,9 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   AUTO_MERGE_CLASS_REASONS,
+  AUTO_MERGE_NEXT,
   AUTO_MERGE_REASONS,
   conditionsBody,
   conditionsOf,
+  hasNextStep,
   inputOf,
   isAutoMergeField,
   parseAutoMerge,
@@ -144,6 +146,19 @@ describe('the link’s auto_merge', () => {
     for (const wrong of ['x', null, 7]) {
       expect(parseAutoMerge({ ...MERGE, merge_order: wrong }), String(wrong)).toBeNull();
     }
+  });
+
+  it('names a next step only while the hub waits or has stopped, for a reason of the list', () => {
+    for (const reason of AUTO_MERGE_NEXT) {
+      expect(AUTO_MERGE_REASONS as readonly string[]).toContain(reason);
+      expect(hasNextStep({ state: 'waiting', reason }), reason).toBe(true);
+      expect(hasNextStep({ state: 'stopped', reason }), reason).toBe(true);
+      expect(hasNextStep({ state: 'merging', reason }), reason).toBe(false);
+      expect(hasNextStep({ state: null, reason }), reason).toBe(false);
+    }
+    // whatever may hold a draft alone names its step
+    expect(hasNextStep({ state: 'waiting', reason: 'merge_method' })).toBe(true);
+    for (const reason of ['not_admin', 'refused', null]) expect(hasNextStep({ state: 'waiting', reason })).toBe(false);
   });
 
   it('keeps it on the opened link and refuses a row with a malformed one', async () => {

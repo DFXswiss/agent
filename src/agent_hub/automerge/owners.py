@@ -16,12 +16,15 @@ organization that is not private the person who created it, while that person is
   through a shared account is a `created` row of the member's task, so it never counts. A creation counts for the pull
   request only when it is proven to be the creation of its present incarnation (`admins.creation_counts`: GitHub's ID
   and creation time of the pull request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31,
-  which names the gap that stays); a row of anybody else counts against it whatever pull request it names.
+  which names the gaps that stay); a row of anybody else counts against it whatever pull request it names.
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
-  confirmed as well is in doubt and counts for nobody. So a pull request the owner opened from their own account on
-  github.com, without a task, is theirs while a recorded push of their task published its present head (below).
+  confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time of
+  the present pull request (`AUTHOR`): the author of an older pull request of the same number, from before the
+  repository was replaced under the same name, says nothing (ADR-695, addendum of 2026-12-31). So a pull request the
+  owner opened from their own account on github.com, without a task, is theirs while a recorded push of their task
+  published its present head (below).
 - **Written by somebody else**: in both ways no row of a writing role (`WRITES`: created, adopted, pushed, rebased,
   resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
   pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
@@ -89,18 +92,32 @@ _TASK: LiteralString = (
     " WHERE tk.id = by.task_id" + _COUNTS + ")"
 )
 """The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
-_ACCOUNT: LiteralString = (
-    "EXISTS (SELECT 1 FROM hub.core_repo rr JOIN hub.gh_pull g ON g.repository_id = rr.github_id"
-    " AND g.number = p.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
+AUTHOR: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_pull ac JOIN hub.core_repo rr ON rr.id = ac.repo_id JOIN hub.gh_pull g"
+    " ON g.repository_id = rr.github_id AND g.number = ac.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
+    " AND g.created_at = ac.created_at"
     " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
     " JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id AND mo.person_id = a.user_id"
     " JOIN hub.org_member om ON om.org_id = mo.org_id AND om.principal_id = mo.person_id"
-    " WHERE rr.id = p.repo_id" + _COUNTS + " AND NOT EXISTS (SELECT 1 FROM hub.github_account d"
-    " WHERE d.account_id = a.account_id AND d.user_id <> a.user_id AND d.confirmed_at IS NOT NULL))"
+    " WHERE ac.repo_id = p.repo_id AND ac.number = p.number" + _COUNTS + " AND NOT EXISTS (SELECT 1"
+    " FROM hub.github_account d WHERE d.account_id = a.account_id AND d.user_id <> a.user_id"
+    " AND d.confirmed_at IS NOT NULL))"
 )
-"""The author of the core pull request `p` is the confirmed own account of such a person and of nobody else: the
-repository by its key, the mirror's row by its unique key `(repository_id, number, owner)`, the accounts by
-`github_account_number`, the setting and the membership by their keys."""
+"""The author of the present core pull request `p` (with `org_id`, `repo_id` and `number`) is the confirmed own account
+of such a person and of nobody else: the reader's row of the pull request by its unique key `(repo_id, number)`, so a
+caller's narrower projection of the row serves, the repository by its key, the mirror's row by its unique key
+`(repository_id, number, owner)`, the accounts by `github_account_number`, the setting and the membership by their keys.
+
+The mirror's row is the present pull request only when GitHub's creation time in it is the reader's
+(`hub.core_pull.created_at`), as `admins.creation_counts` asks it: after the repository was replaced under the same
+name a delivery moves the reader's row at once, `hub.core_repo.github_id` only at the next read of the repository, so
+until then the mirror's row under the old GitHub ID is the old pull request, whose author says nothing about the new
+one. Without such a row the author is unknown and gives no exemption until the next read. Of the gaps ADR-695 names
+(addendum of 2026-12-31) one concerns the author: an old pull request GitHub created in the same second as the present
+one passes the comparison while the repository's GitHub ID is stale.
+
+The guard of open pull requests reads it as well, for whose pull requests its limit holds
+(`agent_hub.openpulls.store`, "Own pull requests")."""
 WRITES: LiteralString = "('created', 'adopted', 'pushed', 'rebased', 'resolved_conflicts')"
 """The roles of a task that wrote to the pull request's branch (ADR-650: `github.create_pull_request`, `github.push`,
 `github.rebase`, `github.merge_base`). A row of one of them that names a task of anybody else makes the pull request
@@ -162,7 +179,7 @@ CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " END FROM "
@@ -180,7 +197,7 @@ ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
     + ") FILTER (WHERE by.created_any) ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " AND "
