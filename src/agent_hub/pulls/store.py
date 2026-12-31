@@ -353,6 +353,15 @@ def write_branch(
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
 
 
+def pushed_sha(connection: Any, repo_id: UUID, branch: str) -> str | None:
+    """The head the last delivered push of a listed branch named (`hub.core_branch.pushed_sha`, written by
+    `agent_hub.pulls.handoff.LINEAR` alone); None before the first one."""
+    row = connection.execute(
+        "SELECT pushed_sha FROM hub.core_branch WHERE repo_id = %s AND name = %s", (repo_id, branch)
+    ).fetchone()
+    return row[0] if row else None
+
+
 @dataclass(frozen=True)
 class Stored:
     """The state fields of a stored pull request, compared by the reconciliation."""

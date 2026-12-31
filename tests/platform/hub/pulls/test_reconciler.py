@@ -138,7 +138,8 @@ def test_a_change_without_an_event_is_read_in_the_pass_that_finds_it_and_logged_
 def test_a_base_that_moved_without_an_event_is_logged_as_lost_and_its_pull_requests_are_read(
     two: Two, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Their own facts are as the deliveries said, so the branch is what is lost, not they."""
+    """Their own facts are as the deliveries said, so the branch is what is lost, not they. GitHub does not say when it
+    moved: the delivery has `LATE_SECONDS` to come."""
     scene = two.scene
     for _ in range(4):
         two.both()
@@ -148,8 +149,45 @@ def test_a_base_that_moved_without_an_event_is_logged_as_lost_and_its_pull_reque
     reconciler.reconcile(scene.context)
     asked = [variables["number"] for operation, variables in scene.github.queries[count:] if operation == "pull"]
     assert asked == [11, 12]
+    scene.clock.advance(reader.LATE_SECONDS - 1)
+    reconciler.reconcile(scene.context)
+    assert lost(caplog) == []
+    scene.clock.advance(1)
+    reconciler.reconcile(scene.context)
     [said] = lost(caplog)
     assert "branch=develop" in said
+    assert two.job.moves == {}
+
+
+@pytest.mark.parametrize("late", [False, True])
+def test_a_base_whose_push_is_delivered_is_not_logged_as_lost(
+    two: Two, caplog: pytest.LogCaptureFixture, late: bool
+) -> None:
+    """The delivery came before the reconciliation and did not start at the stored head, or it comes just after."""
+    scene, repo = two.scene, two.scene.repo()
+    for _ in range(4):
+        two.both()
+
+    def delivered() -> None:
+        with scene.writer.transaction():
+            scene.writer.execute(
+                "UPDATE hub.core_branch SET pushed_sha = %s WHERE repo_id = %s AND name = 'develop'",
+                ("9" * 40, repo.id),
+            )
+
+    scene.github.repos[NAME].branches["develop"] = FakeBranch("9" * 40, "SUCCESS", [])
+    scene.clock.advance(60)
+    if not late:
+        delivered()
+    reconciler.reconcile(scene.context)
+    head = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert scene.one(head, repo.id) == ("9" * 40,)
+    assert len(two.job.moves) == int(late)
+    if late:
+        delivered()
+    scene.clock.advance(reader.LATE_SECONDS)
+    reconciler.reconcile(scene.context)
+    assert (lost(caplog), two.job.moves) == ([], {})
 
 
 def test_overlapping_reads_of_the_two_readers_ask_github_once(two: Two, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -208,6 +246,46 @@ def test_a_reader_waits_for_no_owner_that_stands_still(two: Two) -> None:
     assert scene.pull(12, "title") == ("Owned elsewhere",)
     assert (scene.reader.refused, scene.queue.stats()["waiting"]) == ({}, 0)
     assert scene.one(reader.DISOWN, *name) == (True,)
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_key_a_full_queue_refuses_leaves_nothing_behind(
+    two: Two, monkeypatch: pytest.MonkeyPatch, held: bool
+) -> None:
+    """Another key took the only place while this one was not read, for its owner in the other process or for a hold of
+    GitHub: it is gone, and so is what the reader kept of it."""
+    scene = two.scene
+    for _ in range(4):
+        two.both()
+    repo, reading = scene.repo(), scene.reader
+    reading.queue = queue = DirtyQueue(bound=1, clock=scene.now)
+    key, other = Key.pull(repo.id, 12), Key.pull(repo.id, 11)
+    queue.enqueue(key, "reconcile")
+    reading.found[key] = reader.Found(None, records=False, unsaid=True)
+    read_owned = reading._read_owned
+
+    async def filled(*args: Any) -> bool:
+        queue.enqueue(other, "comment")
+        return await read_owned(*args)
+
+    monkeypatch.setattr(reading, "_read_owned", filled)
+    name = (f"{repo.id}:12",)
+    if held:
+        scene.github.answers.append(httpx.Response(429, headers={"retry-after": "30"}))
+    else:
+        assert scene.one(reader.OWN, *name) == (True,)
+    scene.run()
+    assert (reading.found, reading.refused) == ({}, {})
+    assert queue.stats() == {"waiting": 1, "reading": 0, "dropped": 1}
+    if not held:
+        assert scene.one(reader.DISOWN, *name) == (True,)
+
+
+def test_a_found_pull_request_a_full_queue_refuses_is_not_remembered(two: Two) -> None:
+    two.job.queue = DirtyQueue(bound=1, clock=two.scene.now)
+    reconciler.reconcile(two.scene.context)
+    assert two.scene.operations() == ["reconcile", "pull"]
+    assert (two.job.found, two.job.queue.stats()["dropped"]) == ({}, 2)
 
 
 def test_an_event_the_reconciliation_answered_meanwhile_is_not_read_again(two: Two) -> None:
@@ -313,6 +391,94 @@ def test_the_earlier_of_two_overlapping_reconciliations_writes_nothing_over_the_
     assert scene.one(marked, repo.id)[0] < began
     scene.run(1)  # the later one's reads complete it
     assert scene.one(marked, repo.id)[0] == began + timedelta(seconds=1)
+
+
+@pytest.mark.parametrize("drops", [1, 2])
+def test_a_dropped_reconciliation_is_repeated_at_once_and_only_once(
+    two: Two, monkeypatch: pytest.MonkeyPatch, drops: int
+) -> None:
+    """The later one that covers it may fail or be held after its first page. A repeat that is dropped as well waits its
+    period, so two readers never drive each other."""
+    scene, job, repo = two.scene, two.job, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(60)
+    answers, left = job._answers, [drops]
+
+    def later() -> None:
+        scene.clock.advance(1)
+        reading = scene.reader
+        reading.loop.run_until_complete(reading.reconcile(scene.context, repo))
+
+    async def overtaken(context: Any, of: store.Repo, *args: Any, **kwargs: Any) -> Any:
+        found = await answers(context, of, *args, **kwargs)
+        if of.id == repo.id and left[0]:
+            left[0] -= 1
+            await asyncio.to_thread(later)
+        return found
+
+    monkeypatch.setattr(job, "_answers", overtaken)
+    count = len(scene.github.queries)
+
+    def second() -> int:
+        """One pass a second later: how often GitHub was asked for the list of the repository since the start."""
+        scene.clock.advance(1)
+        reconciler.reconcile(scene.context)
+        asked = [variables for operation, variables in scene.github.queries[count:] if operation == "reconcile"]
+        return sum(f"{variables['owner']}/{variables['name']}".lower() == NAME for variables in asked)
+
+    assert second() == 2  # its own first page, and the later one's
+    assert second() == 2 + drops  # the repeat, and the later one's beside it
+    repeated = scene.clock()
+    assert second() == 2 + drops
+    marked = "SELECT reconciled_at FROM hub.core_repo WHERE id = %s"
+    assert scene.one(marked, repo.id) == (repeated,)
+    assert job.repeated == set()
+    scene.clock.advance(60)
+    assert second() == 3 + drops
+
+
+class Ticking:
+    """The clock of the running hub: two looks at it never give the same time."""
+
+    def __init__(self, scene: Scene) -> None:
+        self.scene = scene
+
+    def __call__(self) -> datetime:
+        return self.scene.clock.advance(0.001)
+
+
+@pytest.mark.parametrize(("status", "code"), [(502, "unavailable"), (429, "rate_limited")])
+@pytest.mark.parametrize("overtaken", [False, True])
+def test_a_failure_after_the_first_page_is_recorded_unless_a_later_reconciliation_succeeded(
+    two: Two, monkeypatch: pytest.MonkeyPatch, status: int, code: str, overtaken: bool
+) -> None:
+    """The second of two pages fails. The first one of the same read has written the repository and hides nothing; one of
+    a reconciliation that began later and succeeded does."""
+    scene, app, repo = two.scene, two.scene.reader.app, two.scene.repo()
+    assert app is not None
+    scene.github.page = 2
+    context = SimpleNamespace(**{**vars(scene.context), "clock": Ticking(scene)})
+    graphql, failed = app.graphql, [False]
+
+    def later() -> None:
+        reading = scene.reader
+        reading.loop.run_until_complete(reading.reconcile(context, repo))
+
+    async def failing(query: str, asked: Any = None) -> Any:
+        if asked.get("cursor") is not None and not failed[0]:
+            failed[0] = True
+            if overtaken:
+                await asyncio.to_thread(later)
+            headers = {"retry-after": "30"} if status == 429 else {}
+            scene.github.answers.append(httpx.Response(status, headers=headers, json={"message": "Not now"}))
+        return await graphql(query, asked)
+
+    monkeypatch.setattr(app, "graphql", failing)
+    reconciler.reconcile(context)
+    assert failed == [True]
+    kept = "SELECT read_failure, read_failure_at > read_at FROM hub.core_repo WHERE id = %s"
+    assert scene.one(kept, repo.id) == ((None, None) if overtaken else (code, True))
 
 
 def test_an_error_of_an_earlier_read_is_not_kept_over_a_later_success(two: Two) -> None:

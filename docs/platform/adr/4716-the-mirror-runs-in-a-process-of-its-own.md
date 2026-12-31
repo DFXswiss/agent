@@ -83,12 +83,14 @@ Each part that lived in the memory of one process, and its form between two:
   Only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
 - **A change without an event.**
   What the reconciliation writes and no delivery had brought is a defect of the event path, logged as `metric pulls_reconcile_lost` with the repository and the pull request or branch.
-  A change younger than 5 seconds at GitHub is only noted, since its delivery may still be on its way, and a merge state GitHub computed or a changed rule of the hub is no such change, since no delivery says it.
+  A moved branch is judged 5 seconds after it was found, since GitHub does not say when it moved: it is lost when no push of it was delivered until then (`hub.core_branch.pushed_sha`).
+  A pull request's change younger than 5 seconds at GitHub is only noted, since its delivery may still be on its way, and a merge state GitHub computed or a changed rule of the hub is no such change, since no delivery says it.
   A change the hub's reader had an event for and did not reach in time counts too: that path was too slow.
 - **No older answer over a newer one.**
   Two reconciliations of one repository can overlap: at a takeover, and when an event asks the hub's reader for a page while the lane reads one.
   What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
-  The read errors and the recorded failures follow the same rule.
+  The later one can still fail or be held after its first page, so the lane reconciles the repository again in its next pass; a repeat that is dropped as well waits its period, so two readers never drive each other.
+  The read errors and the recorded failures follow the same rule, each by the start of its own read: a failure after the first page of the same reconciliation is recorded.
   Nothing waits for the other reader, only for the row during its short write.
   The proofs of the default branch's ancestry keep their own rule: an older answer never confirms anything, and a break it shows still counts, which is the safe side.
   The times are those of the hub's clock; both processes run on one host.
@@ -100,7 +102,9 @@ Each part that lived in the memory of one process, and its form between two:
   The meter is written to the database by each; the counters stand in `agent_hub_mirror.prom` with the label `process="mirror"`.
 
 **The quota.**
-Moving the reconciliation sends no other request than before: of two readers that want the same pull request one asks.
+Of two readers that want the same pull request one asks.
+Where two reconciliations of one repository overlap, the dropped one is repeated once, which reads the repository's list one more time.
+Apart from that, moving the reconciliation sends no other request than before.
 A second process adds these, stated so that nobody has to find them:
 
 - One token per installation and hour.
