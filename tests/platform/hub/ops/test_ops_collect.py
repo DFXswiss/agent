@@ -22,7 +22,7 @@ from agent_hub.health.subscriptions import SubscriptionState, Waiting
 from agent_hub.loki import client
 from agent_hub.ops import collect
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW, Item
-from agent_hub.platform import fleet_state
+from agent_hub.platform import fleet, fleet_state
 from agent_hub.storage import textfile
 from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.loki.support import PASSWORD, PATH, URL, USER, LogStore, streams_body
@@ -237,8 +237,8 @@ def test_a_name_is_cut_to_what_the_table_takes(monkeypatch: pytest.MonkeyPatch) 
         "host_name": None,
         "name_hint": "d" * 300,
     }
-    monkeypatch.setattr(collect.fleet, "central_hosts", lambda connection: [])
-    monkeypatch.setattr(collect.fleet, "device_rows", lambda *args: [row])
+    monkeypatch.setattr(fleet, "central_hosts", lambda connection: [])
+    monkeypatch.setattr(fleet, "device_rows", lambda *args: [row])
     connection: Any = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchall=lambda: [(ORG,)]))
     (found,) = collect.device_items(connection, FIXED_NOW, 60)
     assert (found.name, found.value) == ("d" * collect.NAME_MAX, {"reasons": []})  # never seen: no last contact

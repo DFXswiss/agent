@@ -27,9 +27,7 @@ from agent_hub.platform.fleet import require_admin
 router = HubRouter()
 
 
-@router.get(
-    "/v1/platform/operations", auth="browser", right="platform:admin", read_resource="platform.operations"
-)
+@router.get("/v1/platform/operations", auth="browser", right="platform:admin", read_resource="platform.operations")
 async def get_operations(
     context: Context,
     principal: CurrentPrincipal,

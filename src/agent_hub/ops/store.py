@@ -18,10 +18,10 @@ every expired row of any writer grey - so a writer that stopped leaves no green 
 (the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). Writers
 follow each other through one advisory lock.
 
-**Reading.** `read` answers from the rows alone. The stored colour holds until `stale_at`: a row whose time has passed is
-served grey, and the summary not at all, because both speak about data that is old by then. That compares a stored time
-with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is part of the
-answer, so a page that stays open turns grey at the same moment without asking.
+**Reading.** `read` answers from the rows alone. The stored colour holds until `stale_at`: a row whose time has passed
+is served grey, and the summary not at all, because both speak about data that is old by then. That compares a stored
+time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is part of
+the answer, so a page that stays open turns grey at the same moment without asking.
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every person with a live platform role
 when an item appeared, left, or changed its name, state, colour or figures, and when a row that had expired is renewed,

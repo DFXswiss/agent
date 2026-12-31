@@ -442,9 +442,9 @@ OPERATIONS_ORDERS = ("state", "kind")
 
 
 def platform_operations(account: Account, order: str) -> dict[str, Any]:
-    """The state of every item the hub knows (`GET /v1/platform/operations`, 08-monitoring.md section 8): the hub answers
-    platform admins only (`forbidden`). The items as they came, with the hub's clock (`as_of`), its numbers per colour
-    (`summary`, null while it holds none that are current) and `truncated` where it has more."""
+    """The state of every item the hub knows (`GET /v1/platform/operations`, 08-monitoring.md section 8): the hub
+    answers platform admins only (`forbidden`). The items as they came, with the hub's clock (`as_of`), its numbers per
+    colour (`summary`, null while it holds none that are current) and `truncated` where it has more."""
     answer = account.call("GET", f"/v1/platform/operations?order={order}")
     summary, as_of = answer.get("summary"), answer.get("as_of")
     if not isinstance(as_of, str) or not TIME.fullmatch(as_of) or not isinstance(summary, dict | None):

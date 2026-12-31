@@ -5,7 +5,6 @@ a stored measurement."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
@@ -36,7 +35,7 @@ from tests.platform.hub.ops.support import colours, item, person, read, told, wr
 
 
 @pytest.fixture
-def woken(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
+def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     """Every wake of the collection, with its delay, wherever it comes from."""
     found: list[tuple[str, float]] = []
 
@@ -46,7 +45,7 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[tuple[str, float]]]:
 
     for place in ("device.routes", "health.jobs", "ops.jobs", "ops.signals", "platform.routes"):
         monkeypatch.setattr(f"agent_hub.{place}.wake", record)
-    yield found
+    return found
 
 
 NOW = [(COLLECT_JOB, 0.0)]
@@ -100,7 +99,8 @@ def test_the_next_pass_comes_at_the_end_of_a_measurement(
     context = context_of(hub)
     jobs.collect_items(context)
     ((name, after),) = woken
-    assert (name, after) == (COLLECT_JOB, pytest.approx(5 + jobs.EXPIRY_MARGIN_SECONDS))
+    assert name == COLLECT_JOB
+    assert after == pytest.approx(5 + jobs.EXPIRY_MARGIN_SECONDS)
     operator = person(hub)
     told(published)
     hub.clock.advance(after)
@@ -128,7 +128,7 @@ def test_the_log_access_is_stored_by_its_own_job(
     assert colours(hub)["log_access"] == RED
 
 
-# --- what wakes the collection -----------------------------------------------------------------------------------------
+# --- what wakes the collection ---------------------------------------------------------------------------------------
 
 
 def test_a_device_that_came_or_went_wakes_it(hub: HubHarness, woken: list[tuple[str, float]]) -> None:

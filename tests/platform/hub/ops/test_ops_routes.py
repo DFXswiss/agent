@@ -27,8 +27,8 @@ def fill(watch: Watch) -> None:
 def test_an_empty_database_gives_the_empty_answer(watch: Watch) -> None:
     response = admin(watch).browser.get(PATH)
     assert response.status_code == 200, response.text
-    expected = {"as_of": format_time(watch.now()), "summary": None, "items": [], "truncated": False}
-    assert response.json() == expected
+    as_of = format_time(watch.now())
+    assert response.json() == {"as_of": as_of, "summary": None, "items": [], "truncated": False}
 
 
 def test_both_platform_admins_read_it_and_the_read_is_audited(watch: Watch) -> None:

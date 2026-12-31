@@ -67,12 +67,16 @@ def not_measured(kind: str) -> Item:
 
 
 def _measured(
-    kind: str, state: str, colour: str, now: datetime, value: dict[str, Any] | None = None, *, fresh: int = FRESH_SECONDS
+    kind: str,
+    state: str,
+    colour: str,
+    now: datetime,
+    value: dict[str, Any] | None = None,
+    *,
+    fresh: int = FRESH_SECONDS,
 ) -> Item:
     """The one item of `kind`, measured at `now` and valid for `fresh` seconds."""
-    return Item(
-        kind, kind, state, colour, value=value or {}, measured_at=now, stale_at=now + timedelta(seconds=fresh)
-    )
+    return Item(kind, kind, state, colour, value=value or {}, measured_at=now, stale_at=now + timedelta(seconds=fresh))
 
 
 def device_items(connection: Connection, now: datetime, online_seconds: int) -> list[Item]:

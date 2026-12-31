@@ -56,7 +56,7 @@ def test_an_unknown_colour_and_foreign_kinds_are_refused(hub: HubHarness) -> Non
 def test_without_a_row_there_is_nothing(hub: HubHarness, published: MemoryPublisher) -> None:
     """An empty database: no item, no summary; a pass that finds nothing stores nothing and tells nobody."""
     person(hub)
-    empty = {"as_of": format_time(hub.clock()), "summary": None, "items": [], "truncated": False}
+    empty: dict[str, Any] = {"as_of": format_time(hub.clock()), "summary": None, "items": [], "truncated": False}
     assert read(hub) == empty
     written = write(hub, [])
     assert (written.changed, written.people, written.expires_at) == (False, (), None)
@@ -161,7 +161,7 @@ def test_a_renewed_row_that_had_expired_is_told(hub: HubHarness, published: Memo
 @pytest.mark.parametrize(
     "fields",
     [{"state": "failed"}, {"name": "device-new"}, {"name": None}, {"ref": "z"}, {"value": {"waiting": 2}}],
-    ids=lambda fields: "-".join(fields),
+    ids="-".join,
 )
 def test_a_changed_item_is_told_once(hub: HubHarness, published: MemoryPublisher, fields: dict[str, Any]) -> None:
     operator, inviter = person(hub), person(hub, "inviter")
