@@ -2376,8 +2376,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the overview page of a GitHub owner, what is red, due or ignored
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
+- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
+  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 section 13, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
-  state, blockers, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person; never a title or a text
+  state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person; never a title or a text
   - Purpose: the lists, figures and chart of that page, which reads the stored values
 - Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests, and in every further repository the pull requests the platform created (ADR-4518, ADR-4675, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):
   per repository its name, GitHub ID, visibility, default branch, why it cannot be read and the times of its reads, and per organization the last delivery taken over;
@@ -2387,7 +2389,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
 - Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6);
-  the pull request it opened and, until GitHub took it, the text the hub wrote for it from these rows; never a file or a test's output
+  the pull request it opened and, until GitHub took it, the text the hub wrote for it from these rows; since when it stands still and the reason as a code; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
@@ -2471,6 +2473,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   A delivery of a core repository is also handed by the relay, after it is stored, to the hub's reader of ADR-1137, which writes what it reads into the row "Pull requests of the core repositories".
   The body of a delivery that is refused passes through the hub's memory only
   - Purpose: verifying GitHub's deliveries, replay guard, keeping every delivery GitHub sent (E-94), the feed of the platform devices, monitoring
+- Data: Operations sources (ADR-4755): per registered hub environment its name and public origin, per source of the live tests its name; the SHA-256 of the report token, never the token;
+  who registered it and when, when it ended; per source and kind the newest state, colour and measured values with their times.
+  Only people with a platform role read them
+  - Purpose: the operations page of the platform
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
   per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason)
   - Purpose: storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task

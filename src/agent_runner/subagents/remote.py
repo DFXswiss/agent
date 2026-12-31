@@ -35,7 +35,7 @@ never stop, suspend, read or report it.
   the start of each instruction's turn (`MARK_REASON`, `mark_accepted`) and, where it ends that turn itself
   (`instructions.turn_ended`), its end (`END_REASON`, `mark_ended`); the end mark naming the instruction above its
   start mark ends that instruction's turn (`turn_end_of`). A `Stop` or `StopFailure` of the child ends nothing here:
-  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.RETRYABLE`) is continued on
+  a turn a retryable model error ended (`StopFailure` with a `stop_error` of `model.retry.retryable`) is continued on
   the child's device and stays the instruction's turn until the continued turn ends (`model.retry`, `session_state`);
   when the retry is given up, the child's device ends the turn with its end mark and fails the child. The turn is
   closed and the parent pinged `subagent.finished` with the ping ID of the instruction only once that end settled

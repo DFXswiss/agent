@@ -470,9 +470,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `review_late` has no review job and `light_late` no light checks 15 minutes after nothing else was left to wait for; a pull request may count for two); counted from the coordinator's kept states by one statement per write; hub textfile, `agent_hub.coordinator.standstill`
   - Type: gauge
   - Labels: `cause` (a line for each, 0 without one)
-- Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (tasks these passes decided) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
+- Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (decisions of a task these passes completed, not one that failed nor one of a task another transaction held) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.coordinator.passes`; every bucket and counter is written from 0 on
-  - Not counted: a pass without a task
+  - Not counted: a pass that tried no task
   - Reading: the passes longer than a minute are `agent_hub_coordinator_pass_seconds_count - agent_hub_coordinator_pass_seconds_bucket{le="60.0"}` of the same job
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
@@ -489,6 +489,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
   `agent-runner-vm-start-failed` reports the failed starts),
+  and sessions whose work VM or test VM the hub placed on the device, where it started, and whose source gave it up while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM ran and never answered its session, counted for the device it was placed on; hub migration `20261231202800_placed_start_failures`),
   and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
   whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
   (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -674,6 +675,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
   - The work starts (`POST /v1/device/work-start`), which every waiting start repeats every few seconds, run on a start lane of their own with half as many threads, `start_threads_*`, so a device reads and confirms the VMs placed on it without waiting behind them.
     A queue there means that many starts wait, not that a device call waits.
+  - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
+    So a stream opens while every thread of the device calls is taken.
   - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
@@ -1508,6 +1511,18 @@ So a request reads a bounded number of rows per hour, whatever the number of peo
 It was measured through the whole hub pipeline of the test suite (routing, rights, read log, the answer as JSON), each request timed from sending to reading the last byte with the client's signing included, so the figures are an upper bound of the hub's own time; one warm request, then 20 per range, on a work VM of 8 CPUs with PostgreSQL 16 after `VACUUM ANALYZE` and `CHECKPOINT`.
 The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
 The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
+
+### 6.4 Operations sources (platform admins, ADR-4755)
+
+The page `/platform/operations/sources` shows for each registered hub environment its hub, database, tunnel, backup, log access and host, and the last run of the live tests ([03-api.md](03-api.md) section 4.11c).
+
+- Two ways bring the results into `hub.ops_report`: the job `ops.probe` reads the public health routes of each environment every 60 seconds, and a reporter on the host sends what cannot be seen from outside.
+- The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
+- Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
+- A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
+- The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
 
 ## 7. Tests
 

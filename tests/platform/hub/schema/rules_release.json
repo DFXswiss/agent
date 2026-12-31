@@ -1,0 +1,37 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["head_sha", "text"],
+    ["person_id", "uuid"],
+    ["account_id", "bigint"],
+    ["role_read_at", "timestamp with time zone"],
+    ["agent_id", "uuid"],
+    ["session_id", "uuid"],
+    ["released_at", "timestamp with time zone"]
+  ],
+  "unique": [
+    "repo_id, number, head_sha, account_id, person_id"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "notes": {
+    "columns": [
+      "the release of one pull request that changes rules documents by an admin of its repository on GitHub, at one head",
+      "(ADR-4767, migration 20261231140500_rules_release), with the agent and the session that passed it on"
+    ],
+    "unique": [
+      "one release per person and account for a head; its index is also the probe of the merge decision"
+    ],
+    "plaintext_allowed": [
+      "the row ID of a listed core repository, whose facts the hub keeps in the clear (ADR-1137)"
+    ],
+    "writer": [
+      "a row is never changed or deleted; a new head ends what it counts for (E-66, ADR-4767)"
+    ]
+  }
+}
