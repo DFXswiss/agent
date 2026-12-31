@@ -97,7 +97,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import personwaits
-from agent_hub.audit.chain import append_audits
+from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, reads, review_columns, visual_carry
 from agent_hub.automerge.rules import checks
@@ -2090,23 +2090,44 @@ def _append(connection: Connection, task: TaskRow, rows: list[dict[str, Any]], n
         append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
 
 
-def hub_ended(connection: Connection, task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> None:
-    """The hub ended the mode itself (`agent_hub.modes.store.switch_off`): one row for each pull request it kept, with
-    the step `observe` and the head, without a job or a reason. So whoever reads the rows alone (`figures`) sees that
-    its job is withdrawn and that nobody names a reason of a wait from now on."""
-    kept = _kept_pulls(stored or {})
-    rows = [{"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra} for extra, state in kept]
-    _append(connection, task, rows, now)
+def end_rows(task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> list[AuditRow]:
+    """The hub's own rows of the end of the mode, whoever ended it (`agent_hub.modes.store.switch_off`, which appends
+    them with its own row): one for each pull request the hub kept, with the step `observe` and the head, without a job
+    or a reason. So whoever reads the rows alone (`figures`) sees that its job is withdrawn and that nobody names a
+    reason of a wait from now on."""
+    return [
+        audit_row(
+            HUB,
+            "task.mode_driver",
+            task,
+            now,
+            detail={"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra},
+        )
+        for extra, state in _kept_pulls(stored or {})
+    ]
+
+
+_OPEN_HEADS = (
+    "SELECT DISTINCT r.full_name, p.number, p.head_sha FROM hub.core_pull_task ct"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE ct.task_id = %s AND p.state = 'open' AND r.full_name IS NOT NULL"
+)
+"""The open pull requests of the task with their present heads (`went_on`), by the index `core_pull_task_task`."""
 
 
 def went_on(connection: Connection, task: TaskRow, stored: dict[str, Any], now: datetime) -> None:
     """The machine goes on from the state `stored` (`resumed`): the reason of each wait that stands is named again after
-    the rows of `hub_ended`, since a decision writes a reason only when it changes (`_rows`)."""
-    rows: list[dict[str, Any]] = []
+    the rows of `end_rows`, since a decision writes a reason only when it changes (`_rows`). A pull request that ended
+    or got a new head while the mode was off waits for something else now: the next decision names it."""
+    named: list[tuple[tuple[str | None, int | None, str | None], list[dict[str, Any]]]] = []
     for extra, state in _kept_pulls(stored):
         unnamed = replace(state, wait_reason=None, wait_code=None, wait_read=())
-        rows += _rows(unnamed, state, extra=extra, started=False)[0]
-    _append(connection, task, rows, now)
+        reasons = _rows(unnamed, state, extra=extra, started=False)[0]
+        if reasons:
+            named.append(((state.repo, state.number, state.head), reasons))
+    if named:
+        stands = {tuple(row) for row in connection.execute(_OPEN_HEADS, (task.id,)).fetchall()}
+        _append(connection, task, [row for key, reasons in named if key in stands for row in reasons], now)
 
 
 def _kept_at(value: Mapping[str, Any]) -> str:

@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
-from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, routes, store, withdraw
+from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -70,6 +70,7 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard starts at the first pull request (the position is the process's own), and no task is noted yet."""
     guard_jobs._after[0] = guard.FIRST
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(withdraw, "STATE", withdraw.State())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
 
@@ -78,7 +79,7 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
 def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
     """The jobs the setting's route, the withdrawal and a note wake, with their delay."""
     found: list[tuple[str, float]] = []
-    for module in (routes, withdraw, noted):
+    for module in (withdraw, noted):
         monkeypatch.setattr(module, "wake", lambda name, after=0.0: found.append((name, after)))
     return found
 
@@ -311,6 +312,66 @@ def test_a_setting_that_is_on_again_under_the_task_s_row_withdraws_nothing(ops: 
     assert _modes(ops, task) == [("coordinator", "on", "hub")]
 
 
+def _lost_tasks(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The tasks each warning of a loss of the event path names, and nothing of the log before."""
+    found = [str(record.args) for record in caplog.records if withdraw.LOST_METRIC in record.getMessage()]
+    caplog.clear()
+    return found
+
+
+def test_what_a_timed_pass_ends_without_a_signal_is_a_loss_of_the_event_path(
+    ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: such a pass logged the same line as every other one. The setting is changed without the
+    route here, so no signal follows it."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+
+    def led_and_left() -> None:
+        lead(ops.desk)
+        assert _enrol(ops) == 1
+        lead(ops.desk, enabled=False)
+
+    led_and_left()
+    assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # the first pass after a start: a restart may have lost the signal
+    led_and_left()
+    assert _withdraw(ops) == 1
+    [named] = _lost_tasks(caplog)
+    assert task in named
+    assert _withdraw(ops) == 0
+    assert _lost_tasks(caplog) == []  # nothing ended, nothing lost
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    _fresh(woken)
+    assert _put(ops, False)[0] == 200
+    assert (withdraw.JOB, 0.0) in woken
+    assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # the route signalled it
+
+
+@pytest.mark.parametrize("signalled", [True, False])
+def test_a_task_a_pass_had_to_leave_is_lost_only_without_a_signal(
+    ops: Ops, caplog: pytest.LogCaptureFixture, *, signalled: bool
+) -> None:
+    """Another transaction holds the task in the pass that finds it: the next try has no signal of its own."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    if signalled:
+        assert _put(ops, False)[0] == 200
+    else:
+        lead(ops.desk, enabled=False)
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (UUID(task),))
+        assert _withdraw(ops) == 0
+        assert _withdraw(ops) == 0  # a second try leaves it too
+    assert _withdraw(ops) == 1
+    assert len(_lost_tasks(caplog)) == (0 if signalled else 1)
+
+
 def test_the_switches_wake_the_jobs_that_follow_them(ops: Ops, woken: list[tuple[str, float]]) -> None:
     """Red on the old state: the setting off woke nothing, since nothing followed it."""
     assert _put(ops, True)[0] == 200
@@ -498,9 +559,10 @@ def _counts(figures: dict[str, Any], *names: str) -> tuple[int | None, ...]:
     return tuple(figures[name]["count"] for name in names)
 
 
-@pytest.mark.parametrize("reason", [*modes.ENDED_BY_HUB, modes.PERSON])
-def test_the_hub_s_own_end_is_one_row_of_each_kept_pull_request(ops: Ops, reason: str) -> None:
-    """The task's newest one without its number, as in every row of it. Red on the old state: no such row."""
+@pytest.mark.parametrize("reason", [*modes.ENDED_BY_HUB, modes.PERSON, modes.SESSION])
+def test_the_end_of_the_mode_is_one_row_of_each_kept_pull_request(ops: Ops, reason: str) -> None:
+    """The task's newest one without its number, as in every row of it, and the end itself behind them. Red on the old
+    state: no such row after a person's or a session's switch-off."""
     lead(ops.desk)
     task, session = ops.session()
     repo = _pull(ops, task)
@@ -509,8 +571,16 @@ def test_the_hub_s_own_end_is_one_row_of_each_kept_pull_request(ops: Ops, reason
     _sweep(ops, _now(ops))
     _hub_ends(ops, task, reason)
     row = {"mode": store.MODE, "step": machine.OBSERVE}
-    expected = [("hub", {**row, "head": NEXT_HEAD}), ("hub", {**row, "head": HEAD, "number": NUMBER})]
-    assert _ends(ops) == (expected if reason in modes.ENDED_BY_HUB else [])
+    assert _ends(ops) == [("hub", {**row, "head": NEXT_HEAD}), ("hub", {**row, "head": HEAD, "number": NUMBER})]
+    last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")
+    assert last == [("task.mode_off", reason)]
+
+
+def test_the_end_of_another_mode_names_no_pull_request(ops: Ops) -> None:
+    task, _session_id, _repo, _at = _driven(ops)
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/test", json={}).status_code == 200
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/test").status_code == 200
+    assert _ends(ops) == []
 
 
 def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
@@ -521,10 +591,11 @@ def test_a_state_that_cannot_be_read_stops_no_end(ops: Ops) -> None:
     assert _reason(ops, task)[:3] == ("off", "hub", "hub_leads_off")
 
 
-def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops) -> None:
+@WAYS
+def test_a_withdrawn_job_is_not_lost_and_a_standstill_after_the_end_counts(ops: Ops, way: str) -> None:
     """Red on the old state: the job counted as lost, and its row named the standstill, so no wait was counted."""
     task, _session_id, _repo, _at = _driven(ops)
-    _leave(ops, task, "setting")
+    _leave(ops, task, way)
     found = _figures(ops, task, 3)
     assert _counts(found, "lost", "doubled", "repeated", "waits") == (0, 0, 0, 1)
     assert found["waits"]["max"] > timedelta(hours=2).total_seconds()
@@ -558,6 +629,24 @@ def test_a_reason_that_still_stands_is_named_again_after_off_and_on(ops: Ops) ->
         {"mode": store.MODE, "step": machine.REVIEW_1, "reason": machine.REVIEW_RUNNING},
     )
     assert _counts(_figures(ops, task, 3), "lost", "doubled", "repeated", "waits") == (0, 0, 0, 0)
+
+
+@pytest.mark.parametrize("change", [{"state": "merged"}, {"state": "closed"}, {"head_sha": NEXT_HEAD}, {}])
+def test_only_a_wait_that_still_stands_is_named_again(ops: Ops, change: dict[str, str]) -> None:
+    """The pull request ended or got a new head while the mode was off. Red on the old state: the reason of the old
+    head was written once more, so a wait of the new one looked named."""
+    task, session, repo, _at = _driven(ops)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200  # a job no session got would be withdrawn with its reason
+    reason = Jsonb({"wait_reason": machine.REVIEW_RUNNING})
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", reason, task)
+    _hub_ends(ops, task, modes.CHOOSER_LEFT)
+    if change:
+        _set(ops, repo, **change)
+    before = len(audit_rows(ops.desk, "task.mode_driver"))
+    _mode_on(ops, task)
+    added = [row[3].get("reason") for row in audit_rows(ops.desk, "task.mode_driver")[before:]]
+    assert added == ([] if change else [machine.REVIEW_RUNNING])
 
 
 # ------------------------------------------------------------------------------------------------- the guard

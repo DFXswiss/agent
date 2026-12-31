@@ -51,7 +51,7 @@ A figure nothing can be computed for has `count` null and a code in `not_measure
   Events are heads, reviews and their starts, checks, starts of checks and the rows of the coordinator.
   With the mode a wait counts only while the coordinator names neither a job nor a reason; the reasons `silent`, `review_late` and `light_late` name none.
   Without the mode every such time counts, because nothing names a reason.
-  When the hub ends the mode itself, a row of each of its pull requests ends their job and reason, so a standstill afterwards counts too.
+  When the mode ends, whoever ends it, a row of each of its pull requests ends their job and reason, so a standstill afterwards counts too.
 - `doubled`: more than one job, review, review session, start of checks or merge for the same head and kind, without a purpose the hub knows.
 - `repeated`: the same done again on purpose, which is no error:
   - a job whose delivery was at least 15 minutes ago, or whose session ended so that the hub started another one for it, or that nobody had taken when another step replaced it;
