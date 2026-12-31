@@ -209,7 +209,8 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
     frame; how many there were, and whether one was left to a later look. The `job` leaves an end to the event path for
     `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
     before its work ran, a run or chain held for too long, or an event in the moment the begin was written. It is logged
-    as a defect of that path, by the ID of the run alone."""
+    as a defect of that path, by the ID of the run alone. An error of one run is logged and holds no other: the job looks
+    at that run again with its next pass."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
@@ -220,18 +221,21 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
         try:
             with transaction(context.pool) as connection:
                 told = _change(connection, run, times, context.config.device_online_seconds)
+            if told is not None:
+                count += 1
+                if job and over:
+                    LOG.warning("metric %s run=%s: the event path did not end the standstill", MISSED_METRIC, run.id)
+                _push(run.org_id)
+                if told:
+                    publish_rows(told, context.pool)
+                continue
         except AuditHeld:
-            told = None
-        if told is None:
-            LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
-            left = True
+            pass
+        except Exception:  # one run's failure never holds the others
+            LOG.exception("measuring: the standstill of run %s failed", run.id)
             continue
-        if job and over:
-            LOG.warning("metric %s run=%s: the event path did not end the standstill", MISSED_METRIC, run.id)
-        _push(run.org_id)
-        if told:
-            publish_rows(told, context.pool)
-        count += 1
+        LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
+        left = True
     return count, left
 
 

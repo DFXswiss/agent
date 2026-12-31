@@ -536,6 +536,38 @@ def test_the_job_logs_each_end_the_event_path_missed(
     assert len(warned(caplog)) == 2
 
 
+def test_an_error_of_one_run_holds_no_other(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Neither when the job writes the begins nor when an event ends them; the next look takes the run up again."""
+    runs = {run_of(scene, vm(4, UNIT)), run_of(scene, vm(4, UNIT), name=SECOND)}
+    bound(scene, total_vms=1)
+    later(scene, rules.STANDS)
+    online(scene)
+    write, failed = standstill._change, list[UUID]()
+
+    def first_fails(connection: store.Connection, run: standstill.Run, *given: Any) -> Any:
+        if not failed:
+            failed.append(run.id)
+            raise RuntimeError("no write")
+        return write(connection, run, *given)
+
+    monkeypatch.setattr(standstill, "_change", first_fails)
+    assert watch(scene) == 1
+    assert set(standing(scene)) == runs - set(failed)
+    assert warned(caplog) == [f"measuring: the standstill of run {failed[0]} failed"]
+    assert watch(scene) == 1
+    assert set(standing(scene)) == runs
+    assert len(notices(scene)) == 2
+    assert placed(scene) == 1
+    there(scene)
+    failed.clear()
+    standstill.moved(scene.context, run=min(runs))
+    assert list(standing(scene)) == failed
+    standstill.moved(scene.context, run=min(runs))
+    assert standing(scene) == {}
+
+
 @pytest.mark.usefixtures("prompt")
 def test_the_event_path_logs_no_defect(scene: Moves, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level("INFO", logger=standstill.LOG.name)

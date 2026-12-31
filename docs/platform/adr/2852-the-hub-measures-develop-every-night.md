@@ -177,6 +177,7 @@ Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a 
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
+    An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 
