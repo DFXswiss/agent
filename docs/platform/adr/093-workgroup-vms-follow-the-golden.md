@@ -782,7 +782,10 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
 
 ### Consequences
 - An older runner reads past the field, and an older hub sends none: the child then holds its VM as before.
-  So the hub and the runners may be released in either order.
-- The device state runs one statement more for a device with a suspended child, by primary keys and partial indexes, and none for a device without one.
+  So `parent_rests` alone lets the hub and the runners be released in either order.
+  The storage notice of the same pull request asks for the hub first ([STORAGE-NOTICE](../../../contracts/changes/STORAGE-NOTICE.md)): a newer runner beside an older hub reports `decision_missing` for `vm_held_warn_s` once.
+- For a device with a suspended child the device state decides `parent_rests` in one statement for all of them, by primary keys and partial indexes.
+  It also reads the pending prompts of the `suspended` main sessions among their ancestors that the device does not run, when there are any.
+  A device without a suspended child runs none of this.
 - The conversation and the workspace of such a child are lost with its VM, as the addendum PR-540 accepts.
 - Tests: `tests/platform/hub/operations/test_parent_rests.py` (the hub's decision with every reason), `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py` (the end, what the parent learns, and one pass that retires the VM and its golden), `tests/platform/runner/vm/test_golden_switch.py` and `test_vm_replace.py` (the switch and the missing instances).
