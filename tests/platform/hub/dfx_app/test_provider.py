@@ -561,7 +561,32 @@ def test_a_401_drops_the_token_of_its_key_only(made: DfxAppProvider, github: Git
     assert raised.value.code == "unauthorized"
     assert {key.repo for key in made.kept_keys()} == {"dfxswiss/app"}
     other.request("GET", "/repos/DFXswiss/app")
+    # one mint of each client and the one of the second try, which GitHub refused as well: no third request
+    assert len(github.mints()) == 3
+    assert [call.path for call in github.requests()].count("/repos/DFXswiss/agent") == 2
+
+
+def test_a_write_github_answers_with_401_goes_once_more_with_a_new_token(
+    github: GitHub, key: rsa.RSAPrivateKey
+) -> None:
+    """GitHub carried out nothing of it, so the start of a workflow is not spent. Red before: `unauthorized` at once."""
+    path, sent = "/repos/DFXswiss/agent/actions/workflows/ci.yml/dispatches", []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path != path:
+            return github.handler(request)
+        sent.append((request.headers["authorization"], request.content))
+        return httpx.Response(401, json={"message": "Bad credentials"}) if len(sent) == 1 else httpx.Response(204)
+
+    made = provider(github, key, transport=httpx.MockTransport(handler))
+    client = made.role("coordinator").client("actions.dispatch", "DFXswiss/agent", tenant=TENANT)
+    assert client.request("POST", path, json={"ref": "feature"}).status == 204
+    (first, body), (second, again) = sent
+    assert first != second
+    assert body == again
     assert len(github.mints()) == 2
+    client.request("POST", path, json={"ref": "feature"})
+    assert (len(github.mints()), sent[2][0]) == (2, second)  # the new token is the kept one
 
 
 # --- the token of `workflows: write` is never kept (ADR-1759 section 3, Review 2 of #4187 at 1b96196d) ----------------

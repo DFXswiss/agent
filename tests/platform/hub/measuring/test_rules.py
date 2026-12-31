@@ -42,6 +42,13 @@ def test_how_long_a_placed_vm_is_waited_for(
     assert since == expected
 
 
+@pytest.mark.parametrize("odd", ["", "\ra,1", "a,1\r", "a\nb", "a\x00", "a\x85", "a\u2029", "a\udcff", "a" * 4097])
+def test_only_two_whole_lines_are_kept_of_a_changed_row(odd: str) -> None:
+    good = "ü, 1"
+    assert rules.replaces(good, "a" * 4096)
+    assert [rules.replaces(odd, good), rules.replaces(good, odd)] == [False, False]
+
+
 @pytest.mark.parametrize(
     ("state", "jobs", "measured", "expected"),
     [

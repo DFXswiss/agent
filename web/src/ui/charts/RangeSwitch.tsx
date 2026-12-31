@@ -19,6 +19,11 @@ export function RangeSwitch(props: {
   readonly label?: string;
   /** A range in words (default: the monitoring's words of its ranges). */
   readonly text?: (id: string) => string;
+  /** How the ranges stand: side by side and in a second row where they do not fit (the default), always in one row (the
+   *  header, whose bar has no second one), or one below the other (a menu). */
+  readonly layout?: 'flex-wrap' | 'flex-nowrap' | 'flex-col';
+  /** The padding at the sides of each range (default: 12 px). */
+  readonly padding?: string;
 }) {
   const { t } = useI18n();
   const { ranges, value, onChange } = props;
@@ -42,7 +47,9 @@ export function RangeSwitch(props: {
     <div
       role="radiogroup"
       aria-label={props.label ?? t('monitoring.range.label')}
-      className="inline-flex w-max max-w-full shrink-0 grow-0 flex-wrap self-start rounded bg-gray-100 p-0.5"
+      className={`inline-flex w-max max-w-full shrink-0 grow-0 self-start rounded bg-gray-100 p-0.5 ${
+        props.layout ?? 'flex-wrap'
+      }`}
       onKeyDown={keys}
     >
       {ranges.map((item, index) => (
@@ -52,7 +59,7 @@ export function RangeSwitch(props: {
           role="radio"
           aria-checked={index === chosen}
           tabIndex={index === stop ? 0 : -1}
-          className={`inline-flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9 ${
+          className={`inline-flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9 ${props.padding ?? 'px-3'} ${
             index === chosen ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
           onClick={() => onChange(item.id)}
