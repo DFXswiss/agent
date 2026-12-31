@@ -716,14 +716,46 @@ def test_review_2_of_4558_point_3_a_whole_page_that_failed_on_the_default_branch
     assert proof(scene, A, "e6" * 20) is not None, "a failure of GitHub on the default branch broke the chain"
 
 
-def test_review_2_of_4558_point_3_a_break_by_another_id_keeps_the_tip_so_the_next_read_is_not_the_first(
+@pytest.mark.parametrize("renamed", [True, False], ids=["another name", "the same name"])
+def test_review_1_of_4589_a_failed_tip_under_another_default_branch_name_breaks_the_chain(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, *, monkeypatch: pytest.MonkeyPatch, renamed: bool
+) -> None:
+    """Review 1 of #4589, point 1 (security): where GitHub named the default branch but failed on its tip, the page
+    threw the name away with the tip, so a default branch changed from the kept one to `trunk` kept the old branch and
+    its proof counted on. Now a name that parses counts: another one breaks the chain; only a failed tip under the same
+    name is no answer. Red at 2feb9173 for another name: the proof counted on."""
+    scene = Scene(writer, pool, key, github(B, A))
+    known(scene)
+    assert proof(scene, A) is not None
+    before = answer(scene)
+    name = "trunk" if renamed else before[2]
+    original = scene.github._reconcile
+
+    def tipless(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        data = original(repo, variables)
+        data["defaultBranchRef"] = {"name": name, "target": None}
+        return data
+
+    monkeypatch.setattr(scene.github, "_reconcile", tipless)
+    path = ["repository", "defaultBranchRef", "target"]
+    scene.github.part_errors = [{"type": "INTERNAL", "path": path, "message": "Something went wrong"}]
+    read(scene)
+    if renamed:
+        assert answer(scene)[2] == "trunk", "the name GitHub gave beside the failed tip was thrown away"
+        assert proof(scene, A, "e6" * 20) is None, "the proof counted on under another default branch"
+    else:
+        assert tuple(answer(scene)[:4]) == tuple(before[:4]), "a failed tip under the same name moved the kept read"
+        assert proof(scene, A, "e6" * 20) is not None, "a failed tip under the same name broke the chain"
+
+
+def test_review_1_of_4589_a_break_by_another_id_keeps_the_branch_and_no_tip_so_the_new_chain_recovers(
     writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #4558, point 3: a whole first page of another GitHub ID whose default branch GitHub failed on broke
-    the chain and wrote NULL over the kept branch and tip, so the next read found no kept tip, counted as the first read
-    of all and confirmed the new chain at once. Now the break keeps the stored branch and tip: it still voids every
-    answer and is a sign, and the next read is measured against the kept tip, which the new repository does not contain,
-    so it breaks again; only the read after it confirms. Red on develop: the tip became NULL, the next read proved."""
+    """Review 1 of #4589, point 2: a whole first page of another GitHub ID whose default branch GitHub failed on broke
+    the chain but kept the old repository's tip; the repository created again does not know that commit, so every later
+    read asked it, got no answer, neither confirmed nor broke the chain, and the exemption was lost for good. Now such a
+    break voids every answer and is a sign as before, keeps the branch name and stores no tip: the first whole read
+    after the doubt starts the chain again from GitHub's answers. Red at 2feb9173: the proof never came back."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     assert proof(scene, A) is not None
@@ -734,11 +766,11 @@ def test_review_2_of_4558_point_3_a_break_by_another_id_keeps_the_tip_so_the_nex
     read(scene)
     kept = answer(scene)
     assert kept[1] == 5151, "the other GitHub ID did not break the chain"
-    assert (kept[2], kept[3]) == (before[2], before[3]), "the break wrote over the kept branch and tip"
+    assert (kept[2], kept[3]) == (before[2], None), "the break did not keep the branch name and drop the old tip"
     assert proof(scene, A, "f7" * 20) is None, "the proof counted on past the other GitHub ID"
+    scene.github.repos[NAME].unknown = {A, B}  # the new repository knows neither old tip
     restore()
     read(scene)
-    assert proof(scene, C, "0a" * 20) is None, "the read after the break counted as the first read of all"
     read(scene)
     assert proof(scene, C, "0b" * 20) is not None, "the whole reads after the break did not give the proof back"
 

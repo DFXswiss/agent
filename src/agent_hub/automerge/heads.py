@@ -182,8 +182,9 @@ asks only what has none; 16 compare fields keep the first page of a reconciliati
 measured with them, close to the page without them. The lowest open pull request gets at least 14 of them (`LANES`:
 the first two turns go to the bases that waited longest), so a proof of 200 heads with 200 bases has all its answers
 after at most ceil(200 / 14) = 15 reads, 13 while no other base waits; where GitHub takes no commit as `headRef` only
-the `REST_MAX` REST compares answer, at least two of them for that pull request, so after at most 100, 50 while no
-other base waits."""
+the `REST_MAX` REST compares answer: with a tip that stays at least two of them for that pull request, so after at
+most 100 confirming reads, 50 while no other base waits; with a tip that moves the kept tip takes one of them, so at
+least one, after at most 200, 67 while no other base waits (ADR-695)."""
 PULLS_PER_READ = 5
 """The open pull requests a read walks the way back of (`wanted`, after `hub.core_repo.ancestry_cursor`, then from the
 start): every open pull request is walked again after at most ceil(open / 5) reads, a round (`cycle`); a base of a push
@@ -230,7 +231,8 @@ _OPEN = (
     " ORDER BY a.number, a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
 )
 """The bases without a valid answer whose time has come (as before the follow-up of #4526; `_TRIM` bounds them), in the
-three turns of `LANES`: those only a push named by the oldest wait (`core_default_answer_due`), all of them by the time
+three turns of `LANES`: those only a push named by the time each became due, as the second turn (measured as a
+sequential scan of the repository's answers; Review 2 of #4558, point 2), all of them by the time
 each became due - its `due_at`, or its first naming (`named_at`) while it was never asked (`core_default_answer_waited`,
 hub migration `20261230180001_core_default_one_window`) - and those an open pull request needs by the lowest one, never
 asked and asked longest ago first within each (`core_default_answer_due`). Three ranges (follow-up of #4526, point R1:
@@ -523,14 +525,17 @@ def answered(
 
     Every read keeps the bases its walk found, where the next walk goes on, and removes the answers beyond
     `ANSWERS_MAX`. A read that broke the chain (the asked tip outside the tip found, another GitHub ID or default
-    branch than the hub kept, no default branch) voids every answer before at `now` and is a sign; a read that confirmed
+    branch than the hub kept, no default branch) voids every answer before - from the latest of `now`, its own start and
+    the start of the newest kept read before it (`_KEEP`) - and is a sign; a read that confirmed
     it keeps its answers; either becomes the newest kept read when it began after the one before. True when it
     confirmed the chain (whether a proof counts is `hub.core_head_chain`'s to say): the caller has auto-merge decide the
     repository's pull requests again after the commit (`decide_again`). Without `confirm` (a partial answer whose rest
     GitHub failed, `agent_hub.pulls.reader`) it keeps a break and never a confirmation (follow-up of #4526, S5).
-    Without `default` (GitHub failed on the default branch, `graphql.Chain.default_read`) `branch`, `tip` and `answers`
-    say nothing: only another GitHub ID than the hub kept breaks the chain, the same one tells nothing (follow-up of
-    #4558); the kept branch and tip stay as they were, also through such a break (Review 2 of #4558, point 3)."""
+    Without `default` (GitHub failed on the default branch or its tip, `graphql.Chain.default_read`,
+    `graphql.Page.default_read`) `tip` and `answers` say nothing and `branch` is the name GitHub still gave or None:
+    another GitHub ID or another name than the hub kept breaks the chain, keeps that name (else the kept one) and no
+    tip, so the next read starts the chain again after the doubt; the same ID and name tell nothing and confirm nothing
+    (follow-up of #4558; Review 2 of #4558, point 3; Review 1 of #4589)."""
     row = connection.execute(_LOCKED, (repo,)).fetchone()
     if row is None:
         return False
@@ -547,9 +552,12 @@ def answered(
     # nothing; the first read of all starts the chain
     link = (True if kept_tip is None else None) if ask.tip is None else states.get(ask.tip)
     broken = other or tip is None or branch is None or link is False
-    if not default:  # GitHub failed on the default branch: its ID alone, never a confirmation; the stored branch and
-        # tip stay, so a read after a break by another ID links to the kept tip and never counts as the first of all
-        broken, link, branch, tip = other_id, None, answer_branch, kept_tip
+    if not default:  # GitHub failed on the default branch or its tip: never a confirmation; another ID or another
+        # branch name breaks the chain, keeps the name (the one named, else the kept one) and no tip, which the next
+        # read starts the chain from again; the same ID and name tell nothing (Review 1 of #4589)
+        renamed = branch is not None and branch != kept_branch
+        renamed = renamed or (branch is not None and answer_branch is not None and branch != answer_branch)
+        broken, link, branch, tip = other_id or renamed, None, branch or answer_branch, None
     newer = read_at is None or read_at < began
     confirmed = confirm and default and not broken and link is True and newer and kept_tip == ask.tip
     values = {"repo": repo, "cursor": ask.cursor, "cycle": ask.cycle, "broken": broken, "now": now, "began": began}

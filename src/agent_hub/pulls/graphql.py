@@ -503,9 +503,10 @@ class Page:
     (`ancestry`, `agent_hub.automerge.heads.answered`): True contained, False outside, None no answer."""
     default_read: bool = True
     """False when GitHub named an error of the default branch (or of no part) and left it or its tip null on an
-    otherwise whole first page: then `default_branch` and `default_tip` say nothing, every comparison is no answer, the
-    reader keeps the stored branch and the read confirms nothing (`heads.answered` with `default` false, Review 2 of
-    #4558, point 3). A default branch null without such an error is none: it breaks the chain."""
+    otherwise whole first page: then `default_tip` says nothing, every comparison is no answer and the read confirms
+    nothing; `default_branch` is the name GitHub still gave, which breaks the chain where it differs from the kept one,
+    or None, and the reader keeps the stored branch (`heads.answered` with `default` false; Review 2 of #4558, point 3;
+    Review 1 of #4589). A default branch null without such an error is none: it breaks the chain."""
 
     @property
     def contained(self) -> tuple[str, ...]:
@@ -779,16 +780,19 @@ def parse_page(
         return page
     default = _get(repository, "defaultBranchRef")
     unread = bool(_failed(answer) & CHAIN_PARTS) and (not isinstance(default, dict) or default.get("target") is None)
-    if unread:  # GitHub failed on the default branch itself: nothing of it is known (Review 2 of #4558, point 3)
-        default, tip, compared = None, None, dict.fromkeys(bases)
+    if unread:  # GitHub failed on the default branch or its tip: a name it still gives counts, the tip and the
+        # comparisons are no answer (Review 2 of #4558, point 3; Review 1 of #4589)
+        named = isinstance(default, dict) and default.get("name") is not None
+        name, tip, compared = _name(default, "name") if named else None, None, dict.fromkeys(bases)
     else:
         tip, compared = ancestry(default, bases)
+        name = None if default is None else _name(default, "name")
     return Page(
         page.github_id,
         page.private,
         page.pulls,
         page.cursor,
-        None if default is None else _name(default, "name"),
+        name,
         _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,

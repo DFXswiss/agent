@@ -170,9 +170,12 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
 
 
 def _default_branch(repo: store.Repo, page: Page) -> str | None:
-    """The default branch a first page names, or the stored one where GitHub failed on it (`Page.default_read` false,
-    Review 2 of #4558, point 3): an error never writes NULL over the branch the hub knows."""
-    return page.default_branch if page.default_read else repo.default_branch
+    """The default branch a first page names, also where GitHub failed on its tip, or the stored one where GitHub
+    failed on the branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3; Review 1 of #4589):
+    an error never writes NULL over the branch the hub knows."""
+    if page.default_read or page.default_branch is not None:
+        return page.default_branch
+    return repo.default_branch
 
 
 def _production(files: Any) -> dict[int, str]:
