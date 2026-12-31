@@ -130,6 +130,10 @@ So do the write log's first rows of the reads with a body, which write nothing e
 /v1/workgroups/{wg}/logs/search`, `POST /v1/me/step-confirmations/search` and `POST /v1/platform/invites/search`, the
 check widened in migration `20261230061049_audit_wait_list_search`).
 
+So do those of the question of a device's CI controller for its check runs (ADR-4550; `CI_REPORTS_ROUTE`, the check
+widened in migration `20261231083000_ci_creation`); the route writes no audit row of its own (the record of what it
+decides is `hub.ci_creation` with its history).
+
 `status` is what `GET /v1/orgs/{org}/audit/verify` tells of these rows (`agent_hub.audit.verification`): how many wait
 and since when, together with the windows of accepted pieces that are over and whose row no sweep has written yet
 (`agent_hub.audit.pieces.unwritten`).
@@ -262,6 +266,9 @@ SEARCH_ROUTES = (
 )
 """The searches of a list by a text in the body, whose write log rows wait here (LISTS-VIEWS, `agent_hub.events.views`,
 migration `20261230061049_audit_wait_list_search`)."""
+CI_REPORTS_ROUTE = ("POST", "/v1/device/github-mirror/{owner}/{name}/ci-reports")
+"""The question of a device's CI controller for its check runs, whose write log rows wait here (ADR-4550,
+`agent_hub.ghmirror.cireports`, migration `20261231083000_ci_creation`)."""
 ROUTES = (
     ROUTE,
     HEAD_READ_ROUTE,
@@ -283,6 +290,7 @@ ROUTES = (
     PR_WATCH_ROUTE,
     PR_INVOLVEMENT_ROUTE,
     *SEARCH_ROUTES,
+    CI_REPORTS_ROUTE,
 )
 """Exactly the write routes whose write log rows wait here, method and route template each (their own rows: `ORDERED`
 and `TARGETED`; the routes of a placed CI check write none)."""

@@ -1,5 +1,6 @@
 """What the CI controller of a device reported on a commit, as the hub's mirror of GitHub holds it (ADR-4550, KONZEPT
-E-93): the App's check runs `agent/<check>`, `agent/ci` and `agent/migrations`, and its commit statuses of these names.
+E-93): the App's check runs `agent/<check>`, `agent/ci` and `agent/migrations`, and its commit statuses of these names;
+and what the controller does about a creation of a check run whose answer never came (KONZEPT E-76).
 
 The controller asks where its own file cannot tell: after a creation whose answer never came, after a lost file, and
 for the statuses that stand beside its check runs (`agent_runner.ci.github`). It never asks GitHub.
@@ -7,48 +8,84 @@ for the statuses that stand beside its check runs (`agent_runner.ci.github`). It
 `GET /v1/device/github-mirror/{owner}/{name}/ci-reports?head_sha=<sha>` answers in one statement, so in one snapshot:
 
 - `kept` false: the hub does not mirror the checks of the repository, reads it only for the overview (`coordinated`
-  false), or it is none of an organization whose workgroups the device is assigned to. The controller goes by its own
-  file then.
+  false), or it is none of an organization whose workgroups the device is assigned to.
 - `kept` true: `check_runs` (`id`, `name`, `status`, `conclusion` and `as_of`, GitHub's time of that fact), newest first
   and at most `RUNS_MAX`, and the newest state of each context (`statuses`), at most `STATUSES_MAX`. Only what the App
   itself wrote: a check run by the App's ID, a status by its account. What is named here GitHub has.
-- `current`: whether what is **not** named is missing at GitHub as well. The mirror cannot say that by itself, since a
-  delivery may be under way or lost. So it is true only while all of this holds: the projector took every event of the
-  checks and is not behind (`ci.LAG_SECONDS`), no rebuild runs, no open reason names the commit, the delivery ledger was
-  compared with GitHub's own list within `COMPARED`, it names no lost delivery of `EVENTS` of the last `LOST_WITHIN`,
-  and both lists are whole. The controller also waits for the delivery of its creation before it relies on it
-  (`agent_runner.ci.github.SETTLED_S`)."""
+- `current`: whether what is **not** named is missing at GitHub as well, as far as GitHub delivered. The mirror cannot
+  say that by itself, since a delivery may wait or be lost. So it is true only while all of this holds: the projector
+  took every event of the checks and no stored delivery of the repository waits for it (`AHEAD`), no rebuild runs, no
+  open reason names the commit, the delivery ledger was compared with GitHub's own list within `COMPARED`, it names no
+  lost delivery of `EVENTS` of the last `LOST_WITHIN`, and both lists are whole. A delivery that is still under way to
+  the hub nobody can see: whoever draws a conclusion from `current` waits `SETTLED` for it.
+
+`POST` of the same path is what a controller sends since that conclusion is the hub's: the commit (`head_sha`), how long
+the controller runs (`age`) and its creations without an answer (`creations`), and it answers the same with `settled`
+(the record is whole for everything the App wrote before the controller began) and one decision per creation:
+
+| `decision` | The controller |
+|---|---|
+| `adopt` | takes `run` as the check run of that creation |
+| `wait` | creates nothing and asks again |
+| `create` | may send the creation once more; `reason` `absent`: the record proves it made none; `unproven`: it does not |
+| `stop` | does not send this report again; the hub still looks for its run |
+| `done` | looks for the run of that creation no more |
+
+The controller holds no time and no rule of its own: `SETTLED`, `GIVEN_UP`, `LATE` and `SKEW` are only here. Each
+creation is a row of `hub.ci_creation` under the ID the controller gave it before it sent it, so an authorization
+outlasts a restart of either side and an answer that is lost: while the controller names the attempts it made, the same
+`create` is answered again, and it is spent when the controller names one attempt more. `unproven` is granted once per
+creation. After it only a proof lets the creation be sent again."""
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.dfx_app import ci_checks, display
-from agent_hub.ghmirror import ci, losses
+from agent_hub.errors import HubError
+from agent_hub.ghmirror import losses
 
 MIGRATIONS, APPROVAL = "agent/migrations", "agent/approval"
 RUNS_MAX = 200
 """The check runs of one answer: the 21 names of a full definition with about ten each. One takes at most 190 bytes and
-a status 90, so the answer fits the runner's socket line of 65536 bytes."""
+a status 90, so the answer fits the runner's socket line of 65536 bytes with the decisions of `CREATIONS_MAX`."""
 STATUSES_READ, STATUSES_MAX = 300, 100
 """The statuses read, of which the newest of each context is answered: `agent/ci` alone may have one per check."""
+CREATIONS_MAX = 50
+"""The creations of one question: at most two per name on a commit, one that waits and one that was given up."""
 EVENTS = ("check_run", "status")
 COMPARED = timedelta(seconds=90)
 """How old the ledger's last comparison may be (`agent_hub.deliveryledger.ledger.COMPARED_SECONDS`)."""
 LOST_WITHIN = timedelta(hours=1)
-"""How far back a lost delivery counts: longer than the controller waits before it relies on `current`."""
+"""How far back a lost delivery counts: longer than `SETTLED` and `GIVEN_UP`."""
+AHEAD = 200
+"""The waiting deliveries looked at for one of the repository; when so many wait the mirror counts as behind."""
+SETTLED = timedelta(seconds=120)
+"""How long GitHub's delivery of a creation is waited for before a record that does not name it proves anything, as long
+as for the hub's own controller (`agent_hub.cicontrol.checkruns.SETTLED`). It counts from when the hub first heard of
+that attempt, which is after it was sent."""
+GIVEN_UP = timedelta(seconds=600)
+"""After this a creation may be sent once more although nothing proves that it made no check run: a head without any
+report would wait for good."""
+LATE = timedelta(days=1)
+"""How long the run of a creation nothing settled is looked for."""
+SKEW = timedelta(seconds=60)
+"""How far GitHub's time of a check run may lie before the creation was sent."""
 SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 READ = (
     "SELECT COALESCE(p.replay_until IS NULL AND NOT p.clearing AND p.rebuild_requested_at IS NULL"
     " AND p.checks_through = p.seq AND p.checks_since = 0, false)"
-    " AND COALESCE((SELECT w.received_at FROM hub.github_delivery_raw w WHERE w.seq > p.seq ORDER BY w.seq LIMIT 1)"
-    " >= %(late)s, true)"
+    " AND (SELECT count(*) < %(ahead)s AND NOT COALESCE(bool_or(n.repository IS NULL OR n.repository = r.full_name),"
+    " false) FROM (SELECT w.repository FROM hub.github_delivery_raw w WHERE w.seq > p.seq ORDER BY w.seq"
+    " LIMIT %(ahead)s) n)"
     " AND NOT EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = g.id AND s.head_sha = %(sha)s"
     " AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery')"
     " AND (s.owner = g.owner OR s.owner IS NULL))"
@@ -70,8 +107,80 @@ READ = (
 )
 """Whether the mirror is current for the commit, the App's check runs and its statuses there, by the indexes
 `gh_check_run_head`, `gh_status_sha`, `gh_sync_reason_head` and `gh_delivery_gap_lost`."""
-STATEMENTS = (READ,)
-"""`tests/platform/hub/contexts/test_mirror_ci_reports_timing.py` times it."""
+HEAR = (
+    "INSERT INTO hub.ci_creation AS c (id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted)"
+    " SELECT a.id, %(device)s, %(repo)s, %(sha)s, a.name, %(now)s - make_interval(secs => a.age), a.attempts, %(now)s,"
+    " a.attempts FROM unnest(%(ids)s::uuid[], %(names)s::text[], %(ages)s::bigint[], %(attempts)s::integer[])"
+    " AS a (id, name, age, attempts) ORDER BY a.id"
+    " ON CONFLICT (id) DO UPDATE SET attempts = excluded.attempts, attempted_at = excluded.attempted_at,"
+    " granted = greatest(c.granted, excluded.attempts)"
+    " WHERE c.attempts < excluded.attempts AND c.device_id = excluded.device_id"
+)
+"""Keep every creation of the question, in the order of their IDs, and lock its row until the answer is committed: a
+second question for the same creation then decides on what the first one wrote."""
+HEARD = (
+    "SELECT id, repo, head_sha, name, sent_at, attempts, attempted_at, granted, reason, unproven_at"
+    " FROM hub.ci_creation WHERE id = ANY(%(ids)s::uuid[]) AND device_id = %(device)s"
+)
+GRANT = (
+    "UPDATE hub.ci_creation c SET granted = c.attempts + 1, reason = g.reason,"
+    " unproven_at = CASE WHEN g.reason = 'unproven' THEN %(now)s ELSE c.unproven_at END"
+    " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[]) AS g (id, reason) WHERE c.id = g.id"
+)
+STATEMENTS = (READ, HEAR, HEARD, GRANT)
+"""`tests/platform/hub/contexts/test_mirror_ci_reports_timing.py` times them."""
+
+
+@dataclass(frozen=True)
+class Asked:
+    """A creation of the controller whose answer never came."""
+
+    id: UUID
+    name: str
+    age: int
+    """Seconds since it was first sent, by the controller's own clock at both ends."""
+    attempts: int
+    """How often it was sent."""
+    known: int
+    """The newest check run of the name the controller knows, 0 for none: the one it looks for is newer."""
+    given_up: bool
+    """Another check run was created or another report followed since: only the end of the search is asked for."""
+
+
+@dataclass(frozen=True)
+class Heard:
+    """What the hub keeps of a creation (`hub.ci_creation`)."""
+
+    sent_at: datetime
+    attempts: int
+    attempted_at: datetime
+    granted: int
+    reason: str | None
+    unproven_at: datetime | None
+
+
+@dataclass(frozen=True)
+class Record:
+    """What the mirror holds of the App on the commit; `kept` false without anything."""
+
+    kept: bool = False
+    current: bool = False
+    runs: tuple[tuple[int, str, str, str | None, datetime], ...] = ()
+    """`id`, `name`, `status`, `conclusion` and `as_of`, newest first."""
+    statuses: tuple[tuple[str, str], ...] = ()
+
+    def body(self) -> dict[str, Any]:
+        if not self.kept:
+            return {"kept": False}
+        return {
+            "kept": True,
+            "current": self.current,
+            "check_runs": [
+                {"id": number, "name": name, "status": status, "conclusion": conclusion, "as_of": format_time(as_of)}
+                for number, name, status, conclusion, as_of in self.runs
+            ],
+            "statuses": [{"context": context, "state": state} for context, state in self.statuses],
+        }
 
 
 def reported(name: object) -> bool:
@@ -80,13 +189,13 @@ def reported(name: object) -> bool:
     return name == MIGRATIONS or (ci_checks.reports(name) and name != APPROVAL)
 
 
-def answer(
+def record(
     connection: psycopg.Connection[Any], repo: str, sha: str, orgs: Sequence[str], now: datetime, *, enabled: bool
-) -> dict[str, Any]:
-    """The answer of the route (module docstring); `repo` in lower case, `orgs` the organizations the device is assigned
-    to a workgroup of."""
+) -> Record:
+    """The record of the commit (module docstring); `repo` in lower case, `orgs` the organizations the device is
+    assigned to a workgroup of."""
     if not enabled or not orgs:
-        return {"kept": False}
+        return Record()
     app_id, slug = display.app()
     asked = {
         "repo": repo,
@@ -96,7 +205,7 @@ def answer(
         "app": app_id,
         "login": f"{slug}[bot]",
         "events": list(EVENTS),
-        "late": now - timedelta(seconds=ci.LAG_SECONDS),
+        "ahead": AHEAD,
         "compared": now - COMPARED,
         "lost": now - LOST_WITHIN,
         "runs": RUNS_MAX + 1,
@@ -104,26 +213,105 @@ def answer(
     }
     row = connection.execute(READ, asked).fetchone()
     if row is None:
-        return {"kept": False}
+        return Record()
     current, runs, statuses = bool(row[0]), list(row[1] or []), list(row[2] or [])
     newest: dict[str, str] = {}
     for context, state in statuses[:STATUSES_READ]:  # newest first
         if reported(context):
             newest.setdefault(context, state)
     whole = len(runs) <= RUNS_MAX and len(statuses) <= STATUSES_READ and len(newest) <= STATUSES_MAX
-    return {
-        "kept": True,
-        "current": current and whole,
-        "check_runs": [
-            {
-                "id": number,
-                "name": name,
-                "status": status,
-                "conclusion": conclusion,
-                "as_of": format_time(datetime.fromisoformat(as_of)),
-            }
+    return Record(
+        True,
+        current and whole,
+        tuple(
+            (number, name, status, conclusion, datetime.fromisoformat(as_of))
             for number, name, status, conclusion, as_of in runs[:RUNS_MAX]
             if reported(name)
-        ],
-        "statuses": [{"context": context, "state": state} for context, state in list(newest.items())[:STATUSES_MAX]],
+        ),
+        tuple(list(newest.items())[:STATUSES_MAX]),
+    )
+
+
+def answer(
+    connection: psycopg.Connection[Any], repo: str, sha: str, orgs: Sequence[str], now: datetime, *, enabled: bool
+) -> dict[str, Any]:
+    """The answer of the `GET` (module docstring)."""
+    return record(connection, repo, sha, orgs, now, enabled=enabled).body()
+
+
+def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[str, int | None, str | None]:
+    """The hub's decision on one creation: `decision`, `run` and `reason` (module docstring). A `create` that `heard`
+    does not grant yet is a new authorization, which the caller keeps."""
+    waited = now - heard.attempted_at
+    proven = found.current and waited >= SETTLED
+    if asked.given_up:
+        return ("done" if proven or waited >= LATE else "wait"), None, None
+    since = heard.sent_at - SKEW
+    for number, name, _status, _conclusion, as_of in found.runs:  # newest first
+        if name == asked.name and number > asked.known and as_of >= since:
+            return "adopt", number, None
+    if heard.granted > asked.attempts:
+        return "create", None, heard.reason
+    if proven:
+        return "create", None, "absent"
+    if waited < GIVEN_UP:
+        return "wait", None, None
+    if heard.unproven_at is None:
+        return "create", None, "unproven"
+    return ("done" if waited >= LATE else "stop"), None, None
+
+
+def _hear(
+    connection: psycopg.Connection[Any], device: UUID, repo: str, sha: str, asked: Sequence[Asked], now: datetime
+) -> dict[UUID, Heard]:
+    """Keep the creations of the question and lock their rows; an ID that stands for another creation, or for one of
+    another device, is `409 id_conflict`."""
+    named = {
+        "device": device,
+        "repo": repo,
+        "sha": sha,
+        "now": now,
+        "ids": [one.id for one in asked],
+        "names": [one.name for one in asked],
+        "ages": [one.age for one in asked],
+        "attempts": [one.attempts for one in asked],
     }
+    connection.execute(HEAR, named)
+    rows = connection.execute(HEARD, named).fetchall()
+    known = {row[0]: tuple(row[1:4]) for row in rows}
+    if any(known.get(one.id) != (repo, sha, one.name) for one in asked):
+        raise HubError("id_conflict")
+    return {row[0]: Heard(*row[4:]) for row in rows}
+
+
+def judged(
+    connection: psycopg.Connection[Any],
+    device: UUID,
+    commit: tuple[str, str],
+    orgs: Sequence[str],
+    now: datetime,
+    *,
+    age: int,
+    creations: Sequence[Asked],
+    enabled: bool,
+) -> dict[str, Any]:
+    """The answer of the `POST` for `commit`, the repository in lower case and the SHA (module docstring), in the
+    caller's transaction: the rows of the creations are locked before the mirror is read, so what is decided is
+    decided on a record that is no older."""
+    repo, sha = commit
+    kept = _hear(connection, device, repo, sha, creations, now) if creations else {}
+    found = record(connection, repo, sha, orgs, now, enabled=enabled)
+    decisions, granted = list[dict[str, Any]](), list[tuple[UUID, str]]()
+    for one in creations:
+        heard = kept[one.id]
+        decision, run, reason = decide(one, heard, found, now)
+        if decision == "create" and heard.granted <= one.attempts and reason is not None:
+            granted.append((one.id, reason))
+        decisions.append(
+            {"id": str(one.id), "attempts": one.attempts, "decision": decision, "run": run, "reason": reason}
+        )
+    if granted:
+        ids, reasons = [ident for ident, _reason in granted], [reason for _ident, reason in granted]
+        connection.execute(GRANT, {"now": now, "ids": ids, "reasons": reasons})
+    settled = found.current and age >= SETTLED.total_seconds()
+    return {**found.body(), "settled": settled, "creations": decisions}

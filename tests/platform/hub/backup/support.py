@@ -1666,6 +1666,14 @@ class Estate:
                 ),
             ),
             (
+                # a check run creation of the device's CI controller without an answer, sent once more, every column
+                # filled (migration 20261231083000_ci_creation)
+                "INSERT INTO hub.ci_creation (id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at,"
+                " granted, reason, unproven_at) VALUES (%s, %s, 'invented-org/core', %s, 'agent/light', %s, 1, %s, 2,"
+                " 'unproven', %s)",
+                (new_id(), device.id, "a" * 40, now, now, now),
+            ),
+            (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"
                 " reachable, state, received_at) VALUES ('device', %s, %s, %s, 0.30000001192092896, 1024, true,"
                 " 'active', %s)",

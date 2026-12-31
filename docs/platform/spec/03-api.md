@@ -4743,6 +4743,7 @@ row a reader does not see.
     Since ADR-1191 V17 it also includes those of the write log for a report of the pull request watch (`readwait.PR_WATCH_ROUTE`).
     Since LISTS-TOOK-PART-MADE it also includes those of the write log for the page of the tasks of a pull request by a body (`readwait.PR_INVOLVEMENT_ROUTE`).
     Since LISTS-VIEWS it also includes those of the write log for the searches of a list (`readwait.SEARCH_ROUTES`).
+    Since #4670 it also includes those of the write log for the question of a device's CI controller for its check runs (`readwait.CI_REPORTS_ROUTE`).
     Since ADR-2813 it also includes those of `PUT /v1/orgs/{org}/unique-name` (its `org.unique_name` and the same two of its write log).
     Since ADR-1191 V52 it also includes those of `PUT /v1/github-identities/{id}/installation` (its `github.installation` and the same two of its write log).
     Since the amendment of 2026-12-26 of ADR-1153 it also includes those of `PUT /v1/orgs/{org}/merge-rules`.
@@ -7683,10 +7684,30 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: the full SHA of a commit → `{kept:true,current,check_runs:[{id,name,status,conclusion,as_of}],statuses:[{context,state}]}` or `{kept:false}`.
     What the App itself reported there under the names of a CI controller, `agent/<check>`, `agent/ci` and `agent/migrations` (`agent_hub.ghmirror.cireports`): its newest 200 check runs, newest first, and the newest state of each context.
     The CI controller of a device asks it after a creation without an answer, after a lost file and for the statuses that stand beside its check runs, and never GitHub (E-93).
-    `kept` false when the hub does not mirror the checks of the repository, or the device is assigned to no workgroup of its organization.
-    `current` true only while what is not named is missing at GitHub as well: the projector is not behind, no rebuild runs, no open reason names the commit, the delivery ledger was compared within 90 seconds and names no lost `check_run` or `status` of the last hour, and both lists are whole.
+    `kept` false when the hub does not mirror the checks of the repository, reads it only for the overview (`coordinated` false), no longer lists it, or the device is assigned to no workgroup of its organization.
+    `current` true only while what is not named is missing at GitHub as well, as far as GitHub delivered: no stored delivery of the repository waits for the projector (at most 200 waiting ones are looked at, so many count as behind),
+    no rebuild runs, no open reason names the commit, the delivery ledger was compared within 90 seconds and names no lost `check_run` or `status` of the last hour, and both lists are whole.
     A malformed or missing `head_sha` is `400 request_invalid`.
-    Read audit `read.device.github_mirror_ci_reports`
+    Read audit `read.device.github_mirror_ci_reports`.
+    Since #4670 only a runner from before the `POST` asks it
+- Endpoint: `POST /v1/device/github-mirror/{owner}/{name}/ci-reports` **(ADR-4550 amendment 2, #4670)**
+  - Right: device:wg
+  - Request → Response: `{head_sha,age,creations:[{id,name,age,attempts,known,given_up}]}` → the answer of the `GET` with `settled` and `creations:[{id,attempts,decision,run,reason}]`.
+    The CI controller of a device sends the commit, how many seconds it runs (`age`) and at most 50 check run creations whose answer never came:
+    their own ID, the name of the check run, the seconds since the first attempt, the number of attempts, the newest check run of the name it knows (0 for none) and `given_up` once it no longer waits for that creation.
+    `settled` is true when the record is `current` and the controller runs for at least 120 seconds, so it holds everything the App wrote before.
+    The hub decides what the controller does with each creation (E-76) and keeps it in `ci_creation`:
+    - `adopt` with `run`: a check run of that name, newer than `known`, whose time is at most 60 seconds before the creation.
+    - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, so no check run exists.
+    - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation.
+    - `stop`: that one attempt is spent and its answer did not come either; the hub still looks for the run and still grants `absent`.
+    - `wait`: none of these yet. `done`: a creation that is `given_up` is proven missing, or nothing settled a creation for a day.
+
+    A granted `create` is answered again until the controller names one more attempt, so neither a lost answer nor a restart of the hub or the controller grants a second one.
+    `kept` false answers `creations` too: then nothing is ever adopted or proven.
+    An ID of another device or another creation is `409 id_conflict`, a malformed body or an ID named twice `400 request_invalid`.
+    A runner from before #4670 asks the `GET` and holds these times itself; a hub from before it answers `404 not_found`, and the controller creates nothing again and asks later.
+    Audit: the write log's row `request.write`, which waits for its place while the audit lock is held (`readwait.CI_REPORTS_ROUTE`)
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/actions/runs?session=<id>&operation=<id>&number=<n>|ref=<ref>` **(ADR-2032 S9e, #3054)**
   - Right: device:wg
   - Request → Response: as above → `{kept:true,head_sha,as_of?,total,runs:[{id,name,event,status,conclusion,run_attempt,html_url,failed}]}` or `{kept:false,reason,through?}`.

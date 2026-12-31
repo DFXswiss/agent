@@ -48,6 +48,14 @@
       "section": "6.1"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/github-mirror/{owner}/{name}/ci-reports",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
       "method": "GET",
       "path": "/v1/device/github-mirror/{owner}/{name}/actions/runs",
       "rights": [

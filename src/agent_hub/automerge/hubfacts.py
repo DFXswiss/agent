@@ -367,6 +367,10 @@ MIGRATIONS_UNREAD = "migrations_unread"
 """The kept fact, only ever `True`, of a build whose `migrations` is `failure` because the checks of the head or the
 migration series of the base did not read, not because a migration failed: the status of a resting task
 (`agent_hub.attention.pulls`) tells the two apart by it. No part of auto-merge's facts key or decision (`facts_of`)."""
+MIGRATIONS_SHOWN = "migrations_shown"
+"""The kept fact with what a page shows for the migrations of the head (`_migrations_shown`), absent while nothing is
+judged. The build works it out, a read only passes it on (`agent_hub.pulls.read`, KONZEPT E-101), and facts of a build
+from before this field show nothing. No part of auto-merge's facts key or decision (`facts_of`)."""
 CHANGES_BY = "changes_by"
 """The kept fact with GitHub's IDs of the reviews that request changes now, absent while none does: the coordinator
 orders each request once (`agent_hub.coordinator.finish`). No part of auto-merge's facts key or decision
@@ -3005,12 +3009,26 @@ async def build(
             "red_checks": red,
         }
     )
+    facts.update(_migrations_shown(facts))
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
     await _still(
         read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, tip=tip, definition=definition,
         files=judged_files,
     )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
+
+
+def _migrations_shown(facts: Mapping[str, Any]) -> dict[str, str]:
+    """`MIGRATIONS_SHOWN` as the merge takes the judgement (`agent_hub.automerge.rules.migrations`): `failed`, `pending`
+    also while a head with a migration has no judgement, `passed` only for a head that changes a migration. Nothing for
+    no declared series, no migration, or a judgement that did not read."""
+    state = facts.get("migrations")
+    if facts.get(MIGRATIONS_UNREAD):
+        return {}
+    shown = {"failure": "failed", "pending": "pending"}
+    if facts.get("migration_files") is True:
+        shown |= {"success": "passed", "missing": "pending"}
+    return {MIGRATIONS_SHOWN: shown[state]} if state in shown else {}
 
 
 async def _still(
@@ -4870,7 +4888,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     newer than it (`review_columns.released`), and the facts key follows them."""
     facts = dict(found.facts)
     rows_open = checks.rows_state(facts) != "success"
-    alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, release_hold.KEY, check_details.KEY)
+    alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, MIGRATIONS_SHOWN, release_hold.KEY, check_details.KEY)
     kept_apart = (
         checks.LIFECYCLE_OPEN,
         checks.IGNORED,

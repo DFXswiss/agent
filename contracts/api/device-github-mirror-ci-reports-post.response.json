@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-ci-reports-post.response.json",
+  "title": "POST /v1/device/github-mirror/{owner}/{name}/ci-reports response",
+  "description": "The record of the commit as in device-github-mirror-ci-reports.response.json (kept, and with kept true current, check_runs and statuses), settled and one decision per creation asked for. settled: the record is whole for everything the App wrote before the controller began. decision: adopt (run is the check run of that creation), wait (create nothing, ask again), create (the creation may be sent once more; reason absent: the record proves it made none, unproven: nothing proves it, granted once per creation), stop (that one is spent: do not send it again, ask again), done (look for its check run no more). attempts repeats the number asked for; a controller that sent the creation again meanwhile does not follow the decision. With kept false the hub mirrors no checks for the device there (the cases of the GET), and nothing is adopted or proven.",
+  "type": "object",
+  "properties": {
+    "kept": {
+      "type": "boolean"
+    },
+    "current": {
+      "type": "boolean"
+    },
+    "check_runs": {
+      "$ref": "device-github-mirror-ci-reports.response.json#/properties/check_runs"
+    },
+    "statuses": {
+      "$ref": "device-github-mirror-ci-reports.response.json#/properties/statuses"
+    },
+    "settled": {
+      "type": "boolean"
+    },
+    "creations": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          },
+          "decision": {
+            "enum": [
+              "adopt",
+              "wait",
+              "create",
+              "stop",
+              "done"
+            ]
+          },
+          "run": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "enum": [
+              "absent",
+              "unproven",
+              null
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "attempts",
+          "decision",
+          "run",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "kept",
+    "settled",
+    "creations"
+  ],
+  "additionalProperties": false
+}

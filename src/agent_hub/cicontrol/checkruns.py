@@ -189,8 +189,9 @@ class Run:
 class Writes:
     """The writes of one pass, each within the shared budget."""
 
-    def __init__(self, context: Any, writer: Any, budget: live.Pace) -> None:
-        self.pool, self.writer, self.budget = context.pool, writer, budget
+    def __init__(self, context: Any, writer: Any, budget: live.Pace, *, read_at: datetime) -> None:
+        """`read_at`: a time before the read the writes stand on."""
+        self.pool, self.writer, self.budget, self.read_at = context.pool, writer, budget, read_at
         self.now: datetime = context.clock()
         self.count = 0
 
@@ -240,7 +241,8 @@ def unseen(words: Words, newest: Run | None) -> datetime | None:
 
     A check run of a check shows the start before its own creation, one that says the check waits shows none. Nor does
     the first one of the aggregate while it waits: a check may have begun between the read of the pass that made it and
-    its creation. The aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows
+    its creation. A later one of the aggregate that waits was asked for, by its row, before that read (`_create`), so
+    such a start is later than it. The aggregate runs on while one of its checks follows the other, so an unfinished one that runs shows
     every start, and one that ended every start up to its end."""
     if newest is None or newest.ident is None or (newest.phase == QUEUED and newest.n == 1):
         return min(words.starts, default=None)
@@ -317,7 +319,8 @@ def _create(
     again = newest is not None and newest.ident is None
     ident = newest.id if newest is not None and again else UUID(uuid7(int(writes.now.timestamp() * 1000)))
     count = 1 if newest is None else newest.n + (0 if again else 1)
-    asked = writes.now if began is None else max(writes.now, began)  # `unseen` compares the two
+    # `unseen` compares it with the starts: one that says "waits" shows none from after the read it stands on
+    asked = writes.read_at if phase == QUEUED else writes.now if began is None else max(writes.now, began)
     run = Run(ident, words.context, count, None, phase, words.text, asked, SENDING)
     row = {"id": run.id, "head": target.id, "org": target.org, "name": run.name, "n": run.n, "phase": phase}
     row |= {"said": run.said, "now": asked, "failure": SENDING}

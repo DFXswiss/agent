@@ -397,7 +397,8 @@ def write(context: Any, *, led: bool = True) -> int:
     now, records = context.clock(), context.config.features.enabled(RECORDS_DECIDE)
     owing: list[tuple[int, Turn]] = []
     due = _every_due(context, now, records)
-    writes = Writes(context, WRITER[0], live.PACE[0])  # after the read: no start it saw is later than the pass's time
+    # after the read: no start it saw is later than the time of the writes, and none it did not see is before `now`
+    writes = Writes(context, WRITER[0], live.PACE[0], read_at=now)
     for head, turn, rank in due:
         if turn is None:
             _move(context, head, head.post_after, now + AGAIN)

@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["device_id", "uuid"],
+    ["repo", "text"],
+    ["head_sha", "text"],
+    ["name", "text"],
+    ["sent_at", "timestamp with time zone"],
+    ["attempts", "integer"],
+    ["attempted_at", "timestamp with time zone"],
+    ["granted", "integer"],
+    ["reason", "text"],
+    ["unproven_at", "timestamp with time zone"]
+  ],
+  "plaintext_allowed": [
+    "head_sha",
+    "name",
+    "reason",
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261231083000_ci_creation: a check run creation of a device's CI controller without an answer, and how often the hub lets it be sent (ADR-4550)"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261231083000_ci_creation)"
+    ]
+  }
+}
