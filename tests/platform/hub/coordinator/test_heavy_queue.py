@@ -578,6 +578,21 @@ def test_the_waits_for_a_red_base_share_one_bound_per_head() -> None:
     assert (fresh.wait_reason, fresh.base_used, fresh.wait_until) == ("base_red", 0, NOW + 10 * hour)
 
 
+def test_the_wait_for_a_red_base_moves_the_one_deadline_of_the_checks() -> None:
+    """The head waited one hour for its checks and five for its base: five hours are left for the checks, not none."""
+    hour = timedelta(hours=1)
+    pending = led(review1=clean(1), ci="pending", records=True, wait=("checks_pending", None, ()))
+    runs = step(pending, machine.State())
+    assert (runs.step, runs.checks_since) == (machine.CHECKS, NOW)
+    waits = step(led(**BASED), runs, hour)
+    assert (waits.wait_reason, waits.checks_since) == (machine.BASE_RED, NOW)
+    again = step(pending, waits, 6 * hour)
+    assert (again.wait_reason, again.base_used, again.checks_since) == ("checks_pending", 18000, NOW + 5 * hour)
+    assert step(pending, again, 11 * hour).wait_reason == "checks_pending"
+    late = cast(machine.Order, step(pending, again, 11 * hour + MINUTE).order)
+    assert (late.kind, late.reason) == ("ask", machine.CHECKS_REASON)
+
+
 def test_a_base_that_turned_green_in_between_gives_no_new_time() -> None:
     hour = timedelta(hours=1)
     waits = step(led(**BASED), machine.State())

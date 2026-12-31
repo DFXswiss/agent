@@ -188,6 +188,17 @@ def test_a_maximum_that_is_none_leaves_the_conflict(wrong: str) -> None:
     assert merged(good, good, bad) is None
 
 
+@pytest.mark.parametrize("header", [TIMES, TIMES.removesuffix(",ignored_until")])
+def test_a_row_with_a_maximum_below_a_header_without_it_leaves_the_conflict(header: str) -> None:
+    """The merge would write the row without its maximum, and nobody would see it."""
+    row = f"GET /v1/a,{TIME_ROWS[2]}"
+    good = listed(header, row if header == TIMES else row.removesuffix(","))
+    odd = listed(header, f"{row},900,It waits.")
+    assert merged(good, good, good) == good
+    assert merged(good, odd, good) is merged(good, good, odd) is merged(odd, good, good) is None
+    assert merged(good, odd, listed(FULL, f"{row},900,It waits.")) is None
+
+
 def test_rows_of_one_side_stay_and_a_removed_one_goes() -> None:
     kept, gone, mine, held = (f"hub/{name},{TEST_ROWS[2]}" for name in ("kept", "gone", "a", "z"))
     old = listed(TESTS, gone, kept)

@@ -105,8 +105,9 @@ All of this holds while the hub leads.
 - A review may start on a head its author pushes over an hour later; the machine then starts the head's steps again as for every new head.
 - The audit and the merge conditions keep the values `quick_checks` and `quick_running` for older rows.
 - A runner hands no prompt with a job of an earlier prompt whose delivery the hub has not taken yet; it waits for that report and the listing after it (`agent_runner.notices.delivery._overlaps`).
-- No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over the prompt's `id` alone, so a job that came later is listed again.
-  A runner that restarts between the hand-over of a prompt and its report therefore has its further jobs handed a second time; that is rare and costs one repeated job.
+- No guest changes: a runner reports `covers` as it was listed, and after a repeated hand-over exactly the jobs the prompt held, so a job that came later is listed again.
+  Since #4699 the runner keeps that list with the prompt before the guest gets it (`agent_runner.notices.delivery.taken`), so a restart between the hand-over and its report hands no job a second time.
+  An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
 
 - A job handed into a turn a person began does not end that instruction: when the session then stops early, the early-stop check continues it (`mid` of the audit row, `earlystop.store.handed_job`).
 - Jobs that do not fit one prompt (`texts.TEXT_MAX`) are several, and the later one says that the work before it goes on.

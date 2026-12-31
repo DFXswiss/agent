@@ -29,7 +29,9 @@ account, or whose task ended, has no link auto-merge would still take and so was
   this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
   link appears later; such a head is merged by a person or after a new push. A refusal whose reason passes (a new
   policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
-  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops.
+  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops. A
+  request GitHub gave no answer (`PASSING`) says nothing about the head and is none of them: the next one follows at
+  the pace of the executor's growing waits (`merging.executor`).
 - **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
   `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
   place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
@@ -89,15 +91,17 @@ or a person's cancel, this path asks nothing more for the head. Every other end 
 `store.MAX_REFUSALS` times per head, as a link's decision counts its unclear ends."""
 _REFUSALS: LiteralString = "3"
 """`store.MAX_REFUSALS` as SQL (a test keeps them equal)."""
+PASSING: LiteralString = "('unclear', 'read_failed')"
+"""`merging.requests.PASSING_ENDS` as SQL (a test keeps them equal): the ends `failed` that count for no head."""
 
 
 def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
     of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
     runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended. One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from turning the `EXISTS` into one
-    hashed read of every merge request (it did so in the window of `hubdecide._UNLINKED_PULLS`, 3,000 rows of the
-    measuring run of #3829, growing with all requests)."""
+    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from
+    turning the `EXISTS` into one hashed read of every merge request (it did so in the window of
+    `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
     of_head: LiteralString = (
         "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
         " AND m.head_sha = p.head_sha"
@@ -109,7 +113,9 @@ def head_asked(repo: LiteralString) -> LiteralString:
         + LASTING
         + ") OFFSET 0) OR (SELECT count(*) "
         + of_head
-        + " AND m.origin = 'owner') >= "
+        + " AND m.origin = 'owner' AND (m.state = 'failed' AND m.reason IN "
+        + PASSING
+        + ") IS NOT TRUE) >= "
         + _REFUSALS
         + ")"
     )

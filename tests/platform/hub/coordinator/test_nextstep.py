@@ -1169,6 +1169,7 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
     rerun = cases.facts(**cases.RED, hub_reruns=True, hub_reran=at + 10 * minute)
     pending = cases.facts(review1=cases.clean(1), records=True, ci="pending", wait=("checks_pending", None, ()))
     checks = cases.step(pending, State())
+    absent = replace(pending, leads=True, light_absent=True, wait=("light_missing", None, ()))
     unmerged = replace(led, carriable=frozenset({1}), review2_unread=True, mergeable="unknown", fix_open=True)
     unmerged = replace(unmerged, helpers_read=True, helper_quiet_since=at)
     ended_job = replace(
@@ -1239,6 +1240,27 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             State(),
             0 * minute,
             "not_tied",
+            at + machine.CHECKS_WAIT,
+        ),
+        "held checks": (
+            replace(pending, leads=True, rows_open=True, wait=("checks_held", None, ())),
+            State(),
+            0 * minute,
+            "checks_held",
+            at + machine.LIGHT_WAIT,
+        ),
+        "light checks without a run after the newest start": (
+            replace(absent, light_tried=at + 4 * minute),
+            cases.step(absent, State()),
+            5 * minute,
+            "light_missing",
+            at + 4 * minute + machine.LIGHT_WAIT,
+        ),
+        "checks after another step of the same head": (
+            replace(pending, leads=True),
+            replace(cases.step(replace(pending, leads=True), State()), step="rerun", since=at + 5 * minute),
+            10 * minute,
+            "checks_pending",
             at + machine.CHECKS_WAIT,
         ),
         "unread review beside its running job": (

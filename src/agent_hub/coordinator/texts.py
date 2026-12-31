@@ -172,7 +172,8 @@ REASON_TEXT = {
     machine.NO_PUSH: f"no new head came within {int(machine.FIX_WAIT.total_seconds() // 3600)} hours after the last"
     " fix job",
     machine.CHECKS_REASON: "the checks of the head did not finish within"
-    f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours",
+    f" {int(machine.CHECKS_WAIT.total_seconds() // 3600)} hours, or never started or are held, so that nothing turns"
+    " them green by itself",
     machine.PR_TEXT: "its title or text does not keep the repository's rules",
     machine.SUMMARY_MISSING: "its text lacks a summary block the repository requires",
     machine.MIGRATIONS: "its migrations do not fit the tip of the base branch",
@@ -518,12 +519,26 @@ RERUN_STEPS = (
 )
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
+OUTSIDE_STEP = (
+    " For a failure the change did not cause, write the failed check, its cause and the line of the log that proves it"
+    " into the pull request's text. Then make one new head for that cause: bring the base in with github.merge_base,"
+    " commit with merge: true and push; when it answers up_to_date, commit with allow_empty: true instead and push. The"
+    " clean reviews are carried over to such a head and its checks start anew. When the text names the same cause"
+    " already, that head was made: make no second one, but repair the cause itself on the branch. Only when that is"
+    " technically impossible for you, say so with the cause in your answer."
+)
+"""What a fix job says of a red check the change did not cause where no session may re-run it: one new head per cause,
+never a loop. The hub starts a run that a runner or GitHub ended once more by itself (`machine.Facts.timed_out`); a
+merge of the base and an empty commit keep the clean reviews (`agent_hub.pulls.review_carry`)."""
 PLATFORM_FIX_STEP = (
     "3. The platform runs this repository's light checks itself (agent/*) and no runner takes its GitHub jobs: never"
-    " re-run a GitHub run. For a failure the change did not cause, name the cause and the failed check in your"
-    " answer and in the pull request's text."
+    " re-run a GitHub run." + OUTSIDE_STEP
 )
 """The last step of a fix job of a repository whose light checks the platform runs (`light.PLATFORM`)."""
+MANUAL_FIX_STEP = (
+    "3. Never re-run CI automatically: the repository does not leave the retry to a session." + OUTSIDE_STEP
+)
+"""The last step of a fix job of a repository that leaves no retry to a session (`light.manual_retry`)."""
 PLATFORM_RERUN_STEP = (
     "1. Do not re-run this run: the platform runs this repository's light checks itself (agent/*) and no runner takes"
     " its GitHub jobs. Report the failed check and end this job; the hub then gives the fix job."
@@ -792,10 +807,7 @@ def _red(order: Order, repo: str) -> list[str]:
         if light.platform_runs(repo):
             steps[-1] = PLATFORM_FIX_STEP
         elif light.manual_retry(repo):
-            steps[-1] = (
-                "3. Never re-run CI automatically: the repository does not leave the retry to a session. For an"
-                " unrelated failure, name the cause and the failed check in your answer and in the pull request's text."
-            )
+            steps[-1] = MANUAL_FIX_STEP
         if order.records and (order.findings or order.comment_id is not None):
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
         elif order.comment_id is not None:
