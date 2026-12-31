@@ -777,9 +777,9 @@ class Reader:
         repository meanwhile (`store.superseded`). Where GitHub failed on the default branch and gave no name
         (`Page.default_read` false; Review 2 of #4558, point 3; Review 1 of #4589) the row keeps the branch it has
         under its lock (`store.write_repo`): an error never writes NULL over the branch the hub knows, nor a branch this
-        read saw before over one another reader stored since (follow-up of #4589). Whether an answer changed, the open pull requests into a branch found at another head
-        (`store.write_branch`), which this reconciliation reads again, and the default branch the row has now, which
-        the reconciliation counts with."""
+        read saw before over one another reader stored since (follow-up of #4589). Else whether an answer changed,
+        the open pull requests into a branch found at another head (`store.write_branch`), which this reconciliation
+        reads again, and the default branch the row has now, which the reconciliation counts with."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)

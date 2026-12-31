@@ -789,9 +789,9 @@ def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_
     """Review 1 of #4589, follow-up (MEDIUM): a reader whose first page GitHub failed on the default branch, without a
     name, wrote the branch its pass had read before (`store.listed`) and counted with it; another reader that stored
     `trunk` meanwhile lost it to the older `develop`. Here the other reader holds the row with `trunk` while this read
-    takes its lock to write the repository (`store.superseded`), and commits once this one waits for it. Now the branch the row has under its lock
-    stays, and the reconciliation counts with it (`store.write_repo`, `derive.counting_base`). Red on develop at
-    6557536f: `develop` was written over `trunk` and counted."""
+    takes its lock to write the repository (`store.superseded`), and commits once this one waits for it. Now the branch
+    the row has under its lock stays, and the reconciliation counts with it (`store.write_repo`,
+    `derive.counting_base`). Red on develop at 6557536f: `develop` was written over `trunk` and counted."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     assert stored_branch(scene) == "develop"
