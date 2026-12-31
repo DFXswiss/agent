@@ -546,7 +546,7 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
     assert situation.refresh(task)
     body = _get(situation, task)
-    assert (body["attention"]["category"], body["attention"]["reason"]) == ("working", "model_retry")
+    assert (body["attention"]["category"], body["attention"]["reason"]) == ("blocked", "model_retry")
     assert body["retry_at"] == body["attention"]["wait_until"] == format_time(due)
     # a record that outranks the continuation carries no time of it: the task still names it
     situation.desk.execute(

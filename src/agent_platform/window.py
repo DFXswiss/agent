@@ -920,6 +920,12 @@ RECORDS = {
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
+    ("blocked", "github_wait"): (
+        "An action of the session waits for GitHub's quota; it goes on by itself when the quota is back."
+    ),
+    ("blocked", "model_retry"): (
+        "The model provider refused the session's last request for a while; its turn goes on by itself."
+    ),
     ("blocked", "urgency_hold"): (
         "The session is paused by its task's urgency while its organization's free subscription quota is low; it"
         " goes on by itself once the quota is at the threshold of its urgency or above and the pause has lasted at"
@@ -967,8 +973,11 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
         return f"The session's start is stuck: {REASONS['session_start_stuck']}"
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
-    waits = state in ("working", "idle") and hub_next(answer) == "continues"  # a wait is no work (KONZEPT E-106)
-    return REASONS["task_continues"] if waits else STATES.get(str(state), WORKS)
+    # a wait is no work, and what nobody knows is said as such (KONZEPT E-106)
+    stands = {"continues": "task_continues", "unknown": "task_unknown"}.get(str(hub_next(answer)))
+    if stands is not None and state in ("working", "idle"):
+        return REASONS[stands]
+    return STATES.get(str(state), WORKS)
 
 
 def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:

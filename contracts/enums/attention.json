@@ -33,7 +33,9 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
-        "model_refused"
+        "model_refused",
+        "github_wait",
+        "model_retry"
       ]
     },
     {

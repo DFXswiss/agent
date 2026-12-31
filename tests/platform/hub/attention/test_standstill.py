@@ -1,12 +1,13 @@
-"""The count of the standstills with open work (ADR-4783, `agent_hub.attention.standstill`): once per standstill after
-ten minutes, with whether the record names a reason; the next step of the hub is stored and derived once for old
-records."""
+"""The count of the standstills with open work (ADR-4783, `agent_hub.attention.standstill`): once per cause after ten
+minutes, with whether the record names a reason, by the beginning of the whole standstill; what counts as open work; and
+the next step of the hub, stored and derived again where a record lacks it or contradicts it."""
 
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -14,10 +15,12 @@ import pytest
 from agent_hub.attention import jobs, standstill
 from agent_hub.attention.derive import UNNAMED_REASONS
 from agent_hub.audit import chain
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
 from tests.platform.hub.attention.test_pulls import Pulls
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -29,10 +32,27 @@ def _details(situation: Situation) -> list[dict[str, Any]]:
     return [row[3] for row in audit_rows(situation.desk, standstill.AUDIT)]
 
 
-def _resting(situation: Situation, *, todos: int = 0) -> str:
-    """An idle task with `todos` open to-dos and its derived record."""
+def _open_todo(situation: Situation, task: str) -> None:
+    """An open to-do of the task, as an order leaves it."""
+    now = situation.hub.clock()
+    situation.desk.execute(
+        "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, created_at, state, state_at)"
+        " VALUES (%s, %s, %s, %s, 1, 'order', %s, 'open', %s)",
+        new_id(),
+        situation.desk.org,
+        situation.desk.wg,
+        task,
+        now,
+        now,
+    )
+    situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", task)
+
+
+def _resting(situation: Situation, *, todo: bool = False) -> str:
+    """An idle task, with an open to-do where `todo`, and its derived record."""
     task = situation.insert_task(situation.desk.wg, situation.scene.writer.id, state="idle")
-    situation.desk.execute("UPDATE hub.task SET open_todos = %s WHERE id = %s", todos, task)
+    if todo:
+        _open_todo(situation, task)
     situation.refresh(task)
     return task
 
@@ -42,6 +62,21 @@ def _stored(situation: Situation, task: str) -> str | None:
     return found if found is None else str(found)
 
 
+def _refused(situation: Situation, session: str) -> None:
+    """The guest refused a prompt: consumed without a turn."""
+    row = AuditRow(
+        at=situation.hub.clock(),
+        actor_kind="device",
+        actor_id=UUID(situation.scene.device.id),
+        action="session.prompt_refused",
+        result="ok",
+        session_id=UUID(session),
+        detail={"reason": "unregistered"},
+    )
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        append_audit(connection, row)
+
+
 def test_the_job_is_discovered() -> None:
     [found] = [job for job in concat_sequences(JOBS) if job.name == "attention.standstill"]
     assert found.run is standstill.count
@@ -49,7 +84,7 @@ def test_the_job_is_discovered() -> None:
 
 
 def test_a_task_with_open_work_is_counted_once_after_ten_minutes(situation: Situation) -> None:
-    _resting(situation, todos=1)
+    _resting(situation, todo=True)
     _resting(situation)  # nothing is open: no standstill
     situation.hub.clock.advance(9 * 60)
     assert _run(situation) == 0
@@ -60,39 +95,80 @@ def test_a_task_with_open_work_is_counted_once_after_ten_minutes(situation: Situ
     assert _run(situation) == 0  # the same standstill
 
 
-def test_a_named_reason_is_counted_as_named_and_a_new_standstill_again(situation: Situation) -> None:
-    task = _resting(situation, todos=1)
-    set_reason = "UPDATE hub.task_attention SET category = 'blocked', reason = 'model_refused' WHERE task_id = %s"
-    situation.desk.execute(set_reason, task)
+def test_open_work_younger_than_ten_minutes_is_no_standstill_of_an_old_rest(situation: Situation) -> None:
+    task = _resting(situation)
+    situation.hub.clock.advance(3600)
+    _open_todo(situation, task)
+    situation.hub.clock.advance(599)
+    assert _run(situation) == 0
+    situation.hub.clock.advance(1)
+    assert _run(situation) == 1
+    assert _details(situation)[0]["stood_s"] == 3600 + 600  # the age of the whole standstill
+
+
+def test_a_standstill_is_counted_as_named_and_again_when_its_reason_goes(situation: Situation) -> None:
+    """A task that first stood for a known reason and then without one is found, with the age of the whole standstill;
+    another named reason after the first one is the same standstill."""
+    task = _resting(situation, todo=True)
+    name = (
+        "UPDATE hub.task_attention SET category = 'blocked', reason = %s, hub_next = 'person', since = %s"
+        " WHERE task_id = %s"
+    )
+    situation.desk.execute(name, "model_refused", situation.hub.clock(), task)
     situation.hub.clock.advance(601)
     assert _run(situation) == 1
-    situation.refresh(task)  # back to `done/idle`: another standstill begins now
+    situation.desk.execute(name, "session_failed", situation.hub.clock(), task)
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 0
+    situation.refresh(task)  # `done/idle`: from now on nothing says why it stands
     assert _run(situation) == 0
     situation.hub.clock.advance(601)
     assert _run(situation) == 1
-    assert [(row["reason"], row["named"]) for row in _details(situation)] == [("model_refused", True), ("idle", False)]
+    assert [(row["reason"], row["named"], row["stood_s"]) for row in _details(situation)] == [
+        ("model_refused", True, 601),
+        ("idle", False, 1803),
+    ]
 
 
 def test_a_working_and_a_closed_task_are_never_counted(situation: Situation) -> None:
     for state in ("working", "closed"):
         task = situation.insert_task(situation.desk.wg, situation.scene.writer.id, state=state)
-        situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", task)
+        _open_todo(situation, task)
         situation.refresh(task)
     situation.hub.clock.advance(3600)
     assert _run(situation) == 0
 
 
+def test_a_stuck_record_beside_a_working_subagent_is_not_counted(situation: Situation) -> None:
+    """The record names what a person must decide while something of the task still works: it does not stand still."""
+    task, session = situation.working()
+    _open_todo(situation, task)
+    situation.hub.clock.advance(1)
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="helper")
+    child = answer["child_session_id"]
+    situation.scene.sessions[child] = (task, situation.desk.wg)
+    situation.ops.finish(operation)
+    situation.step(child, "working")
+    situation.refused(session, "github.push", "secret_detected")
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("blocked", "operation_refused")
+    situation.hub.clock.advance(3600)
+    assert _run(situation) == 0
+    situation.step(child, "idle")
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    assert _details(situation) == [{"reason": "operation_refused", "named": True, "open": "todo", "stood_s": 601}]
+
+
 def test_a_prompt_nobody_took_is_open_work(situation: Situation) -> None:
     task, session = situation.working()
     situation.step(session, "idle")
+    assert _stored(situation, task) == "nothing"
+    situation.hub.clock.advance(300)
     situation.prompt(task)
-    situation.desk.execute(
-        "UPDATE hub.task_attention SET category = 'done', reason = 'idle', since = %s WHERE task_id = %s",
-        situation.hub.clock() - timedelta(minutes=5),
-        task,
-    )
+    assert _stored(situation, task) == "continues"  # the hub hands it on
     situation.hub.clock.advance(9 * 60)
-    assert _run(situation) == 0  # the record is old enough, the prompt is not
+    assert _run(situation) == 0  # the task rests long enough, the prompt does not wait long enough
     situation.hub.clock.advance(61)
     assert _run(situation) == 1
     assert _details(situation)[0]["open"] == "prompt"
@@ -105,6 +181,7 @@ def test_a_prompt_sent_during_a_turn_and_never_taken_is_open_work_and_a_withdraw
     situation.hub.clock.advance(5)
     situation.prompt(task)
     situation.step(session, "idle")
+    assert _stored(situation, task) == "continues"
     [(event,)] = situation.desk.rows(
         "SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt' ORDER BY received_at DESC LIMIT 1", task
     )
@@ -119,6 +196,38 @@ def test_a_prompt_sent_during_a_turn_and_never_taken_is_open_work_and_a_withdraw
     situation.desk.execute("DELETE FROM hub.prompt_withdrawal WHERE event_id = %s", event)
     assert _run(situation) == 1
     assert _details(situation)[0]["open"] == "prompt"
+
+
+@pytest.mark.parametrize("taken_by", ["turn", "refusal"])
+def test_of_two_prompts_sent_during_a_turn_the_second_waits_until_it_is_taken_too(
+    situation: Situation, taken_by: str
+) -> None:
+    """Every later turn, and every refusal of the guest, takes one prompt: the newer one still waits after the first."""
+    task, session = situation.working()
+    situation.hub.clock.advance(5)
+    situation.prompt(task)
+    situation.prompt(task)
+    situation.step(session, "idle")
+    situation.hub.clock.advance(5)
+
+    def take() -> None:
+        if taken_by == "turn":
+            situation.step(session, "working")
+            situation.step(session, "idle")
+        else:
+            situation.hub.clock.advance(1)
+            _refused(situation, session)
+        situation.refresh(task)
+
+    take()
+    assert _stored(situation, task) == "continues"
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    assert _details(situation)[0]["open"] == "prompt"
+    take()
+    assert _stored(situation, task) == "nothing"
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 0
 
 
 def test_an_open_pull_request_is_open_work_and_an_ended_one_is_not(situation: Situation) -> None:
@@ -138,38 +247,70 @@ def test_an_open_pull_request_is_open_work_and_an_ended_one_is_not(situation: Si
     assert detail["named"] is (detail["reason"] not in UNNAMED_REASONS)
 
 
-def test_a_wait_with_a_time_is_counted_as_named_and_a_question_of_a_working_task_is_not_counted(
-    situation: Situation,
-) -> None:
+def test_an_open_obligation_of_a_merge_is_open_work(situation: Situation) -> None:
+    task = _resting(situation)
+    situation.desk.execute(
+        "INSERT INTO hub.merge_obligation (id, org_id, wg_id, task_id, epoch, tag, opened_at)"
+        " VALUES (%s, %s, %s, %s, 1, %s, %s)",
+        new_id(),
+        situation.desk.org,
+        situation.desk.wg,
+        task,
+        "t" * 42 + "A",
+        situation.hub.clock(),
+    )
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    assert _details(situation) == [{"reason": "idle", "named": False, "open": "merge", "stood_s": 601}]
+
+
+def test_a_wait_is_counted_as_named_also_while_the_task_state_says_working(situation: Situation) -> None:
+    """A wait for GitHub's quota, and a task whose operation only waits for a test machine: both stand still."""
     task, session = situation.working()
-    situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", task)
+    _open_todo(situation, task)
     until = situation.hub.clock() + timedelta(hours=1)
     situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
     situation.step(session, "idle")
     assert _stored(situation, task) == "continues"
-    asks = situation.insert_task(situation.desk.wg, situation.scene.writer.id, state="working")
-    situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", asks)
-    situation.refresh(asks)
+    queued, other = situation.working()
+    _open_todo(situation, queued)
+    operation = new_id()
+    now = situation.hub.clock()
     situation.desk.execute(
-        "UPDATE hub.task_attention SET category = 'needs_decision', reason = 'assigned', hub_next = 'person'"
-        " WHERE task_id = %s",
-        asks,
+        "INSERT INTO hub.operation (id, task_id, session_id, org_id, wg_id, device_id, actor_id, type, state,"
+        " created_at, decided_at) SELECT %s, task_id, id, org_id, wg_id, device_id, owner_id, 'test.run', 'executing',"
+        " %s, %s FROM hub.session WHERE id = %s",
+        operation,
+        now,
+        now,
+        other,
     )
+    situation.refresh(queued)
+    assert _stored(situation, queued) == "works"  # its turn still runs
+    situation.step(other, "idle")
+    assert (situation.kind(queued), _stored(situation, queued)) == (("working", "operation"), "continues")
     situation.hub.clock.advance(601)
-    assert _run(situation) == 1
-    assert _details(situation) == [{"reason": "github_wait", "named": True, "open": "todo", "stood_s": 601}]
+    assert _run(situation) == 2
+    assert sorted((row["reason"], row["named"], row["open"]) for row in _details(situation)) == [
+        ("github_wait", True, "todo"),
+        ("operation", True, "todo"),
+    ]
 
 
-def test_a_next_step_that_contradicts_its_category_is_derived_again(situation: Situation) -> None:
+@pytest.mark.parametrize("contradiction", ["works", "NULL"])
+def test_a_next_step_that_is_missing_or_contradicts_its_category_is_derived_again(
+    situation: Situation, contradiction: str
+) -> None:
     """A hub of the release before changes the category of a record and leaves its `hub_next` (rolling start)."""
     task = _resting(situation)
-    situation.desk.execute("UPDATE hub.task_attention SET hub_next = 'works' WHERE task_id = %s", task)
+    value = None if contradiction == "NULL" else contradiction
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = %s WHERE task_id = %s", value, task)
     assert _run(situation) == 0
     assert _stored(situation, task) == "nothing"
 
 
 def test_two_passes_side_by_side_count_a_standstill_once(situation: Situation) -> None:
-    _resting(situation, todos=1)
+    _resting(situation, todo=True)
     situation.hub.clock.advance(601)
     with ThreadPoolExecutor(2) as pool:
         counted = list(pool.map(lambda _pass: _run(situation), range(2)))
@@ -182,12 +323,21 @@ def test_a_record_of_an_older_release_says_unknown_until_the_job_derives_it(
 ) -> None:
     task = _resting(situation)
     assert _stored(situation, task) == "nothing"
-    situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL WHERE task_id = %s", task)
+    began = situation.record(task)
+    assert began is not None
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET hub_next = NULL, stands_since = NULL, cause_since = NULL WHERE task_id = %s",
+        task,
+    )
+    situation.hub.clock.advance(60)
     path = f"/v1/tasks/{task}"
-    assert situation.scene.writer.browser.get(path).json()["attention"]["hub_next"] == "unknown"
+    older = situation.scene.writer.browser.get(path).json()["attention"]
+    assert (older["hub_next"], older["stands_since"]) == ("unknown", None)
     published.clear()
     assert _run(situation) == 0
-    assert situation.scene.writer.browser.get(path).json()["attention"]["hub_next"] == "nothing"
+    derived = situation.scene.writer.browser.get(path).json()["attention"]
+    # the beginning of the record is the best known beginning of its standstill
+    assert (derived["hub_next"], derived["stands_since"]) == ("nothing", derived["since"])
     assert [(data["task_id"], data["hub_next"]) for _wg, data in attention_frames(published)] == [(task, "nothing")]
     published.clear()
     assert _run(situation) == 0
@@ -195,7 +345,7 @@ def test_a_record_of_an_older_release_says_unknown_until_the_job_derives_it(
 
 
 def test_a_busy_audit_lock_ends_the_pass_and_the_next_one_counts(situation: Situation) -> None:
-    _resting(situation, todos=1)
+    _resting(situation, todo=True)
     situation.hub.clock.advance(601)
     with situation.hub.pool.connection() as holder, holder.transaction():
         holder.execute(chain.WAIT_AUDIT_LOCK, (chain.AUDIT_LOCK,))
@@ -205,12 +355,12 @@ def test_a_busy_audit_lock_ends_the_pass_and_the_next_one_counts(situation: Situ
 
 
 def test_a_busy_audit_lock_leaves_an_old_record_to_the_next_pass(situation: Situation) -> None:
-    task = _resting(situation, todos=1)
+    task = _resting(situation, todo=True)
     situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL WHERE task_id = %s", task)
     situation.hub.clock.advance(601)
     with situation.hub.pool.connection() as holder, holder.transaction():
         holder.execute(chain.WAIT_AUDIT_LOCK, (chain.AUDIT_LOCK,))
-        assert _run(situation) == 0
+        assert _run(situation) == 0  # counted in no pass while the lock is held
         assert _stored(situation, task) is None
     assert _run(situation) == 1  # derived and counted
     assert _stored(situation, task) == "nothing"
@@ -218,7 +368,7 @@ def test_a_busy_audit_lock_leaves_an_old_record_to_the_next_pass(situation: Situ
 
 def test_a_failed_pass_counts_nothing_twice(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
     """The audit row and the mark are one transaction: neither stands without the other."""
-    _resting(situation, todos=1)
+    _resting(situation, todo=True)
     situation.hub.clock.advance(601)
 
     def broken(*_args: object) -> None:

@@ -234,16 +234,19 @@ REASONS |= {
 }
 REASONS |= {
     "task_continues": (
-        "No agent works on the task now; it goes on by itself. `task show` names the reason and the time."
+        "The task waits and goes on by itself. `task show` names what it waits for and, where it is known, the time."
     ),
-    "task_needs_person": "No agent works on the task; a person has the next step. `task show` names the reason.",
-    "task_merges": "No agent works on the task; the hub merges its pull request by itself.",
+    "task_needs_person": "A person has the next step of the task. `task show` names the reason.",
+    "task_merges": "The hub merges the pull request of the task by itself.",
     "task_watches_pull": (
         "No agent works on the task; the hub follows its open pull request. `task show` names what the pull request"
         " lacks. Write to the task to have an agent go on with it."
     ),
     "task_rests": "No agent works on the task, and the hub starts none by itself. Write to the task to continue it.",
-    "task_unknown": "The hub does not know whether an agent works on the task. Check again in a minute.",
+    "task_unknown": (
+        "The hub does not know whether the task goes on: the computer it depends on does not answer, or the hub has not"
+        " derived the next step yet. Check again in a minute."
+    ),
 }
 STANDS: dict[str, str] = {
     "continues": "task_continues",
@@ -254,8 +257,9 @@ STANDS: dict[str, str] = {
     "unknown": "task_unknown",
 }
 """What the hub does next with a task that stands still (`hub_next` of its attention record, ADR-4783) as the reason of
-the finding: the task page, `task show` and diagnose say the same from that one record. `works` is `task_running`, as
-is a task whose hub sends no next step."""
+the finding: the task page, `task show` and diagnose say the same from that one record, and a finding says no more than
+the record proves (a task may ask a person while a subagent of it works). `works` is `task_running`, as is a task whose
+hub sends no next step."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind

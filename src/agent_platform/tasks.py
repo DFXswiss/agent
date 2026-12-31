@@ -171,6 +171,8 @@ MODEL_ACCESS_STOP = "model_access_unavailable"
 """`state_reason` of a `failed` task whose session got no model access at its start (`provider_stop`)."""
 MODEL_RETRY = "model_retry"
 """The attention reason of a task whose refused turn the platform continues by itself at the record's `wait_until`."""
+GITHUB_WAIT = "github_wait"
+"""The attention reason of a task an operation of which waits for GitHub's quota and goes on by itself."""
 ANSWER_GRACE_S = 300
 """`task wait`: how long a task that waits after a turn is waited for its main session's output of that turn, which can
 reach the hub after the session's state (`turn_ended`)."""
@@ -514,10 +516,11 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
 
 
 def standstill(row: dict[str, Any], record: object) -> dict[str, str | None]:
-    """Since when the task is in the state its record names, when it goes on by itself and what the hub does next
-    (ADR-4783), as the hub stores them; the tool computes none of them."""
+    """Since when the task is in the state its record names, since when nothing of it has worked, when it goes on by
+    itself and what the hub does next (ADR-4783), as the hub stores them; the tool computes none of them."""
     return {
         "agent_since": record_field(row, record, "since"),
+        "stands_since": record_field(row, record, "stands_since"),
         "wait_until": record_field(row, record, "wait_until"),
         "hub_next": record_field(row, record, "hub_next"),
     }
@@ -528,10 +531,10 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
     `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
     `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
-    continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
-    of the category `working`).
+    continues it) and `continues` (whether something of the task still goes on by itself: the continuation, a wait for
+    GitHub's quota or a record of the category `working`).
 
-    A record that outranks `working/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
+    A record that outranks `model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation, so the record alone said `continues` false
     while the runner still continued the turn: the answer's `retry_at` is that time, apart from the record."""
     row = answer["task"]
@@ -546,13 +549,13 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
         retry = due if isinstance(due, str) else None
         continues = retry is not None
     if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
-        # the hub's record of a stopped task is in the category `working` while something goes on by itself: the
-        # continuation of the turn (`model_retry`, with its time) or another wait of that category
+        # what goes on by itself in the hub's record of a stopped task: the continuation of the turn (`model_retry`,
+        # with its time), an operation that waits for GitHub's quota, or anything of the category `working`
         if record_field(row, record, "reason") == MODEL_RETRY:
             until = record.get("wait_until")
             retry = until if isinstance(until, str) else retry
             continues = retry is not None
-        elif record.get("category") == "working":
+        elif record.get("category") == "working" or record.get("reason") == GITHUB_WAIT:
             continues = True
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 

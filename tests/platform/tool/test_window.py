@@ -1363,10 +1363,14 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
         # a wait in which nothing works is no work, and one beside a running turn is (ADR-4783)
         ({"state": "working"},
-         {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "continues"},
-         "No agent works on the task now; it goes on by itself."),
-        ({"state": "idle"}, {"task_id": task, "category": "working", "reason": "model_retry", "hub_next": "continues"},
-         "No agent works on the task now; it goes on by itself."),
+         {"task_id": task, "category": "blocked", "reason": "github_wait", "hub_next": "continues"},
+         "An action of the session waits for GitHub's quota; it goes on by itself when the quota is back."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
+         "The model provider refused the session's last request for a while; its turn goes on by itself."),
+        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "continues"},
+         window.REASONS["task_continues"]),
+        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "working", "hub_next": "unknown"},
+         window.REASONS["task_unknown"]),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "works"},
          "The session works."),
         # the record of another task, and a record that needs nobody, say nothing of their own

@@ -49,15 +49,16 @@ that an open question (rule 3a) comes before the record of every other rule but 
       (`BLOCKING_CODES`) and no later operation of the same type of the task `succeeded` (`Operation.superseded`)
    (ref: the operation);
 3c. task `working` or `idle` and an operation of a live session of the task waits for the GitHub account's quota (the
-   item `session_wait` with `cause: github_quota`, HOT-52) → `working/github_wait` with the earliest `wait_until`: the
+   item `session_wait` with `cause: github_quota`, HOT-52) → `github_wait` with the earliest `wait_until`: the
    platform checks it again at that time and goes on with it by itself or holds it again (ADR-1051 addendum of
-   2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
-   passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
+   2026-12-21), and the text names the time of the next check; a time that has passed counts as no wait
+   (`store.read_inputs_all`: a runner restarted during a wait never reports its end). The category says whether
+   something of the task works meanwhile (`Inputs.works`): `working` while a turn or an operation runs beside the wait,
+   else `blocked`, because a wait is never work (KONZEPT E-106, ADR-4783; `OWN_WAITS`);
 3d. task `working` or `idle` and the platform continues by itself a turn of a live session of the task that a model
    rate limit, an overload or a server error ended (the item `session_wait` with `cause: model_retry`, FIX-02
-   amendment 2026-12-11) → `working/model_retry` with the earliest such time: the session is idle, but nobody needs
-   to write to it, so the task is "In progress" and its text names the time; a time that has passed counts as no wait,
-   as in 3c;
+   amendment 2026-12-11) → `model_retry` with the earliest such time, its category as in 3c: the session is idle, but
+   nobody needs to write to it; a time that has passed counts as no wait, as in 3c;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
@@ -98,8 +99,8 @@ task assigned to a person who has not begun), `merge` (its pull requests are fin
 `decision` (another decision of a person: a connection, credit, a device, model quota), `stuck` (every other `blocked`
 record: somebody must push it), `paused` (`blocked/quota_wait`: it waits for model quota and continues by itself, the
 card's "Paused"; `blocked/urgency_hold`: the urgency rule holds it while its organization's free subscription quota is
-low, ADR-1148), `pull` (`done/pull_*`: its pull request lacks something other than a person's merge, which the reason
-names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
+low, ADR-1148; `blocked/github_wait` and `blocked/model_retry`, rules 3c and 3d), `pull` (`done/pull_*`: its pull
+request lacks something other than a person's merge, which the reason names), `result` (`done/idle`: the agent ended its turn, nothing is open, nobody booked it done), `todo`
 (`done/unstarted`: nobody started an agent on it) and `working`. Each lies in exactly one overview, so the start page,
 the task overview and the tools count the same tasks.
 
@@ -193,6 +194,8 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "urgency_hold",
                 "pulls_unfinished",
                 "model_refused",
+                "github_wait",
+                "model_retry",
             ),
         ),
         WORKING: (
@@ -322,11 +325,15 @@ organization is below the threshold of the task's urgency; it continues by itsel
 threshold the figure reaches, and always with `urgent`."""
 CREDIT_EMPTY: Outcome = (NEEDS_DECISION, "credit_empty")
 """Rule 2a a: a held task whose organization's credit is used up shows the credit first (ADR-081 section 4 point 6)."""
-GITHUB_WAIT: Outcome = (WORKING, "github_wait")
+GITHUB_WAIT: Outcome = (BLOCKED, "github_wait")
 """An operation of the task waits for the GitHub account's quota and is checked again at `wait_until`, when it goes on
-by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21)."""
-MODEL_RETRY: Outcome = (WORKING, "model_retry")
-"""The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11)."""
+by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21); `working` while something else of it works."""
+MODEL_RETRY: Outcome = (BLOCKED, "model_retry")
+"""The platform continues by itself at `wait_until` a turn a model error ended (FIX-02 amendment 2026-12-11);
+`working` while something else of the task works."""
+OWN_WAITS = frozenset({GITHUB_WAIT, MODEL_RETRY})
+"""The `blocked` records of a wait that ends by itself within minutes (rules 3c and 3d): nobody is told of one, no
+orchestrator is woken, and the task is not finished (`agent_hub.tasks.completion`)."""
 RUNNING_OPERATION_STATES = ("accepted", "executing")
 WG_WIDE = frozenset({"device_missing", "device_unreachable", "no_capacity", "device_failed"})
 """Reasons that concern a whole workgroup (one notification per owner, workgroup and reason, ADR-076 section 5)."""
@@ -356,7 +363,7 @@ SITUATIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = MappingProxyType(
         SITUATION_MERGE: (NEEDS_DECISION, (MERGE[1],)),
         SITUATION_DECISION: (NEEDS_DECISION, None),
         SITUATION_STUCK: (BLOCKED, None),
-        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1])),
+        SITUATION_PAUSED: (BLOCKED, (QUOTA_WAIT[1], URGENCY_HOLD[1], GITHUB_WAIT[1], MODEL_RETRY[1])),
         SITUATION_PULL: (DONE, PULL_LACKS),
         SITUATION_RESULT: (DONE, None),
         SITUATION_TODO: (DONE, (UNSTARTED,)),
@@ -396,21 +403,20 @@ WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
-        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
+        BLOCKED: MappingProxyType(
+            {
+                # the session stands still until the platform goes on with it (P1 of 2026-12-22: a task refused with a
+                # `429` must not say `working` while nothing runs)
+                **dict.fromkeys((QUOTA_WAIT[1], URGENCY_HOLD[1], GITHUB_WAIT[1], MODEL_RETRY[1]), "paused"),
+                "": "failed",
+            }
+        ),
         DONE: MappingProxyType(
             {CLOSED: "closed", UNSTARTED: "none", **dict.fromkeys(PULL_LACKS, "pull"), "": "result"}
         ),
-        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well;
-        # `working/model_retry`: the session stands still until the platform continues its turn (P1 of 2026-12-22: a
-        # task refused with a `429` must not say `working` while nothing runs)
+        # `working/quota_wait`: a record stored before 2026-12-01 (ADR-081's move to `blocked`) is paused as well
         WORKING: MappingProxyType(
-            {
-                "queued": "starting",
-                "starting": "starting",
-                QUOTA_WAIT[1]: "paused",
-                MODEL_RETRY[1]: "paused",
-                "": "working",
-            }
+            {"queued": "starting", "starting": "starting", QUOTA_WAIT[1]: "paused", "": "working"}
         ),
     }
 )
@@ -487,10 +493,11 @@ HUB_WORKS, HUB_CONTINUES, HUB_PERSON = "works", "continues", "person"
 HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN = "merges", "watches_pull", "nothing", "unknown"
 HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN)
 """What the hub does next with an open task (ADR-4783, `hub_next`): `works` (an agent works, nothing stands still),
-`continues` (the task goes on by itself, at `wait_until` where the record names it), `person` (a person has the next
-step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull
-request), `nothing` (the hub starts nothing by itself) and `unknown` (nobody knows; also a record not derived since the
-column exists, for which nothing is stored)."""
+`continues` (the task goes on by itself, at `wait_until` where the record names it; also a resting task whose session
+gets a prompt nobody took yet, or which the hub is about to book as finished), `person` (a person has the next step),
+`merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull request),
+`nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent; also a
+record not derived since the column exists, for which nothing is stored)."""
 UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
 """The reasons that say that a task rests but not why (ADR-4783): with open work such a record is a standstill without a
 named reason. A reason a later release adds counts as named unless it stands here."""
@@ -522,23 +529,11 @@ def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID
     return ref_id if reason == ASSIGNED[1] else owner
 
 
-def shown_state(category: str, reason: str, hub_next: str | None) -> str:
-    """The state word the clients show: `agent_state`, except that a wait inside `working` reads as a wait only while
-    nothing works, which the stored next step says (ADR-4783): an operation waits for GitHub's quota while a turn runs,
-    or after it."""
-    word = agent_state(category, reason)
-    if category == WORKING and word in ("working", "paused"):
-        return {HUB_WORKS: "working", HUB_CONTINUES: "paused"}.get(hub_next or "", word)
-    return word
-
-
-def served(
-    category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None, hub_next: str | None = None
-) -> dict[str, Any]:
+def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None) -> dict[str, Any]:
     """What the clients show of a record (module docstring), in the form of the `attention_row`: the state word and
     its "since" kind, the overview and the situation of an open task, the task state of the design DFX Work, the next
     step and the person it waits for."""
-    state = shown_state(category, reason, hub_next)
+    state = agent_state(category, reason)
     person = waits_for(owner, reason, ref_id)
     return {
         "agent_state": state,
@@ -670,6 +665,25 @@ class Inputs:
     pull_open: bool = False
     """The task opened a pull request that is neither merged nor closed (`hub_next`); of an idle task not one the hub
     already knows as merged or closed although its link has no outcome yet."""
+    turn_runs: bool = False
+    """A session of the task has a turn that runs: it is `working`, not interrupted, waits for no quota and its device is
+    neither offline nor retired (ADR-4783)."""
+    machine_runs: bool = False
+    """An operation of the task is machine work that runs now: a test whose computer runs it, or an operation
+    `executing` that waits for nothing itself (`agent_hub.attention.store.WAITING_TYPES`)."""
+    silent_since: datetime | None = None
+    """Since when a device is offline or retired on which the task's turn, start, operation, test or own wait depends:
+    nobody knows whether it goes on. None while none is."""
+    prompt_waits: bool = False
+    """The task rests, its main session is live and holds a prompt that no turn took yet: the hub hands it on."""
+    closes: bool = False
+    """The task rests and nothing keeps it open any more: the hub books it as finished within its next passes
+    (`agent_hub.tasks.completion.closes_sql`)."""
+
+    @property
+    def works(self) -> bool:
+        """Something of the task works now; a wait alone never does (KONZEPT E-106)."""
+        return self.turn_runs or self.machine_runs
 
 
 @dataclass(frozen=True)
@@ -808,7 +822,7 @@ refused sign-in or a billing refusal."""
 STOP_REPORT_WAIT = timedelta(seconds=60)
 """How long after such a stop the hub expects the runner's report of its continuation (ADR-4581): the runner reports
 the `idle` transition first and the wait of the continuation in a later item, maybe of a later push, and its first
-continuation follows 10 seconds after the stop. Until then the record is `working/model_retry` with this time as
+continuation follows 10 seconds after the stop. Until then the record is `blocked/model_retry` with this time as
 `wait_until`, never `blocked/model_refused` for a turn that goes on; the job of the timed records derives it again
 when the time has passed."""
 
@@ -823,14 +837,17 @@ def continuation_expected(state: str, reason: str | None, stopped_at: datetime, 
 
 
 def _timed(inputs: Inputs) -> Attention | None:
-    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time."""
+    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time; it is `working` only while
+    something of it works beside the wait."""
     if inputs.task_state not in ("working", "idle"):
         return None
     if inputs.github_wait_until is not None:
-        return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
-    if inputs.retry_until is not None:
-        return Attention(*MODEL_RETRY, wait_until=inputs.retry_until)
-    return None
+        (category, reason), until = GITHUB_WAIT, inputs.github_wait_until
+    elif inputs.retry_until is not None:
+        (category, reason), until = MODEL_RETRY, inputs.retry_until
+    else:
+        return None
+    return Attention(WORKING if inputs.works else category, reason, wait_until=until)
 
 
 def _ended(inputs: Inputs) -> Attention | None:
@@ -875,20 +892,27 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
     # the task that waits for model quota goes on by itself, also while its owner may choose DFX access before that
     if record.category == NEEDS_DECISION and record.reason != QUOTA_CHOICE[1]:
         return HUB_PERSON
-    waiting = record.wait_until is not None or word == "paused"
-    turn = inputs.main_working or inputs.subagent_working  # an agent works while something else of the task waits
-    if record.category == WORKING and word != "starting" and (turn or not waiting):
+    if record.category == WORKING and word != "starting" and inputs.works:
         return HUB_WORKS
+    waiting = record.wait_until is not None or word == "paused"
     placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
     if record.category not in (BLOCKED, DONE) or waiting or placed_later:
-        return HUB_CONTINUES
+        # what it waits for depends on a device: of a silent one nobody knows whether it goes on
+        return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
+    if record.category == BLOCKED:
+        return HUB_PERSON  # it is stuck: whether a guard of its pull request wakes it depends on the repository
     return _at_rest(inputs, record)
 
 
+NEXT_OF_PULL: Mapping[str, str] = MappingProxyType({"pull_hub_merge": HUB_MERGES, "pull_person": HUB_PERSON})
+"""The next step of a resting task whose pull request already names who has it: the hub's merge, or a named person."""
+
+
 def _at_rest(inputs: Inputs, record: Attention) -> str:
-    """`hub_next` of a task that stands still and does not go on by itself."""
-    if record.category == BLOCKED:
-        return HUB_PERSON  # it is stuck: whether a guard of its pull request wakes it depends on the repository
-    if record.reason == "pull_hub_merge":
-        return HUB_MERGES
+    """`hub_next` of a `done` record: the task rests and waits for nothing."""
+    named = NEXT_OF_PULL.get(record.reason)
+    if named is not None:
+        return named
+    if inputs.prompt_waits or inputs.closes:
+        return HUB_CONTINUES if inputs.silent_since is None else HUB_UNKNOWN
     return HUB_WATCHES if inputs.pull_open else HUB_NOTHING

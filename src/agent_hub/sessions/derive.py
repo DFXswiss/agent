@@ -41,7 +41,7 @@ the open kinds).
 refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
 reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
 until that session works again. The task's `state_at` is the time of the stop. While the runner continues the turn
-by itself the attention record names the time (`working/model_retry`); once it gave up the record is
+by itself the attention record names the time (`model_retry`); once it gave up the record is
 `blocked/model_refused` (`agent_hub.attention.derive`).
 """
 
@@ -148,7 +148,7 @@ def retry_until_sql(now: str) -> str:
     """SQL, an aggregate over rows of `hub.session`: the earliest continuation of a turn a model error ended that the
     runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) and
     that has not passed at the SQL expression `now`, NULL without one. A runner restarted during the wait never reports
-    its end, so a time that passed is none. The one rule of the attention record's `working/model_retry`
+    its end, so a time that passed is none. The one rule of the attention record's `model_retry`
     (`agent_hub.attention.store`) and of `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.retry_at`), which
     names it whatever record wins (ADR-4581)."""
     return f"min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now})"

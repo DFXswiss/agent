@@ -33,7 +33,7 @@ from tests.platform.hub.attention.support import Situation, attention_frames
 SHARED = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
 OWNER = UUID("0190f000-0000-7000-8000-0000000000a1")
 PERSON = UUID("0190f000-0000-7000-8000-0000000000a2")
-TIMES = ("since", "updated_at", "wait_until")
+TIMES = ("since", "updated_at", "wait_until", "stands_since")
 IDS = ("task_id", "ref_id")
 
 
@@ -84,13 +84,16 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    # ADR-4783: a wait stands here while nothing of the task works, and under `working` while something does
+    "blocked/github_wait": "paused",
+    "blocked/model_retry": "paused",
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
     "working/operation": "working",
     "working/subagents": "working",
     "working/github_wait": "working",
-    "working/model_retry": "paused",  # P1 of 2026-12-22: it stands still until the platform continues its turn
+    "working/model_retry": "working",
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",

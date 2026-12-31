@@ -49,7 +49,7 @@ def _state_at(situation: Situation, task: str) -> Any:
     return situation.desk.rows("SELECT state_at FROM hub.task WHERE id = %s", task)[0][0]
 
 
-def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
+def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq(
     situation: Situation, published: MemoryPublisher
 ) -> None:
     task, session = situation.started()
@@ -65,7 +65,8 @@ def test_a_new_task_gets_its_record_and_a_phase_change_keeps_seq_and_since(
     situation.step(session, "working")
     working = situation.record(task)
     assert working is not None
-    assert (working.kind, working.seq, working.since) == (("working", "working"), 1, created.since)
+    # the start was a wait: the work after it is not counted from before it (ADR-4783)
+    assert (working.kind, working.seq, working.since) == (("working", "working"), 1, situation.hub.clock())
     situation.step(session, "idle")
     done = situation.record(task)
     assert done is not None
@@ -518,7 +519,7 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([task], now)
     numbered = query.replace("%(tasks)s", "$1").replace("%(now)s", "$2").replace("%%", "%")
     with migrated_db.admin() as admin:
         admin.execute(f"VACUUM (ANALYZE) {', '.join(test_inputs_timing.SEEDED)}")

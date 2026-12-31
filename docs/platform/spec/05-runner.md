@@ -4751,7 +4751,7 @@ what the runner does: it carries the order out and reports facts.
   retry continues the session itself.
   Towards a hub with `model_fallback.api` ≥ 4 the retry reports its time as the
   item `session_wait` with the cause `model_retry` and `null` once nothing is due any more (continued, handed over,
-  dropped, given up), so the task shows `working/model_retry` ("continues by itself at 14:05") instead of an idle
+  dropped, given up), so the task shows `model_retry` ("continues by itself at 14:05") instead of an idle
   session that seems to need a person; that report holds no prompt (FIX-02, later change 2026-12-11).
   The `idle` transition of a turn the model provider refused carries the class as its reason (ADR-4581, `agent_runner.sessions.journal.MODEL_STOPS`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error`.
   The runner reports that transition before the wait of its continuation, so the hub expects the report of the wait for 60 seconds before it names a stop nothing continues (`blocked/model_refused`).

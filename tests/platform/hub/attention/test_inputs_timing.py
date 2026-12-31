@@ -143,7 +143,7 @@ def test_the_attention_inputs_read_no_other_tasks_links_or_operations(
 ) -> None:
     measured, other = seeded
     now = datetime.now(UTC)
-    query = store._INPUTS_ALL.format(person=store.person_input("t.id"))
+    query, _params = store._inputs_query([measured], now)
     figures: dict[str, float] = {}
     with hub_pool.connection() as connection:
         connection.autocommit = True

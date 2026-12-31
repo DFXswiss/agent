@@ -222,6 +222,9 @@ export interface AttentionRow {
   readonly next_action: NextAction | null;
   /** What the hub does next, stored with the record (ADR-4783); null for a closed task, absent from an older hub. */
   readonly hub_next?: HubNext | null;
+  /** Since when nothing of the task has worked, stored with the record (ADR-4783); null while something works, absent
+   *  from an older hub. */
+  readonly stands_since?: string | null;
   readonly waits_for: string | null;
 }
 
@@ -377,6 +380,7 @@ export function isAttentionRow(value: unknown): value is AttentionRow {
     (value.work_state === undefined || value.work_state === null || oneOf(WORK_STATES, value.work_state)) &&
     (value.next_action === null || oneOf(NEXT_ACTIONS, value.next_action)) &&
     (value.hub_next === undefined || value.hub_next === null || oneOf(HUB_NEXT, value.hub_next)) &&
+    (value.stands_since === undefined || value.stands_since === null || isTime(value.stands_since)) &&
     (value.waits_for === null || isText(value.waits_for))
   );
 }

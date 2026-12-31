@@ -1350,8 +1350,7 @@ class HubFake:
     def served(self, task: Json, row: Json) -> Json:
         """A stored record as the hub serves it: with what `agent_hub.attention.store.attention_json` derives on every
         read (the hub's own `served`, so the double never drifts from it)."""
-        shown = {"ref_id": row.get("ref_id"), "hub_next": row.get("hub_next")}
-        return {**row, **served(row["category"], row["reason"], owner=task["owner_id"], **shown)}
+        return {**row, **served(row["category"], row["reason"], owner=task["owner_id"], ref_id=row.get("ref_id"))}
 
     def _attention_rows(self, request: Request, org: str) -> list[tuple[Json, Json]]:
         rows = [(self.tasks[task]["task"], row) for task, row in self.attention.items() if task in self.tasks]

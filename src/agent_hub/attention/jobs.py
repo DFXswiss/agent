@@ -10,9 +10,13 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
-2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
-passes; `store.read_inputs_all` takes such a time as none).
+record is `github_wait` or `model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment 2026-12-11: a
+runner restarted during the wait never reports its end, and nothing else is written when the time passes;
+`store.read_inputs_all` takes such a time as none). For the same reason it looks at every other open record whose next
+step a device decides (ADR-4783): one that goes on by itself or whose device is silent, one of a running operation (a
+test begins on its computer without a write to the task), and one of a working task with a session on a device that went
+offline or was retired. A task that waits for model quota or is held by the urgency rule is not among them: every change
+of those waits writes to its record.
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -41,7 +45,16 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, standstill, store
-from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.attention.derive import (
+    GITHUB_WAIT,
+    IDLE,
+    MERGE,
+    MODEL_RETRY,
+    PULL_LACKS,
+    QUOTA_CHOICE,
+    QUOTA_WAIT,
+    URGENCY_HOLD,
+)
 from agent_hub.jobs import Job
 from agent_hub.jobs.turns import Turns, bound
 from agent_hub.sessions.effects import Effects
@@ -83,12 +96,20 @@ def backfill(context: Any) -> int:
 
 
 _RECHECK = (
-    "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (SELECT 1 FROM hub.task_attention a"
-    " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
-    " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
+    "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling'"
+    # each part is a query of its own: joined by OR the planner asks the records and sessions of every task there is
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.category = 'done'"
+    " AND a.reason = 'idle' AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.reason <> ALL(%(told)s)"
+    " AND (a.hub_next IN ('continues', 'unknown') OR (a.category = 'working' AND a.reason = 'operation')"
+    " OR (a.hub_next = 'works' AND EXISTS (SELECT 1 FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.task_id = a.task_id AND s.state NOT IN ('stopped', 'failed')"
+    " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL))))"
     " ORDER BY 1"
 )
+TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1])
+"""The waits every change of which writes to the task's record (`agent_hub.models.outbox`, `agent_hub.urgency`)."""
 
 
 _PULLED = (
@@ -115,10 +136,11 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
-    has passed and of the tasks whose pull requests moved (module docstring); how many were looked at."""
+    has passed, of the tasks whose next step a device decides and of the tasks whose pull requests moved (module
+    docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
+            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "told": list(TOLD), "now": context.clock()}
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
         lacking = _moved(connection, context.clock())
         found += lacking

@@ -5,6 +5,7 @@
 // VM, ADR-075 section 6), the agent combination it is pinned to (ADR-1027), its GitHub identity (ADR-078), its rights
 // profile and its working modes (ADR-098) - and the runtime of the task (KOR-40), a figure of the card "Activity".
 import { REASONS } from '../../../core/attention/view';
+import { parseTime } from '../../../core/encoding/time';
 import type { AttentionRow, Category } from '../../../core/store/slices/attention';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
@@ -21,6 +22,7 @@ import { placementText, RUNTIME_TICK_MS } from '../../task-tabs/sessions/Session
 import { useDeviceNames } from '../devices/labels';
 import { AgentSince } from '../home/AgentSince';
 import { AgentStateLine } from '../home/AgentStateLine';
+import { durationLabel } from '../tasks/TaskItem';
 import { TaskAgent } from './TaskAgent';
 import { TaskIdentity } from './TaskIdentity';
 import { TaskModes } from './TaskModes';
@@ -60,17 +62,28 @@ export function useTaskRuntime(row: TaskRow): string | null {
 /** How often the time a task has stood still is shown anew. */
 const STAND_TICK_MS = 60_000;
 
-/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when, and what the hub does
- *  next - both as the hub stored them. A reason this page has no words for is named as unknown, never left out. */
+/** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when the present reason
+ *  holds, since when nothing of it has worked at all where that is earlier, and what the hub does next - all as the hub
+ *  stored them. A task that only waits is never said to run. A reason this page has no words for is named as unknown,
+ *  never left out. */
 function TaskStandstill({ record, now }: { readonly record: AttentionRow; readonly now: number }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const next = record.hub_next;
   if (next === undefined || next === null || next === 'works') return null;
   const known = REASONS[record.category as Category].includes(record.reason);
+  const stands = record.stands_since ?? null;
+  const runs = record.since_kind === 'working'; // the words of this line would say that it runs
   return (
     <span className="flex flex-col text-sm text-gray-600">
       {!known && <span data-testid="task.details.agent.reason-unknown">{t('attention.reason.unknown')}</span>}
-      <AgentSince attention={record} now={now} testId="task.details.agent.since" />
+      {(!runs || stands === null) && (
+        <AgentSince attention={record} now={now} testId="task.details.agent.since" />
+      )}
+      {stands !== null && (runs || stands !== record.since) && (
+        <span data-testid="task.details.agent.stands">
+          {t('attention.stands', { duration: durationLabel(locale, now - parseTime(stands)) })}
+        </span>
+      )}
       <span data-testid="task.details.agent.next" data-next={next}>
         {t(`attention.next.${next}`)}
       </span>

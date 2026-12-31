@@ -226,8 +226,9 @@ def test_the_recheck_names_a_stop_whose_continuation_was_never_reported(situatio
     situation.step(session, "idle", "model_overloaded")
     stopped = situation.hub.clock()
     context = situation.hub.app.state.hub
-    assert situation.kind(task) == ("working", "model_retry")
-    assert attention_jobs.recheck(context) == 0  # the report of the continuation is still expected
+    assert situation.kind(task) == ("blocked", "model_retry")
+    assert attention_jobs.recheck(context) == 1  # looked at, and the report of the continuation is still expected
+    assert situation.kind(task) == ("blocked", "model_retry")
     # the time passes without a report and without another write of the task: the job alone names the stop
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     assert attention_jobs.recheck(context) == 1
@@ -248,12 +249,12 @@ def test_a_continuation_reported_after_the_stop_replaces_the_expected_time(situa
     due = stopped + timedelta(minutes=3)
     situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
     assert situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(due,)]
     # past the expected time the turn still counts as continued, until the reported time passes too
     situation.hub.clock.advance(int(STOP_REPORT_WAIT.total_seconds()) + 1)
     situation.refresh(task)
-    assert situation.kind(task) == ("working", "model_retry")
+    assert situation.kind(task) == ("blocked", "model_retry")
     situation.hub.clock.advance(180)
     assert attention_jobs.recheck(situation.hub.app.state.hub) == 1
     record = situation.record(task)
@@ -273,7 +274,7 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     # the runner reports its continuation in a later item: until that report is due the turn counts as continued
     waiting = situation.record(task)
     assert waiting is not None
-    assert (waiting.kind, _word(situation, task)) == (("working", "model_retry"), "paused")
+    assert (waiting.kind, _word(situation, task)) == (("blocked", "model_retry"), "paused")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (stopped + STOP_REPORT_WAIT,)
     ]

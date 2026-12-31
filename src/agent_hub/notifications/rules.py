@@ -109,7 +109,15 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import ASSIGNED, BLOCKED, NEEDS_DECISION, OCCASIONS, QUESTION_TYPES, WG_WIDE
+from agent_hub.attention.derive import (
+    ASSIGNED,
+    BLOCKED,
+    NEEDS_DECISION,
+    OCCASIONS,
+    OWN_WAITS,
+    QUESTION_TYPES,
+    WG_WIDE,
+)
 from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -344,7 +352,9 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`)
-    passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
+    # and a wait that ends by itself within minutes notifies nobody of itself (`OWN_WAITS`)
+    waits = {reason for _category, reason in OWN_WAITS}
+    passed = {ASSIGNED[1], *waits} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []
     kind, query = (TASK_IDLE, _IDLE_AT) if state == "idle" else (TASK_FAILED, _FAILED_AT)

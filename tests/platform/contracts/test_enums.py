@@ -451,7 +451,8 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " github_wait model_retry",  # ADR-4783: while nothing of the task works beside the wait
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (
@@ -925,8 +926,8 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
     # every field is required except `wait_until` (ADR-4783: only a record that stores a time carries it), `work_state`
-    # (DFX-WORK-STATES) and `hub_next` (ADR-4783), both additive and absent from an older hub
-    optional = {"wait_until", "work_state", "hub_next"}
+    # (DFX-WORK-STATES), `hub_next` and `stands_since` (ADR-4783), all additive and absent from an older hub
+    optional = {"wait_until", "work_state", "hub_next", "stands_since"}
     assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:

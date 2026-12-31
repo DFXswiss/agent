@@ -537,11 +537,14 @@ def test_every_record_lies_in_exactly_one_task_state_of_dfx_work() -> None:
 
 
 def test_an_operation_waiting_for_the_github_quota() -> None:
-    """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - "In
-    progress" with the time; a question of the last turn and the model-quota wait come first."""
+    """HOT-52: an operation of a live session waits for the GitHub account's quota and goes on by itself - a wait with
+    its time, "In progress" only while something of the task works beside it (ADR-4783); a question of the last turn
+    and the model-quota wait come first."""
     until = datetime(2026, 12, 2, 0, 34, 37, tzinfo=UTC)
-    wait = Attention("working", "github_wait", None, None, until)
-    assert derive.derive(_inputs("working", main_state="working", github_wait_until=until)) == wait
+    beside = _inputs("working", main_state="working", turn_runs=True, github_wait_until=until)
+    assert derive.derive(beside) == Attention("working", "github_wait", None, None, until)
+    wait = Attention("blocked", "github_wait", None, None, until)
+    assert derive.derive(_inputs("working", main_state="idle", github_wait_until=until)) == wait
     assert derive.derive(_inputs("idle", main_state="idle", github_wait_until=until)) == wait
     model = datetime(2026, 12, 2, 2, 0, tzinfo=UTC)
     assert derive.derive(_inputs("working", main_state="working", main_wait_until=model, github_wait_until=until)) == (
@@ -550,15 +553,17 @@ def test_an_operation_waiting_for_the_github_quota() -> None:
     assert derive.derive(_inputs("closed", github_wait_until=until)) == Attention("done", "closed")
     assert derive.derive(_inputs("scheduling", main_id=None, github_wait_until=until)).reason != "github_wait"
     assert derive.GITHUB_WAIT[1] in derive.CATEGORIES[derive.GITHUB_WAIT[0]][1]
-    assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_WORKING
+    assert derive.overview_of(*derive.GITHUB_WAIT) == derive.OVERVIEW_NO_AGENT
 
 
-def test_a_continuation_after_a_model_error_is_in_progress_with_its_time() -> None:
+def test_a_continuation_after_a_model_error_is_a_wait_with_its_time() -> None:
     """Rule 3d (FIX-02 amendment 2026-12-11): the platform continues a turn a model error ended by itself."""
     until = datetime(2026, 12, 11, 10, 0, 37, tzinfo=UTC)
-    retry = Attention("working", "model_retry", None, None, until)
+    retry = Attention("blocked", "model_retry", None, None, until)
     assert derive.derive(_inputs("idle", main_state="idle", retry_until=until)) == retry
-    assert derive.derive(_inputs("working", main_state="working", retry_until=until)) == retry
+    assert derive.derive(_inputs("working", main_state="idle", subagent_working=True, retry_until=until)) == retry
+    beside = _inputs("working", main_state="idle", subagent_working=True, turn_runs=True, retry_until=until)
+    assert derive.derive(beside) == Attention("working", "model_retry", None, None, until)
     # a quota wait, a question of the last turn and a GitHub wait come first
     model = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
     assert derive.derive(_inputs("idle", main_state="idle", main_wait_until=model, retry_until=until)).reason == (
@@ -570,7 +575,7 @@ def test_a_continuation_after_a_model_error_is_in_progress_with_its_time() -> No
     assert derive.derive(_inputs("closed", retry_until=until)) == Attention("done", "closed")
     assert derive.derive(_inputs("scheduling", main_id=None, retry_until=until)).reason != "model_retry"
     assert derive.MODEL_RETRY[1] in derive.CATEGORIES[derive.MODEL_RETRY[0]][1]
-    assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_WORKING
+    assert derive.overview_of(*derive.MODEL_RETRY) == derive.OVERVIEW_NO_AGENT
 
 
 def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle() -> None:
@@ -587,7 +592,7 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     assert derive.MODEL_REFUSED[1] in derive.CATEGORIES[derive.MODEL_REFUSED[0]][1]
     until = datetime(2026, 12, 30, 21, 0, tzinfo=UTC)
     due = _inputs("idle", main_state="idle", task_reason="model_rate_limit", retry_until=until)
-    assert derive.derive(due) == Attention("working", "model_retry", None, None, until)
+    assert derive.derive(due) == Attention("blocked", "model_retry", None, None, until)
     # an open question of the task stays the record, as before every record that is not `BEFORE_ANSWER`
     asked = _inputs("idle", main_state="idle", task_reason="model_overloaded", asked=_op("human.question", "succeeded"))
     assert derive.derive(asked) == Attention("needs_decision", "question", "operation", OP)

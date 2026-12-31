@@ -641,8 +641,12 @@ Size limits from `04-crypto.md` E8.
     The migration also removes the records of open requests derived otherwise before, which `attention.backfill` derives again.
   - Column `need` text NULL (ADR-2911 decision 5, hub migration `20261227063500_open_steps_need_and_age`): on the record of an open step what the agent on it waits for (`credit_empty`, `device_missing`, `quota_choice`), null otherwise; not served, only the notices read it.
     The migration also sets `since` of every open step to the time its task was captured; a record derived again and a step opened again after it was closed take that time as well.
-  - Columns `hub_next` text NULL and `standstill_since` NULL (ADR-4783, hub migration `20261231121500_task_standstill`): what the hub does next with the task (`agent_hub.attention.derive.HUB_NEXT`), derived and written with the record, null for a closed task, and the `since` of the standstill the job `attention.standstill` counted last.
-    An open record written before the migration has no `hub_next`; that job derives it once, and until then the hub serves `unknown`.
+  - Columns `hub_next` text NULL, `stands_since`, `cause_since` and `standstill_since` NULL (ADR-4783, hub migration `20261231121500_task_standstill`), written with the record and all null for a closed task but the last.
+    `hub_next` is what the hub does next with the task (`agent_hub.attention.derive.HUB_NEXT`), and `stands_since` since when nothing of it has worked, null while something works.
+    `cause_since` is since when the reason has said why it stands, or has not, and `standstill_since` the `cause_since` the job `attention.standstill` counted last; neither is served.
+  - Partial index of that migration: `task_attention_standing` (`cause_since`,`task_id`) WHERE `cause_since` IS NOT NULL, the records that job searches.
+  - Partial indexes of hub migration `20261231121501_task_standstill_indexes` (built concurrently): `task_attention_open` on `task_attention` (`task_id`) WHERE `reason` <> `closed`, and `pr_link_task_ended` on `pr_link` (`task_id`,`outcome_seen_at`) WHERE `session_id` IS NOT NULL AND `outcome` IS NOT NULL.
+  - An open record written before the migration has no `hub_next`; that job derives it once, and until then the hub serves `unknown`.
     The job also derives a record again whose `hub_next` contradicts its category, which a hub of the release before leaves behind during a rolling start.
   - Notes: projection, ADR-076 (KOR-39); derived from task, session and operation metadata; written by `agent_hub.attention.store.refresh`, and by `agent_hub.attention.store.announce`, which only raises `updated_at` and resends the record after a change of the task's chosen device (contracts/changes/ATTENTION-STATE.md); exported with the org
   - Column `count_xid` bigint NULL (ADR-108 section 1b, #2196, hub migration `20261223094944_task_counts_kept`): the transaction that last inserted the record or changed its `category`, `reason` or `since`, set by the trigger `task_attention_count_mark` before the row is written; the trigger `task_attention_count_unmark` marks the task of a deleted record.
@@ -850,11 +854,11 @@ the model chosen for the task, NULL for the owner's default (`user_settings.mode
 HOT-52 (hub migration `0074_github_wait`): `session.github_wait_until` and
 `session.github_wait_at` timestamptz NULL - the earliest end of the GitHub quota waits of the session's operations and
 the device time of that report (item `session_wait` with `cause: github_quota`); a live session's wait gives the task
-`working/github_wait` with that time.
+record `github_wait` with that time (`blocked`, and `working` while something of the task works meanwhile, ADR-4783).
 FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
 `session.retry_wait_until` and `session.retry_wait_at` timestamptz NULL - the time the runner continues by itself the
 turn of the session that a model error ended and the device time of that report (item `session_wait` with
-`cause: model_retry`); a live session's time that has not passed gives the task `working/model_retry` with that time.
+`cause: model_retry`); a live session's time that has not passed gives the task the record `model_retry` with that time, in the same categories.
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);
@@ -972,8 +976,8 @@ The hub derives the state at a write of a session or an operation of the task; a
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` too; only a connect through a hub process of an older release leaves such a time.
 The job `operations.expire` compares beside that path every 30 seconds: it derives again at most ten tasks with a running operation whose stored state disagrees per pass and logs each one it corrected, once (`agent_hub.operations.jobs.settle_lagging`); more than ten take several passes.
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
-The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
-`GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `working/model_retry`.
+The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `model_retry` names with `wait_until`.
+`GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `model_retry`.
 A session row keeps the stop as its `state_reason` while the session is `idle`, `suspended` or `resuming` without a reason of that state; its next `working` or its end ends it, and a pause or a resume with a reason of its own names that reason while it lasts.
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.

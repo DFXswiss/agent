@@ -184,6 +184,7 @@
   "overview.elsewhere.failed": "Die Zahlen der anderen Organisationen konnten nicht gelesen werden: {reason}",
   "new": "Neuer Task",
   "reason.unknown": "Grund unbekannt",
+  "stands": "Nichts läuft seit {duration}",
   "next.continues": "Als Nächstes: läuft von selbst weiter",
   "next.person": "Als Nächstes: eine Person muss handeln",
   "next.merges": "Als Nächstes: der Hub merged den Pull Request",

@@ -21,18 +21,25 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
-   entered its category (a phase change inside `working` changes neither, except that `since` begins again when a wait
-   with a known end begins or ends there while nothing of the task works, ADR-4783) - inside `done` the time it entered
+   entered its category (a phase change inside `working` changes neither, except that `since` begins again when the next
+   step of the hub changes there: a wait names its own beginning, a silent device the time it went silent, and the work
+   after it is not counted from before it, ADR-4783; so does a wait of `derive.OWN_WAITS`) - inside `done` the time it
+   entered
    its reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
    `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
    step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays). `stands_since` is the
+   beginning of the whole standstill: since when nothing of the task has worked, whatever reasons its record named since;
+   null while something works and of a closed task. `cause_since` is the beginning of the part of it in which the reason
+   has said why the task stands, or has not (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and
+   it is not served;
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
-   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state.
+   subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
+   not for a wait that ends by itself within minutes (`derive.OWN_WAITS`): nobody has to act on it.
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one;
 5. keeps the event of a task that went idle, asks, failed or stopped for the passes of the hosted orchestrators that
@@ -62,16 +69,17 @@ from agent_hub.attention.derive import (
     DONE,
     GITHUB_WAIT,
     HUB_UNKNOWN,
-    HUB_WORKS,
     MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
+    OWN_WAITS,
     QUESTION_TYPES,
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
+    UNNAMED_REASONS,
     WORKING,
     Attention,
     Inputs,
@@ -87,7 +95,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
+from agent_hub.sessions.derive import INTERRUPTED_SQL, RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -107,6 +115,7 @@ ROW_FIELDS = (
     "updated_at",
     "wait_until",
     "hub_next",
+    "stands_since",
 )
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
 """The reasons whose rows always carry `wait_until`, null when the time is unknown (ADR-081 section 5; `github_wait`,
@@ -117,7 +126,7 @@ ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
-    " wait_until, need, hub_next"
+    " wait_until, need, hub_next, stands_since, cause_since"
 )
 
 
@@ -139,6 +148,8 @@ class Stored:
     wait_until: datetime | None = None
     need: str | None = None
     hub_next: str | None = None
+    stands_since: datetime | None = None
+    cause_since: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -179,6 +190,43 @@ LINK_OPEN = (
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
 _SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
 """The states of a subagent that works or is on its way to work (rule 5)."""
+WAITING_TYPES = (
+    "browser.open",
+    "github.get_checks",
+    "mac.request",
+    "mail.find",
+    "subagent.instruct",
+    "subagent.request",
+    "test.run",
+    "workvm.request",
+)
+"""Operations whose `executing` is a wait - for a machine, an agent, a check or a mail -, never work of the task
+(KONZEPT E-106); so is every `host.*` operation, which waits for the owner's own computer. A test works once a computer
+runs it (`hub.run_placement`)."""
+_WAITING_LIST = ", ".join(f"'{name}'" for name in WAITING_TYPES)
+_RUNS = (
+    "SELECT COALESCE(bool_or((p.id IS NOT NULL AND LEAST(g.offline_since, g.retired_at) IS NULL)"
+    f" OR (n.state = 'executing' AND n.type NOT IN ({_WAITING_LIST}) AND NOT starts_with(n.type, 'host.')"
+    " AND NOT COALESCE(starts_with(n.type, 'github.') AND y.github_wait_until > %(now)s, false)"
+    " AND LEAST(h.offline_since, h.retired_at) IS NULL)), false) AS machine_runs,"
+    " min(LEAST(g.offline_since, g.retired_at, h.offline_since, h.retired_at)) AS silent_since"
+    # the newest running operations in the order of `operation_task_running`, then only lookups by primary keys
+    " FROM (SELECT o.id, o.type, o.state, o.session_id FROM hub.operation o WHERE o.task_id = t.id"
+    f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 50) n"
+    " JOIN hub.session y ON y.id = n.session_id AND y.state NOT IN ('stopped', 'failed')"
+    " LEFT JOIN hub.device h ON h.id = y.device_id"
+    " LEFT JOIN hub.run_placement p ON p.operation_id = n.id AND p.state = 'running'"
+    " LEFT JOIN hub.device g ON g.id = p.target"
+)
+"""Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), and since when a
+device one of them depends on is silent."""
+_SESSIONS = (
+    "SELECT depth, state, wait_until, github_wait_until, retry_wait_until,"
+    f" {INTERRUPTED_SQL} AS interrupted,"
+    " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = device_id) AS silent_at"
+    " FROM hub.session WHERE task_id = t.id"
+)
+"""The task's sessions, each with the time since which its device is offline or retired (NULL: it is neither)."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -218,9 +266,14 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # ADR-4783: what of the task works now, the silent device it depends on, and what the hub does with a resting one
+    " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
+    " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"
+    " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
+    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
-    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
+    " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
@@ -233,8 +286,14 @@ _INPUTS = (
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
-    f" {retry_until_sql('%(now)s')} AS retry_until"
-    " FROM hub.session WHERE task_id = t.id) s"
+    f" {retry_until_sql('%(now)s')} AS retry_until,"
+    " COALESCE(bool_or(state = 'working' AND NOT interrupted AND wait_until IS NULL AND silent_at IS NULL), false)"
+    " AS turn_runs,"
+    # a silent device matters where it carries a turn, a start or a wait of rules 3c and 3d
+    f" min(silent_at) FILTER (WHERE state IN ({_SUBAGENT_WORKS}) OR (state NOT IN ('stopped', 'failed')"
+    " AND (github_wait_until > %(now)s OR retry_wait_until > %(now)s))) AS silent_since"
+    f" FROM ({_SESSIONS}) z) s"
+    f" CROSS JOIN LATERAL ({_RUNS}) u"
     " WHERE t.id = %(task)s"
 )
 # Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
@@ -312,7 +371,8 @@ _INPUTS_ALL = (
     + _INPUTS.replace("%(task)s", "k.task")
     + ") x"
 )
-"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}` as in `_INPUTS`."""
+"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}` and
+`{closes}` as in `_INPUTS` (`_inputs_query`)."""
 _LAST_TURNS = (
     "SELECT k.n, x.id, x.type, x.state, x.error_code"
     " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
@@ -343,7 +403,11 @@ def _ids(task_ids: Sequence[UUID | str]) -> list[UUID]:
 
 def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[str, Any]]:
     """The first query of `read_inputs_all` (`_INPUTS_ALL`) with its parameters."""
-    return _INPUTS_ALL.format(person=person_input("t.id")), {"tasks": list(task_ids), "now": now}
+    from agent_hub.sessions.prompts import untaken_sql  # noqa: PLC0415 - the sessions area refreshes this record
+    from agent_hub.tasks.completion import closes_sql  # noqa: PLC0415 - so does the booking of a finished task
+
+    query = _INPUTS_ALL.format(person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql())
+    return query, {"tasks": list(task_ids), "now": now}
 
 
 def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
@@ -485,6 +549,8 @@ def _read(
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    turn_runs, session_silent, machine_runs, operation_silent, main_silent, prompt_waits, closes = row[29:36]
+    silent = [session_silent, operation_silent, main_silent if prompt_waits else None]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -515,6 +581,11 @@ def _read(
         pulls_unfinished=bool(pulls_unfinished),
         # of an idle task `pulls` was read: None says that every linked pull request is known as merged or closed
         pull_open=bool(row[19]) and (state != "idle" or pull is not None),
+        turn_runs=bool(turn_runs),
+        machine_runs=bool(machine_runs),
+        silent_since=min((at for at in silent if at is not None), default=None),
+        prompt_waits=bool(prompt_waits),
+        closes=bool(closes),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -563,9 +634,55 @@ def _lock(
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
     """The record to store (module docstring, step 3)."""
     next_step = hub_next(read.inputs, derived)
-    # inside `working` the task stands in a wait with a known end while nothing of it works
-    waited = current.wait_until is not None and current.hub_next != HUB_WORKS
-    waits_now = derived.wait_until is not None and next_step != HUB_WORKS
+    seq, since = _began(current, new, derived, read, now, next_step)
+    stands_since, cause_since = _stands(current, new, derived, read, now, since)
+    return Stored(
+        current.org_id,
+        current.wg_id,
+        current.owner_id,
+        derived.category,
+        derived.reason,
+        derived.ref_kind,
+        derived.ref_id,
+        since,
+        seq,
+        read.subagents_total,
+        read.subagents_active,
+        derived.wait_until,
+        derived.need,
+        next_step,
+        stands_since,
+        cause_since,
+    )
+
+
+def _phase(current: Stored, read: Read, now: datetime, next_step: str | None) -> datetime:
+    """When a phase begins whose beginning no transition of the task tells: now, and for a task nobody knows more of the
+    time its device went silent, never before the phase it ends."""
+    silent = read.inputs.silent_since
+    return max(silent, current.since) if next_step == HUB_UNKNOWN and silent is not None else now
+
+
+def _stands(
+    current: Stored, new: bool, derived: Attention, read: Read, now: datetime, since: datetime
+) -> tuple[datetime | None, datetime | None]:
+    """`stands_since` and `cause_since` of the record to store (module docstring, step 3)."""
+    if read.inputs.works or (derived.category, derived.reason) == (DONE, CLOSED):
+        return None, None
+    if current.stands_since is None:
+        # where the record told no next step yet, or began with the standstill, its own beginning is the best known
+        known = new or current.hub_next is None or since != current.since
+        return (since, since) if known else (now, now)
+    same = (current.reason in UNNAMED_REASONS) == (derived.reason in UNNAMED_REASONS)
+    return current.stands_since, current.cause_since if same else now
+
+
+def _began(
+    current: Stored, new: bool, derived: Attention, read: Read, now: datetime, next_step: str | None
+) -> tuple[int, datetime]:
+    """`seq` and `since` of the record to store (module docstring, step 3)."""
+    own_wait = (derived.category, derived.reason) in OWN_WAITS
+    was_own_wait = (current.category, current.reason) in OWN_WAITS
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
     if new:
@@ -582,38 +699,25 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif derived.category == DONE and derived.reason != current.reason:
         # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
         seq, since = current.seq, now
-    elif derived.category == WORKING and waits_now != waited:
+    elif derived.category == WORKING and current.hub_next not in (None, next_step):
         # the wait names its own beginning, and the work after it is not counted from before it (KONZEPT E-106)
-        seq, since = current.seq, now
+        seq, since = current.seq, _phase(current, read, now, next_step)
     elif derived.category in OCCASIONS and (
         (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
         or derived.need not in (None, current.need)
     ):
-        seq, since = current.seq + 1, current.since
+        # a wait that ends by itself begins with itself, and so does what follows it
+        seq, since = current.seq + 1, now if own_wait or was_own_wait else current.since
     else:
         seq, since = current.seq, current.since
-    return Stored(
-        current.org_id,
-        current.wg_id,
-        current.owner_id,
-        derived.category,
-        derived.reason,
-        derived.ref_kind,
-        derived.ref_id,
-        since,
-        seq,
-        read.subagents_total,
-        read.subagents_active,
-        derived.wait_until,
-        derived.need,
-        next_step,
-    )
+    return seq, since
 
 
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
-    entered it or its ref changed, and the need of an agent on an open step when that starts."""
-    if stored.category not in OCCASIONS:
+    entered it or its ref changed, and the need of an agent on an open step when that starts. A wait that ends by itself
+    is none (`derive.OWN_WAITS`)."""
+    if stored.category not in OCCASIONS or (stored.category, stored.reason) in OWN_WAITS:
         return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
@@ -645,8 +749,9 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     time is unknown, and for every other record that stores a time, also one of a reason added later) with what
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of that
-    is stored, so a record written by an older release reads with the same values. What the hub does next (`hub_next`,
-    ADR-4783) is stored; an open task whose record an older release wrote says `unknown` until it is derived again."""
+    is stored, so a record written by an older release reads with the same values. What the hub does next (`hub_next`)
+    and since when the task stands still (`stands_since`, ADR-4783) are stored; an open task whose record an older
+    release wrote says `unknown` and null until it is derived again."""
     (owner,) = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["wait_until"] is None and found["reason"] not in QUOTA_REASONS:
@@ -656,7 +761,8 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     return {
         **found,
         "hub_next": step,
-        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"], hub_next=step),
+        "stands_since": None if closed else found["stands_since"],
+        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),
     }
 
 
@@ -716,10 +822,12 @@ _WRITE_ALL = (
     "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"
     " subagents_active = k.subagents_active, wait_until = k.wait_until, need = k.need,"
-    " hub_next = k.hub_next, updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
+    " hub_next = k.hub_next, stands_since = k.stands_since, cause_since = k.cause_since,"
+    " updated_at = GREATEST(%s, a.updated_at + interval '1 microsecond')"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::text[], %b::uuid[], %b::timestamptz[], %b::int[], %b::int[],"
-    " %b::int[], %b::timestamptz[], %b::text[], %b::text[]) AS k(task_id, category, reason, ref_kind, ref_id, since,"
-    " seq, subagents_total, subagents_active, wait_until, need, hub_next) WHERE a.task_id = k.task_id RETURNING "
+    " %b::int[], %b::timestamptz[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
+    " AS k(task_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active, wait_until,"
+    " need, hub_next, stands_since, cause_since) WHERE a.task_id = k.task_id RETURNING "
     + ROW_COLUMNS
 )
 """The changed records of `refresh_all`, in one statement that answers them as stored (`ROW_COLUMNS`): no second
@@ -772,6 +880,8 @@ def refresh_all(
         "wait_until",
         "need",
         "hub_next",
+        "stands_since",
+        "cause_since",
     )
     found = connection.execute(
         _WRITE_ALL,

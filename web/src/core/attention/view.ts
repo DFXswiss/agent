@@ -62,10 +62,14 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
     // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
     'model_refused',
+    // the two waits below while nothing of the task works beside them (ADR-4783): paused, never "Running"
+    'github_wait',
+    'model_retry',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
-  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
+  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02); both stand
+  // here only while a turn or an operation of the task runs beside the wait (ADR-4783)
   working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)

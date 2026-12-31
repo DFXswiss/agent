@@ -135,7 +135,7 @@ def test_a_wait_in_front_of_the_continuation_holds_the_wait_as_well(
     task still goes on by itself, so the wait is not settled, and no time of the continuation is named."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "working", "github_wait", wait_until=RETRY_AT)
+    record(hub, task, "blocked", "github_wait", wait_until=RETRY_AT)
     queue(hub, task, [[]] * 8)
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
@@ -162,7 +162,7 @@ def test_a_continuation_behind_a_record_that_outranks_it_holds_the_wait(
     fields: dict[str, object],
 ) -> None:
     """The runner continues the refused turn at a time it scheduled, but the hub's record is one that outranks
-    `working/model_retry` (a quota wait, an operation that waits for a person) and carries no time of it: the hub
+    `model_retry` (a quota wait, an operation that waits for a person) and carries no time of it: the hub
     serves that time as the task's `retry_at`, so the stop still says that it continues, and the wait is held."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
@@ -183,7 +183,7 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
     stopped(hub, task)
     answer = hub.tasks[task]
     later = "2026-12-30T09:25:02.000Z"
-    record(hub, task, "working", "model_retry", wait_until=RETRY_AT)
+    record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     answer["retry_at"] = later
 
     def stop() -> tuple[object, object]:
@@ -193,7 +193,7 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
         return found["retry_at"], found["continues"]
 
     assert stop() == (RETRY_AT, True)
-    record(hub, task, "working", "model_retry")  # no time on the record: the task's time stands in
+    record(hub, task, "blocked", "model_retry")  # no time on the record: the task's time stands in
     assert stop() == (later, True)
     answer["attention"] = None
     assert stop() == (later, True)
@@ -202,8 +202,10 @@ def test_the_stop_reads_the_time_of_the_continuation(tool: Tool, hub: HubFake, a
         assert stop() == (None, False)
     del answer["retry_at"]  # a hub before the field
     assert stop() == (None, False)
-    record(hub, task, "working", "github_wait")
-    assert stop() == (None, True)
+    # beside something that still works the wait stands in `working`: it continues all the same
+    for category in ("blocked", "working"):
+        record(hub, task, category, "github_wait")
+        assert stop() == (None, True)
     # a failed task without a model access never continues, whatever the answer carries
     answer["task"] |= {"state": "failed", "state_reason": "model_access_unavailable"}
     answer["retry_at"] = RETRY_AT
@@ -331,7 +333,7 @@ def test_a_continuation_that_is_due_holds_the_wait(
     the stop with the time of the continuation when its time runs out first."""
     task, _write = working_task(tool, hub, account)
     stopped(hub, task)
-    record(hub, task, "working", "model_retry", wait_until=RETRY_AT)
+    record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     queue(hub, task, [[]] * 8)
     clocked(monkeypatch, [])
     waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
