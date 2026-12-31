@@ -16,11 +16,29 @@ import pytest
 from agent_hub.billing import credit
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
-from agent_hub.measuring import place, precedence
+from agent_hub.measuring import place, plan, precedence, repositories
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.ciplace import test_routes as checks
 from tests.platform.hub.device.support import Fleet
-from tests.platform.hub.measuring.test_place import finish, hosting, later, listed, online, placed, run_of, vms
+from tests.platform.hub.measuring.test_place import (
+    CORE,
+    OTHER,
+    UNIT,
+    empty,
+    end,
+    finish,
+    further,
+    hosting,
+    later,
+    line,
+    listed,
+    online,
+    placed,
+    run_of,
+    start,
+    vm,
+    vms,
+)
 from tests.platform.hub.orgs.support import Actor, World, new_id
 
 BOTH = {"S", "R"}
@@ -106,6 +124,41 @@ def running(scene: Moves, state: str = "executing") -> str:
         session(scene)[0],
     )
     return ident
+
+
+def night(scene: Moves) -> list[Actor]:
+    """A run of 1,166 rows in 276 VMs under the setting of production, and the four devices it may use: two that hold
+    VMs already and two that hold none, where a VM of 8 cores leaves the free share."""
+    devices = [scene.short, scene.room, further(scene), further(scene)]
+    scene.desk.execute(
+        "UPDATE hub.device SET features = %s::text[]", [place.FEATURE, ciplace.FEATURE, RUN_PLACED, WORK_PLACED]
+    )
+    empty(scene, *devices[2:])
+    scene.desk.execute(
+        "UPDATE hub.measuring_setting SET free_percent = 50, device_vms = 2, device_cores = 4, total_vms = 8,"
+        " total_cores = 24"
+    )
+    runs = [
+        ("test-results", f"{cores} cores {number}", seconds, cores)
+        for cores, count, seconds in ((8, 70, 900.0), (4, 120, 300.0), (2, 70, 200.0))
+        for number in range(count)
+    ]
+    times = [("response-times", f"GET /v1/{number}", None, None) for number in range(906)]
+    planned = plan.vms(repositories.Repository(CORE, 60, 13), [*runs, *times])
+    assert (len(planned), sum(len(vm.rows) for vm in planned)) == (276, 1166)
+    run_of(scene, *planned)
+    return devices
+
+
+def test_a_night_goes_on_while_a_check_and_a_test_run_wait_for_every_device(scene: Moves) -> None:
+    """The working day of 2026-12-31: something waited at every pass, so the run of the night got no VM for hours."""
+    devices = night(scene)
+    requested(scene, cpus=8)
+    started(scene, "run", cpus=8)
+    for number in range(1, 6):
+        assert (placed(scene), placed(scene)) == (4, 0)  # the share, whatever waits, and never more
+        finish(scene, *devices)
+        assert scene.desk.rows("SELECT count(*) FROM hub.measuring_job WHERE state = 'done'") == [(4 * number,)]
 
 
 def test_nothing_that_waits_holds_nothing(scene: Moves) -> None:
