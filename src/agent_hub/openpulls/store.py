@@ -807,8 +807,6 @@ def step(
     # the supervision's wake of the head named no refused row ("Refused rows")
     if guarded is not None and not _owes_row(connection, pull, task, newest):
         return guarded
-    if _stopped(connection, task, newest):
-        return Step("left", why="stopped")
     return _ordered_step(connection, pull, task, newest, now, online_seconds=online_seconds, effects=effects)
 
 
@@ -822,9 +820,11 @@ def _ordered_step(
     online_seconds: int,
     effects: Effects,
 ) -> Step:
-    """The order of a pull request no rule leaves alone (module docstring): first the once of a head whose Review 2
-    names another model ("Review 2 of another model"), else a notice to the session whose turn has ended or a
-    takeover, each naming that model while the head stays so."""
+    """The order of a pull request no other rule leaves alone (module docstring), none for a task a person stopped
+    (`_stopped`): first the once of a head whose Review 2 names another model ("Review 2 of another model"), else a
+    notice to the session whose turn has ended or a takeover, each naming that model while the head stays so."""
+    if _stopped(connection, task, newest):
+        return Step("left", why="stopped")
     model = review2_due(connection, pull)
     if model is not None and not _told_review2(connection, pull):
         first = _review2_first(

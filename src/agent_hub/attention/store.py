@@ -205,8 +205,8 @@ _INPUTS = (
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests used
-    # up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10)
+    # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
+    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10)
     " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
