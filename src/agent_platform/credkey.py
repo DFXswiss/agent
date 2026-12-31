@@ -76,7 +76,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 
 from agent_platform import identities, mailboxes, refusals, sublist, subscriptions, vault
-from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
+from agent_platform.account import Account, CredEpochs, LogUnverifiable, needs_platform, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
@@ -297,8 +297,8 @@ def open_record(
 
 @dataclass
 class _View:
-    """One snapshot: the verified logs of the user's orgs, the former ones held by the run, the platform log, the
-    holders and the orgs whose log the hub refused (no verdict yet)."""
+    """One snapshot: the verified logs of the user's orgs, the former ones held by the run, the platform log (None when
+    no log names a platform device), the holders and the orgs whose log the hub refused (no verdict yet)."""
 
     member: list[VerifiedLog]
     former: list[VerifiedLog]
@@ -331,8 +331,11 @@ def _view(account: Account, former: Sequence[VerifiedLog]) -> _View:
             if error.code != "hub_refused":
                 raise
             unavailable.append((org, error))
-    platform = account.platform_log() if account.platform_root else None
     kept = [log for log in former if log.state.org not in ids]
+    # only a platform device can be decertified: without one in the logs the platform log, which a new hub does not
+    # have yet (`404`), decides nothing; a log that names one was itself verified with it
+    named = any(needs_platform(log.entries) for log in (*member, *kept))
+    platform = account.platform_log() if account.platform_root and named else None
     return _View(member, kept, platform, _holders(me), unavailable)
 
 

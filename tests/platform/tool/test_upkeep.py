@@ -107,6 +107,25 @@ def test_decertified_devices_are_unassigned_and_missing_keys_wrapped(
     assert any((w["scope"], w["scope_id"], w["recipient_id"]) == (ORG, org, bob.id) for w in hub.wraps)
 
 
+def test_a_hub_without_a_platform_log_refuses_nothing_while_no_log_names_a_platform_device(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A new hub answers `404` for the platform log until its first entry: no part of a command needs it then."""
+    log = ("GET", "/v1/platform/log")
+    hub.hooks[log] = lambda body, request: (404, {"error": "not_found"})
+    org = team(tool)
+    code, written = tool.run("whiteboard", "add", "--org", org, "--text", "x")
+    assert (code, written["ok"], "upkeep" in written) == (0, True, False), written
+    hub.hooks.clear()
+    grant_platform_access(hub, org)
+    wg = wg_create(tool, org)
+    assign(tool, hub, wg)
+    # with a platform device in the log, a hub that keeps the platform log back is named
+    hub.hooks[log] = lambda body, request: (404, {"error": "not_found"})
+    code, stored = tool.run("credentials", "set-api-key", stdin="sk-test-key")
+    assert (code, stored["ok"]) == (1, False), stored
+
+
 def test_failing_steps_are_reported_not_fatal(tool: Tool, hub: HubFake, account: User) -> None:
     org = team(tool)
     hub.hooks[("GET", f"/v1/orgs/{org}/catch-up")] = lambda body, request: (503, {"error": "unavailable"})
