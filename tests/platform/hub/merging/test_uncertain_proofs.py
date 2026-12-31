@@ -72,6 +72,7 @@ import pytest
 
 from agent_hub.audit import chain
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import P256_ORDER
 from agent_hub.db.pool import transaction
 from agent_hub.deploy import sshsig
@@ -1146,7 +1147,7 @@ def test_a_running_request_of_the_head_refuses_the_rollout_also_beside_an_older_
     release.seq, release.signed = release.target.propose(release.text)
     mine = _first_order(release, "running")
     release.merged_on_github()
-    older = str(uuid4())
+    older = str(uuid7())  # a UUIDv7, as the answer's contract wants of a merge request
     with transaction(release.hub.pool) as restoring:
         restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
         restoring.execute(_OLDER_RECORD, (older, f"restored-{uuid4()}", MERGED, mine))
@@ -1154,6 +1155,7 @@ def test_a_running_request_of_the_head_refuses_the_rollout_also_beside_an_older_
     _proposed(release)
     before = (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval"))
     answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert answer[0] == 409, answer  # not ordered with the older record
     assert reason(answer) == (409, "conflict", "duplicate")
     assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
     assert release.desk.rows("SELECT state FROM hub.merge_request WHERE id = %s", mine) == [("running",)]
