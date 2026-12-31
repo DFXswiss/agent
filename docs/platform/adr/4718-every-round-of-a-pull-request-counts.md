@@ -34,7 +34,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
    That is the number of the machine's own jobs after which it gives the job `ask`: no job of the first cycle changes, and no second number has to be kept in step with it.
 4. From then on the first Review 1 of each new head waits with the reason `rounds_pause`: 15, 30, 60 and then every time 120 minutes after the head came, the growing times of an unconfirmed job (ADR-3370).
    Every job after that review follows from it, so this one wait slows the whole cycle.
-   A conflict waits for nothing.
+   A conflict waits for nothing, and neither does the job for migrations that do not fit the base ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 9).
    No number of rounds ends the work on a pull request.
 5. A job the hub orders again because nobody worked on it is named from the third time on: two times are the normal way of a session that ended.
    Its times grow already (ADR-3364), so nothing else changes for it.

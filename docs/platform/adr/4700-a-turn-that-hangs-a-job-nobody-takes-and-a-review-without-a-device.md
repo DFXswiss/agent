@@ -61,6 +61,12 @@ There is no feature switch.
    Work the hub can tie to no pull request holds the job no longer than the growing time of ADR-3364, first 15 minutes after the delivery and after the last turn on the pull request.
    A state change of such a subagent does not begin that time again (`Work.rested_since`), and such work does not hold the job for the other cause of a red head either (`machine._red`).
    It needs no bound of its own: one counted from each new operation or subagent would begin again and again in a task where something always runs.
+9. **The waits of [ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md) (amendment of 2026-12-31) and the pause of [ADR-4718](4718-every-round-of-a-pull-request-counts.md) cost no round and hold only what they name.**
+   - A head that waits for its turn for the heavy runs, or for a base that is red itself, counts no round, and no time of a job runs for it.
+   - The pause after many rounds holds the first Review 1 of a head alone, never a conflict or the job for migrations that do not fit the base.
+   - A job for the heavy runs in a turn that hangs is judged as after the end of that turn (point 1), so it keeps the queue no longer than any job nobody works on.
+   - A job that is parked (point 6) keeps its turn in the queue for 15 minutes, then the next pull request goes first.
+   - The job for migrations does not overtake a review that waits for a device (point 3): the four hours of that review begin with its first turn here too.
 
 ## Consequences
 
