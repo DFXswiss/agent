@@ -11,7 +11,7 @@ Rule [E-49](KONZEPT.md#e-49) (2026-12-01) widens this from functions to standing
 same rights, checks and attribution (audit, consumption, GitHub) as that user, also under an own identity of the agent
 (ADR-082).
 
-Rule [E-106](KONZEPT.md#e-106) (2026-12-31, [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)) says what parity means: an agent with full access is never refused, limited, delayed or silently ignored where its person is not.
+Rule [E-107](KONZEPT.md#e-107) (2026-12-31, [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)) says what parity means: an agent with full access is never refused, limited, delayed or silently ignored where its person is not.
 The same action has the same effect, follow-up effects included, and a command that exists but achieves less is no parity.
 There are no exceptions: a row below that keeps something from the agent describes a defect to be opened, never a permission.
 This matrix shows only that a command exists; the effect is proven by the guards of ADR-4749 section 3.
@@ -2467,22 +2467,22 @@ Every request is audited with its agent for its user.
 - Actions: passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, credentials-rotate, the confirmation of a held message, the settings of those confirmations, session-orchestrator
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
-  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-106, to be opened for both by groups A and B (ADR-4749 section 4)
+  - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by groups A and B (ADR-4749 section 4)
 - Actions: org-trust (`org catch-up --trust`)
   - Hosted orchestrator: the command runs; the hub decides the log batch with a `trust` entry like the steps above (with the switch on the person's confirmation for both sides, off `403 forbidden` for an agent paired to a session)
-  - Reason: ADR-1750 gap G1, ADR-082 §9.1; superseded by E-106, to be opened by group A (ADR-4749 A9)
+  - Reason: ADR-1750 gap G1, ADR-082 §9.1; superseded by E-107, to be opened by group A (ADR-4749 A9)
 - Actions: members-invite, members-admit and members-role with the role `admin`
   - Hosted orchestrator: the command runs with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again); without a possible one `403 forbidden` `human_only`; a local agent as before
-  - Reason: ADR-1528 §3; superseded by E-106, to be opened by group A (ADR-4749 A8)
+  - Reason: ADR-1528 §3; superseded by E-107, to be opened by group A (ADR-4749 A8)
 - Actions: passkey-add, recovery-new, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-106, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
+  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
-  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-106, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
+  - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
 - Actions: org-kas-show, org-kas-store, org-kas-reveal, org-kas-move, org-kas-delete (`credentials show-kas`, `set-kas` while both `org_kas` and `org_subscriptions` are on, `reveal-kas`, `move-kas`, `delete-kas`) and the rotation of an organization that holds its KAS login (`subscriptions org-rotate`)
   - Hosted orchestrator: refused (`not_in_session`); the hub answers an agent paired to a session `403 forbidden` `human_only` on every route of `/v1/orgs/{org}/kas` and on the rotation while the organization holds the KAS login, and lists no `kas` item for it; the reveal's audit route refuses every agent
-  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1); superseded by E-106, to be opened by group D (ADR-4749 D5 and D6)
+  - Reason: ADR-418 as amended on 2026-12-23, the owner's order "never to a session": the KAS login stays with the person, and an own login moves with the person's own key (ADR-1750 gap G1); superseded by E-107, to be opened by group D (ADR-4749 D5 and D6)
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys
@@ -2506,7 +2506,7 @@ Kind `outside`: the step lies outside the platform (a login at a third
 party: model subscription, GitHub); the way names what works without a person (taking over the computer's existing
 login, handing over a token).
 Kind `person`: the one step the tool still leaves to a person, the approval of a further agent of an account with a passkey.
-It is a defect to be opened by group A (E-106, ADR-4749 A1), not a step that stays with the person, and a row of the kind `outside` that names an entry of ADR-4749 is one as well.
+It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that stays with the person, and a row of the kind `outside` that names an entry of ADR-4749 is one as well.
 `tests/platform/test_without_person.py` keeps the table complete and every command of it existing.
 
 - Step: action:connect-agent

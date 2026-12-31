@@ -26,6 +26,24 @@ Each of these is such a finding as well:
 Not a defect: a periodic comparison beside a working event path that logs what it finds, a timer that only redraws what the page already holds (a countdown, the age of a value), a retry after a failure, and the sampling of a measured load, which is no event.
 Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
 
+## Hard rule: a wait is never presented as work (E-106)
+
+This is a rule of the owner of priority 1 ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-a-wait-is-never-presented-as-work)), and every review has to check it.
+It says what a change must do, not what is built everywhere: the hub still counts several waits as work today.
+For each state of a task, a session, a subagent or an operation the diff touches, trace the way from its derivation to all surfaces and to all code that acts on it.
+Where a path the diff adds or changes breaks the rule, report a finding of the class `merge_blocker` with the harm `rule`.
+Each of these is such a finding:
+
+- The change shows, stores, counts or reports as working something that only waits, whether the wait ends through the platform itself (a test VM, a free place, a start), an outside system (checks, GitHub, the model provider) or a person.
+- The change adds a wait that cannot be told from other states, or whose cause or beginning is missing.
+- The change lets a waiting task look done or `idle`, or makes code act as if it were.
+- The change fills a gap in the platform's knowledge with "working": an unreachable or silent device has to lead to a state that says "unknown".
+- The change adds a state to a session or to an operation and leaves open which of the five meanings it has: work, a wait, rest after an ended turn, an end, or unknown.
+- The change computes the state a second time, in a client or for a single surface, or makes two surfaces disagree.
+
+Not a defect: "working" for a task of which only one part really runs, as long as the user still sees which other parts wait, why and from what time on.
+Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
+
 ## Use what already exists
 
 This rule covers a new endpoint, a user-interface control, a visible error text, a clock or time window, and a permission check.
@@ -656,9 +674,9 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
-## An agent with full access is never restricted (E-106)
+## An agent with full access is never restricted (E-107)
 
-This is a rule of the owner ([KONZEPT E-106](docs/platform/KONZEPT.md#e-106), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
+This is a rule of the owner ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
 There are no exceptions, and no text a change cites or adds creates one.
 Each of these is a `merge_blocker` with the harm `rule`:
 
@@ -700,7 +718,7 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change opens a step for one side only, or lets anybody but the person's own agents with full access pass a personal confirmation or a hardware-backed proof (E-106 above opens such a step for both sides alike).
+- The change opens a step for one side only, or lets anybody but the person's own agents with full access pass a personal confirmation or a hardware-backed proof (E-107 above opens such a step for both sides alike).
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)
@@ -751,6 +769,22 @@ Each of these is a defect of a change:
 
 Not a defect of a change is what [E-58](docs/platform/KONZEPT.md#e-58) already leaves in the client: end-to-end sealed content the hub cannot read, the client's own check of the verified log, and the pure display of a stored value (layout, the format of a number or a time, the language).
 Not a defect of a change either: a place the target branch already has, listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) or not, that the change leaves as it is; it stays a defect of the platform.
+
+## Which machines exist is data of the hub
+
+The rule of the same name in [CONTRIBUTING.md](CONTRIBUTING.md#which-machines-exist-is-data-of-the-hub) holds, and it stands there alone.
+Every review asks: does anything the pull request adds or changes tell a reader which real servers, runners or hosts exist, or open a way to learn it without the matching right?
+The question covers the diff, the commit messages, the branch name, and the title, text and comments of the pull request.
+Each of these is a finding of the class `merge_blocker` with the harm `rule`:
+
+- The change names or describes a real machine or the real fleet in any place the rule lists, also in a fixture, a snapshot or a screenshot.
+- A migration, a seed or another file of the repository brings a real entry into the database.
+- An endpoint, a page, an error message or a client bundle shows entries to someone who is not signed in or lacks the matching right.
+- A check, a script or a test holds a list of real names.
+
+The finding names the place and does not repeat the name, the address or the figure.
+Where it is unclear whether a name is real, the change replaces it by an invented, neutral one.
+Not a defect of a change: older text that it does not touch.
 
 ## No work below the minimum runner version (E-89)
 

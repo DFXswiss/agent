@@ -1525,7 +1525,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-49
   - Ref: [E-49](../KONZEPT.md#e-49)
   - Rule (short): An AI agent acting for a user has the same standing as that user: whatever the user may do on the platform, the agent may do in the same way and with the same effect (same rights, same checks, same attribution in audit, consumption and GitHub), also under an own identity of the agent;
-    there is no exception, and every inequality is a defect ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), E-106).
+    there is no exception, and every inequality is a defect ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), E-107).
   - Status: teils
   - Where: [ADR-056](../adr/056-delegated-agent-access.md), `agent_hub/agents/scope.py`, [agent-parity.md](../agent-parity.md); open: consumption per person for an agent with its own identity ([KONZEPT part D](../KONZEPT.md#d-offen))
 - ID: E-50
@@ -1693,8 +1693,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-73
   - Ref: [E-73](../KONZEPT.md#e-73)
   - Rule (short): The hub, not the device, chooses for every session which subscription - and in general which model access - it runs on, and decides everything that follows: the move when a subscription is used up, blocked, withdrawn or no longer released, the waits and pauses, the consequences of the quota readings and the reasons people see.
-    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the one with the highest product of the share left of its 5-hour window and of its week wins (ADR-818 amendment 2026-12-16).
-    A window a readable reading does not report counts as whole (ADR-818 amendment 2026-12-21).
+    Among the subscriptions a session may use - its owner's own, the organization's and the operator's - the rule of E-73 decides; it is defined only there.
     A runner device only carries the decision out and contains no choice, ranking, estimate or fallback order; every decision is logged centrally and visible on the session.
     The first built part of E-76 (a device decides nothing).
   - Status: gebaut
@@ -1919,10 +1918,15 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: `CONTRIBUTING.md` ("Hard rule: every event reaches the user in under one second, event-based"), `REVIEW.md` ("Hard rule: every event reaches the user in under one second"), `README.md`
 - ID: E-106
   - Ref: [E-106](../KONZEPT.md#e-106)
+  - Rule (short): The state "working" of a task, a session or a subagent needs proof that a turn or an operation is running at that moment; a wait appears as a wait, with its cause and its beginning, never as work, as idle or as finished; what the platform does not know appears as unknown; and all surfaces agree.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Hard rule: a wait is never presented as work", "Priority 1 owner rules"), `REVIEW.md` ("Hard rule: a wait is never presented as work (E-106)")
+- ID: E-107
+  - Ref: [E-107](../KONZEPT.md#e-107)
   - Rule (short): An agent with full access is never refused, limited, delayed or silently ignored where its person is not; the same action has the same effect with its follow-up effects, no step goes back to the person, and no command reports success when a part was refused.
     There are no exceptions, the agent's own signature takes the place of a gesture, and parity is measured by the effect.
   - Status: offen
-  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); `CONTRIBUTING.md` ("Rules for every change"), `REVIEW.md` ("An agent with full access is never restricted (E-106)")
+  - Where: [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (rule, guards, the steps still to be opened); [agent-parity-inventory](../agent-parity-inventory/README.md); `CONTRIBUTING.md` ("Rules for every change"), `REVIEW.md` ("An agent with full access is never restricted (E-107)")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

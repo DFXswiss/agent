@@ -1517,7 +1517,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ungleichbehandlung ist ein Fehler und wird behoben.
   Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
-- **Geändert durch [E-106](#e-106)** (2026-12-31): Es gibt keine Ausnahme mehr.
+- **Geändert durch [E-107](#e-107)** (2026-12-31): Es gibt keine Ausnahme mehr.
   Der Satz, dass eine geschriebene Ausnahme eine Ungleichbehandlung erlaubt, ist aufgehoben, und mit ihm jede Aufzählung von Ausnahmen in diesem Eintrag.
   Was heute noch bei der Person liegt, ist ein Fehler und steht mit seiner Gruppe in [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) Abschnitt 4.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
@@ -1763,7 +1763,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
   wiederhergestellt werden kann – nichts weiter.
   Die Einladung bleibt Voraussetzung jeder Registrierung.
-- **Geändert durch [E-106](#e-106)** (2026-12-31): Ein Schritt an Anmeldung, Schlüsseln oder Agenten, der den frischen Nachweis einer Anmeldemethode verlangt, nimmt auch die eigene Signatur eines Agenten mit Vollzugriff.
+- **Geändert durch [E-107](#e-107)** (2026-12-31): Ein Schritt an Anmeldung, Schlüsseln oder Agenten, der den frischen Nachweis einer Anmeldemethode verlangt, nimmt auch die eigene Signatur eines Agenten mit Vollzugriff.
   Bis das gebaut ist, bleibt der gebaute Stand ein Fehler nach [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) Abschnitt 4, Gruppe A.
 - **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
   (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
@@ -3283,16 +3283,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-73"></a>
 
-### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent
+### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent je Session
 
-- **Datum:** 2026-12-08
+- **Datum:** 2026-12-08, Wahl des Abos geändert 2026-12-31 (ersetzt die Fassung vom 2026-12-16)
 - **Regel:** Der Hub, nicht das Gerät, wählt für jede Session, auf welchem Abo – und allgemein auf welchem
   Modellzugang – sie läuft, und er entscheidet alles, was daraus folgt: den Wechsel, wenn ein Abo aufgebraucht,
   gesperrt, entzogen oder nicht mehr freigegeben ist, das Warten und die Pausen, die Folgen der Kontingent-Messungen
   und die Gründe, die Menschen sehen.
-  Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
-  Kontingent: seit der Regel des Auftraggebers vom 2026-12-16 (ADR-818, Ergänzung) das höchste ungerundete Produkt aus dem freien Anteil des 5-Stunden-Fensters und der Woche, über eigene, Organisations- und Operator-Abos; eine unvollständige Messung zählt als ungemessen, und laufende Starts entscheiden nur bei Gleichstand.
-  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, sodass die Zahl der Wahl für jede lesbare Messung der Zahl „netto frei“ von „Meine Abos“ gleicht.
+  **Wahl des Abos:** Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem höchsten Wert aus (freier Anteil des 5-Stunden-Fensters × freier Anteil der Woche) ÷ (Zahl der Sessions, die gerade auf diesem Abo arbeiten oder ihm für einen Start zugeteilt sind, + 1).
+  Das gilt gleich für eigene, Organisations- und Operator-Abos, und der Wert wird ungerundet verglichen.
+  Ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz frei; ein Abo ohne Messung kommt nach jedem gemessenen.
+  **Einziger Ort:** Diese Regel steht nur hier.
+  Jeder andere Text, auch ein ADR, eine Spezifikation oder ein Kommentar im Code, verweist auf E-73 und wiederholt sie nicht; weicht einer ab, gilt E-73.
   Ein Runner-Gerät führt die Entscheidung nur aus; es
   enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
   Jede Entscheidung ist zentral
@@ -3312,7 +3314,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral.
   Schärft
   [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
-  sehen, ist die Zahl, nach der gewählt wird.
+  sehen, geht in die Wahl ein, geteilt nach der Regel oben.
   Folgt [E-58](#e-58) (Berechnungen gehören in den Hub).
   Ist der erste
   gebaute Teil von [E-76](#e-76) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
@@ -3320,7 +3322,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -4332,7 +4334,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
      Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
-- **Geändert durch [E-106](#e-106)** (2026-12-31): Both kinds of agent are also equal to their person.
+- **Geändert durch [E-107](#e-107)** (2026-12-31): Both kinds of agent are also equal to their person.
   Point 2 and the last sentence of the rule no longer ask an agent with full access for the person's confirmation: the agent's own signature takes that place, for both kinds alike, and no control is dropped for anybody else.
   Point 4 no longer keeps passkeys, the account's security, approvals and releases for the person; that a person merges into a production branch stays as a working rule.
   Until each step is opened the built state stays, as a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
@@ -4869,7 +4871,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-106"></a>
 
-### E-106 – An agent with full access is never restricted compared with its person
+### E-106 – A wait is never presented as work: what runs, what waits and what has ended differ on every surface
+
+- **Datum:** 2026-12-31
+- **Rule** (priority 1):
+  1. **Work is proven.**
+     Only two facts prove it: a turn of a session that is running, or a machine that is busy with an operation right now.
+     A test therefore counts from the moment its VM runs it, not from its request.
+     Tasks, sessions and subagents are all measured by this.
+  2. **A wait names its cause and its beginning.**
+     Its state is reserved for waiting and carries both.
+     Some waits end through the platform itself (a test VM, a free place, a start), some through an outside system (checks, GitHub, the model provider), and some only through a person.
+     Neither a short duration nor a certain end turns a wait into work.
+  3. **A wait is not an end.**
+     A waiting task has not ended and has not come to rest, so nothing may present it as done or as `idle`.
+  4. **Not knowing is said.**
+     An unreachable or silent device leaves open whether anything still runs there; the state shown is then "unknown", never "working".
+  5. **Every surface.**
+     A person who looks at a page, a list, a counter or a notification learns the same as a program that asks the CLI, `diagnose` or the Agent API.
+  6. **Violations are defects of priority 1.**
+     An existing one stands under [Offene Abweichungen](#d-offen) and justifies nothing; an added or changed path that breaks the rule is a merge blocker of every review.
+- **Bezug:** Sharpens [§6](#k-6): the state of a task is transparent only when it tells work from waiting.
+  Keeps [E-101](#e-101): the state comes stored from the hub's background work, and clients only read it.
+  Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
+  Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
+  Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
+- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
+  Where the built state differs stands under [Offene Abweichungen](#d-offen).
+  A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+
+<a id="e-107"></a>
+
+### E-107 – An agent with full access is never restricted compared with its person
 
 - **Datum:** 2026-12-31
 - **Rule:**
@@ -4905,7 +4938,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Carries out for every step what the supplement of 2026-12-10 to [E-57](#e-57) already says of a user's own agent.
   Sharpens [E-04](#e-04) and [E-27](#e-27), and leaves the working rule of [E-60](#e-60) on who merges into a production branch as it is.
   Leaves [E-39](#e-39) as it is where a provider asks for a human.
-- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md); the rule texts are `CONTRIBUTING.md` ("Rules for every change") and `REVIEW.md` ("An agent with full access is never restricted (E-106)").
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md); the rule texts are `CONTRIBUTING.md` ("Rules for every change") and `REVIEW.md` ("An agent with full access is never restricted (E-107)").
   The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
@@ -5255,6 +5288,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
+- Regel / Stelle: [E-73](#e-73) Wahl des Abos
+  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
+  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
@@ -5274,6 +5310,32 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
+- Regel / Stelle: [E-106](#e-106) Waits shown as work
+  - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
+    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
+    Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
+    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
+    The category `working` also holds the reasons `queued`, `starting`, `github_wait` and `model_retry`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
+    The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
+    The state word is "starting" for `queued` and `starting` and "paused" for `model_retry`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
+    The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
+    The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
+    A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
+    `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
+    It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
+    The following sections of the specification describe this built state and are corrected together with the code.
+    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait` and a pending continuation `working/model_retry`.
+    Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
+    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` and `working/model_retry` as effects of the outbox item `session_wait` in section 6.1.
+    [spec/05-runner.md](spec/05-runner.md) section 10.7 has the task show `working/model_retry` while a continuation is due.
+    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` and `paused` on the records `working/queued`, `working/starting` and `working/model_retry`.
+    The same section describes the reasons `github_wait` and `model_retry` as category `working`.
+    A count in production shows the extent (2026-12-31, around 09:00 UTC).
+    The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
+    For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
+    What the last 14 of the 32 were doing is unexamined.
+    The queue in `requested` was 46 sessions long at that time, and its oldest entry had been there for over 20 minutes
+  - Schließt: the code pull request: the hub stores each wait as a wait with cause and beginning, all code that acts on the state is gone through, `diagnose` reports a task that only waits, and the specification sections above are corrected
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
@@ -5316,7 +5378,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
   - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
-- Regel / Stelle: [E-106](#e-106) An agent with full access is never restricted compared with its person
+- Regel / Stelle: [E-107](#e-107) An agent with full access is never restricted compared with its person
   - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
     [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
   - Schließt: the repair of every place the inventory calls "unintended", the two guards of ADR-4749 section 3, and one pull request per group A to D of its section 4

@@ -1,6 +1,6 @@
 # Inventory: where the platform tells an agent from its person
 
-Rule [E-106](../KONZEPT.md#e-106) and [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) say that an agent with full access is never restricted compared with its person.
+Rule [E-107](../KONZEPT.md#e-107) and [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) say that an agent with full access is never restricted compared with its person.
 This inventory lists every place that treats the two differently, or could, with a verdict for each.
 
 It has four parts:

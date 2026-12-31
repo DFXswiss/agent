@@ -170,7 +170,7 @@ def test_an_unclear_write_is_never_repeated_blindly(checkpoints: Checkpoints) ->
     executor.run_pass(hub.pool, hub.clock, assessor=Engine(), writer=unclear)
     assert len(unclear.calls) == 1
     done = Writer(done="d" * 40)
-    hub.clock.advance(1)
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
     executor.run_pass(hub.pool, hub.clock, assessor=Engine(), writer=done)
     assert done.calls == []
     assert _state(checkpoints) == [("merged", None)]

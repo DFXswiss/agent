@@ -69,6 +69,7 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
+import { OLDEST } from '../../../core/lists/view';
 import { netRates } from '../../../core/monitoring/overview';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
@@ -86,6 +87,7 @@ import {
   type FirstFilter,
   type FleetVmFilter,
   type FleetVmRow,
+  type FleetVmSort,
   type FleetOrg,
   readFleetOrgs,
   GROUPS,
@@ -139,6 +141,8 @@ import { StateLabel } from '../../calm/StateLabel';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type Tone, TONE_TEXT } from '../../calm/tone';
+import { asGiven } from '../../calm/orders';
+import { useHubView } from '../../calm/useHubView';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
@@ -2311,8 +2315,9 @@ export function PlatformFleetDeviceScreen() {
 
 const vmRowKey = (row: FleetVmRow): string => row.vm.vm_id;
 
-/** Every VM of one device, or of one of its groups (`?group=`, `?state=`): the hub filters and pages them, the search
- *  matches the rows read so far and reads on (module comment). */
+/** Every VM of one device, or of one of its groups (`?group=`, `?state=`): the hub filters, orders and pages them, by
+ *  kind or the most of its memory in use first (`?sort=memory`; an older hub knows no order, and then none is offered);
+ *  the search matches the rows read so far and reads on (module comment). */
 export function PlatformFleetVmsScreen() {
   const { device } = useParams() as { device: string };
   const { app } = useAppEnv();
@@ -2320,13 +2325,26 @@ export function PlatformFleetVmsScreen() {
   const { admin, orgs, names } = useFleetAccess();
   const [group] = useQueryParam('group');
   const [state] = useQueryParam('state');
+  const sort: FleetVmSort = useQueryParam(SORT_KEY)[0] === 'memory' ? 'memory' : 'kind';
+  const [offered, setOffered] = useState(false);
   const [turn, setTurn] = useState(0);
   const read = useCallback(
-    (before: string | null) => {
+    async (before: string | null) => {
       const filter: FleetVmFilter = { device, group, state };
-      return readFleetVms(app.client, filter, before);
+      const page = await readFleetVms(app.client, filter, before, sort);
+      setOffered(page.viewed === true);
+      return page;
     },
-    [app, device, group, state],
+    [app, device, group, state, sort],
+  );
+  const sorts = useMemo(
+    () =>
+      (['kind', 'memory'] as const).map((id): SortDef<VmItem> => ({
+        id,
+        label: t(`platform-fleet.vms.sort.${id}`),
+        compare: asGiven,
+      })),
+    [t],
   );
   const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
@@ -2377,6 +2395,8 @@ export function PlatformFleetVmsScreen() {
       searchLabel={t('platform-fleet.vms.search')}
       text={text}
       filters={filters}
+      {...(offered && { sorts })}
+      sortStays
       items={items}
       getKey={vmKey}
       Row={VmRow}
@@ -2426,14 +2446,18 @@ function OrgRow({ item }: { readonly item: OrgItem }) {
   );
 }
 
-/** Every organization one device serves, read from the hub page by page; the search matches the names this admin reads
- *  and the IDs, which the hub does not compare. */
+/** Every organization one device serves, read from the hub page by page in its order of time; the search matches the
+ *  names this admin reads and the IDs, which the hub does not compare. */
 export function PlatformFleetOrgsScreen() {
   const { device } = useParams() as { device: string };
   const { app } = useAppEnv();
   const { t } = useI18n();
   const { admin, orgs, names } = useFleetAccess();
-  const read = useCallback((before: string | null) => readFleetOrgs(app.client, device, before), [app, device]);
+  const { view, took, controls } = useHubView<OrgItem>(false, undefined, OLDEST);
+  const read = useCallback(
+    (before: string | null) => readFleetOrgs(app.client, device, before, view).then(took),
+    [app, device, view, took],
+  );
   const [turn, setTurn] = useState(0);
   const list = usePagedList(useBuiltRead(read), fleetOrgKey, turn, admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
@@ -2472,6 +2496,8 @@ export function PlatformFleetOrgsScreen() {
       }
       searchLabel={t('platform-fleet.orgs.search')}
       text={text}
+      {...(controls.sorts !== undefined && { sorts: controls.sorts })}
+      sortStays
       items={items}
       getKey={orgItemKey}
       Row={OrgRow}

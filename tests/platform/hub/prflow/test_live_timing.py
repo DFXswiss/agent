@@ -13,7 +13,8 @@ the pending read of `prflow.live` again beside those marked starts, which it wal
 the newest status of a head (`live.NEWEST`), the hub's own re-run of a head (`live.RERAN`, `RUN` of them) and the
 coordinator's states of a pull request (`live.ORDERED`, alone and with `live.LOCKED`, `TASKS` tasks with the mode), the
 hub's own Ready of a pull request before a time (`facts.HUB_READY`, `READIES` of them), the earlier
-starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head),
+starts that may have reached GitHub (`live.TRIED`, `RUN` of them on one head, with `store._DONE` of that head) and the
+newest start of that head (`live.STARTS`),
 the draft changes of a pull request since a Ready (`facts.DRAFT_CHANGES`, `CHANGES` of them among `OLD` changes),
 the node ID (`live.NODE`) and the base's chain of pushes among `BRANCHES` listed branches (`live.LINEAR`) with the write
 of that chain (`agent_hub.pulls.handoff.LINEAR`), the view the revalidation reads (`store.read_pull`), what was
@@ -316,6 +317,9 @@ def _unclear_starts(writer: psycopg.Connection[Any], owner: psycopg.Connection[A
     assert len(writer.execute(live.TRIED, params).fetchall()) == RUN
     assert writer.execute(live.TRIED, (*params[:5], "1")).fetchall() == []  # another open cycle
     _each_call("earlier unclear attempts", lambda: writer.execute(live.TRIED, params).fetchall())
+    # what the coordinator reads of a head without a run: every start of it counts, no question `ci_lost` was asked
+    assert live.starts_of(writer, repo, number, head) == (False, now - timedelta(minutes=5))
+    _each_call("newest start", lambda: live.starts_of(writer, repo, number, head))
     pull = store.read_pull(writer, repo, number)
     assert pull is not None
     assert store.read_done(writer, pull, now, live=True).lost

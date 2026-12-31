@@ -46,6 +46,15 @@ Three things already stand between the platform and a person's computer:
    The summary and the counts are read beside it, so nobody waits for one command after the other; they count only when the ID is the one of the last read, which the app also remembers over a restart.
    At another ID, or without a remembered one, they are read after it, because an answer from before could belong to the former pairing.
    When the ID is another one, or a read says that the pairing ended, the app drops all of them and what the last notification was about, because the next pairing may belong to another person.
+   One place in the app decides what counts of a read that started beside the question for the ID, and no case keeps more than reading after the question would:
+
+   | The ID | The read has values | The read says that the pairing ended | The read failed otherwise |
+   | --- | --- | --- | --- |
+   | is the known one | they are shown, and an open page is read | everything is dropped | the last values stay, marked with their time |
+   | is another one | everything is dropped and read again | everything is dropped and read again | everything is dropped and read again |
+   | cannot be read | they are dropped; the last values stay, marked with their time | everything is dropped | the last values stay, marked with their time |
+   | no longer matters, because the refresh was stopped | they are dropped, and nothing is started | everything is dropped, and nothing is started | the last values stay, and nothing is started |
+
    macOS keeps a notification outside the app and shows it on a locked screen, so one about a question carries a fixed sentence and no title, like the push notifications of ADR-456.
    Who used how much, the names of these people, the tokens per hour and the lists of tasks it reads only while their page is shown, and drops them when the page is left; a failure of these reads stays in its place.
    The names come from the member lists of the person's organizations and the person's own agents; anybody else is shown as "Name not known yet", never as an ID.

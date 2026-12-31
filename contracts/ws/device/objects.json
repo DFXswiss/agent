@@ -830,6 +830,40 @@
       ],
       "additionalProperties": false
     },
+    "run_began": {
+      "description": "device to hub: the source of a stream over the relay heard from the relay that both ends are there",
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "run.began"
+        },
+        "placement": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "phase": {
+          "type": "string",
+          "enum": [
+            "workspace",
+            "result",
+            "calls"
+          ]
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "source",
+            "target"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "placement",
+        "phase",
+        "role"
+      ],
+      "additionalProperties": false
+    },
     "run_ended": {
       "description": "device to hub: the source of a stream over the relay names how it ended, how long it ran and how many bytes passed",
       "type": "object",

@@ -1,10 +1,10 @@
 # ADR-4749: An agent with full access is never restricted compared with its person
 
-Status: Accepted (2026-12-31), on the owner's decision of that day (rule [E-106](../KONZEPT.md#e-106)).
+Status: Accepted (2026-12-31), on the owner's decision of that day (rule [E-107](../KONZEPT.md#e-107)).
 There are no exceptions.
 It supersedes every earlier decision that keeps a step of the platform for the person against their own agent with full access; section 5 names them.
 
-- [KONZEPT](../KONZEPT.md): [E-106](../KONZEPT.md#e-106), [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-91](../KONZEPT.md#e-91), [E-102](../KONZEPT.md#e-102)
+- [KONZEPT](../KONZEPT.md): [E-107](../KONZEPT.md#e-107), [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-91](../KONZEPT.md#e-91), [E-102](../KONZEPT.md#e-102)
 - Deviates from DESIGN.md: no
 - Summary: Whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included, and without an exception; the steps still kept for the person are defects, each named with the group that opens it.
 

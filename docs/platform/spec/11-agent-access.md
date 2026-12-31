@@ -454,7 +454,7 @@ query.
 Equality is the default for routes added later; rule [E-49](../KONZEPT.md#e-49) makes it binding for rights and
 attribution too, also for an agent with its own identity (§5.6).
 
-**Never less than the person** ([E-106](../KONZEPT.md#e-106), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+**Never less than the person** ([E-107](../KONZEPT.md#e-107), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
 An agent with full access is never refused, limited, delayed or silently ignored where its user is not, and being an agent is never by itself a reason for another result.
 The same action has the same effect, also in what the hub accepts, keeps and applies afterwards.
 No command sends the user to the web page for something it was asked to do, and none reports success when a part of its effect was refused.
@@ -491,7 +491,7 @@ passkey removal, identity bundles, the recovery code, listing and revoking agent
 The orchestrator acts only through these controlled interfaces (the agent tool and the API, signed with its own key,
 checked and audited by the hub); there is no side path around checks and audit (ADR-056 §4).
 
-With ADR-563 §10.5 (AUTH-07), superseded by E-106 for an agent with full access, these refusals read: the WebAuthn ceremonies need an authenticator (a property of the
+With ADR-563 §10.5 (AUTH-07), superseded by E-107 for an agent with full access, these refusals read: the WebAuthn ceremonies need an authenticator (a property of the
 passkey method; the tool opens the browser), and `POST /v1/me/agents` needs a fresh proof of a sign-in method of the
 account, which a delegated agent key never is – the same rule for every account, without a check on passkeys.
 An
@@ -531,7 +531,7 @@ A used-up model quota, credit or cost bound stops the passes: `mission passes sh
 An event stays open meanwhile and goes with the first pass afterwards.
 
 **The person's step confirmation** (ADR-1750 gap G1, feature `step_confirmation` of `src/agent_hub/features.json`).
-It is the built state and superseded by E-106: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
+It is the built state and superseded by E-107: the groups A to C of ADR-4749 open each of these steps to the agent's own signature.
 While the switch is on, an active agent of an account with a passkey - a local agent and the hosted orchestrator alike - takes a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` and the trust entry of an organization only with the person's single-use confirmation of exactly that request.
 These steps are removing a passkey or an approval key, confirming or revoking agents, a key bundle, the rotation of the credential key, the owner's confirmations and their settings, making a session a main orchestrator with its handover, and an act of the person on GitHub (ADR-3819).
 The first request is refused `403 confirmation_required` with `{confirmation_id, expires_at}`; the person confirms it in the web client with a fresh passkey assertion (`POST /v1/me/step-confirmations/{confirmation_id}/confirm`, which no agent calls) or declines it; the agent's identical request (method, path with query, SHA-256 of the body) within five minutes is admitted once.
@@ -660,7 +660,7 @@ source, the hub's registered routes and the tool's parser of the same checkout a
 section or route of the web client has no row, when a route the browser calls has no `done` row (or only `n/a` and
 `pending` rows with their reason), when a `done` row names a command the tool lacks, or when a command has no example
 in the agent guide.
-A command counts only with the same effect as the action in the web client (E-106); the guards of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 3 prove the effect, this test proves only that the command exists.
+A command counts only with the same effect as the action in the web client (E-107); the guards of [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 3 prove the effect, this test proves only that the command exists.
 `agent-platform api <METHOD> <path> [--body <json>|-]` sends any signed request and prints the
 verified answer; it is a fallback, not the way for any action of the web client.
 One row per command group (the

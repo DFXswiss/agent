@@ -5,7 +5,7 @@ It is an inventory of the code at commit `1d6cc9537c88efc8e22259d0ece5739630b459
 Paths are relative to `src/agent_hub/`, unless they begin with `docs/`.
 
 The rule it measures against: an agent with full access may do what its user may do with the same rights, and being an agent is by itself no reason for a refusal or a different result.
-[KONZEPT E-106](../KONZEPT.md#e-106) and [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) allow no exception.
+[KONZEPT E-107](../KONZEPT.md#e-107) and [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) allow no exception.
 [KONZEPT E-91](../KONZEPT.md#e-91) and [ADR-1750](../adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) demand the same result for a local agent and the hosted orchestrator.
 
 Covered packages: `http`, `auth`, `agents`, `stepconfirm`, `me`, `users`, `orgs`, `invites`, `platform`, `platformjoin`, `platformkey`, `credentials`, `model_credentials`, `vault`, `mailboxes`, `subscriptions`, `telegram`, `push`, `notifications`, `device`, `vnc`, `hostbridge`, `requests`.
