@@ -17,7 +17,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
-from agent_hub.coordinator import jobs, machine, noted, routes, store, withdraw
+from agent_hub.coordinator import failing, jobs, machine, noted, routes, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -704,6 +704,31 @@ def test_a_pull_request_beside_the_task_s_newest_is_taken_over_too(ops: Ops, sha
     assert state[store.OTHERS][store.key_of(REPO, NUMBER)]["order"]["id"] == job["id"]
 
 
+def test_a_state_to_take_over_that_cannot_be_read_stops_no_other_pull_request(
+    ops: Ops, shared: tuple[str, str, str]
+) -> None:
+    """The takeover belongs to its own pull request (`failing`): the new task's other one gets its job, both tasks keep
+    what they hold, and after `failing.UNREAD_WAIT` the new task waits for the review that may be running."""
+    older, newer, repo = shared
+    now, _job = _first_review(ops, older, repo)
+    broken = {name: value for name, value in _driver(ops, older).items() if name != "since"}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(broken), older)
+    _another(ops, newer, repo, NUMBER + 1, NEXT_HEAD)
+    _set_one(ops, repo, NUMBER, newer)
+    failed, key = now + timedelta(minutes=1), store.key_of(REPO, NUMBER)
+    _sweep(ops, failed)
+    state = _driver(ops, newer)
+    assert (state["number"], state["order"]["kind"], state.get(store.OTHERS)) == (NUMBER + 1, "review_1", None)
+    assert {name: entry["error"] for name, entry in state[failing.FAILED].items()} == {key: "KeyError"}
+    assert _driver(ops, older)[store.OTHERS] == {key: broken}
+    given_up = failed + failing.UNREAD_WAIT + SECOND
+    _sweep(ops, given_up)
+    taken = machine.State.of(_driver(ops, newer)[store.OTHERS][key])
+    assert (taken.step, taken.order, taken.head, taken.tries) == ("review_1", None, HEAD, 1)
+    _sweep(ops, given_up + SECOND)
+    assert _driver(ops, older).get(store.OTHERS) is None  # dropped once the new task holds it
+
+
 def _first_review(ops: Ops, driving: str, repo: str) -> tuple[datetime, dict[str, Any]]:
     """The machine drives the pull request for `driving`, whose session got Review 1: the pass's time and the job."""
     _set(ops, repo, responsible_task=driving)
@@ -964,6 +989,15 @@ def test_what_the_hub_goes_on_from(kind: str, *, delivered: bool, kept: bool, co
     found = machine.State.of(after)
     assert (found.order == (state.order if kept else None), found.conflict_given) == (True, conflict)
     assert store.resumed({}, now) == {}
+
+
+def test_a_state_that_cannot_be_read_stops_no_mode() -> None:
+    """`store.resumed`: it stays as it is stored, the other one goes on, and the failures are counted anew."""
+    now = datetime.fromisoformat("2026-12-31T09:00:00+00:00")
+    good, key = _held(machine.REVIEW_1, delivered=True).json(now), store.key_of(REPO, NUMBER + 1)
+    broken = {name: value for name, value in good.items() if name != "since"}
+    stored = {**broken, store.OTHERS: {key: good}}
+    assert store.resumed({**stored, failing.FAILED: {key: {"count": 1}}}, now) == stored
 
 
 def test_the_newest_state_of_a_pull_request_counts() -> None:

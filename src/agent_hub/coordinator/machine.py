@@ -103,8 +103,10 @@ One job has a reason beside it: the one stale facts hide (`State.hidden_since`).
 **A branch in a fork** (#2927 of DFXswiss/agent, 2026-12-27): the hub starts no light checks for a fork's head
 (`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for
 them and then giving the job `ask` ends nothing: every commit of the session stays in the fork. While a light workflow
-of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
-says so. The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
+of such a head has no run, `checks` names `fork_head`, without a job; the page of the pull request says so. While the
+hub leads, that lasts at most `LIGHT_WAIT`; then the reason is `person_merge`, because only a person may start these
+checks or move the change into the repository (`_fork_ends`). Neither reason counts a check as passed.
+The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
 Once every light workflow has a run, the wait for the checks and its `CHECKS_WAIT` begin then, not with the step.
 The job for the rows of the heavy runs proves such runs, so its order ends the fork's wait too (`_order`).
 
@@ -392,7 +394,8 @@ asked the person; `person_wait` - a finished head that waits for a person (`Fact
 the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
-merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request."""
+merges (`PERSON_HOLDS`), or in `checks` a fork's head whose light checks nobody started within `LIGHT_WAIT`
+(`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an open pull request."""
 SILENT_AFTER = timedelta(minutes=2)
 """How long a wait may go without a named reason before it is an error (the owner's order of 2026-12-24)."""
 CLEAN, UNKNOWN = "clean", "unknown"
@@ -1435,6 +1438,46 @@ class State:
         )
 
 
+_REBUILT = ("changes", "changes_asked", "taken")
+"""What `rebuilt` takes over whatever the head is, as far as each reads by itself."""
+_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given")
+"""What `rebuilt` takes over for the head the unreadable state names."""
+
+
+def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> State:
+    """The state a pull request goes on from when its kept one, `value`, cannot be read
+    (`agent_hub.coordinator.failing`, ADR-1417 addendum "One failing pull request stops no other"): the hub no longer
+    knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
+    review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
+    without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
+    fact tells. Without facts it is the start."""
+    if facts is None:
+        return State()
+    same = value.get("head") == facts.head
+    empty = State(repo=facts.repo, number=facts.number, head=facts.head, since=now).json(now)
+    kept: dict[str, Any] = {}
+    for key in (*_REBUILT, *(_REBUILT_OF_HEAD if same else ())):
+        if key in value:
+            try:
+                State.of({**empty, key: value[key]})
+            except Exception:  # whatever is wrong with it, it is not taken over
+                continue
+            kept[key] = value[key]
+    rounds, order = value.get("rounds"), value.get("order")
+    unnamed = isinstance(order, Mapping) and bool(order.get("light")) and order.get("delivered_at") is None
+    state = replace(
+        State.of({**empty, **kept}),
+        rounds=rounds if type(rounds) is int else 0,
+        closed_head=same and value.get("closed_head") is True,
+        lit=same and value.get("lit") is True and not unnamed,
+        tries=1,
+    )
+    first = _carried(facts, state, 1)
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
+    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
 def runs_of(value: object) -> Runs:
     """Runs as the driver state keeps them (`[[run id, attempt], ...]`); none for a missing value."""
     if not isinstance(value, list):
@@ -2363,8 +2406,7 @@ def _review(
     unknown = _merge_unknown(facts, state, now, make_id)  # point 4a, also before the run's second start
     if unknown is not None:
         return unknown
-    again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
-    return _labelled(facts, again, now, make_id)
+    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=state.tries + 1)
 
 
 def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
@@ -2402,7 +2444,6 @@ def _first_review(
 ) -> State:
     """The first job of review run `run` for the head (`_review`), unless the hub holds no merge state to order it on
     (point 4a), a review of the head may run already (`_review_running`) or its author still writes (`_authored`)."""
-    kind = REVIEW_1 if run == 1 else REVIEW_2
     unknown = _merge_unknown(facts, state, now, make_id)
     if unknown is not None:
         return unknown
@@ -2410,13 +2451,28 @@ def _first_review(
         return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
-    first = _review_facts(facts, state, run, reviews)
+    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=1)
+
+
+def _review_ordered(
+    facts: Facts,
+    state: State,
+    run: int,
+    now: datetime,
+    make_id: MakeId,
+    *,
+    reviews: Mapping[int, Review | None],
+    tries: int,
+) -> State:
+    """The job of review run `run`, its `tries`-th start on the head."""
+    kind = REVIEW_1 if run == 1 else REVIEW_2
+    named = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
         # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
         # parallel with the review; every later job of the head names none (the checks ran on this head)
-        first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
-        return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
-    return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
+        named = {**named, "light": facts.light, "branch": facts.branch, "base": facts.base}
+        return replace(_order(state, now, make_id, kind, tries=tries, **named), lit=True)
+    return _labelled(facts, _order(state, now, make_id, kind, tries=tries, **named), now, make_id)
 
 
 def _authored(facts: Facts, state: State, now: datetime) -> bool:
@@ -2686,7 +2742,17 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
             state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     if state.step != CHECKS:
         return state
-    return _waiting(state, facts.wait, _checked_until(facts, state, now))
+    ends = _fork_ends(facts, state)
+    why: Why = facts.wait if ends is None or now <= ends else (PERSON_MERGE, None, ())
+    return _waiting(state, why, _checked_until(facts, state, now))
+
+
+def _fork_ends(facts: Facts, state: State) -> datetime | None:
+    """Until when a hub that leads waits in `checks` for the first run of a fork's light checks before it names the
+    person who has to go on (module docstring, "A branch in a fork"); None for every other wait."""
+    if not facts.leads or state.step != CHECKS or facts.wait[0] != FORK_HEAD:
+        return None
+    return _began(state) + LIGHT_WAIT
 
 
 def _stuck(facts: Facts) -> bool:
@@ -2732,14 +2798,18 @@ def _checks_end(facts: Facts, state: State) -> datetime:
 
 
 def _checked_until(facts: Facts, state: State, now: datetime) -> datetime | None:
-    """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
-    alone names no end, and where the wait ends earlier than `CHECKS_WAIT` after the step began (`_checks_end`, or a
-    carried Review 1, `_expired`). A fork's head waits without one."""
-    fork = state.fork_wait or facts.wait[0] == FORK_HEAD
-    limit = None if fork else _checks_end(facts, state)
+    """`State.wait_until` of the wait for the checks (`_checking`): for one the reader could not read, whose reason
+    alone names no end, for a fork's head until the person is named (`_fork_ends`), and where the wait ends earlier than
+    `CHECKS_WAIT` after the step began (`_checks_end`, or a carried Review 1, `_expired`). Any other wait of a fork's
+    head has none."""
+    if state.fork_wait or facts.wait[0] == FORK_HEAD:
+        ends = _fork_ends(facts, state)
+        limit = usual = ends if ends is not None and now <= ends else None
+    else:
+        limit, usual = _checks_end(facts, state), _began(state) + CHECKS_WAIT
     until = _expired(facts, state, _carried(facts, state, 1), limit, now)
-    told = fork or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
-    return None if told and until == (None if fork else _began(state) + CHECKS_WAIT) else until
+    told = facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
+    return None if told and until == usual else until
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:

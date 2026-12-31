@@ -74,6 +74,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
 from agent_hub.pulls import routes as pull_routes
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import contained, device_local_ci, outside
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -1034,6 +1035,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        if body.role in created_pulls.ROLES:
+            created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
 
 

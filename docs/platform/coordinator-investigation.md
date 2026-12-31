@@ -118,7 +118,8 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `fix_running`, `person_asked` | 6 h per repeat, none in total | the same job |
 | `ready_pending`, `merge_pending` | 1 h | `ask` |
 | `person_wait`, `person_merge`, `earlier_open` | none, by design | nothing |
-| `fork_head`, `no_change_yet`, `other_job` | none | nothing |
+| `fork_head` | 15 min | `person_merge`, without a job |
+| `no_change_yet`, `other_job` | none | nothing |
 | `silent` | none, an error in the log after 2 min | nothing |
 
 ## How long it takes
@@ -231,6 +232,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
   - A pull request that never converges runs reviews without an end, and nothing shows it.
 - **G6**: An error in one pull request stops every pull request of its task.
   - They share one transaction, so an exception takes back every decision in every pass, with only a line in the log.
+  - Repaired after this investigation by a savepoint around each part of the decision and a count of the failures that is shown and audited ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "One failing pull request stops no other").
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
   - Repaired after this investigation by the job `coordinator.withdraw` ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
@@ -263,7 +265,8 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 
 - **G23**: A job held back behind an open turn is audited as `undelivered`.
 - **G24**: The reason `person_asked` is shown although a session got the job.
-- **G25**: The head of a fork waits for its checks without a limit or a signal.
+- **G25**: The head of a fork waited for its checks without a limit or a signal.
+  - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
   - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
 - **G27**: No alert was found that uses the late and silent steps.

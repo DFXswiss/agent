@@ -178,10 +178,11 @@ class Relay:
 
     async def _pump(self, connection: ServerConnection, ticket: Ticket, pair: Pair, *, second: bool) -> None:
         if second:
-            # both hear it before either is read, so no bytes of a peer come before it
-            for role, end in pair.ends.items():
+            # both hear it before either is read, so no bytes of a peer come before it; the source last: it reports the
+            # pairing to the hub, which must not record a stream whose target never heard of it
+            for role in ("target", "source"):
                 try:
-                    await end.send(PAIRED)
+                    await pair.ends[role].send(PAIRED)
                 except ConnectionClosed:
                     pair.end(f"{role}_left")
                     return

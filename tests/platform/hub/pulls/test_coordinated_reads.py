@@ -29,6 +29,10 @@ READER = {
     "pulls/covered/repos.py": "the covered repositories of the page (ADR-4518): one is covered only while no listed row"
     " names it, also no overview-only one, whose pull requests the page counts by its core rows; reading `coordinated`"
     " here would count that one twice. It decides no coordination",
+    "pulls/covered/created.py": "the pull requests the platform created outside the core list (ADR-4675), by the rule"
+    " of `pulls/covered/repos.py`: the core reader keeps those of every listed repository, also of an overview-only"
+    " one, so reading `coordinated` here would keep and show them twice, in a repository that module retires. It"
+    " decides no coordination",
     "contexts/linkstates.py": "the stored state of a linked pull request: the row of every listed repository the reader"
     " can read says whether it is open, also of an overview-only one, as `pulls/linked.py` takes it; whether the hub"
     " merges there asks `coordinated` itself (`_facts_sql`, `_going_sql`)",
