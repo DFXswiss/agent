@@ -1277,6 +1277,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
   - Command: `pr merge --own-account --method`, `pr ready --own-account` (the person confirms the act with their passkey and their browser signs it; without the option for a repository the hub does not keep, as `merge target` and `merge request`), `workflow-run rerun --own-account`; approving, closing, reopening and starts: `api POST /v1/orgs/{org}/person-acts`, confirmed alike
   - State: done
+- Action: pr-rules-release
+  - Screen: none yet (an admin of the repository on GitHub releases exactly one pull request that changes rules documents, ADR-4767; the page of the pull request shows the condition `rules_release`, and the admin's own merge there is the release by that act)
+  - Command: `pr release-rules --repo --pr --head`; the hosted orchestrator also with the operation `github.release_rules`
+  - State: done
 - Action: error-pages
   - Screen: screens/errors, screens/notfound
   - Command: (no action: every failure of the tool is one JSON object with error and next)
@@ -2360,6 +2364,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-auto-fix
 - Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
   - Actions: pr-auto-fix
+- Route: `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`
+  - Actions: pr-rules-release
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`
   - Actions: pr-assignee
 - Route: `GET /v1/workgroups/{wg}/auto-merge`

@@ -3221,6 +3221,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "pr_text",
                         "merge_criteria",
                         "protected_path",
+                        "rules_mixed",
+                        "rules_release",
                         "merge_method",
                         "approvals",
                         "named_checks",
@@ -3599,6 +3601,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "role_read_at",
             "outcome",
         ],
+    },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
     },
     "pr.release_approval": {
         "properties": {

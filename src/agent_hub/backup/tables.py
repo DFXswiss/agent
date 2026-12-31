@@ -601,6 +601,9 @@ RULES: tuple[TableRule, ...] = (
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
     # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
     TableRule("core_head_write", "org_id = %(org)s", append_only=True),
+    # the releases of pull requests that change rules documents (20261231140500_rules_release, ADR-4767), after the
+    # repository (foreign key); append-only by grant
+    TableRule("rules_release", "org_id = %(org)s", append_only=True),
     # the line of each core repository's default branch of before (ADR-695, addendum of 2026-12-29,
     # 20261229160000_core_default_head), after the repository (foreign key); append-only by grant. Since
     # 20261230100000_core_default_ancestry no proof counts against it (GitHub's answers in `hub.core_default_answer`

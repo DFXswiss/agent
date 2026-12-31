@@ -81,9 +81,10 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "8"
+ENGINE = "9"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
-nothing to its base is never merged, `agent_hub.automerge.holds`)."""
+nothing to its base is never merged, `agent_hub.automerge.holds`; 9: rules documents change alone and with the release
+of an admin of the repository, `agent_hub.automerge.rulesrelease`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"

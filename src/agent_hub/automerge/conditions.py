@@ -60,6 +60,11 @@ the condition's reason.
   (`migration_files` exactly `False`).
 - `pr_text`: the title and text keep CONTRIBUTING.md "Pull request text" (`wording` exactly `True`; the device folds a
   broken text into `criteria` as well, so a device that does not report `wording` still never passes).
+- `rules_mixed` (ADR-4767, `agent_hub.automerge.rules.paths.rules_files`): the head changes rules documents of its
+  repository together with other files; a list of files the hub did not read whole counts as such a one. Nothing lifts
+  it: no owner, order, switch, setting or class.
+- `rules_release` (ADR-4767, `agent_hub.automerge.rulesrelease`): the head changes rules documents alone and no admin of
+  the repository released exactly this pull request at exactly this head. Nothing else counts as that release.
 - `merge_method`: `method_of` finds a method GitHub allows on the base (`merge_methods`); none, or a device that did not
   measure them, does not pass (fail closed).
 - `named_checks`: only when the link names checks; then only `success` passes.
@@ -104,6 +109,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from agent_hub.automerge.rules.paths import RULES_NONE, RULES_ONLY
+
 REASONS = (
     "workgroup_off",
     "no_merge_account",
@@ -134,6 +141,8 @@ REASONS = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     "approvals",
     "named_checks",
@@ -258,6 +267,12 @@ class Facts:
     rows_open: bool = False
     """The check of the rows of the heavy runs is red, has open runs or no result yet (`rules.checks.ROWS`, ADR-3478);
     Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
+    rules_files: str | None = None
+    """What the changed files are of the repository's rules documents (`rules.paths.rules_files`): `none`, `only` or
+    `mixed`; None while the hub has not read them whole, which holds the merge as `mixed` does."""
+    rules_released: bool = False
+    """An admin of the repository released exactly this pull request at exactly this head (`rulesrelease.CORE`),
+    read by the deciding statement; false wherever nobody read it."""
 
 
 def classed(facts: Facts) -> bool:
@@ -357,6 +372,16 @@ def _protected(facts: Facts) -> bool:
     return facts.protected is not False and not owned(facts)
 
 
+def _rules_mixed(facts: Facts) -> bool:
+    """`rules_mixed` (module docstring): anything but no rules document or rules documents alone."""
+    return facts.rules_files not in (RULES_NONE, RULES_ONLY)
+
+
+def _rules_release(facts: Facts) -> bool:
+    """`rules_release` (module docstring): rules documents alone, without the release of exactly this head."""
+    return facts.rules_files == RULES_ONLY and facts.rules_released is not True
+
+
 def _release(facts: Facts) -> bool:
     """The base is a release branch (module docstring); an unknown value counts as one."""
     default_release = facts.base_default is not False and facts.base_listed is not True
@@ -403,6 +428,8 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("pr_text", lambda facts, _conditions, _now: facts.wording is not True),
     ("merge_criteria", lambda facts, _conditions, _now: facts.criteria is not True),
     ("protected_path", lambda facts, _conditions, _now: _protected(facts)),
+    ("rules_mixed", lambda facts, _conditions, _now: _rules_mixed(facts)),
+    ("rules_release", lambda facts, _conditions, _now: _rules_release(facts)),
     ("merge_method", lambda facts, _conditions, _now: method_of(facts) is None),
     ("approvals", lambda facts, conditions, _now: _approvals(facts, conditions)),
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),
@@ -460,6 +487,8 @@ READY_WAITS = frozenset(
         "migrations",
         "not_mergeable",
         "merge_criteria",
+        "rules_mixed",
+        "rules_release",
         "approvals",
         "named_checks",
         "quiet_time",
@@ -467,7 +496,8 @@ READY_WAITS = frozenset(
 )
 """The conditions a draft may still miss when the hub has it marked ready (`ready_wanted`): besides the draft itself,
 those that hold only once its checks ran - a draft starts none before its label `ci` or its ready state (ADR-902) - or
-once GitHub reports it mergeable, which it never does for a draft."""
+once GitHub reports it mergeable, which it never does for a draft; and the two on rules documents, which hold the merge
+alone (ADR-4767)."""
 
 
 def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: str | None) -> bool:

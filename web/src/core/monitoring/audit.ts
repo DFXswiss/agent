@@ -243,6 +243,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.release_approval',
   'pr.release_exception',
   'pr.release_review_run',
+  'pr.rules_release',
   'pr.same',
   'pr.unattended',
   'pr.unlinked',

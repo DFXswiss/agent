@@ -49,6 +49,7 @@ from agent_hub.automerge.conditions import (
     owned,
 )
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.automerge.rules.paths import RULES_ONLY
 from agent_hub.mergepolicy import constraints
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
 from agent_hub.mergepolicy.contract import Assessment
@@ -100,6 +101,8 @@ PLACES: Mapping[str, str] = {
     "release_gate": "release_gate",
     "migrations": "migrations",
     "protected_path": "protected_paths",
+    "rules_mixed": "rules_alone",
+    "rules_release": "rules_released",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup
@@ -428,6 +431,10 @@ def _migration_word(facts: Facts) -> str:
     return "untouched" if untouched else facts.migrations
 
 
+def _rules_word(facts: Facts) -> str | None:
+    return None if facts.rules_files == RULES_ONLY else "untouched"
+
+
 WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "review1": lambda facts: facts.review1,
     "review2": lambda facts: facts.review2,
@@ -436,6 +443,7 @@ WORDS: Mapping[str, Callable[[Facts], str | None]] = {
     "checks_without_ci": lambda facts: facts.checks,
     "migrations": _migration_word,
     "merge_method": method_of,
+    "rules_release": _rules_word,
 }
 """The state word of the fact behind a rule, kept with its outcome."""
 BY_OWNER = "by_owner"
@@ -525,6 +533,7 @@ FOUND: frozenset[str] = frozenset(
         "gate_passed", "gate_failed", "gate_pending", "gate_missing", "gate_none",
         "migrations_ok", "migrations_untouched", "migrations_failed", "migrations_pending", "migrations_missing",
         "paths_free", "paths_protected",
+        "rules_apart", "rules_mixed", "rules_untouched", "rules_released", "rules_not_released",
         "class_markdown", "class_tests", "class_bugfix", "class_feature_off", "class_ordered", "class_none",
         "class_unproven",
         "criteria_kept", "criteria_missing", "base_free", "base_protected", "not_asked", "verdicts_asked",
@@ -905,8 +914,22 @@ class Tree:
         if self.stage == FEATURE:
             owner = {BY_OWNER: "from_owner"}
             found.append(self.rule("protected_path", "paths_free", "paths_protected", words=owner, link=FILES))
+            found.extend(self.rules_documents())
             found.append(self.change_class())
         return group("files", found)
+
+    def rules_documents(self) -> list[Node]:
+        """The two entries on the repository's rules documents (ADR-4767, `agent_hub.automerge.rulesrelease`)."""
+        released = self.rule(
+            "rules_release",
+            "rules_released",
+            "rules_not_released",
+            words={"untouched": "rules_untouched"},
+            link=FILES,
+        )
+        if released.found == "rules_untouched":
+            released = replace(released, state=NOT_NEEDED)
+        return [self.rule("rules_mixed", "rules_apart", "rules_mixed", link=FILES), released]
 
     def change_class(self) -> Node:
         words = {
@@ -1156,6 +1179,7 @@ class Tree:
                 self.text(),
                 group("reviews", [self.changes()]),
                 self.checks(),
+                group("files", self.rules_documents()),
                 self.workgroup(),
             ]
         else:

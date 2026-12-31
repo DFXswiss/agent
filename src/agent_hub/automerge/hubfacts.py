@@ -256,6 +256,7 @@ from agent_hub.automerge import (
     readied,
     release_hold,
     review_columns,
+    rulesrelease,
     selfmerge,
     standing,
     unchanged,
@@ -1455,6 +1456,16 @@ def changes_workflows(changed: list[str] | None) -> bool | None:
     """The fact `WORKFLOWS` of `paths_of`: whether a path - also the old one of a rename - lies below `WORKFLOWS_DIR`;
     None (not known) for a list that may be cut or does not read."""
     return None if changed is None else any(path.startswith(WORKFLOWS_DIR) for path in changed)
+
+
+def rules_files(files: list[dict[str, Any]] | None) -> str | None:
+    """The fact `rules_files` of `changed_files` (`rules.paths.rules_files`, ADR-4767), with both paths of a rename; None
+    also for an entry without its name or a rename without its old one, so nothing GitHub left out passes as clean."""
+    for item in files or ():
+        named = [item.get("filename"), *([item.get("previous_filename")] if item.get("status") == "renamed" else [])]
+        if not all(isinstance(name, str) and name for name in named):
+            return None
+    return paths.rules_files(paths_of(files))
 
 
 def _word(value: object) -> str:
@@ -3091,6 +3102,7 @@ async def build(
     facts.update(
         {
             WORKFLOWS: changes_workflows(changed),  # the merge writer's token (ADR-1759 section 3)
+            rulesrelease.RULES_FILES: rules_files(files),  # `rules_mixed` and `rules_release` (ADR-4767)
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
@@ -5006,12 +5018,15 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
-    # the summary blocks decide no merge
+    # the summary blocks decide no merge; rules documents and their release only where the head changes some, so a
+    # release lets a head that was refused before be ordered again
     keyed = {
         name: value
         for name, value in decided.items()
         if name not in (admins.FROM_ADMIN, owners.FROM_OWNER, SUMMARY_BOTH)
         and (name not in holds.NAMES or value is not False)
+        and (name != rulesrelease.RULES_FILES or value != paths.RULES_NONE)
+        and (name != rulesrelease.RELEASED or value is not False)
     }
     return Facts(
         **{

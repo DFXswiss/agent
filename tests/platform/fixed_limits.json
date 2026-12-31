@@ -5214,6 +5214,9 @@
   "contracts/api/org-pull-overview.response.json": {
    "/properties/repos/maxItems": "setting"
   },
+  "contracts/api/org-pull-rules-release-post.response.json": {
+   "/properties/release/properties/number/maximum": "integer"
+  },
   "contracts/api/org-pull-todos.response.json": {
    "/properties/todos/maxItems": "page"
   },
@@ -6387,6 +6390,9 @@
   },
   "contracts/audit/pr.release_review_run.json": {
    "/properties/findings/anyOf/0/maximum": "integer",
+   "/properties/pull/maximum": "integer"
+  },
+  "contracts/audit/pr.rules_release.json": {
    "/properties/pull/maximum": "integer"
   },
   "contracts/audit/pr.unattended.json": {
