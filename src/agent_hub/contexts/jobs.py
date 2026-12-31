@@ -99,6 +99,7 @@ def pr_watch_untold(context: Any) -> int:
     for task_id in dict.fromkeys(tasks):
         _isolated(f"task {task_id}", partial(_refresh, context, task_id, now))
     if audited:
+        linkstates.wake()  # the lists and the figure `untold` hold them after the next pass: begin it now
         LOG.info("contexts.pr_watch_untold audited=%d", audited)
     return audited
 
@@ -126,6 +127,8 @@ def pr_watch_outcomes(context: Any) -> int:
         with transaction(context.pool) as connection:
             booked += completion.settle_watched(connection, link, now, effects) is not None
         effects.flush()
+    if settled or booked:
+        linkstates.wake()  # the stored states of these links follow at once
     if booked:
         LOG.info("contexts.pr_watch_outcomes booked=%d", booked)
     return booked

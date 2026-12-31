@@ -1368,7 +1368,7 @@ def run_pass(context: Any) -> int:
     causes: list[Link] = []
     with transaction(context.pool) as connection:
         spread(connection, context.clock())  # before the read: a link named here is read and settled in this pass
-    read_pass(context, app_of(context), STATE.scope, causes)
+    written = read_pass(context, app_of(context), STATE.scope, causes)
     now = context.clock()
     with transaction(context.pool) as connection:
         settled = settle(connection, now)
@@ -1380,6 +1380,10 @@ def run_pass(context: Any) -> int:
             frames(connection, settled, effects, now)
             cause_frames(connection, effects, changed, now)
         effects.flush()
+    if written or settled or changed:  # the stored states of these links follow at once
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+        linkstates.wake()
     if settled:
         LOG.info("pulls.linked settled=%d", len(settled))
     return len(settled)

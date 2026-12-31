@@ -101,6 +101,15 @@ on, and those reported as open again. What a request names beyond it follows in 
 wakes. Of an end of a whole pull request a report stores the state and what is counted by it; what else the row holds
 and shows follows in that pass as well.
 
+**What a reader learns** (`tell`; contracts/changes/PULLS-LINKS-FRAME.md, KONZEPT E-105): after the commit that stored
+another state, membership of a list or figure of a workgroup, the readers of that workgroup get the content-free live
+frame `pr_links` and read their lists and figures again, so none of them waits for a time to pass. The job sends it for
+every transaction that changed one of these (`_keep`), a request and a report after their own commit. A row that only
+shows a newer read of the same watch sends none: the watch and `untold` of a link reach its readers in the frame
+`pr_watch`. What changes an input of a link wakes the pass (`wake`): a member's request, a device's report, the webhook
+hand-off and the readers when a pull request opened or ended, a decision of the auto-merge, and the jobs that write a
+watch row. The interval finds what is due by time alone, an age class for example, and what an event missed.
+
 **What is left to the pass** is asked of it by its keys (`ASKED`): a pass looks by itself at the links whose stored
 state goes on, not at one just stored as ended, nor at one reported as open again, whose stored state is still the end.
 The keys are kept in the process
@@ -178,7 +187,9 @@ Key = tuple[int, str]
 """A link of the workgroup of the pass: `(epoch, tag)`."""
 JOB = "contexts.link_states"
 SECONDS = 10.0
-"""The interval of the job; a member's change of a link wakes it (`wake`)."""
+"""The interval of the job; a change of what the states are worked out from wakes it (`wake`)."""
+FRAME = "pr_links"
+"""The live frame of a workgroup whose stored lists or figures changed (`tell`): `{org_id, wg_id}`, content-free."""
 FILL_JOB = "contexts.link_states_fill"
 FILL_SECONDS = 3600.0
 """The interval of the fill after its run at the start: it finds nothing unless a row was lost."""
@@ -359,6 +370,9 @@ COLUMNS = {
     "watcher_id": "uuid",
 }
 _VALUES = tuple(name for name in COLUMNS if name not in ("epoch", "tag"))
+_SEEN = tuple(name for name in _VALUES if name != "shown")
+_WATCHED = ("watch", "untold")
+"""What a row shows that reaches its readers in the frame `pr_watch` already."""
 Group = list[tuple[Row, str | None]]
 """The rows worked out for all links of one pull request, each with the version of the stored row it replaces."""
 
@@ -728,10 +742,11 @@ _KEEP = (
 )
 """Write the rows that changed, with `whole` every one of them; the links written."""
 _KEPT = (
-    "SELECT s.epoch, s.tag, s.xmin::text, s.task_id, s.watcher_id FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
+    f"SELECT s.epoch, s.tag, s.xmin::text, s.shown - '{{{','.join(_WATCHED)}}}'::text[],"
+    f" {', '.join(f's.{name}' for name in _SEEN)} FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
     f" g(epoch, tag) JOIN hub.pr_link_state s ON s.epoch = g.epoch AND s.tag = g.tag WHERE s.wg_id = {_WG}"
 )
-"""The stored rows of the keys: their versions and the tasks whose totals count them."""
+"""The stored rows of the keys: their versions and what a list or a figure takes from them (`_seen`)."""
 _TOTALS = (
     "INSERT INTO hub.pr_link_task_total AS f (task_id, links) SELECT t.id,"
     " (SELECT count(*) FILTER (WHERE l.wg_id = t.wg_id) FROM hub.pr_link l WHERE l.task_id = t.id)"
@@ -764,13 +779,16 @@ _FIGURES = (
     f" UNION ALL SELECT person_id, age_hours, '{PEOPLE}', 1 FROM bounded WHERE figure = 'open'"
     " AND person_id IS NOT NULL GROUP BY person_id, age_hours),"
     " gone AS (UPDATE hub.pr_link_figure f SET links = 0 WHERE f.wg_id = %(wg)s AND f.links > 0 AND NOT EXISTS"
-    " (SELECT 1 FROM sums n WHERE (n.person_id, n.age_hours, n.figure) = (f.person_id, f.age_hours, f.figure)))"
-    " INSERT INTO hub.pr_link_figure AS f (wg_id, person_id, age_hours, figure, links)"
+    " (SELECT 1 FROM sums n WHERE (n.person_id, n.age_hours, n.figure) = (f.person_id, f.age_hours, f.figure))"
+    " RETURNING 1),"
+    " written AS (INSERT INTO hub.pr_link_figure AS f (wg_id, person_id, age_hours, figure, links)"
     " SELECT %(wg)s, n.person_id, n.age_hours, n.figure, n.links FROM sums n"
     " ON CONFLICT (wg_id, person_id, age_hours, figure) DO UPDATE SET links = EXCLUDED.links"
-    " WHERE f.links <> EXCLUDED.links"
+    " WHERE f.links <> EXCLUDED.links RETURNING 1)"
+    " SELECT EXISTS (SELECT 1 FROM gone) OR EXISTS (SELECT 1 FROM written)"
 )
-"""The figures of a workgroup from its stored rows, written where they changed; a figure without links falls to 0. The
+"""The figures of a workgroup from its stored rows, written where they changed, and whether one did (PostgreSQL carries
+out both writes to their end whatever the answer reads of them); a figure without links falls to 0. The
 figure `people` is the number of persons with an open pull request, of one person 1. A row nobody worked out yet
 (`person_id` null) can owe an obligation already: it counts for everybody, and for no person."""
 
@@ -788,13 +806,24 @@ def hold(connection: Connection, wg: UUID) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (f"pr_link_state:{wg}",))
 
 
-def figures(connection: Connection, wg: UUID, tasks: Iterable[UUID | None] = ()) -> None:
+def tell(connection: Connection, wg: UUID, effects: Effects) -> None:
+    """Queue the frame `FRAME` for the readers of the workgroup, whose stored lists or figures the caller's transaction
+    changed (module docstring, "What a reader learns"); `effects` is flushed after that commit. None for a workgroup
+    that is gone."""
+    found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg,)).fetchone()
+    if found is not None:
+        effects.org_frame(found[0], FRAME, {"org_id": str(found[0]), "wg_id": str(wg)}, wg_id=wg)
+
+
+def figures(connection: Connection, wg: UUID, tasks: Iterable[UUID | None] = ()) -> bool:
     """Store the figures of the workgroup by its rows as they stand in the caller's transaction, which has `hold`, and
-    the totals of the lists of `tasks`."""
-    connection.execute(_FIGURES, {"wg": wg}, prepare=False)
+    the totals of the lists of `tasks`; whether one of these numbers changed."""
+    found = connection.execute(_FIGURES, {"wg": wg}, prepare=False).fetchone()
+    changed = found is not None and bool(found[0])
     counted = sorted({task for task in tasks if task is not None})
     if counted:
-        connection.execute(_TOTALS, (counted,), prepare=False)
+        changed = connection.execute(_TOTALS, (counted,), prepare=False).rowcount > 0 or changed
+    return changed
 
 
 @functools.cache
@@ -896,18 +925,25 @@ def _work_out(
     return groups, ends
 
 
+def _seen(row: Row) -> dict[str, Any]:
+    """What a list or a figure takes from `row`, without what the frame `pr_watch` carries (`_WATCHED`), in the form of
+    the stored row (`_KEPT`)."""
+    shown = {name: value for name, value in json.loads(row.shown or "{}").items() if name not in _WATCHED}
+    return {"shown": shown, **{name: getattr(row, name) for name in _SEEN}}
+
+
 def _keep(
     connection: Connection, wg: UUID, groups: Sequence[Group], *, whole: bool, tasks: Iterable[UUID | None] = ()
-) -> int:
+) -> tuple[int, bool]:
     """Write the rows of `groups` that changed and, when some did, the workgroup's figures and the totals of the tasks
-    whose links they are or were, all under the caller's `hold`; the number of rows written. A pull request with a row
-    another transaction wrote, or removed, since the facts were read is left out as a whole: what that one stored is
-    newer. With `whole` (`renew`, whose facts are read under the lock) every row is written, and the figures and the
-    totals of `tasks` always."""
+    whose links they are or were, all under the caller's `hold`; the number of rows written, and whether a list or a
+    figure is another one now (`_seen`, `figures`). A pull request with a row another transaction wrote, or removed,
+    since the facts were read is left out as a whole: what that one stored is newer. With `whole` (`renew`, whose facts
+    are read under the lock) every row is written, and the figures and the totals of `tasks` always."""
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
-    before = {(row[0], row[1]): (row[3], row[4]) for row in found}
+    before = {(row[0], row[1]): dict(zip(("shown", *_SEEN), row[3:], strict=True)) for row in found}
     current = [group for group in groups if all(versions.get(row.key) == version for row, version in group)]
     rows = {row.key: row for group in current for row, _version in group}
     written: list[Key] = []
@@ -915,18 +951,26 @@ def _keep(
         values = {name: [getattr(row, name) for row in rows.values()] for name in COLUMNS}
         params = {"wg": wg, "whole": whole, **values}
         written = [(row[0], row[1]) for row in connection.execute(_KEEP, params, prepare=False).fetchall()]
+    after = {key: _seen(rows[key]) for key in written}
+    changed = any(before[key] != after[key] for key in written)
     if written or whole:
-        counted = {task for key in written for task in (*before[key], rows[key].task_id, rows[key].watcher_id)}
-        figures(connection, wg, counted.union(tasks))
-    return len(written)
+        both = [row for key in written for row in (before[key], after[key])]
+        counted = {row[name] for row in both for name in ("task_id", "watcher_id")}
+        changed = figures(connection, wg, counted.union(tasks)) or changed
+    return len(written), changed
 
 
 def _write(connection: Connection, wg: UUID, groups: Sequence[Group]) -> int:
-    """`_keep` in a transaction of its own, for the job."""
+    """`_keep` in a transaction of its own, for the job, and the frame of what it changed after its commit (`tell`)."""
+    frames = Effects()
     with connection.transaction():
         connection.execute(_DERIVED)
         hold(connection, wg)
-        return _keep(connection, wg, groups, whole=False)
+        written, changed = _keep(connection, wg, groups, whole=False)
+        if changed:
+            tell(connection, wg, frames)
+    frames.flush()
+    return written
 
 
 def renew(
@@ -1107,15 +1151,19 @@ def _afterwards(pool: Any, wg: UUID, keys: Iterable[Key], work: Callable[[Connec
     """`work` under `hold` in a transaction of its own, after the commit of the change of the links `keys` it stores; it
     holds no other lock while it waits, and waits for at most `wait_ms`. That change stands whatever happens here: the
     pass woken here works out those of `keys` that `work` does not name as worked out in full, and all of them when the
-    lock stays taken or the database fails. The rows are derived, so the commit does not wait for the disk: what a crash
-    loses, the passes after it work out again."""
+    lock stays taken or the database fails. What it stored is told to the readers after its commit (`tell`), what is
+    left by that pass. The rows are derived, so the commit does not wait for the disk: what a crash loses, the passes
+    after it work out again."""
     left = dict.fromkeys(keys)
+    frames = Effects()
     try:
         with transaction(pool) as connection:
             connection.execute(_ALONE, (f"{wait_ms}ms",))
             connection.execute(store.NO_JIT)
             hold(connection, wg)
             stored = work(connection)
+            tell(connection, wg, frames)
+        frames.flush()
         left = {key: None for key in left if key not in stored}
     except psycopg.errors.LockNotAvailable:
         LOG.info("%s stores a change of workgroup %s: another writer held the lock", JOB, wg)
@@ -1200,10 +1248,13 @@ def refresh(
     if groups:
         changed += _write(connection, wg, groups)
     if not changed:
+        frames = Effects()
         with connection.transaction():
             connection.execute(_DERIVED)
             hold(connection, wg)
-            figures(connection, wg)
+            if figures(connection, wg):
+                tell(connection, wg, frames)
+        frames.flush()
     return changed, ends
 
 
@@ -1425,5 +1476,5 @@ def fill(context: Any) -> int:
 
 
 def wake() -> None:
-    """Begin the next pass now, after the commit of a change of a link."""
+    """Begin the next pass now, after the commit of a change of a link or of its pull request."""
     wake_job(JOB)

@@ -799,6 +799,10 @@ class Reader:
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
         if written.changed:  # what the read found and no delivery said, such as GitHub's late answer on a conflict
             told.announce([(repo.id, number)])
+        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+            from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
+
+            linkstates.wake()
         return written.changed
 
     def _retry_mergeable(self, key: Key, pending: bool) -> None:

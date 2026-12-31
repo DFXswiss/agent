@@ -1176,6 +1176,10 @@ def decide_finished(pool: Any, clock: Any, *, pulls: Collection[Pull] | None = N
     read = _read_pass(transaction, pool, now, mark, pulls)
     went = _decide_links(pool, read, now, pulls=pulls, patient=patient)
     _settle(read, went.decided, went.ordered, now, generation, mark=mark, ended=went.ended)
+    if went.kept:  # the stored auto-merge of the links and the figure `waiting` follow at once
+        from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports the auto-merge area
+
+        linkstates.wake()
     handed = went.handed + _decide_unlinked(transaction, pool, now, pulls)
     if handed:
         wake(EXECUTE_JOB)
@@ -1201,6 +1205,8 @@ class _Went:
     """The pull requests of which the pass handed an attempt over."""
     ended: set[Pull] = field(default_factory=set)
     """The pull requests of which the pass took an attempt's outcome."""
+    kept: bool = False
+    """Whether a decision of the pass was kept: the lists of the links show the auto-merge (`contexts.linkstates`)."""
 
 
 def _read_pass(transaction: Opener, pool: Any, now: datetime, mark: int, pulls: Collection[Pull] | None) -> Read:
@@ -1242,6 +1248,7 @@ def _decide_links(pool: Any, read: Read, now: datetime, *, pulls: Collection[Pul
             break
         went.decided.add(key)
         if events is not REMOVED and events is not None:
+            went.kept = went.kept or bool(events)
             _count(went, pull, events)
     return went
 
