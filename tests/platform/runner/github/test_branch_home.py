@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import acting
 from agent_runner.credentials.identities import Identity
 from agent_runner.github import branch_home, fork, gitdata, identity
 from agent_runner.github.branch_home import PULL_TYPE
@@ -345,7 +346,7 @@ def test_whoever_must_be_sure_gets_the_failure_of_the_moment(
     monkeypatch.setattr(identity, "check_account", check)
     item: Any = identity.Keyed(Identity("w", ALICE, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
     operation: Any = SimpleNamespace(type="github.push")
-    monkeypatch.setattr(identity.acting, "identity_user", lambda _operation: ALICE)
+    monkeypatch.setattr(acting, "identity_user", lambda _operation: ALICE)
 
     def asked(*, sure: bool) -> bool:
         return asyncio.run(identity.may_write(None, operation, item, REPO, sure=sure))

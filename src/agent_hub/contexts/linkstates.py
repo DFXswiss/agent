@@ -1342,9 +1342,7 @@ class LinkStates:
             ASKED.add(wg, keys)
         return back
 
-    def _frames(
-        self, context: Any, links: Mapping[UUID, Sequence[Key]], now: datetime, *, fork: bool = False
-    ) -> None:
+    def _frames(self, context: Any, links: Mapping[UUID, Sequence[Key]], now: datetime, *, fork: bool = False) -> None:
         """The frames of `links`, once the lists hold what they say (as those of `pulls.linked.named_by_member`): of
         those whose end `_retake` took back, and with `fork` of those whose row says since this pass that the pull
         request is from a fork, so an open page shows it without reading the list again."""
