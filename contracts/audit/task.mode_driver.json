@@ -116,6 +116,13 @@
       "enum": [
         true
       ]
+    },
+    "begun": {
+      "description": "ADR-1417: only on a device's row of a job it handed over, never beside mid - the hub knew the turn the job began before the device reported the hand-over, so no turn of the job is still to come",
+      "type": "boolean",
+      "enum": [
+        true
+      ]
     }
   },
   "required": [
