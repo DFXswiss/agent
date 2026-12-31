@@ -153,10 +153,10 @@ def _vacated(connection: store.Connection, now: datetime) -> set[str]:
     """The devices where a measuring VM ended within `FREED`. A VM lives at most `rules.SILENT`, so the starts of that
     time and of `FREED` before it hold every such end, and the index `measuring_job_begun` finds them.
 
-    A VM the hub gave up is hosted until its device ended it (`_hosted`), and then gives what waits less than `FREED`.
-    The first loss of a job (`store.lost`) is no end of it: the job waits again without a device, so none is here. Its
-    second loss and a stop of its run count from the time the hub gave the VM up, not from the end of the VM. All are
-    bounded: a job is repeated once at most, and a run is stopped once."""
+    In two cases what waits has less than `FREED`. The first loss of a job with open rows, whoever reports it
+    (`store.lost`), is no end of it: the job waits again without a device, so none is here. A VM the hub gives up while
+    it may still run, by a stop or a second loss, counts from then, not from its own end, until which it is hosted
+    (`_hosted`). Both are bounded: a job is repeated once at most, and a run is stopped once."""
     rows = connection.execute(
         "SELECT DISTINCT j.device_id::text FROM hub.measuring_setting m JOIN hub.measuring_job j ON j.org_id = m.org_id"
         " WHERE j.started_at > %s AND j.ended_at > %s AND j.device_id IS NOT NULL",

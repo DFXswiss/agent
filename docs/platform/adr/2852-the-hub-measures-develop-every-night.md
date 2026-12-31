@@ -111,9 +111,9 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
     It takes one that is waited for only while no measuring VM of any organization is there and none ended there within the last 60 seconds (amendment of 2026-12-31, [#4811](https://github.com/DFXswiss/agent/pull/4811)).
     Without that, two small VMs that end one after the other would refill each other's place for as long as the run has jobs, and a check that needs the whole device would never get it.
     So the measuring VMs of such a device leave it together, and what waits then has 60 seconds to take it: the hub tries a waiting start again every 3 seconds, and a CI controller asks every few seconds.
-    The pause is shorter, or there is none, after a VM the hub gave up: its device counts as taken until the VM has ended, but the 60 seconds do not count from that end.
-    They count from the stop of its run, or from the second loss of its job.
-    The first loss, which a job has once, leaves no pause, because it does not end the job: the job waits for another device.
+    In two cases the pause is shorter or missing.
+    The first loss of a VM, whoever reports it, leaves none while rows of its job are open: the job waits again, without a device.
+    When the hub gives up a VM that may still run, by a stop or a second loss, the 60 seconds count from then; its device counts as taken until the VM has ended.
     A device nothing waits for is refilled at once, also with two at a time.
     The share lifts this one precedence alone: the free share for people, the bounds, the device that stays for the CI, the low load for endpoints and the room of the device hold for it as for every measuring VM.
     So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
@@ -271,7 +271,7 @@ Of a repository they missed later it keeps the time of the first pass that did s
   These are the defaults of one organization and no bound of all devices together: every organization that measures has a share of its own.
 - On a device that is waited for no measuring VM is placed while another one is there.
   So the measuring VMs hold it at most until the last of those that were there has ended: a placed VM starts within 15 minutes and ends at most 2 hours after its start.
-  Then the device stays free of measuring VMs for 60 seconds, or less after a VM the hub gave up (point 12).
+  Then the device stays free of measuring VMs for 60 seconds, but for the two cases point 12 names.
   Whether what waits gets the device then depends on everything else there, so this is no bound on how long a check or a test run waits.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
