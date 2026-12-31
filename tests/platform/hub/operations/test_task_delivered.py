@@ -508,13 +508,13 @@ def _stored_at_rest(ops: Ops, task: str) -> None:
     )
 
 
-def _merged(ops: Ops, task: str, session: str) -> None:
+def _merged(ops: Ops, task: str, session: str, tag: str = TAG) -> None:
     """The one pull request the task opened is merged: the older rule (`completion.complete_all`) decides it."""
     now = ops.hub.clock()
     ops.desk.execute(
         "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at, outcome, outcome_at,"
         " outcome_seen_at) VALUES (%s, 1, %s, %s, %s, %s, 'merged', %s, %s)",
-        *(ops.desk.wg, TAG, task, session, now, now, now),
+        *(ops.desk.wg, tag, task, session, now, now, now),
     )
 
 
@@ -1124,6 +1124,43 @@ def test_a_failing_task_does_not_stop_the_pass(
     assert _closed(ops, other[0])
     assert _state(ops, failing[0])[0] == "idle"
     assert f"contexts.pulls_done task={failing[0]} failed" in caplog.messages
+
+
+def test_a_failing_close_of_ended_pull_requests_stops_neither_rule(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red before: the first task whose close raised ended the whole pass, in every pass, so no task without a pull
+    request closed any more."""
+    failing, other = sorted([_asked(ops), _asked(ops)])
+    review = _asked(ops)
+    for _task, session in (failing, other, review):
+        _turn(ops, session)
+    _merged(ops, *failing)
+    _merged(ops, *other, OTHER)
+    _wait(ops)
+    book, close = completion.complete_if_done, delivered.close_if_delivered
+
+    def refuse(task_id: UUID) -> None:
+        if str(task_id) == failing[0]:
+            raise RuntimeError("a defect of one task")
+
+    def booked(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> completion.Verdict:
+        refuse(task_id)
+        return book(connection, task_id, now, effects)
+
+    def closed(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> str | None:
+        refuse(task_id)
+        return close(connection, task_id, now, effects)
+
+    monkeypatch.setattr(completion, "complete_if_done", booked)
+    monkeypatch.setattr(delivered, "close_if_delivered", closed)
+    assert _pass(ops) == 2
+    assert _closed(ops, other[0])
+    assert _closed(ops, review[0])
+    assert _state(ops, failing[0])[0] == "idle"
+    reasons = {row[3]["reason"] for row in audit_rows(ops.desk, "task.close")}
+    assert reasons == {completion.REASON, delivered.REASON}
+    assert caplog.messages.count(f"contexts.pulls_done task={failing[0]} failed") == 2  # once per rule
 
 
 # ------------------------------------------------------------------------------------------ the statements

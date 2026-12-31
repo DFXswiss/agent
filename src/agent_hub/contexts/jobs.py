@@ -146,7 +146,8 @@ def pr_watch_outcomes(context: Any) -> int:
 def pulls_done(context: Any) -> int:
     """One pass of the reconciliation (`completion.pulls_ended`): the rule of `POST /v1/device/pr-outcomes` applied to
     each candidate in its own transaction (`completion.complete_if_done`, which locks the task first), then the rule of
-    the delivered results (`_delivered`); the number of tasks both closed (each logged when there were some)."""
+    the delivered results (`_delivered`); the number of tasks both closed (each logged when there were some). A task
+    whose close fails is logged with its ID and keeps neither the other tasks nor the second rule from their turn."""
     now = context.clock()
     completion.bind(context.config.features)  # the switch `task_todos` of this process
     with transaction(context.pool) as connection:
@@ -156,9 +157,15 @@ def pulls_done(context: Any) -> int:
         for task_id in pass_.turns(tasks):
             effects = Effects()
             with pass_.step(task_id) as wait_ms:
-                with transaction(context.pool) as connection:
-                    bound(connection, wait_ms)
-                    verdict = completion.complete_if_done(connection, task_id, now, effects)
+                try:
+                    with transaction(context.pool) as connection:
+                        bound(connection, wait_ms)
+                        verdict = completion.complete_if_done(connection, task_id, now, effects)
+                except REFUSED:
+                    raise  # no failure of the task: `pass_` takes it again soon
+                except Exception:
+                    LOG.exception("contexts.pulls_done task=%s failed", task_id)
+                    continue
                 effects.flush()
                 completed += verdict.state == completion.COMPLETED
     if completed:
