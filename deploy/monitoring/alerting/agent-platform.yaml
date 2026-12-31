@@ -75,7 +75,8 @@
 # agent-hub-device-start-failing (warning, 0m). A device has 3 or more start
 # failures (sessions or work VMs that did not come up) within 30 minutes
 # (agent_hub_device_start_failures of agent_hub.prom, rule E-78 point 6): the
-# hub gives no new work there while another device can take it.
+# hub gives no new session there while another device can take it, and a placed
+# test run or work VM only when no other device has the room (ADR-4588).
 #
 # agent-hub-device-prompts-late (warning, 2m). A prompt waited longer than 10
 # seconds for its delivery on a device
