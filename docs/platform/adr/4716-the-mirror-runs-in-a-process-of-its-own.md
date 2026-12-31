@@ -55,7 +55,11 @@ So this decision removes both.
 5. A process that loses its connection stops its lanes, and a frozen one loses its session after 15 seconds (`idle_session_timeout`).
    Every look asks the database which locks the session holds, so a process that holds everything and has nothing to take is never idle that long, and a lock that is gone shows at once.
    A pass that runs at that moment ends by itself, possibly beside the first pass of the next holder.
-   Every lane job allows that: the projector steps under a lock of its transaction and moves its position in it, the fold skips rows another step holds, the ledger has its lease per webhook, and a doubled reconciliation reads GitHub once more and writes the same.
+   Every lane job allows that by itself, so no pass has to be ended from outside:
+   - the projector and the comparison of the mirror each step under a lock of their transaction and move their position in it;
+   - the comparison of the ledger holds its lease per webhook and proves it in every transaction, also in the one before each request that asks GitHub for a delivery again;
+   - the fold skips the reports another step holds and deletes what it folded in the transaction that counted it;
+   - the reconciliation reads GitHub's list once more, its earlier first page writes nothing over a later one, and each pull request is read by one of the two (section 4).
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
    A pass cut in the middle rolls its transaction back.
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.

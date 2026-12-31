@@ -128,6 +128,46 @@ def test_a_process_whose_connection_broke_connects_again_and_keeps_the_jobs_runn
     assert "the duties are given up" in caplog.text
 
 
+def test_a_pass_that_runs_when_its_session_is_lost_ends_by_itself_and_none_follows_it(
+    hub_config: HubConfig, scene_db: HubDatabase
+) -> None:
+    """The locks end with the session, not with the pass: the next holder begins beside it, which every lane job allows
+    (ADR-4716 section 3, point 5). The process that lost the duty begins no pass until it holds the duty again."""
+    name = LANE_JOBS[3]
+    began, free, refused = threading.Event(), threading.Event(), threading.Event()
+    passes: list[int] = []
+
+    def long(_context: Any) -> None:
+        passes.append(1)
+        began.set()
+        assert free.wait(30)
+
+    def connect(**options: Any) -> psycopg.Connection[Any]:
+        if refused.is_set():
+            raise psycopg.OperationalError("the database is gone")
+        return psycopg.connect(**options)
+
+    [mirror_lane] = lanes = [Lane(Job(name, 0.02, long), None)]
+    mirror = of(hub_config, MIRROR, lanes, connect=connect)
+    runs = Runs()
+    hub = of(hub_config, HUB, runs.lanes(HUB))
+    with started(mirror):
+        assert began.wait(30)
+        with started(hub):
+            refused.set()
+            end_session(scene_db, mirror.pid)
+            until(lambda: name in runs.of(HUB))
+            assert (mirror.held, mirror_lane.on, mirror_lane.busy) == (frozenset(), False, True)
+            free.set()
+            until(lambda: not mirror_lane.busy)
+            seen = len(runs.seen)
+            until(lambda: len(runs.seen) > seen + 20)
+            assert len(passes) == 1
+            refused.clear()
+            until(lambda: len(passes) > 1)
+            assert mirror.held == {name}
+
+
 def test_a_mirror_process_that_is_not_ready_takes_nothing_from_the_hub(hub_config: HubConfig) -> None:
     runs = Runs()
     ready = threading.Event()
