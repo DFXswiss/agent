@@ -154,6 +154,34 @@ def test_the_hub_s_own_statuses_are_no_check(name: str) -> None:
     assert (found.pull_class, found.merge_ready) == ("waiting", False)
 
 
+def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = "test") -> derive.CheckRow:
+    return derive.CheckRow("check_run", workflow, name, github_id, conclusion)
+
+
+@pytest.mark.parametrize(
+    ("ci", "rows", "stands"),
+    [
+        # a failed run and its re-run that passed: the failure stands behind nothing once a later write brought the pass
+        ("failure", [(run(1, "failure", "CI"), 1), (run(9, "success"), 2)], False),
+        ("pending", [(run(1, None, "CI"), 1), (run(9, "success"), 2)], False),
+        # a re-run that failed stands behind the red CI, and so does a failure of another name
+        ("failure", [(run(1, "success", "CI"), 1), (run(9, "failure"), 2)], True),
+        ("failure", [(run(1, "failure", name="lint"), 1), (run(9, "success"), 2)], True),
+        # two Apps with the same name: one read brought both, so GitHub lists both and the failure counts
+        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success"), 2)], True),
+        # runs of one name in two named workflows supersede each other never
+        ("failure", [(run(1, "failure", "CI"), 1), (run(9, "success", "Nightly"), 2)], True),
+        ("failure", [(run(1, "failure", derive.apart(1)), 1), (run(9, "success"), 2)], True),
+        ("failure", [], False),
+        ("success", [(run(9, "success"), 2)], True),
+        ("success", [], False),
+    ],
+)
+def test_a_superseded_run_stands_behind_no_ci(ci: str, rows: list[tuple[derive.CheckRow, object]], stands: bool) -> None:
+    """Review 2 of #4599."""
+    assert derive.behind(ci, rows) is stands
+
+
 def test_the_status_of_a_heavy_check_is_no_check() -> None:
     """ADR-4552: only a status of a context the base's definition names heavy; any other one and a check run count."""
     heavy = frozenset({"agent/coverage"})

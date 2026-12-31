@@ -1143,6 +1143,63 @@ def test_a_red_check_beside_what_a_heavy_check_left_keeps_the_ci_red(scene: Scen
     assert scene.operations()[count:].count("pull") == 0, "the red check stands behind the CI"
 
 
+def delivered(scene: Scene, head: str, github_id: int, conclusion: str) -> None:
+    """The row the hand-off of a delivery writes for a run of the name `test` it knows no workflow of, after the last
+    read."""
+    scene.clock.advance(1)
+    with scene.writer.transaction():
+        scene.writer.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+            " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', '', 'test', 'completed', %s, %s, %s)",
+            (
+                sync.new_id(scene.clock()),
+                scene.repo().org_id,
+                scene.repo().id,
+                head,
+                conclusion,
+                github_id,
+                scene.clock(),
+            ),
+        )
+
+
+FAILED, PASSED = ("FAILURE", "failure"), ("SUCCESS", "success")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "both", "after", "reads"),
+    [
+        (FAILED, PASSED, False, "success", 1),  # the re-run passed: the CI is read again and turns green
+        (PASSED, FAILED, False, "failure", 0),  # the re-run failed: it stands behind the red CI
+        (FAILED, PASSED, True, "failure", 1),  # another App's run of the name: GitHub lists both, one failed
+    ],
+    ids=["failed_then_passed", "passed_then_failed", "two_apps"],
+)
+def test_a_superseded_run_beside_what_a_heavy_check_left(
+    scene: Scene, first: tuple[str, str], second: tuple[str, str], both: bool, after: str, reads: int
+) -> None:
+    """Review 2 of #4599: with the red status of a heavy check on the head, a failed run a newer one superseded passed
+    for evidence of the red CI, so no reconciliation read the pull request and its stored CI stayed red for good."""
+    pull = scene.github.repos[NAME].pulls[11]
+    left = status("agent/coverage", "ERROR", node_id="S1")
+    old = check_run("test", 21, conclusion=first[0], workflow="CI")
+    pull.contexts, pull.rollup = [old, left], "FAILURE"
+    scene.run()
+    assert scene.pull(11, "ci") == ("failure",)
+    delivered(scene, pull.head_sha, 22, second[1])
+    if both:
+        other = check_run("test", 22, conclusion=second[0], workflow=None, suite_id=903, app="Another CI")
+        pull.contexts = [old, other, left]
+    else:
+        pull.contexts = [check_run("test", 22, conclusion=second[0], workflow="CI"), left]
+    heavy_facts(scene, pull.head_sha)
+    count = len(scene.github.queries)
+    for _ in range(3):
+        scene.run(60)
+        assert scene.pull(11, "ci") == (after,)
+        assert scene.operations()[count:].count("pull") == reads
+
+
 def test_without_the_app_every_repository_is_not_configured(
     writer: psycopg.Connection[Any], pool: Any, frames: MemoryPublisher
 ) -> None:

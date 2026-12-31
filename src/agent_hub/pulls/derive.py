@@ -96,6 +96,27 @@ def counted_results(rows: Iterable[CheckRow]) -> list[str | None]:
     return [row.conclusion for row in found if not any(_superseded(row, other) for other in found)]
 
 
+def behind(ci: str, rows: Iterable[tuple[CheckRow, object]]) -> bool:
+    """Whether one of the counted `rows` of a head, each with the time of its last write, stands behind its stored CI
+    `ci`: for `failure` and `pending` one that gives this state itself, for any other state any row. A run a newer run
+    supersedes stands behind nothing, unless one read of GitHub wrote both: GitHub lists both then, as runs of two Apps,
+    and the reader counts what GitHub lists, so another read would write the same CI again."""
+    by_name: dict[str, list[tuple[CheckRow, object]]] = {}
+    for row, written in rows:
+        by_name.setdefault(row.name, []).append((row, written))
+    results = [
+        row.conclusion or PENDING
+        for same in by_name.values()
+        for row, written in same
+        if not any(written != later and _superseded(row, other) for other, later in same)
+    ]
+    if ci == "failure":
+        return any(result in FAILURE for result in results)
+    if ci == PENDING:
+        return any(result not in SUCCESS for result in results)
+    return bool(results)
+
+
 def rollup(results: Iterable[str | None]) -> tuple[str, dict[str, int]]:
     """The CI state and the counts per result of the checks of one head (module docstring); `results` holds the
     conclusion of each check run and commit status, None while it has none."""

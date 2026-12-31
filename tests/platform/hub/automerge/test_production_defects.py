@@ -55,8 +55,6 @@ APP_CONFIG: dict[str, Any] = {
         "light_workflows": [PR_YML],
         "ignored_workflows": [
             ".github/workflows/light-cancel-pr-ci.yml",
-            ".github/workflows/heavy-cancel-visual-update.yml",
-            ".github/workflows/visual-update.yml",
             ".github/workflows/release-gate-main.yml",
         ],
         "required_checks": {PR_YML: ["Lint and Markdown format", "Build and test"]},

@@ -326,8 +326,9 @@ class Stored:
     miscounted: bool = False
     """The open pull request's stored `ci` counts what it leaves out: nothing but such entries stand behind it (a row
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
-    (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
-    pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    (written before the facts of the head named that check), also beside a failed run a newer one superseded
+    (`derive.behind`). It equals GitHub's rollup, so the reconciliation reads the pull request for this alone
+    (`reader._differs`), once - the read writes `none`, or the checks that do count."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -354,14 +355,14 @@ def _words(results: frozenset[str]) -> str:
     return ", ".join(f"'{word}'" for word in sorted(results))
 
 
-_BEHIND = (
-    "(NOT s.stopped OR CASE p.ci"
-    f" WHEN 'failure' THEN COALESCE(c.conclusion, 'pending') IN ({_words(derive.FAILURE)})"
-    f" WHEN 'pending' THEN COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})"
-    " ELSE true END)"
+_COUNTED = (
+    "FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
+    " OR (c.kind = 'status' AND c.name <> ALL(%(own)s) AND c.name <> ALL(x.heavy)))"
 )
-"""Whether the counted check `c` stands behind the stored CI: any one does, but on a head with the status of a heavy
-check that did not pass (`s.stopped`) only one that gives `failure` or `pending` itself."""
+"""The checks of a pull request's head that count in its stored CI (`derive.counts_as_check`)."""
+_JUDGED = "(s.stopped AND p.ci IN ('failure', 'pending'))"
+"""Whether the status of a heavy check alone may have given the stored CI, so that not any counted check stands behind
+it: only a head with such a status that did not pass, and only the state such a status gives."""
 
 
 def _stored(records: bool) -> str:
@@ -370,7 +371,9 @@ def _stored(records: bool) -> str:
     question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
-    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`)."""
+    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
+    The last column holds the counted checks of a head where it matters which of them stand behind the stored CI
+    (`_JUDGED`), which `derive.behind` says, and null for every other."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -382,11 +385,10 @@ def _stored(records: bool) -> str:
         " UNION ALL (SELECT DISTINCT ON (d.name) COALESCE(d.conclusion, 'pending') FROM hub.core_run_check d"
         " WHERE d.repo_id = p.repo_id AND d.head_sha = p.head_sha AND d.check_run_id IS NOT NULL"
         " ORDER BY d.name, d.check_run_id DESC)),"
-        " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
-        " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
-        " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy))) AND "
-        + _BEHIND
-        + " LIMIT 1) IS NULL ELSE false END"
+        f" CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 AND NOT {_JUDGED} THEN"
+        f" (SELECT true {_COUNTED} LIMIT 1) IS NULL ELSE false END,"
+        f" CASE WHEN p.state = 'open' AND {_JUDGED} THEN (SELECT COALESCE(jsonb_agg("
+        f"jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.read_at)), '[]') {_COUNTED}) END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
@@ -395,12 +397,12 @@ def _stored(records: bool) -> str:
         " COALESCE(bool_or(c.name = ANY(x.heavy)"
         f" AND COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})), false) AS stopped"
         " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status'"
-        " AND (c.name = ANY(%s) OR c.name = ANY(x.heavy))) s"
+        " AND (c.name = ANY(%(own)s) OR c.name = ANY(x.heavy))) s"
         " CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
         + review_source.held_columns(records)
-        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %s"
+        + f" {review_source.HEAD_ROWS}) h WHERE p.repo_id = %(repo)s"
     )
 
 
@@ -410,13 +412,17 @@ STORED = {records: _stored(records) for records in (False, True)}
 def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[int, Stored]:
     """The stored pull requests of `repo` (`Stored`); `records` is the switch `records_decide` for the repository, the
     source whose runs the review columns must rest on (`Stored.stale_source`)."""
-    own = sorted(derive.HUB_STATUSES)
-    rows = connection.execute(STORED[records], (own, own, repo.id)).fetchall()
+    rows = connection.execute(STORED[records], {"own": sorted(derive.HUB_STATUSES), "repo": repo.id}).fetchall()
     found: dict[int, Stored] = {}
-    for number, *values in rows:
+    for number, *values, checks in rows:
         values[14] = tuple(values[14])  # labels
         values[-2] = tuple(values[-2])  # own
-        found[number] = Stored(*values)
+        stored = Stored(*values)
+        if checks is not None and not derive.behind(
+            stored.ci, ((derive.CheckRow(*check), written) for *check, written in checks)
+        ):
+            stored = replace(stored, miscounted=True)
+        found[number] = stored
     return found
 
 

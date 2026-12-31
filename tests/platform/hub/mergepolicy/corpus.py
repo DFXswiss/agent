@@ -6,8 +6,9 @@ the assessment in short, the legacy decision of the same facts and their compari
 case and compares it with its file, and fails on any `unexplained` comparison.
 
 The trusted configurations (`configs/`) are the `.github/pr-guard.json` of the default branches as read on
-2026-12-18, those of DFXswiss/app and DFXswiss/wallet-api on 2026-12-31, without `one_review_authors`: its logins name
-people, and the assessment does not read it (a merge never takes its waiver, ADR-1153). The two private
+2026-12-18, those of DFXswiss/app, DFXswiss/front-api and DFXswiss/wallet-api on 2026-12-31, without
+`one_review_authors`: its logins name people, and the assessment does not read it (a merge never takes its waiver,
+ADR-1153). The two private
 repositories of the mandate are stand-ins named `example/...` (CONTRIBUTING.md names no private repository):
 `example/private-api` has the shape of the private three-stage repository with neutral workflow names, and
 `example/private-notes` that of the private repository whose changes go to `main` itself (no file at all).
