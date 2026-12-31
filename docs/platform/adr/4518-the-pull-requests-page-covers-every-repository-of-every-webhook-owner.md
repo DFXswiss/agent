@@ -62,6 +62,52 @@ A request reads that one row by its key and counts and lists no repository itsel
 The lists hold as many names as the contracts allow, 500 unreadable and 1,000 pending ones, while the two numbers count all of them.
 GitHub's archive flag reaches the job with the list of what the installation reaches, from the one App of the platform and from the separate reader App alike, so an archived repository is `archived` with either and is never read.
 
+That list is asked for every 300 seconds, so it is only the safety net for the archive.
+The event is GitHub's `repository` delivery with the action `archived` or `unarchived`, which the relay hands on like every delivery of an owner webhook (`src/agent_hub/webhooks/relay.py`, `repository_told` in `src/agent_hub/pulls/covered/delivery.py`):
+
+- The delivery wakes the relay, and no timer lies on its way.
+  The transaction of `POST /v1/github/webhooks` that stores the delivery announces it (`announce` in `src/agent_hub/webhooks/store.py`).
+  The announcement leaves with the commit as a database notification on the channel `hub_deliveries` of the hub's live bus (`src/agent_hub/stream/bus.py`), the way the hub's processes already learn of stored events: the bus of the storing process sends it right after the commit, so the request runs no statement for it and no storing transaction holds the server's lock of notifying commits.
+  The listener of every hub process wakes its job `webhooks.relay` (`agent_hub.jobs.wake`), which begins its pass at once, with its order, its transaction per delivery, its lock and its position as before, for the core repositories too.
+  A rolled back transaction announces nothing, an announcement the bus could not send is sent again, and a gap of the listener wakes the relay as well.
+  The relay's pass every second stays, only as the safety net for an announcement that was lost.
+  The announcements of many deliveries are one wake-up and a pass hands on at most 500 deliveries, so a full pass begins the next one itself at once, until a pass is not full (`run_job` in `src/agent_hub/webhooks/relay.py`); between two passes the runner's slot is free for the other jobs, and a failed pass wakes nothing.
+  Nothing of the relay, no settlement and no read of GitHub runs inside the webhook's request.
+- In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
+- A name is not the repository: GitHub gives the name of a renamed or deleted repository to another one, and a delivery can arrive late.
+  A row that keeps GitHub's ID of its repository takes the word only of a delivery of that ID (`TOLD` in `src/agent_hub/pulls/covered/delivery.py`); a row that has none yet, and a delivery that names none, go by the name.
+  The same holds for every other delivery the covered repositories take, of a pull request, a check, a review or a comment (`NAMED` in `src/agent_hub/pulls/covered/store.py`).
+  The word of a delivery is that of the repository with its ID: where the list of the installations names another ID under the name, the list's fact of the new repository holds at once (`_with` in `src/agent_hub/pulls/covered/repos.py`), and the time of the old one's delivery is forgotten.
+  The pull requests the hub holds under such a name are those of the repository before.
+  When GitHub's ID of a name changes, by the list of the installations or by the reader's own answer, they are ended and set behind every answer of the new repository, with an `updated_at` of 1970 and the `generation` 0 (`OTHER` in `src/agent_hub/pulls/covered/store.py`).
+  So the new repository's pull request of the same number is written by its first delivery or read.
+  Their checks, merge state and reviews are cleared with it, so that pull request inherits none of them, also with the same head.
+  A reconciliation that learns the new ID with its own answer, or whose pass read the row with another ID, takes every pull request GitHub lists as one the hub lacks and reads each in full (`reconcile` in `src/agent_hub/pulls/covered/reader.py`).
+  The job looks at the row's ID again under the row's lock before it ends them (`_others` in `src/agent_hub/pulls/covered/repos.py`), so what the reader ended already is not ended a second time.
+  A row that keeps a third ID by then was written by the reader after the pass read it: the pass leaves it, and the next one decides.
+  The other way round, an answer of the reader is not stored where the row keeps an ID that is neither the answer's nor the one the reader's pass read with the row: the job wrote it since, and the answer may be of the repository before (`LISTED` in `src/agent_hub/pulls/covered/store.py`).
+  The repository stays due then, and the pass that reads the row anew decides.
+  A row whose ID the job replaces starts anew, due at once and without a reconciliation, since what was read of the repository before says nothing of this one (`KEEP` in `src/agent_hub/pulls/covered/repos.py`).
+  The list of the installations is no word of the ID when GitHub was heard of the repository since that list was asked for, or when nobody kept the time of the ask (`_with`): the reader's own answer is the newer one, and the job never writes the former ID back.
+- The stored row of the repositories outside the figures has three writers: the job `pulls.covered_repos`, the reader of the covered repositories and the relay with such a delivery.
+  Each takes the organization's turn before it reads, a lock of its transaction (`OUTSIDE_TURN` in `src/agent_hub/pulls/shown.py`), so none stores what it counted before another one committed.
+  A writer waits there for the statements that count and store the row and the commit of the one before it; no request takes the turn.
+- At the end of that pass, after its last delivery is handed on and outside every delivery's transaction, the figures of each organization of which a repository changed are settled once, however many deliveries of the pass changed it, and its browsers get the frame `pulls` of the live connection.
+  The page then reads the figures and the states again through the Agent API.
+- Where another settlement held the figures of an organization through every attempt, the relay does not take that one for its own, as it may have read before the delivery was committed.
+  It keeps the organization (`BEHIND` in `src/agent_hub/webhooks/relay.py`), begins its next pass itself and settles it there, with the frame once more; the frame of the first pass is sent all the same, for the repository's state and the stored row.
+  An organization whose settlement failed stays kept as well; for it the relay begins no pass and sends no further frame, and its timed pass tries again, so a failure that stays is never tried in a loop.
+  The list is kept in the process: after a restart the pass of `coordinator.next_steps` settles every organization.
+- The delivery wakes the job `pulls.covered_created` too (ADR-4675): where the hub reads a repository no more, the end a device reported of a pull request the platform created counts from then on.
+- The row keeps when the delivery was received (`archive_told_at`).
+  The list of the installations changes the archive state of such a row only with an answer GitHub was asked for at least 60 seconds after that time, so an older list never undoes the delivery, and a later one corrects a delivery that never came.
+  Such a correction of a repository the hub knew is a lost event: the job logs it as a defect of the event path, by GitHub's ID of the repository (`_corrected` in `src/agent_hub/pulls/covered/repos.py`, rule E-105 point 6).
+- The scope keeps the facts of a list together with its names, under the same check of the number of the ask (`Scope._publish` in `src/agent_hub/github_access.py`).
+  Of two asks that end in the other order the later one decides both, and a dropped or failed answer changes neither.
+  That holds for the one App of the platform as for the reader App: the provider answers the names, their completeness and the facts of the same ask as one value that is never changed (`reach_answer` in `src/agent_hub/dfx_app/provider.py`) and keeps no facts beside it, so an ask the scope does not accept leaves nothing behind.
+  The facts of a further installation are those of its verification that is in force.
+  A fact says what GitHub said of a repository and never grants access.
+
 A stored delivery can name a repository by a name it no longer has.
 The hub therefore takes GitHub's ID of the repository from the delivery.
 A name is `retired` when its ID is reached, listed as a core repository, or delivered later under another name.
@@ -110,8 +156,18 @@ A reconciliation that leaves new pull requests for a later pass stores that on t
 The reader takes at most 30 new pull requests a pass, and only those of installations whose budget admits a read now, so a paused installation never takes the places of the others.
 
 A full read answers after it was asked, and a delivery can arrive in between.
-The read of a pull request is therefore stored only where it is not older than the stored row (`updated_at`); an older answer changes nothing and the pull request is read again.
+The read of a pull request is therefore stored only where it is not older than the stored row; an older answer changes nothing and the pull request is read again.
+GitHub's `updated_at` has the precision of a second and does not tell a delivery from an answer of the same second.
+Every `pull_request` delivery that writes a row therefore gives the row a new `generation`, the next turn of one counter of all covered repositories (the sequence `hub.covered_turn`), and a read keeps the number it found when GitHub was asked.
+Its answer is the older one when the number moved since, or when its `updated_at` is before the stored one.
+A delivery of a pull request the hub does not hold yet is stored as well, also an ended one, so a first read that is on its way finds the row and writes nothing over it.
 A pull request GitHub no longer finds is marked closed only when nothing arrived for it since the read was claimed.
+
+The list of a reconciliation has a bound of its own, since its read may be claimed long after the list was answered: a held budget lies between them, and a delivery of that time is inside the claim already.
+The reconciliation therefore takes a turn of the same counter before it asks GitHub for the list and keeps it with the pull requests that wait for their first read.
+A failed read stores the list's state of a pull request the hub holds as ended only when no delivery wrote the row after that turn and none since the read was claimed.
+Otherwise the delivery's state stays, also at the same `updated_at`, and the repository is due again at once, so a fresh list says whether the pull request was reopened since.
+A pull request that was reopened without a delivery in between has no such row and is open again as before.
 
 A failure stays where it happened:
 
@@ -122,7 +178,7 @@ A failure stays where it happened:
   It is read again after 300 seconds.
 - **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
   Where the list has no values the hub can store either, the repository is not current.
-- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list.
+- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list, by its `updated_at` or by the turn of the delivery that wrote it.
   It is open on the page with a merge state that is not current, and is read again after 300 seconds.
 - **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
 - **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.
@@ -193,6 +249,50 @@ The slowest single run of each statement on a test VM with two cores, in the run
 
 A request counts and names no repository outside the figures any more: it reads the one row the job stored.
 The statements that name repositories carry a limit of 500 or 1,000 rows, as the contracts bound their lists, and the totals come from the stored row.
+
+The two requests that carry these lists are also measured whole, at the hub as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) measures a request, not only by their statements.
+`tests/platform/hub/pulls/routes/test_covered_pulls_timing.py::test_the_counts_and_the_states_as_whole_requests_with_every_list_at_its_bound` asks `GET /v1/orgs/{org}/pulls/open-counts` and every page of `GET /v1/orgs/{org}/pulls/states` 20 times each, as an admin, who gets the names, and as a member, who gets the numbers alone.
+The volume is 150 counted repositories with 1,000 open and 30,000 ended pull requests, and beside them the repositories outside the figures.
+The figure of a request is the one the hub logs for it, and each cell holds the slowest single request and, after the stroke, the slowest single statement behind it, on a test VM with two cores on 2026-12-31:
+
+| Request | Actor | Before, run `tr-526195b6fc22` | After, run `tr-c54b9196ce71` |
+| --- | --- | --- | --- |
+| `open-counts` | admin | 27.8 ms / 2.0 ms | 6.8 ms / 0.5 ms |
+| `open-counts` | member | 17.0 ms / 2.1 ms | 3.0 ms / 0.3 ms |
+| `states`, each page | admin | 31.9 ms / 3.5 ms | 11.4 ms / 2.8 ms |
+| `states`, each page | member | 61.8 ms / 37.6 ms | 11.7 ms / 1.9 ms |
+
+Before is `develop` at `87c28f01`, where a request counted and named the repositories itself; after is the stored row.
+Before is measured with 500 repositories the hub cannot read and 1,000 pending ones, the most its answer could name: with more of them it named every one, and the answer broke its own contract of at most 500 names.
+After is measured with 600 and 1,100 of them, so both lists of the admin's answer stand at their bounds of 500 and 1,000 names.
+The slowest statement of the member's `states` before is the read of the session, in a test whose longest pause of the collector was 51.3 ms; it is no statement of the lists.
+Every single request and statement stays within the maximum of its endpoint, 500 ms, and no maximum is raised.
+
+The way of a `repository` delivery is measured as well, in run `tr-01570b75c916` on a test VM with two cores on 2026-12-31.
+`tests/platform/hub/pulls/routes/test_covered_event.py::test_a_repository_delivery_reaches_the_page_by_its_own_event` sends GitHub's signed delivery through `POST /v1/github/webhooks` to a hub that runs the real listener and the real relay with the timed pass off, and waits for the frame `pulls`.
+From the request of the delivery to the frame it took 10.5 ms for `archived` and 6.3 ms for `unarchived`, where the relay's timer alone took up to a second before.
+`tests/platform/hub/pulls/routes/test_covered_pulls_timing.py::test_a_run_of_repository_deliveries_settles_the_figures_once_at_the_end_of_the_relay_s_pass` measures the relay's pass at the volume above.
+A pass of one delivery took 20.5 ms, 3.0 ms until the delivery was handed on and 17.5 ms for the settlement of its organization.
+A pass of 40 deliveries of one organization took 82.0 ms, 57.1 ms until the last one was handed on (1.4 ms each) and 24.9 ms for the one settlement.
+Settled per delivery, as before, the settlements alone would have held the last of the 40 deliveries for about 40 times 17.5 ms, 700 ms; now no delivery of a pass waits for a settlement, and a delivery that arrives during the one settlement waits for at most that, 24.9 ms here.
+`POST /v1/github/webhooks` itself is measured whole as well, at the hub as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) measures a request, since it now announces the delivery it stored.
+`tests/platform/hub/pulls/routes/test_covered_event.py::test_the_webhook_route_as_whole_requests_at_volume_with_and_without_the_announcement` sends GitHub's signed `repository` deliveries `archived` and `unarchived` 25 times each through the real route of a hub with its live bus and its relay.
+The tables hold 396 hooks beside the signing one, 16 of them active and the signing one the oldest, so every other active secret is compared first; 100,000 stored deliveries; 990,000 rows of the feed; 1,820 covered repositories with 30,200 pull requests and 30 core repositories with 800.
+After is the route as it is, where the bus sends the announcement after the commit and the request runs no statement for it; before is the same route with the announcement taken out, which is all this change adds to the request.
+Each cell holds the slowest single request and, after the stroke, the slowest single statement behind it, on test VMs with two cores on 2026-12-31:
+
+| Delivery | Run | Before | After | After, request to the frame `pulls` |
+| --- | --- | --- | --- | --- |
+| `archived` | `tr-cb5b20546929` | 5.8 ms / 1.4 ms | 6.9 ms / 1.5 ms | 80.7 ms |
+| `unarchived` | `tr-cb5b20546929` | 6.2 ms / 1.2 ms | 7.5 ms / 1.2 ms | 71.5 ms |
+| `archived` | `tr-9b4646213ad9` | 1.2 ms / 0.2 ms | 1.9 ms / 0.3 ms | 31.5 ms |
+| `unarchived` | `tr-9b4646213ad9` | 1.1 ms / 0.2 ms | 1.5 ms / 0.2 ms | 25.1 ms |
+
+A request makes 5 statements in either form.
+The first request of a hub, before these, was the slowest of each run, 14.4 ms and 3.6 ms with 10 statements; the list of response times holds the slowest request of the newer run with it, 3.6 ms.
+The last column is the time from the request to the frame at that volume, with the settlement of the organization's figures in the relay's pass; without the announcement no frame came before the relay's timed pass.
+Every single request and statement stays within the maximum of the endpoint, 500 ms, and no maximum is raised.
+These figures are measured and judged by no test ([ADR-3753](3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
 ## Consequences
 
