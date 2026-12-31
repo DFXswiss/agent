@@ -240,7 +240,8 @@ def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head()
             assert (blockers - {"release"}, head.finished, head.awaits) == (set(), True, None), head
         elif head.state == "waiting":
             assert not head.broken, head
-            assert blockers - {"release"}, head
+            # a release names no missing review, since none is due for it (`shown._due`), so `release` may stand alone
+            assert head.release or blockers, head
         else:
             assert blockers & names[head.state], head
 

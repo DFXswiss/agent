@@ -202,10 +202,11 @@ Changed:
   continuation never depends on the class alone.
 - **The provider's time belongs to its access** (review 2 of #903) - the runner keeps the order the refused request
   was sent under with `not_before` (`runner.turn_retry.not_before_seq`: the order the gateway holds, else the
-  newest one the device state lists); only a known, newer order without a wait (the hub moved the session to another
-  subscription, also in place for a main session) releases it - never the same, an older or an unknown order -, so the continuation
+  newest one the device state lists); only a newer order (the hub moved the session to another
+  subscription, also in place for a main session) releases it - never the same or an older one -, so the continuation
   is due at its own time on the new access and its new time goes to the hub (`model.retry.align`, called for
   subagents and for main sessions whose order the gateway takes in place).
+  Amended 2026-12-31: a subagent's newer order that itself waits releases it as well, and the continuation is due at the end of that order's wait; a refusal whose order was not known is bound to the first order seen afterwards, so the next newer one releases it.
 - **A platform prompt** that takes the turn on (the wake of a finished subagent) and ends on the rate limit again is
   continued like any other turn: the test `test_a_platform_prompt_that_hits_the_rate_limit_again_is_continued_as_well`
   feeds that order.

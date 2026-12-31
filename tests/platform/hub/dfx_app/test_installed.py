@@ -4,6 +4,7 @@ the inert double of `support.py`; nothing here is a list of the hub."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
@@ -135,7 +136,8 @@ def test_a_refused_or_missing_provider_reads_nothing(key: rsa.RSAPrivateKey) -> 
 
 def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rsa.RSAPrivateKey) -> None:
     """ADR-4518: GitHub's ID, visibility, archive mark and default branch of each reached repository, beside a set that
-    is the same with and without them; a value of another form is none, and only a whole answer replaces them."""
+    is the same with and without them; a value of another form is none. They are part of the answer that names the
+    repositories (`reach_answer`) and the provider keeps none beside it: an ask without an answer has no facts."""
     path = ("GET", "/installation/repositories")
     facts = {"id": 7, "private": True, "archived": True, "default_branch": "trunk"}
     odd = {"id": "7", "private": "no", "archived": "yes", "default_branch": "x" * 256}
@@ -148,17 +150,22 @@ def test_the_facts_of_the_reached_repositories_come_with_the_same_answer(key: rs
     ]
     github.answers[path] = (200, {"repositories": listed}, {})
     made = provider(github, key)
-    assert made.repository_facts() == {}
+    assert not hasattr(made, "repository_facts")  # no facts of the provider's own that an unaccepted ask could change
     assert made.installed_repositories() == frozenset({"dfxswiss/agent", "dfxswiss/odd", "dfxswiss/bare"})
     known = {
         "dfxswiss/agent": RepositoryFacts(7, True, True, "trunk"),
         "dfxswiss/odd": RepositoryFacts(None, None, False, None),
         "dfxswiss/bare": RepositoryFacts(None, None, False, None),
     }
-    assert made.repository_facts() == known
+    answer = made.reach_answer()
+    assert answer is not None
+    assert (answer.repos, answer.partial, dict(answer.facts)) == (frozenset(known), False, known)
+    assert made.reach() == (frozenset(known), False)
+    asked = {fact.asked_at for fact in answer.facts.values()}
+    assert asked == {datetime.fromtimestamp(github.clock[0], UTC)}  # when this very ask began
+    with pytest.raises(TypeError):
+        answer.facts["dfxswiss/agent"] = RepositoryFacts(7, True, False, "trunk")  # type: ignore[index]
     github.answers[path] = (502, {"message": "no"}, {})
-    assert made.installed_repositories() is None
-    assert made.repository_facts() == known
+    assert made.reach_answer() is None
     github.answers[path] = (200, {"repositories": []}, {})
-    assert made.installed_repositories() == frozenset()
-    assert made.repository_facts() == {}
+    assert made.reach_answer() == (frozenset(), False, {})

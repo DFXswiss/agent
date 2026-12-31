@@ -13,13 +13,14 @@ pass decides them; each decision reads that setting of its task's workgroup with
 A task whose pull request changed, or whose session ended its turn, does not wait for the next pass: the job
 `coordinator.step` is woken by the event (`noted`) and takes the same step for the noted tasks, each once per pass,
 whatever number of its pull requests changed (`step_noted`, ADR-3487). A task it decided less than `REST_S` ago, or
-whose row another transaction holds, stays noted for the pass right after that. Both jobs record how long their passes
-take (`passes`).
+whose row another transaction holds, waits until it is due (`_waiting`), whatever wakes the job before that. Both jobs
+record how long their passes take (`passes`).
 """
 
 from __future__ import annotations
 
 import logging
+import math
 import time
 from datetime import timedelta
 from typing import Any
@@ -44,7 +45,8 @@ at the first task."""
 REST_S = 0.6
 """How long a task `coordinator.step` decided waits for its next decision there: the facts of its pull requests are
 built one after another after a push to the base, and each would decide all of them again. With `noted.SETTLE_S` it
-stays below one second, so no event waits longer for its step."""
+stays below one second. That holds for these delays alone: a pass decides its tasks one after another, so with many
+noted at once the last ones also wait for the decisions before them."""
 HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
 and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
@@ -55,6 +57,8 @@ _stepped: dict[UUID, float] = {}
 """When `coordinator.step` decided a task within the last `REST_S`; only its one running pass uses it."""
 _waiting: dict[UUID, float] = {}
 """The noted tasks the pass left, by when they are due; only the job's one running pass uses it."""
+_alarm = [math.inf]
+"""When the wake asked for `_waiting` comes, infinite without one (`_arm`); only the job's one running pass uses it."""
 _monotonic = time.monotonic
 """The clock of `REST_S` and of the time of a pass (a test replaces it)."""
 _NOTED_TASKS = (
@@ -81,6 +85,7 @@ def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_eve
     `by_event` leaves the pull requests alone whose Ready the hub just recorded (`store.readied`), and raises
     `_Held` while another transaction holds the task."""
     effects = Effects()  # the hints of a session the wake started (`store.wake`), sent after the commit
+    decided = counted.tasks
     try:
         now = context.clock()
         with transaction(context.pool) as connection:
@@ -102,6 +107,7 @@ def _step(context: Any, job: str, task_id: UUID, counted: store.Count, *, by_eve
     except _Held:
         raise
     except Exception as error:
+        counted.tasks = decided  # rolled back: no completed decision
         LOG.exception("%s task=%s failed", job, task_id)
         _failed(context, job, task_id, error)
         return False
@@ -140,19 +146,42 @@ def sweep(context: Any) -> int:
     _after[0] = tasks[-1] if tasks else store.FIRST
     counted = store.Count()
     told = sum(_step(context, passes.SWEEP, task_id, counted) for task_id in tasks)
-    passes.PASSES.ended(passes.SWEEP, _monotonic() - began, tasks=len(tasks), pulls=counted.pulls)
+    seconds = _monotonic() - began
+    passes.PASSES.ended(passes.SWEEP, seconds, tried=len(tasks), tasks=counted.tasks, pulls=counted.pulls)
     return told
+
+
+def _arm() -> None:
+    """Wake the job when the first task of `_waiting` is due, unless the wake asked for before comes no later: so passes
+    other events wake add no timer of their own."""
+    at = min(_waiting.values(), default=math.inf)
+    if at < _alarm[0]:
+        _alarm[0] = at
+        wake(noted.JOB, after=max(0.0, at - _monotonic()))
+
+
+def _due(began: float) -> tuple[list[noted.Key], list[UUID]]:
+    """What a pass that `began` then takes: every note, and of the waiting tasks those that are due, as older than the
+    notes. The others stay in `_waiting` until their time, whatever woke the pass."""
+    if _alarm[0] <= began:
+        _alarm[0] = math.inf  # its wake has come
+    pulls, tasks = noted.NOTED.take()
+    fresh = dict.fromkeys(tasks)
+    ripe = [task_id for task_id, at in _waiting.items() if at <= began]
+    for task_id in ripe:
+        del _waiting[task_id]
+    return pulls, [*(task_id for task_id in ripe if task_id not in fresh), *tasks]
 
 
 def step_noted(context: Any) -> int:
     """One pass of `coordinator.step` (module docstring); the number of devices told of a new job. It never raises: a
-    task whose step fails is logged and left to the next sweep, and when the tasks cannot be read every note is put back
-    and the job woken again (`HELD_S`)."""
+    task whose step fails is logged and left to the sweep, whose next pass takes it only when it is among its at most
+    `SWEEP_LIMIT` tasks (`_after`), and when the tasks cannot be read every note is put back and the job woken again
+    (`HELD_S`)."""
     began = _monotonic()
-    pulls, tasks = noted.NOTED.take()
-    tasks |= _waiting.keys()
-    _waiting.clear()
+    pulls, tasks = _due(began)
     if not pulls and not tasks:
+        _arm()
         return 0
     for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
         del _stepped[task_id]
@@ -168,11 +197,13 @@ def step_noted(context: Any) -> int:
         # the exponent has a bound of its own: far beyond the longest wait, and never a number too large for a float
         wake(noted.JOB, after=min(HELD_S * 2 ** min(_unread[0], 16), SWEEP_INTERVAL_SECONDS))
         _unread[0] += 1
+        _arm()
         return 0
     _unread[0] = 0
     told = 0
     counted = store.Count()
-    due = [task_id for task_id in found if task_id not in _stepped]
+    # one that waits for its time already is not tried before it, also when it was noted again
+    due = [task_id for task_id in found if task_id not in _stepped and task_id not in _waiting]
     _waiting.update({task_id: _stepped[task_id] + REST_S for task_id in found if task_id in _stepped})
     for task_id in due:
         try:
@@ -181,9 +212,9 @@ def step_noted(context: Any) -> int:
             _waiting[task_id] = _monotonic() + HELD_S
         else:
             _stepped[task_id] = _monotonic()
-    if _waiting:
-        wake(noted.JOB, after=max(0.0, min(_waiting.values()) - _monotonic()))
-    passes.PASSES.ended(noted.JOB, _monotonic() - began, tasks=len(due), pulls=counted.pulls)
+    _arm()
+    seconds = _monotonic() - began
+    passes.PASSES.ended(noted.JOB, seconds, tried=len(due), tasks=counted.tasks, pulls=counted.pulls)
     return told
 
 
