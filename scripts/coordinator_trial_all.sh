@@ -17,7 +17,7 @@
 set -uo pipefail
 
 judge() {  # judge <verdicts> <name>...: 0 when each expected trial and check passed, else a line for each that did not
-  local file=$1 name found bad=0
+  local file=$1 name found bad=0 form='^([a-z0-9_]+): exit [0-9]+ (verdict: [a-z]+)?$'
   shift
   for name in "$@"; do
     found=$(grep -c "^$name: " "$file")
@@ -27,11 +27,10 @@ judge() {  # judge <verdicts> <name>...: 0 when each expected trial and check pa
       echo "not passed: $(grep "^$name: " "$file")" && bad=1
     fi
   done
-  while IFS= read -r found; do
-    case " $* " in
-      *" ${found%%: *} "*) ;;
-      *) echo "not expected: $found" && bad=1 ;;
-    esac
+  while IFS= read -r found || [ -n "$found" ]; do  # the last line may have no end
+    if ! [[ $found =~ $form && " $* " == *" ${BASH_REMATCH[1]} "* ]]; then
+      echo "not expected: $found" && bad=1
+    fi
   done < "$file"
   return "$bad"
 }
@@ -43,9 +42,12 @@ fi
 
 . /opt/trial/env
 out=trial-out
-mkdir -p "$out"
-: > "$out/verdicts"
-: > "$out/figures"
+# new files, so that no line of an earlier run is judged
+if ! { mkdir -p "$out" && rm -f "$out/verdicts" "$out/figures" && : > "$out/verdicts" && : > "$out/figures"; }; then
+  echo "error: no new file for the verdicts or the figures in $out" >&2
+  exit 2
+fi
+unwritten=0  # 1 once a line of them could not be written: the set then never passes
 
 run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>; the last verdict is that of all shards
   local list=$1 name=$2 code
@@ -53,7 +55,8 @@ run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>; the 
   rm -f "$out/$name.json" "$out/$name.report"
   python scripts/coordinator_trial.py "$@" --out "$out/$name.json" --report "$out/$name.report" > "$out/$name.txt" 2>&1
   code=$?
-  echo "$name: exit $code $(grep -oE '^verdict: [a-z]+' "$out/$name.txt" | tail -1)" >> "$out/$list"
+  echo "$name: exit $code $(grep -oE '^verdict: [a-z]+' "$out/$name.txt" | tail -1)" >> "$out/$list" \
+    || { unwritten=1 && return 1; }  # below xargs only the exit code says it
 }
 check() {  # check <name> <command>: one check of the trial's own code, its line in $out/verdicts
   local name=$1 code
@@ -61,8 +64,15 @@ check() {  # check <name> <command>: one check of the trial's own code, its line
   "$@" > "$out/$name.txt" 2>&1
   code=$?
   tail -30 "$out/$name.txt"
-  echo "$name: exit $code verdict: $([ "$code" = 0 ] && echo pass || echo fail)" >> "$out/verdicts"
+  echo "$name: exit $code verdict: $([ "$code" = 0 ] && echo pass || echo fail)" >> "$out/verdicts" || unwritten=1
   return "$code"
+}
+judgement() {  # 0 when each expected trial and check of the set passed and every line was written
+  local bad=0
+  judge "$out/verdicts" "${expected[@]}" || bad=1
+  [ "$unwritten" = 0 ] || { echo "not passed: a verdict or a figure could not be written" && bad=1; }
+  [ "$bad" = 0 ] && echo "every expected trial and check passed"
+  return "$bad"
 }
 export -f run
 export out
@@ -89,7 +99,7 @@ case "$set" in
       for profile in "${alone[@]}"; do
         echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
       done
-    } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}'  # 7 at once on 8 cores, 10 on 12
+    } | xargs -P "$(($(nproc) * 3 / 4 + 1))" -I{} bash -c 'run {}' || unwritten=1  # 7 at once on 8 cores, 13 on 16
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
   full)
@@ -118,7 +128,7 @@ if [ "$set" = proof ]; then
   cat "$out/verdicts"
   echo "== wall time without the setup: $((SECONDS / 60)) min $((SECONDS % 60)) s on $(nproc) cores"
   echo "== judgement"
-  judge "$out/verdicts" "${expected[@]}" && echo "every expected trial and check passed"
+  judgement
   exit
 fi
 echo "== verdicts"
@@ -128,8 +138,8 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|waits for ended|nobody does|doubled|light checks too early|Review 2 too early|wrong job|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
     "$text" | cut -c1-260 | head -24
 done
 echo "== judgement"
-judge "$out/verdicts" "${expected[@]}" && echo "every expected trial and check passed"
+judgement

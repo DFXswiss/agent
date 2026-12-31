@@ -76,6 +76,9 @@ QUIET = frozenset(
         # ADR-4581: a turn the model provider refused and nothing continues; before that reason existed the record
         # was `done/idle` or what a pull request lacks, and the supervision woke the task as it does now
         ("blocked", "model_refused"),
+        # ADR-1517 section 10: the device takes no notice of the guard; before that reason existed the record was
+        # `done/idle` or what a pull request lacks, and the supervision decides the task as it did then
+        ("blocked", "pulls_unheard"),
         # ADR-4685: the hub could not wake the task for the end of a step; the supervision may still get it going
         ("blocked", "wake_undelivered"),
     }

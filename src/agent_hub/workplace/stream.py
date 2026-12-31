@@ -26,8 +26,9 @@ fail, and the job `workplace.switched_off` (`agent_hub.workplace.jobs`) ends its
 `source_gone` or the lease ended it before; the report and cancel routes keep serving it. The job runs every 60 s and
 leaves a ticket another transaction holds, and those beyond 2,000 in one pass, to its next pass.
 
-ADR-1191: one statement over the primary key of `hub.work_placement`, in a worker thread of the socket that opened the
-end, and once an hour for an open stream; no statement per fragment.
+ADR-1191: one statement over the primary key of `hub.work_placement`, in the worker thread that judges the ends of all
+sockets that ask then (`agent_hub.stream.backlog.Asked`), and once an hour for an open stream; no statement per
+fragment.
 """
 
 from __future__ import annotations

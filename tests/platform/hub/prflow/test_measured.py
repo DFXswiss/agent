@@ -4,6 +4,7 @@ planned."""
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -200,6 +201,16 @@ def test_green_checks_bring_no_ready_and_no_merge(
     assert _kinds(owner, scene) <= {"status"}
 
 
+def _red_facts(owner: psycopg.Connection[Any], scene: Scene) -> None:
+    """The kept facts of a head whose light run (`_red_run`) failed, with the triage a build gives it."""
+    _facts(owner, scene, **RED)
+    triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[1, 1]], "going": False}
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"triage": triage}), scene.repo),
+    )
+
+
 def _red_run(monkeypatch: pytest.MonkeyPatch) -> None:
     """The mirror holds one failed run of the light workflow the repository's trusted file names."""
     writes._kept(monkeypatch, writes._run(1, "completed", "failure", workflow_file=LIGHT[0]))
@@ -212,7 +223,7 @@ def test_its_red_light_checks_are_re_run_without_a_review(
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     lead(owner, scene)
-    _facts(owner, scene, **RED)
+    _red_facts(owner, scene)
     _run(owner, scene)
     _red_run(monkeypatch)
     recording = writes.Recording()
@@ -244,7 +255,7 @@ def test_a_recorded_write_of_the_light_checks_needs_a_review_of_every_other_pull
     now = datetime.now(UTC)
     scene = _scene(writer, owner, APP)
     lead(owner, scene)
-    _facts(owner, scene, **(RED if kind == "ci_rerun" else {}))
+    (_red_facts if kind == "ci_rerun" else _facts)(owner, scene)
     if whose != "none":
         _run(owner, scene, **RUN_OF[whose])
     _red_run(monkeypatch)

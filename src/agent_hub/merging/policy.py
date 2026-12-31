@@ -58,17 +58,18 @@ class Pinned:
     org: str = ""
     workflows: bool | None = None
     check: Callable[[], None] | None = field(default=None, compare=False, repr=False)
-    """The executor's check of what the write rests on (`executor._proof`): a merge owner's exemption and the kept facts
-    the head was assessed on. The writer calls it right before every send of the merge write - the merge call, its send
-    again after a `401`, the one write more with `workflows` and the enqueue - after any token it fetched for it: it
-    raises `ProofLost` when one of them holds no more, and nothing is sent (follow-up of #4526, point S4; #4601). None
-    for a write that rests on neither."""
+    """The executor's check of what the write rests on (`executor._proof`): the conditions on rules documents
+    (ADR-4767), a merge owner's exemption and the kept facts the head was assessed on. The writer calls it right before
+    every send of the merge write - the merge call, its send again after a `401`, the one write more with `workflows`
+    and the enqueue - after any token it fetched for it: it raises `ProofLost` when one of them holds no more, and
+    nothing is sent (follow-up of #4526, point S4; #4601). None only before the executor set it."""
 
 
 class ProofLost(Exception):
     """What a write rests on no longer holds right before its send (`Pinned.check`): nothing was sent, and the executor
     assesses the request again. The text is the reason: `executor.OWNER_CHANGED` for the merge owner's exemption (then
-    under the rules of everybody else), `FACTS_PENDING` for the kept facts of the head."""
+    under the rules of everybody else), `FACTS_PENDING` for the kept facts of the head, or one of
+    `rulesrelease.REASONS`, which refuses the request instead."""
 
 
 OUTSIDE = "records_outside"

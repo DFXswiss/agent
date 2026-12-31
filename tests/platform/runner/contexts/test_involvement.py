@@ -2246,6 +2246,74 @@ def test_a_replayed_registration_is_done(rig: Rig) -> None:
     run(rig, body)
 
 
+# --- a release pull request the CI controller opened (ADR-4675) ---
+
+FIXED = {"org_id": ORG, "wg_id": WG, "task_id": TASK, "session_id": session_id(1)}
+
+
+def test_a_release_pull_request_is_registered_with_its_head(rig: Rig) -> None:
+    """Always under the same ID, so the hub answers a repetition as a replay; no operation of the device names it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        ck.store.core_org, ck.store.core_repos, ck.store.all_repositories = ORG, ["owner/core"], True
+        ident = involvement.release_id(session_id(1), REPO, 544)
+        assert (ident[14], ident[19] in "89ab") == ("7", True)
+        assert ident == involvement.release_id(session_id(1), REPO.lower(), 544)
+        assert ident != involvement.release_id(session_id(1), REPO, 545)
+        for _again in range(2):
+            assert await involvement.release(ck.contexts, FIXED, (REPO, 544), "a" * 40) is None
+        assert roles(ck) == {ident: (session_id(1), tag(), "created")}
+        sent = ck.store.involved[ident]
+        assert (sent["release"], sent["pull"]) == (True, {"repo": REPO, "number": 544, "head_sha": "a" * 40})
+        assert any(f"release_registered id={ident}" in line for line in ck.lines)
+        # a repository only reached by the installation is outside too; a core one is its reader's
+        ck.store.core_repos, ck.store.reached = ["owner/core", REPO.lower()], [REPO.lower()]
+        assert await involvement.release(ck.contexts, FIXED, (REPO, 546), "a" * 40) is None
+        assert len(ck.store.involved) == 2
+        assert await involvement.release(ck.contexts, FIXED, ("Owner/Core", 7), "a" * 40) is None
+        assert len(ck.store.involved) == 2
+
+    run(rig, body)
+
+
+def test_a_release_the_hub_does_not_take_now_is_asked_again(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+
+        async def release() -> str | None:
+            return await involvement.release(ck.contexts, FIXED, (REPO, 544), "a" * 40)
+
+        ck.store.core_org = ORG
+        assert await release() == "all_repositories"
+        ck.store.all_repositories = True
+        ck.store.refuse["core"] = (503, "unavailable")
+        assert await release() == "core_repos"
+        del ck.store.refuse["core"]
+        ck.hub.errors = [transport_error()]
+        assert await release()
+        ck.store.refuse["involve"] = (404, "not_found")
+        assert await release() == "code=not_found"
+        # an older hub does not know the field; one whose switch went off after the device read it refuses the field
+        ck.store.refuse["involve"] = (400, "request_invalid")
+        for pointer in ("", "/release"):
+            ck.store.refuse_detail["involve"] = {"pointers": [pointer]}
+            assert await release() == "code=request_invalid"
+        assert ck.store.involved == {}
+        assert not any("release_refused" in line for line in ck.lines)
+        # refused for good
+        ck.store.refuse["involve"] = (403, "forbidden")
+        del ck.store.refuse_detail["involve"]
+        assert await release() is None
+        assert any("release_refused code=forbidden" in line for line in ck.lines)
+        del ck.store.refuse["involve"]
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("DELETE FROM runner.scope_key WHERE scope = 'wg'")
+        assert await release() == "key_missing"
+
+    run(rig, body)
+
+
 # --- the head of a write (ADR-695, addendum of 2026-12-29) ---
 
 HEAD = "c" * 40
