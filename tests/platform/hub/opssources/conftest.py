@@ -1,5 +1,5 @@
-"""Fixtures of the suites of the operations sources (ADR-4755): the monitoring scene, an operator, and the network of the
-probe, in which no test reaches a real address."""
+"""Fixtures of the suites of the operations sources (ADR-4755): the monitoring scene and the network of the probe, in
+which no test reaches a real address."""
 
 from __future__ import annotations
 
@@ -13,7 +13,8 @@ from tests.platform.hub.monitoring.conftest import desk, fleet, fresh_state, pub
 
 __all__ = ["desk", "fleet", "fresh_state", "network", "published", "watch", "world"]
 
-PUBLIC = "93.184.215.14"
+PUBLIC = "1.1.1.1"
+"""The one public address the tests may name (`tests/platform/test_hygiene.py`); nothing connects to it."""
 
 
 @pytest.fixture

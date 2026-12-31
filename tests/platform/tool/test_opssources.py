@@ -28,9 +28,7 @@ def test_add_prints_the_token_of_the_one_answer(tool: Tool, hub: HubFake, accoun
         return 200, {**SOURCE, **body, "origin": body.get("origin"), "token": TOKEN, "extra": "not printed"}
 
     hub.hooks[("POST", PATH)] = created
-    code, shown = tool.run(
-        "platform", "source", "add", "--kind", "hub_env", "--name", "hub-env-a", "--origin", ORIGIN
-    )
+    code, shown = tool.run("platform", "source", "add", "--kind", "hub_env", "--name", "hub-env-a", "--origin", ORIGIN)
     assert code == 0, shown
     shown.pop("ok", None)
     assert shown == {**SOURCE, "token": TOKEN}
@@ -62,14 +60,14 @@ def test_list_shows_an_old_result_grey(tool: Tool, hub: HubFake, account: User) 
     fresh = {"kind": "hub", "state": "ok", "colour": "green", "stale_at": format_time(now + timedelta(hours=1))}
     old = {"kind": "tunnel", "state": "ok", "colour": "green", "stale_at": format_time(now - timedelta(hours=1))}
     none = {"kind": "host", "state": "not_reported", "colour": "grey", "stale_at": None}
-    answer = {"sources": [{**SOURCE, "items": [fresh, old, none]}], "truncated": False}
+    answer: dict[str, Any] = {"sources": [{**SOURCE, "items": [fresh, old, none]}], "truncated": False}
     hub.hooks[("GET", PATH)] = lambda body, request: (200, answer)
     code, shown = tool.run("platform", "source", "list")
     assert code == 0, shown
     assert shown["truncated"] is False
     assert shown["sources"][0]["items"] == [fresh, {**old, "state": "outdated", "colour": "grey"}, none]
-    for wrong in ({"sources": {}, "truncated": False}, {"sources": []}):
-        hub.hooks[("GET", PATH)] = lambda body, request, wrong=wrong: (200, wrong)
+    wrong: list[dict[str, Any]] = [{"sources": {}, "truncated": False}, {"sources": []}]
+    for answer in wrong:  # the hook above answers what the name holds now
         assert tool.run("platform", "source", "list")[1]["reason"] == "response_invalid"
 
 

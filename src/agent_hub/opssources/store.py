@@ -92,7 +92,9 @@ def token_digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("utf-8", "surrogateescape")).digest()
 
 
-def create(connection: Any, kind: str, name: str, origin: str | None, user: UUID, now: datetime) -> tuple[UUID, str]:
+def create(
+    connection: Any, kind: str, name: str, origin: str | None, *, user: UUID, now: datetime
+) -> tuple[UUID, str]:
     """Register a source: `(id, token)`; the token is answered here once and never again. Its expected results begin
     grey. `409 conflict` for a name a live source has, `413 quota_exceeded` above `MAX_LIVE`."""
     connection.execute("SELECT pg_advisory_xact_lock(hashtext('hub.ops_source'))")

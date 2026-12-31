@@ -2835,6 +2835,9 @@ agent-platform platform settings                                 # switches, org
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
 agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
+agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example  # register a hub environment; its report token is shown once (operators)
+agent-platform platform source list                              # every operations source with its newest results, never a token (admins)
+agent-platform platform source retire <source_id>                # end a source at once; its token is refused from then on (operators)
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"
 agent-platform security                                          # checks the web build against its manifest

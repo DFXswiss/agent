@@ -43,7 +43,8 @@ def send(watch: Watch, token: str | None, body: Any, *, checked: bool = True, sc
     headers = {} if token is None else {"Authorization": f"{scheme} {token}"}
     content = body if isinstance(body, bytes) else json.dumps(body).encode()
     extensions = {} if checked else NO_CONTRACT
-    return watch.hub.anon.post(REPORTS, content=content, headers=headers, extensions=extensions)
+    response: httpx.Response = watch.hub.anon.post(REPORTS, content=content, headers=headers, extensions=extensions)
+    return response
 
 
 def host(watch: Watch, cpu: float = 0.25, **over: Any) -> dict[str, Any]:
@@ -51,7 +52,7 @@ def host(watch: Watch, cpu: float = 0.25, **over: Any) -> dict[str, Any]:
     return {"kind": "host", "at": format_time(watch.now()), "cpu_ratio": cpu, **sizes, **over}
 
 
-def log_access(watch: Watch, ok: bool = True, **over: Any) -> dict[str, Any]:
+def log_access(watch: Watch, ok: Any = True, **over: Any) -> dict[str, Any]:
     return {"kind": "log_access", "at": format_time(watch.now()), "ok": ok, **over}
 
 
@@ -170,7 +171,8 @@ def test_retiring_ends_the_token_and_keeps_the_rows(watch: Watch, monkeypatch: p
     operator = admin(watch)
     source = add(operator)
     assert send(watch, source["token"], host(watch)).json() == {"status": "stored"}
-    retired = operator.browser.post(f"{PATH}/{source['id']}/retire", json={})
+    # the whole address, by which `scripts/measure_response_time.py` finds this test for the endpoint
+    retired = operator.browser.post(f"/v1/platform/ops-sources/{source['id']}/retire", json={})
     assert retired.json() == {"id": source["id"], "retired": True}
     assert send(watch, source["token"], host(watch)).status_code == 401
     for missing in (source["id"], uuid7()):
@@ -278,7 +280,7 @@ def test_the_worst_figure_of_a_host_decides(
     ],
 )
 def test_the_end_of_the_live_tests(
-    watch: Watch, exit_code: int, passed: int, failed: int, state: str, colour: str
+    watch: Watch, exit_code: int, passed: int, failed: int, *, state: str, colour: str
 ) -> None:
     operator = admin(watch)
     token = add(operator, "live-a", "live_tests")["token"]
@@ -319,9 +321,11 @@ def test_an_old_result_turns_grey_and_never_green(
     assert {item["colour"] for item in items(operator).values()} == {"green"}
     # the environment and its reporters fall silent, and so does the backup's own red word `stale`
     network(
-        lambda request: httpx.Response(503, json={"error": "backup_unhealthy", "detail": {"status": "stale"}})
-        if request.url.path.endswith("/backup")
-        else httpx.Response(200, json={"ok": True})
+        lambda request: (
+            httpx.Response(503, json={"error": "backup_unhealthy", "detail": {"status": "stale"}})
+            if request.url.path.endswith("/backup")
+            else httpx.Response(200, json={"ok": True})
+        )
     )
     watch.hub.clock.advance(60)
     job(watch)

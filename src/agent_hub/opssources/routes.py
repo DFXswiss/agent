@@ -73,7 +73,7 @@ def _user(principal: Any) -> UUID:
     return cast(UUID, principal.principal_id)
 
 
-def _audited(connection: Any, now: Any, user: UUID, action: str, source: UUID, kind: str) -> None:
+def _audited(connection: Any, now: Any, user: UUID, action: str, *, source: UUID, kind: str) -> None:
     """The audit row: the source by its ID and kind, never its name or origin, which stand only in its own row."""
     append_audit(
         connection,
@@ -101,8 +101,8 @@ async def post_source(body: SourceRequest, context: Context, principal: CurrentP
     def work(connection: Any) -> tuple[UUID, str, list[UUID]]:
         if not is_admin(connection, user, OPERATOR_ROLES):
             raise HubError("forbidden")
-        source, token = store.create(connection, body.kind, body.name, body.origin, user, now)
-        _audited(connection, now, user, "ops_source.create", source, body.kind)
+        source, token = store.create(connection, body.kind, body.name, body.origin, user=user, now=now)
+        _audited(connection, now, user, "ops_source.create", source=source, kind=body.kind)
         return source, token, store.readers(connection)
 
     source, token, users = await _in_transaction(context, work)
@@ -134,7 +134,7 @@ async def retire_source(id: str, body: EmptyRequest, context: Context, principal
         ended = store.retire(connection, source, now)
         if ended is None:
             raise HubError("not_found")
-        _audited(connection, now, user, "ops_source.retire", source, ended)
+        _audited(connection, now, user, "ops_source.retire", source=source, kind=ended)
         return store.readers(connection)
 
     store.announce(await _in_transaction(context, work))

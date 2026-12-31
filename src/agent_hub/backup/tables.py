@@ -925,8 +925,8 @@ EXCLUDED: Mapping[str, str] = {
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
     ),
     "ops_source": (
-        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the digests"
-        " of their report tokens never leave the hub; an operator registers them again at a restored hub"
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
     ),
     "ops_report": (
         "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"

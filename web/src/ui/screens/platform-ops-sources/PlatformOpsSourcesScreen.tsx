@@ -64,7 +64,7 @@ function useValue(): (item: OpsResult) => string | null {
         const last = typeof value.last_success_at === 'string' ? Date.parse(value.last_success_at) : Number.NaN;
         return Number.isNaN(last)
           ? null
-          : t('platform-ops-sources.value.backup', { time: exactTime(last, { ...options, now: Date.now() }) });
+          : t('platform-ops-sources.value.backup', { time: exactTime(last, options) });
       }
       if (kind === 'host') {
         const used = numbers(value, 'cpu_percent', 'mem_percent', 'disk_percent');

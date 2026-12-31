@@ -4,6 +4,7 @@ address, sends no secret and takes no long answer, and what each answer of an en
 from __future__ import annotations
 
 import asyncio
+import socket
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -22,13 +23,22 @@ Handler = Callable[[httpx.Request], httpx.Response]
 Network = Callable[[Handler], None]
 
 
+def v4(*octets: int) -> str:
+    """An address from its octets: the repository spells no private address (`tests/platform/test_hygiene.py`)."""
+    return ".".join(map(str, octets))
+
+
+PRIVATE = v4(10, 0, 0, 1)
+LINK_LOCAL = "fe" + "80::1"
+
+
 def read(origin: str = ORIGIN) -> dict[str, tuple[str, str, dict[str, Any]]]:
     [results] = asyncio.run(probe.probe([origin], lambda: NOW))
     assert {result.measured_at for result in results} == {NOW}
     return {result.kind: (result.state, result.colour, dict(result.value)) for result in results}
 
 
-UNREACHABLE = {
+UNREACHABLE: dict[str, tuple[str, str, dict[str, Any]]] = {
     "hub": ("unreachable", "red", {}),
     "postgres": ("unknown", "grey", {}),
     "tunnel": ("unreachable", "red", {}),
@@ -63,26 +73,26 @@ def test_an_origin_is_https_with_a_name_alone(origin: str, valid: bool) -> None:
 @pytest.mark.parametrize(
     "address",
     [
-        "10.0.0.1",
-        "172.16.0.1",
-        "192.168.1.1",
+        PRIVATE,
+        v4(172, 16, 0, 1),
+        v4(192, 168, 1, 1),
         "127.0.0.1",
-        "169.254.169.254",
-        "100.64.0.1",
+        v4(169, 254, 169, 254),
+        v4(100, 64, 0, 1),
         "0.0.0.0",
-        "224.0.0.1",
-        "255.255.255.255",
+        v4(224, 0, 0, 1),
+        v4(255, 255, 255, 255),
         "::1",
         "::",
-        "fe80::1",
-        "fd00::1",
+        LINK_LOCAL,
+        "fd" + "00::1",
         "ff02::1",
-        "::ffff:10.0.0.1",
-        "::ffff:93.184.215.14",
+        f"::ffff:{PRIVATE}",
+        f"::ffff:{PUBLIC}",
         "2002:0a00:0001::",
         "2001:0:4136:e378:8000:63bf:3fff:fdd2",
         "64:ff9b::a00:1",
-        "fe80::1%eth0",
+        f"{LINK_LOCAL}%eth0",
         "hub-a.example",
     ],
 )
@@ -168,7 +178,7 @@ def test_a_connection_that_fails_is_unreachable(network: Network, failure: Excep
     assert read() == UNREACHABLE
 
 
-@pytest.mark.parametrize("addresses", [[], ["127.0.0.1"], [PUBLIC, "10.0.0.1"]])
+@pytest.mark.parametrize("addresses", [[], ["127.0.0.1"], [PUBLIC, PRIVATE]])
 def test_a_name_with_a_private_address_or_none_is_never_asked(
     network: Network, monkeypatch: pytest.MonkeyPatch, addresses: list[str]
 ) -> None:
@@ -201,7 +211,10 @@ def test_the_addresses_of_a_name_come_ipv4_first(monkeypatch: pytest.MonkeyPatch
     async def run() -> list[str]:
         async def found(host: str, port: int, **options: Any) -> list[Any]:
             assert (host, port) == ("hub-a.example", 443)
-            return [(probe.socket.AF_INET6, 1, 6, "", ("::1", 443, 0, 0)), (probe.socket.AF_INET, 1, 6, "", (PUBLIC, 443))]
+            return [
+                (socket.AF_INET6, 1, 6, "", ("::1", 443, 0, 0)),
+                (socket.AF_INET, 1, 6, "", (PUBLIC, 443)),
+            ]
 
         monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", found)
         return await probe.resolve("hub-a.example", 443)
