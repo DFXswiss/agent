@@ -563,7 +563,8 @@ def test_two_refreshes_of_the_shared_app_that_end_in_reverse_order_leave_the_new
         "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)", (ORG, [name], world.clock())
     )
     github.answers[path] = archive_answer(False)
-    assert scope.refresh_installed() == frozenset({name})
+    scope.refresh_installed()
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), False)
     world.pass_()
     assert world.states() == {name: "covered"}
     # the first ask begins while the repository is not archived, and its answer stays on its way

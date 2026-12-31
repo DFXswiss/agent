@@ -65,7 +65,7 @@ LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
 DELIVERY_CHANNEL = "hub_deliveries"
 DELIVERY = "stored"
-"""The one message of `DELIVERY_CHANNEL`: a webhook delivery is committed. It names none: the relay reads its position."""
+"""The one message of `DELIVERY_CHANNEL`: a webhook delivery is committed. It names none: the relay has its position."""
 RELAY_JOB = "webhooks.relay"
 """The job a message of `DELIVERY_CHANNEL` wakes in every hub process (`agent_hub.webhooks.jobs`)."""
 NOTIFY_LIMIT = 7900

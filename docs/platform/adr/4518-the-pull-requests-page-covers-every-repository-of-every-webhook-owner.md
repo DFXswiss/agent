@@ -243,6 +243,15 @@ After is measured with 600 and 1,100 of them, so both lists of the admin's answe
 The slowest statement of the member's `states` before is the read of the session, in a test whose longest pause of the collector was 51.3 ms; it is no statement of the lists.
 Every single request and statement stays within the maximum of its endpoint, 500 ms, and no maximum is raised.
 
+The way of a `repository` delivery is measured as well, in run `tr-01570b75c916` on a test VM with two cores on 2026-12-31.
+`tests/platform/hub/pulls/routes/test_covered_event.py::test_a_repository_delivery_reaches_the_page_by_its_own_event` sends GitHub's signed delivery through `POST /v1/github/webhooks` to a hub that runs the real listener and the real relay with the timed pass off, and waits for the frame `pulls`.
+From the request of the delivery to the frame it took 10.5 ms for `archived` and 6.3 ms for `unarchived`, where the relay's timer alone took up to a second before.
+`tests/platform/hub/pulls/routes/test_covered_pulls_timing.py::test_a_run_of_repository_deliveries_settles_the_figures_once_at_the_end_of_the_relay_s_pass` measures the relay's pass at the volume above.
+A pass of one delivery took 20.5 ms, 3.0 ms until the delivery was handed on and 17.5 ms for the settlement of its organization.
+A pass of 40 deliveries of one organization took 82.0 ms, 57.1 ms until the last one was handed on (1.4 ms each) and 24.9 ms for the one settlement.
+Settled per delivery, as before, the settlements alone would have held the last of the 40 deliveries for about 40 times 17.5 ms, 700 ms; now no delivery of a pass waits for a settlement, and a delivery that arrives during the one settlement waits for at most that, 24.9 ms here.
+These figures are measured and judged by no test ([ADR-3753](3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+
 ## Consequences
 
 - The page and the command show pull requests nobody registered, with their full state.
