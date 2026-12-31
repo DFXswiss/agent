@@ -69,8 +69,9 @@ no new question, only an unbroken chain of confirmed tips:
 - a read confirms the chain when it began after the newest kept read, asked exactly its tip and found it contained in
   the tip it found (or the same tip): it becomes the newest kept read and keeps its answers;
 - a read breaks it when the asked tip is outside the tip it found, or it names another GitHub ID or default branch
-  than the hub kept, or no default branch: every answer kept before is void for good (`ancestry_void_at`), the read
-  becomes the newest kept read with what it found, keeps no answer and is a sign itself;
+  than the hub kept, or no default branch: every answer kept before is void for good (`ancestry_void_at`, the latest
+  of the hub's time, the break's start and the newest kept read's start, so a reader's clock ahead of the hub's
+  keeps no answer alive; follow-up of #4558), the read becomes the newest kept read with what it found, keeps no answer and is a sign itself;
 - a read that can tell neither (the comparison of the moved tip null, a first page asked again without comparisons,
   a REST compare that failed) keeps nothing and confirms nothing;
 - a sign that the branch may have gone back only suspends the answers (`ancestry_doubt_at`, the time of the newest
@@ -221,7 +222,8 @@ LANES = ("pushed", "waited", "lowest")
 """The three turns of a read (`wanted`, `_OPEN`): the base a push named that waited longest, the base of all that waited
 longest, then the bases of the lowest open pull request."""
 _OPEN = (
-    "(" + _DUE.format(lane="pushed") + " AND a.number IS NULL ORDER BY a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
+    "(" + _DUE.format(lane="pushed") + " AND a.number IS NULL"
+    " ORDER BY COALESCE(a.due_at, a.named_at) NULLS FIRST, a.base LIMIT %(n)s)"
     " UNION ALL (" + _DUE.format(lane="waited") + " ORDER BY COALESCE(a.due_at, a.named_at) NULLS FIRST, a.base"
     " LIMIT %(n)s) UNION ALL (" + _DUE.format(lane="lowest") + " AND a.number IS NOT NULL"
     " ORDER BY a.number, a.due_at NULLS FIRST, a.base LIMIT %(n)s)"
@@ -286,7 +288,8 @@ _KEEP = (
     "UPDATE hub.core_repo SET ancestry_cursor = %(cursor)s,"
     " ancestry_cycle = NULLIF(GREATEST(COALESCE(ancestry_cycle, 0), %(cycle)s), 0),"
     " ancestry_doubt_at = CASE WHEN %(broken)s THEN GREATEST(ancestry_doubt_at, %(now)s) ELSE ancestry_doubt_at END,"
-    " ancestry_void_at = CASE WHEN %(broken)s THEN GREATEST(ancestry_void_at, %(now)s) ELSE ancestry_void_at END,"
+    " ancestry_void_at = CASE WHEN %(broken)s"
+    " THEN GREATEST(ancestry_void_at, %(now)s, %(began)s::timestamptz, ancestry_read_at) ELSE ancestry_void_at END,"
     " ancestry_read_at = CASE WHEN %(moved)s THEN %(began)s ELSE ancestry_read_at END,"
     " ancestry_github_id = CASE WHEN %(moved)s THEN %(github_id)s::bigint ELSE ancestry_github_id END,"
     " ancestry_branch = CASE WHEN %(moved)s THEN %(branch)s::text ELSE ancestry_branch END,"
@@ -294,7 +297,13 @@ _KEEP = (
     " WHERE id = %(repo)s"
 )
 """Every read, by the primary key: where the next walk goes on and its round; a break at the hub's time the read keeps
-it (a sign that voids the answers before); and a read that confirmed or broke the chain becomes the newest kept read."""
+it (a sign that voids the answers before); and a read that confirmed or broke the chain becomes the newest kept read.
+The void of a break is the latest of the hub's time, the break's own start and the start of the newest kept read before
+it (the right-hand `ancestry_read_at` is the old value): an answer counts only while its read's start (`contained_at`,
+by the reader's clock) lies after the void, so no answer kept before survives the break even where the start of a read
+lies after the hub's time of the break - two hub processes with different clocks, or a clock set back; in one process
+both come from the same clock (follow-up of #4558). A read that confirms the new chain begins after the break and
+keeps its answers."""
 _ANSWER = (
     "UPDATE hub.core_default_answer a SET asked_at = %(began)s,"
     " contained_at = CASE WHEN u.state THEN %(began)s WHEN u.state IS NULL THEN a.contained_at END,"
