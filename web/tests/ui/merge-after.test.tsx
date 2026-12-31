@@ -89,7 +89,7 @@ describe('the release of a pull request', () => {
     expect(part('at')).toBeInTheDocument();
     cleanup();
     await pullCard({ read: () => ({ ...ANSWER, level: 'org' }), locale: 'de' });
-    expect(await screen.findByTestId('merge.after.line')).toHaveAttribute('data-code', 'org');
+    expect(await screen.findByTestId('merge.after.line')).toHaveAttribute('data-state', 'org');
     expect(screen.queryByTestId('merge.after.by')).toBeNull();
   });
 
