@@ -229,7 +229,7 @@ def test_an_admin_reaches_every_workgroup_of_the_organization(checkpoints: Check
     wg = _elsewhere(checkpoints)
     desk.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", wg, task)
     path = f"/v1/workgroups/{wg}/ci-starts"
-    body = {"repo": "dfxswiss/agent", "number": 48, "head_sha": HEAD, "checks": []}
+    body = {"repo": "dfxswiss/agent", "number": 48, "head_sha": HEAD, "checks": ["unit"]}
     query = {"repo": "dfxswiss/agent", "number": "48"}
     clock = checkpoints.outbox.hub.clock
     clock.advance(1)
@@ -315,14 +315,15 @@ def test_a_head_the_hub_does_not_keep_stores_no_start_for_anybody(checkpoints: C
     review_row(checkpoints, 50, head=NEWER)
     outside(checkpoints, 550, reviewed=True, recorded=NEWER)
     named: dict[str, Any] = {"head_sha": NEWER, "checks": ["e2e"]}
-    for number, repo in ((50, {}), (550, {"repo": OUTSIDE})):
+    places: dict[int, dict[str, Any]] = {50: {}, 550: {"repo": OUTSIDE}}
+    for number, place in places.items():
         for actor, asked in (
             (scene.admin, {"past_review": True}),
             (scene.admin, {}),
             (scene.writer, {}),
             (scene.writer, {"rerun": True}),
         ):
-            assert ask(checkpoints, actor, number, **named, **repo, **asked) == _refusal("not_the_head")
+            assert ask(checkpoints, actor, number, **named, **place, **asked) == _refusal("not_the_head")
     assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
     assert set(_audited(checkpoints)) == {("refused", "not_the_head", None)}
 
@@ -379,7 +380,7 @@ def creation(checkpoints: Checkpoints, number: int, wg: str, task: str, *, sourc
 def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoints: Checkpoints) -> None:
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     row = outside(checkpoints, 544, reviewed=True)
-    named = {"repo": OUTSIDE}
+    named: dict[str, Any] = {"repo": OUTSIDE}
     assert ask(checkpoints, writer, 544, **named, head_sha=NEWER) == _refusal("not_the_head")
     status, made = ask(checkpoints, writer, 544, **named, checks=["ci"])
     assert (status, made["repo"], made["state"], made["past_review"]) == (200, OUTSIDE, "open", False), made
@@ -409,7 +410,7 @@ def test_a_pull_request_outside_the_core_repositories_starts_its_checks(checkpoi
 @pytest.mark.parametrize("recorded", [False, True], ids=["no-record", "merge-blocker"])
 def test_an_admin_passes_the_review_rule_outside_too(checkpoints: Checkpoints, recorded: bool) -> None:
     outside(checkpoints, 545, reviewed=recorded, blockers=1)
-    named = {"repo": OUTSIDE}
+    named: dict[str, Any] = {"repo": OUTSIDE}
     assert ask(checkpoints, checkpoints.scene.writer, 545, **named) == _refusal("review1_missing")
     status, made = ask(checkpoints, checkpoints.scene.admin, 545, **named, past_review=True)
     assert (status, made["past_review"]) == (200, True), made
