@@ -595,6 +595,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:admin
   - Request → Response: `{entry` (log `invite` entry)`,package_ct}` → `{invite_id,seq}` (atomic with the log append);
     an admin's invitation (`role` `admin`) from an agent paired to a platform session needs the person's step confirmation (§4.1, ADR-1528 section 3): `403 confirmation_required`, and `403 forbidden` with `detail.reason` `human_only` where none is possible
+    (for the hosted orchestrator a defect to be opened, ADR-4749 section 4, A8)
 - Endpoint: `GET /v1/orgs/{org}/invites`
   - Right: org:admin
   - Request → Response: `?before=&limit=&kind=&state=` (each optional, §1 Pagination; `kind` `user|device`, `state` `open`: neither used nor revoked nor expired, `current`: also the used ones until their expiry; both filter rows and `total` alike)
