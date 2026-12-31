@@ -38,6 +38,7 @@ A test fails when a state or an operation type is added without a meaning.
 | any live state, interrupted because the device failed | wait | `session.interrupted_at` | `device`, since `interrupted_at` |
 | `idle` | rest | `session.state` | |
 | `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since `retry_wait_at` or the stop |
+| `idle` subagent whose turn ended with a refused login (a main session's is never continued, [ADR-4581](4581-a-task-works-while-anything-of-it-works.md)) | wait | as the row above | `model_retry`, as the row above |
 | `idle` whose refused turn nothing continues | rest, and a wait for a person | the `idle` transition with a class of `MODEL_STOPS` | record `needs_decision/model_refused`, since the stop |
 | `idle` or `suspended` with an open question, approval or missing connection, device or credit | rest, and a wait for a person | the attention record | record `needs_decision`, its `since` |
 | `suspended` | rest | `session.state` | |
@@ -141,6 +142,8 @@ The names `pending` and `unknown` are chosen because installed command line clie
   They were never shown as work, people are notified of them, and the stored state of such a task is `pending` and no longer `idle`.
   While another part of the task works or is unknown, the record names that part, and the wait stands in `waits`.
 - The records `blocked/wake_pending`, `blocked/wake_unknown` and `blocked/wake_undelivered` of [ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md) agree with E-106 in their category: each is a state of its own with its reason and its time, and none is shown as working or finished.
+- The record `blocked/pulls_unheard` of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10 agrees with E-106 as well: its state word is `unknown`, it names the beginning of the device's silence, and it is shown neither as working nor as finished.
+  The task itself rests, so its stored state stays `idle` and the record stays in `blocked`.
 
 ### 6. The event path
 
@@ -170,6 +173,7 @@ The first passes after the release bring the stored tasks to the new states, and
   Beside them `state_group` and `state_groups` name six groups, with `pending` and `unknown` of their own, and the web client and the command line of this release show those.
 - The glance keeps its state word `waiting` for installed web clients, which refuse another one.
   Beside it `state_word` says `pending` and `unknown`, and `wait` names the cause and the beginning from the stored row of the task.
+  Both words are `unknown` for a resting task with the record `blocked/pulls_unheard` (ADR-1517 section 10), and `wait` is null for it.
 - **Break for an open web tab of the release before.**
   Its client refuses a record whose `category`, `overview`, `situation`, `work_state` or `agent_state` it does not know, and these fields have no old value that is true of a wait: `working` and `done` are false, and `needs_decision` and `blocked` would name a person or an obstacle.
   The web client sends no version the hub could read, and an open tab does not reload itself, so the hub cannot serve it other values.

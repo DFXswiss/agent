@@ -306,6 +306,19 @@ def test_a_stop_waits_for_the_report_of_its_continuation_once() -> None:
     assert reported.waits == (Wait("model_retry", SINCE, LATER, SESSION),)
 
 
+def test_a_refused_login_waits_for_its_continuation_in_a_subagent_only() -> None:
+    stopped = NOW - timedelta(seconds=10)
+    until = stopped + work.STOP_REPORT_WAIT
+    stop = (work.LOGIN_STOP, stopped)
+    assert work.parts(None, None, NOW, stop=stop, stopped=SESSION) == Parts()
+    found = work.parts(None, None, NOW, stop=stop, stopped=SESSION, subagent_login=True)
+    assert found.waits == (Wait("model_retry", stopped, until, SESSION),)
+    assert work.parts(None, None, until, stop=stop, stopped=SESSION, subagent_login=True) == Parts()
+    # another stop the runner never continues stays one beside a subagent's refused login
+    billing = ("model_billing_error", stopped)
+    assert work.parts(None, None, NOW, stop=billing, stopped=SESSION, subagent_login=True) == Parts()
+
+
 def test_the_stored_waits_are_the_oldest_ones_and_match_the_contract() -> None:
     rows = []
     for number in range(work.WAITS_MAX + 3):
