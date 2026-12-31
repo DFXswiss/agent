@@ -436,6 +436,44 @@ def test_an_opening_of_the_next_process_counts_before_it_read_what_was_left(worl
     assert len(world.started) == 1
 
 
+@pytest.mark.parametrize("write", ["in-flight", "slow", "committed-then-lost"])
+def test_a_volume_that_opens_while_its_failure_is_written_leaves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """Review 1 of #4909: the row was not known to be in the store yet, or its write ended without a clear outcome, so
+    the opening that dropped the failure deleted nothing, and the next process refused a VM that works."""
+
+    async def body(vms: WorkVms) -> None:
+        kit, begun, release = records.unheard_write, asyncio.Event(), asyncio.Event()
+
+        async def first(db: Any, gone: Any, kept: Any) -> None:
+            monkeypatch.setattr(records, "unheard_write", kit)  # only the first write is special
+            begun.set()
+            if write == "in-flight":
+                await release.wait()
+            await kit(db, gone, kept)
+            if write == "slow":  # until its time is up
+                await asyncio.Event().wait()
+            if write == "committed-then-lost":
+                raise ConnectionError("no answer to the commit")
+
+        monkeypatch.setattr(records, "unheard_write", first)
+        vm, _said = await failed_late(world, vms)
+        await begun.wait()
+        if write == "committed-then-lost":
+            assert len(await stored(vms)) == 1
+        await vms.open_volume(vm, TASK)
+        assert vms.volumes.unheard == {}
+        release.set()
+        assert await stored(vms) == []
+        fresh = await restarted(vms)
+        await fresh.call(None, session(), "workvm_exec", RUN)
+
+    world.run(body)
+    assert len(world.started) == 1
+    assert any("unheard_store_failed" in line for line in world.logs) is (write != "in-flight")
+
+
 def test_a_store_that_fails_costs_no_call_its_answer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     async def fails(*_args: Any, **_options: Any) -> None:
         raise ConnectionError("no store")

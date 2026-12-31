@@ -1431,8 +1431,9 @@ class UnheardStore:
         self.deps = deps
         self.kinds = kinds
         """Per kind: what is kept per VM, and what keeps a failure there unless it is outdated."""
-        self.stored: dict[tuple[str, str], Unheard] | None = None
-        """What the store holds per VM and kind; None: not read yet."""
+        self.stored: dict[tuple[str, str], Unheard | None] | None = None
+        """What the store holds per VM and kind; None: not read yet. A failure that is None may be there or not: a write
+        of it runs, or ended without a clear outcome, so the next `save` writes or deletes it again."""
         self.began = time.monotonic()
         """What the process before left failed before this, whatever the wall clock did meanwhile, so every opening and
         start of this process is newer."""
@@ -1440,32 +1441,46 @@ class UnheardStore:
         self.saves: set[asyncio.Task[None]] = set()
 
     async def save(self) -> None:
-        """Bring the store to what the memory keeps, within `DEVICE_SECONDS`. A store that fails costs no call its
-        answer: it is logged, and the next `save` tries again."""
+        """Bring the store to what the memory keeps, within `DEVICE_SECONDS`, a write in flight included. A store that
+        fails costs no call its answer: it is logged, and the next `save` tries again."""
         if self.stored == self._wanted():
             return
         try:
             async with asyncio.timeout(DEVICE_SECONDS), self.lock:
-                if self.stored is None:
-                    self.stored = await self._recalled()
-                stored, wanted = self.stored, self._wanted()
-                gone = [key for key in stored if key not in wanted]
-                new = {key: one for key, one in wanted.items() if stored.get(key) != one}
-                if gone or new:
-                    now, clock = self.deps.now(), time.monotonic()
-                    at = {key: now - timedelta(seconds=clock - one.failed) for key, one in new.items()}
-                    kept = {key: (one.message, at[key]) for key, one in new.items()}
-                    await records.unheard_write(self.deps.db, gone, kept)
-                self.stored = wanted
+                await self._follow()
         except Exception as error:  # the store's failure or any other: the call goes on
             self.deps.log(f"runner.workvm unheard_store_failed {describe(error)}")
 
     def soon(self) -> None:
         """`save` beside the caller, which waits for no store; a stop of the daemon gives it its time (`TEARDOWN`)."""
         if self.stored != self._wanted():
-            task = asyncio.create_task(self.save(), name=f"{TEARDOWN}unheard failures")
+            task = asyncio.create_task(self._beside(), name=f"{TEARDOWN}unheard failures")
             self.saves.add(task)
             task.add_done_callback(self.saves.discard)
+
+    async def _beside(self) -> None:
+        """`save` for `soon`: its time begins only after the write before it, which may have used up its own."""
+        async with self.lock:
+            try:
+                async with asyncio.timeout(DEVICE_SECONDS):
+                    await self._follow()
+            except Exception as error:  # as in `save`
+                self.deps.log(f"runner.workvm unheard_store_failed {describe(error)}")
+
+    async def _follow(self) -> None:
+        """Write to the store what differs from the memory; the caller holds the lock."""
+        if self.stored is None:
+            self.stored = {**await self._recalled()}
+        stored, wanted = self.stored, self._wanted()
+        gone = [key for key in stored if key not in wanted]
+        new = {key: one for key, one in wanted.items() if stored.get(key) != one}
+        if gone or new:
+            now, clock = self.deps.now(), time.monotonic()
+            at = {key: now - timedelta(seconds=clock - one.failed) for key, one in new.items()}
+            kept = {key: (one.message, at[key]) for key, one in new.items()}
+            self.stored = {**stored, **dict.fromkeys([*gone, *new])}  # not known until the write is confirmed
+            await records.unheard_write(self.deps.db, gone, kept)
+        self.stored = {**wanted}
 
     def _wanted(self) -> dict[tuple[str, str], Unheard]:
         """What the memory keeps and is not too old."""
