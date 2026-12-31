@@ -697,6 +697,23 @@ def test_a_client_never_leaves_its_repository(made: DfxAppProvider, github: GitH
     assert not github.requests()
 
 
+def test_a_changed_name_brings_a_client_to_no_other_repository(made: DfxAppProvider, github: GitHub) -> None:
+    """`repo` of a client can be changed after it was made; the key of its token cannot, and it alone decides, on an
+    ordinary request and when the token is renewed."""
+    client = made.role("coordinator").client("pull.comment", "DFXswiss/agent", tenant=TENANT)
+    client.repo = "DFXswiss/app"
+    own, other = "/repos/DFXswiss/agent/issues/1/comments", "/repos/DFXswiss/app/issues/1/comments"
+    for minted in (1, 2):
+        for method in ("GET", "POST"):
+            with pytest.raises(DfxAppError) as raised:
+                client.request(method, other, json={"body": "x"} if method == "POST" else None)
+            assert raised.value.code == "cross_repo"
+        client.request("POST", own, json={"body": "x"})
+        assert [mint.body["repositories"] for mint in github.mints()] == [["agent"]] * minted
+        github.clock[0] += 3600  # the token has ended
+    assert [call.path for call in github.requests()] == [own] * 2
+
+
 @pytest.mark.parametrize("verb", ["cancel", "rerun", "rerun-failed-jobs", "approve"])
 def test_the_runs_operation_writes_exactly_these_paths_of_one_run(
     made: DfxAppProvider, github: GitHub, verb: str
