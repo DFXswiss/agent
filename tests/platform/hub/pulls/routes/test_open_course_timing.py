@@ -14,6 +14,7 @@ The test says what the answers hold; the list of the response times judges the f
 from __future__ import annotations
 
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -96,5 +97,5 @@ def test_the_course_and_every_statement_of_its_job_are_measured_at_volume(
     assert mine["state"] == "ready"
     assert any(point["open"] for point in mine["points"])
     for what, query in {"everybody": base, "one person and an age": person}.items():
-        slowest = max(measure(lambda query=query: reader.get(query)))  # type: ignore[misc]
+        slowest = max(measure(partial(reader.get, query)))
         print(f"open-history form=3, {what}: {slowest * 1000:.1f} ms")
