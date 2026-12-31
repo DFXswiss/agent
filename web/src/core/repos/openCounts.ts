@@ -138,7 +138,8 @@ function personOpen(value: unknown): PersonOpen {
 /** The form of the answers this client reads (`agent_hub.pulls.every.FORM`): a person counts in every workgroup the
  *  reader reads. */
 export const FORM = '3';
-/** The form in which a person counts within one workgroup (`agent_hub.pulls.every.FORM_WG`): the history's alone. */
+/** The form in which a person counts within one workgroup (`agent_hub.pulls.every.FORM_WG`): the history's, and that of
+ *  `open-all` without a person, where both forms mean the same. */
 export const FORM_WG = '2';
 
 /** Sets the person a read counts for, in every workgroup the reader reads (ADR-1516 section 16). `form` says that this

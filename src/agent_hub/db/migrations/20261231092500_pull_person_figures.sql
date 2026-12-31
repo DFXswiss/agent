@@ -13,7 +13,8 @@
 -- the reach) or empty: everybody. Every pull request is counted for exactly one of the first three.
 -- `age`, `kind`, `name`, `key`: as in `core_pull_figure`. With `who` empty `name` is `person` (`key` is then one of the
 -- three above: a bar) or `known`: 1 while the reach is counted, so a figure without a row is a real 0 only then.
--- A figure that fell to nothing stays as 0.
+-- A figure that fell to nothing, and every figure of a reach no member has any more, is removed: the table holds the
+-- present figures alone, so the job never reads the ones of an access or of a set of workgroups from before.
 --
 -- Back-fill: none. The first pass of the job fills the table within seconds after the start; until then the reads name
 -- no person's figure. The previous hub code runs on this schema unchanged and neither reads nor writes the table.
@@ -29,11 +30,11 @@ CREATE TABLE hub.core_pull_person_figure (
   kind      text        NOT NULL CHECK (kind IN ('all', 'feature', 'release')),
   name      text        NOT NULL CHECK (name IN ('open', 'state', 'next', 'repo', 'no_task', 'person', 'known')),
   key       text        NOT NULL,
-  value     integer     NOT NULL CHECK (value >= 0),
+  value     integer     NOT NULL CHECK (value > 0),
   stored_at timestamptz NOT NULL,
   CHECK ((who = '') = (name IN ('person', 'known'))),
   CONSTRAINT core_pull_person_figure_once UNIQUE (org_id, reach, who, age, kind, name, key)
 );
 
 REVOKE ALL ON hub.core_pull_person_figure FROM PUBLIC;
-GRANT SELECT, INSERT, UPDATE ON hub.core_pull_person_figure TO {writer};
+GRANT SELECT, INSERT, UPDATE, DELETE ON hub.core_pull_person_figure TO {writer};

@@ -478,12 +478,25 @@ def figures(cells: Iterable[Sequence[Any]]) -> Counter[Key]:
     return found
 
 
+def _all_cells(connection: Connection, org_id: UUID) -> list[Sequence[Any]]:
+    """The rows of `_cells` of both tables."""
+    return list(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+
+
+def refigure_persons(connection: Connection, org_id: UUID, now: datetime) -> int:
+    """`refigure` for the figures per person over several workgroups alone, after a change of who reads which of them
+    (`agent_hub.coordinator.readers`): no other figure depends on that. The caller holds `held`."""
+    from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
+
+    return persons.keep(connection, org_id, _all_cells(connection, org_id), now)
+
+
 def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
     """Count the rows of the organization in both tables again and write each figure that changed, those per person over
     several workgroups included (`agent_hub.pulls.persons`); how many did. The caller holds `held`."""
     from agent_hub.pulls import persons  # noqa: PLC0415 - it reads the words and the places of this module
 
-    cells = list(chain.from_iterable(connection.execute(_cells(one), (org_id,)).fetchall() for one in SOURCES))
+    cells = _all_cells(connection, org_id)
     wanted = figures(cells)
     kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in connection.execute(STORED, (org_id,)).fetchall()}
     changed = [key for key in {**wanted, **kept} if wanted[key] != kept.get(key, 0)]

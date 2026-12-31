@@ -15,9 +15,11 @@ same ones share one reach, and a workgroup without an open pull request makes no
 `coordinator.next_steps` writes the figures (`keep`) with those of `hub.core_pull_figure`, in the transaction that
 writes the rows, so a list, its total and the bars are the same fact in every state of the database.
 
-A request works out the reader's reach from the access as it is at that moment (`reader`). The figures of a reach
-nobody had before are stored with the next pass; until then the answer names no figure (`read` gives None) and never
-those of another reach. A reach no member has any more is counted no longer, which `KNOWN` says."""
+A request works out the reader's reach from the access as it is at that moment (`reader`). A change of access wakes the
+job `coordinator.readers`, which counts a reach nobody had before at once; until its commit the answer names no figure
+(`read` gives None) and never those of another reach. A reach no member has any more, and a figure that fell to
+nothing, has no row: so the table holds the present figures alone, however often an access or the workgroups with an
+open pull request change."""
 
 from __future__ import annotations
 
@@ -52,8 +54,8 @@ READERS: LiteralString = (
 """The workgroups of `wgs` each member reads, every set once: the condition of `agent_hub.pulls.overview.READABLE` for
 all members."""
 STORED: LiteralString = (
-    "SELECT f.reach, f.who, f.age, f.kind, f.name, f.key, f.value FROM hub.core_pull_person_figure f"
-    " WHERE f.org_id = %s AND f.value > 0"
+    "SELECT f.reach, f.who, f.age, f.kind, f.name, f.key, f.value, f.id FROM hub.core_pull_person_figure f"
+    " WHERE f.org_id = %s"
 )
 WRITE: LiteralString = (
     "INSERT INTO hub.core_pull_person_figure (org_id, reach, who, age, kind, name, key, value, stored_at)"
@@ -62,6 +64,7 @@ WRITE: LiteralString = (
     " value integer) ON CONFLICT ON CONSTRAINT core_pull_person_figure_once"
     " DO UPDATE SET value = EXCLUDED.value, stored_at = EXCLUDED.stored_at"
 )
+DROP: LiteralString = "DELETE FROM hub.core_pull_person_figure WHERE id = ANY(%(ids)s)"
 ACTIVE: LiteralString = (
     "SELECT f.wg_id FROM hub.core_pull_figure f WHERE f.org_id = %(org)s AND f.wg_id = ANY(%(wgs)s)"
     " AND f.person_id IS NULL AND f.age = 'all' AND f.kind = 'all' AND f.name = 'open' AND f.key = '' AND f.value > 0"
@@ -101,14 +104,19 @@ def figures(cells: Collection[Sequence[Any]], reaches: Iterable[Collection[UUID]
 
 
 def keep(connection: Connection, org_id: UUID, cells: Collection[Sequence[Any]], now: datetime) -> int:
-    """Write each figure of the organization that changed; how many did. `cells` are its counted rows
-    (`shown._cells`); the caller holds `shown.held`. A member who reads none of their workgroups has a reach as well."""
+    """Write each figure of the organization that changed and remove each that is none any more; how many. `cells` are
+    its counted rows (`shown._cells`); the caller holds `shown.held`. A member who reads none of their workgroups has a
+    reach as well."""
     active = list({row[0] for row in cells if row[0] is not None})
     readers = connection.execute(READERS, {"org": org_id, "wgs": active}).fetchall()
     reaches = {frozenset[UUID](), *(frozenset(row[0]) for row in readers)}
     wanted = figures(cells, reaches)
-    kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in connection.execute(STORED, (org_id,)).fetchall()}
-    changed = [key for key in {**wanted, **kept} if wanted[key] != kept.get(key, 0)]
+    stored = connection.execute(STORED, (org_id,)).fetchall()
+    kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in stored}
+    gone = [row[7] for row in stored if tuple(row[:6]) not in wanted]
+    for start in range(0, len(gone), shown.WRITE):
+        connection.execute(DROP, {"ids": gone[start : start + shown.WRITE]})
+    changed = [key for key, value in wanted.items() if value != kept.get(key)]
     for start in range(0, len(changed), shown.WRITE):
         rows = [
             {
@@ -123,7 +131,7 @@ def keep(connection: Connection, org_id: UUID, cells: Collection[Sequence[Any]],
             for reach, who, older, kind, name, key in changed[start : start + shown.WRITE]
         ]
         connection.execute(WRITE, {"org": org_id, "rows": Jsonb(rows), "now": now})
-    return len(changed)
+    return len(changed) + len(gone)
 
 
 @dataclass(frozen=True)
@@ -173,7 +181,7 @@ def _stored(
     """Whether the reach is counted, and the stored figures of `who` in it for an age, the largest first."""
     asked = {"org": org_id, "reach": one.reach, "who": list({EVERYBODY, who}), "age": older}
     rows = connection.execute(FIGURES, asked).fetchall()
-    known = any(row[2] == KNOWN and row[4] > 0 for row in rows)
+    known = any(row[2] == KNOWN for row in rows)
     return known, [tuple(row) for row in rows]
 
 
@@ -197,5 +205,5 @@ def bars(
     return [
         {"person": key, "open": value}
         for _, _, name, key, value in rows
-        if name == PERSON and value > 0 and who in (None, key)
+        if name == PERSON and who in (None, key)
     ]

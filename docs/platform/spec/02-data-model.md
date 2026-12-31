@@ -2854,13 +2854,15 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: how many counted rows of `core_pull_shown` a scope holds; `wg_id` null is the whole setting, and `key` the state (also `review`, both states of a review), the next actor or the repository's ID.
     A figure without a row is 0.
 - Table: `core_pull_person_figure` **(new, ADR-1516 section 16)**
-  - Columns: `id` PK, `org_id`, `reach` uuid, `who`, `age`, `kind`, `name` (those of `core_pull_figure`, `person`, `known`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE
+  - Columns: `id` PK, `org_id`, `reach` uuid, `who`, `age`, `kind`, `name` (those of `core_pull_figure`, `person`, `known`), `key`, `value` (above 0), `stored_at`; writer grants SELECT, INSERT, UPDATE, DELETE
   - Keys: UNIQUE (`org_id`, `reach`, `who`, `age`, `kind`, `name`, `key`) (`core_pull_person_figure_once`)
   - Notes: the figures of `core_pull_figure` per responsible person over several workgroups (hub migration `20261231092500_pull_person_figures`), written in the same transaction (`agent_hub.pulls.persons`).
     `reach` is a value made of the IDs of the workgroups a member reads, of those with a counted pull request; members who read the same ones share it.
     `who` is a person's ID, `none` (no responsible task) or `hidden` (the responsible task lies in a workgroup outside the reach); every counted row belongs to exactly one of them.
     With an empty `who`, `name` is `person` (`key` names one of the three, `value` its open pull requests: a bar of the page) or `known` (1 while the hub counts the reach).
     A figure without a row is 0 while the reach is `known`; without it the reads name no figure.
+    A figure that fell to nothing and those of a reach no member has any more are removed.
+    After a change of access the job `coordinator.readers`, woken by the signal `log.appended`, counts the table at once.
     Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
 - Table: `core_pull_open_slot` **(new, ADR-1516 section 13)**
   - Columns: PK (`org_id`, `slot`), `state` (`complete`, `partial`, `missing`), `state_aged` (the same for the figures by age, `absent` for a complete slot from before them); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)

@@ -32,7 +32,7 @@ from agent_hub.jobs import Job, wake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, nextstore, noted, passes, store, writes
+from . import enrol, nextstore, noted, passes, readers, store, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -191,8 +191,9 @@ JOBS = (
     Job(passes.SWEEP, SWEEP_INTERVAL_SECONDS, sweep),
     Job(noted.JOB, SWEEP_INTERVAL_SECONDS, step_noted, wakeable=True),
     nextstore.JOB,
+    readers.JOB,
     *writes.JOBS,
 )
 """The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), and the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21); the hub discovers
+(`nextstore`), its figures per person after a change of access (`readers`), and the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21); the hub discovers
 jobs only here."""

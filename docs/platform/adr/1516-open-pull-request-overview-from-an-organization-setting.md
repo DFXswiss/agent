@@ -526,6 +526,7 @@ The page:
 
 - Below the filters stands one total, the open pull requests of the set filter, and below it a bar per responsible person, the largest first, each with its number.
   The bars add up to the total; each is a link to the list of its pull requests, on which the filter names that person.
+- The filter keeps its defaults, "Mine" and "> 24h" (section 9), and holds for the chart like for everything else: an address without a person opens it with the reader's own bar alone, and "All" shows everybody's.
 - Every person with at least one such pull request has a bar, so the bars are the one figure of the page without a limit of ten: they are one chart, not a list, and a cut would make their sum another number than the total.
 - A pull request without a responsible task has no responsible person: these are the bar "Without a responsible person".
   Those whose task lies in a workgroup the reader does not read are the bar "In a workgroup you cannot read", which names no person and no workgroup (section 6).
@@ -548,7 +549,10 @@ A person's figures:
   Members who read the same ones share one, and there are as many as different accesses to workgroups with open pull requests, not as many as members or sets of all workgroups.
 - The job counts them from the rows with the other figures in one transaction, so the bars, the total, the figures and the lists are one state of the database.
 - A request works out the caller's reach from their access at that moment and reads the stored figures of exactly that reach.
-  After a change of access its figures are missing for one pass, about five seconds, and the page shows "–"; it never shows those of the access before.
+  The commit of an entry of the membership log wakes the job `coordinator.readers` ([E-105](../KONZEPT.md#e-105)): it counts the figures for the present access from the stored rows and sends the frame `pulls`, so the page has them well within a second.
+  Until that commit the page shows "–" for a set of workgroups nobody read before, never the figures of the access before.
+  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only.
+- A figure that fell to nothing and the figures of a set nobody reads any more are removed, so the table holds the present figures alone.
 - `form=2` keeps the meaning of section 13 for a page that was open during the deployment, and so does `open-history`.
 
 There is no feature switch.
