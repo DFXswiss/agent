@@ -266,9 +266,7 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
         own = {int(run[0]) for run in connection.execute(OWN[False], (repo_id, number, head)).fetchall()}
         found_runs = candidates(connection, repo_id, number, head, author)
         runs = tuple(
-            candidate
-            for run, candidate in sorted(found_runs.items())
-            if run not in own and judged.judged(run) is None
+            candidate for run, candidate in sorted(found_runs.items()) if run not in own and judged.judged(run) is None
         )
         if runs:
             # ADR-1882 amendment of 2026-12-23: read only for a run of Review 2 to judge

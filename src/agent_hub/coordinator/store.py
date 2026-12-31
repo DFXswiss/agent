@@ -8,9 +8,9 @@
   `coordinator_review_carry` is on, the review comments decide and the hub's reader reads the public repository (no
   judgement comes otherwise), the facts name the runs an older clean review could carry over to the head
   (`carry.candidates`), and always whether the light checks have a run on the head (ADR-1468). While the records decide
-  they name the runs `agent_hub.pulls.review_carry` still compares instead (ADR-2930). While the switch `coordinator_review1_scope` is on and the reader
-  reads the repository, they name whether an earlier head has a clean Review 1, so the hub can scope Review 1 of the
-  head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
+  they name the runs `agent_hub.pulls.review_carry` still compares instead (ADR-2930).
+  While the switch `coordinator_review1_scope` is on and the reader reads the repository, they name whether an earlier
+  head has a clean Review 1, so the hub can scope Review 1 of the head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
   also has the files both sides changed from its fresh facts (`basemerge.taken`, ADR-1469), or is pending until they
   are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
