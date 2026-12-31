@@ -687,7 +687,8 @@ def test_the_closing_record_of_a_pass_stays_below_100_ms(
             failures = failing.Failures.of(connection, task_id, None, now)
             name = store.key_of(REPO, NUMBER)
             jobs = decided(head)
-            assert store._closing_records(connection, task_id, jobs, switches, now, name=name, failures=failures) == jobs
+            found = store._closing_records(connection, task_id, jobs, switches, now, name=name, failures=failures)
+            assert found == jobs
 
     def new_head() -> None:
         nonlocal head

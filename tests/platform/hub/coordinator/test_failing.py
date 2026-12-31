@@ -83,7 +83,7 @@ def _failed_audits(ops: Ops) -> list[dict[str, Any]]:
 
 
 def _counts(ops: Ops, task: str) -> dict[str, tuple[int, str]]:
-    kept = _driver(ops, task).get(store.FAILED) or {}
+    kept = _driver(ops, task).get(failing.FAILED) or {}
     return {key: (entry["count"], entry["error"]) for key, entry in kept.items()}
 
 
@@ -125,7 +125,7 @@ def test_an_unreadable_state_of_one_pull_request_stops_no_other(ops: Ops) -> Non
     row = {"mode": "coordinator", "step": "review_1", "reason": "step_failed", "error": "KeyError", "number": NUMBER}
     assert _failed_audits(ops) == [row]
     third = _driver(ops, task)
-    assert third[store.FAILED][OLDER_KEY] == {
+    assert third[failing.FAILED][OLDER_KEY] == {
         "count": failing.LIMIT,
         "error": "KeyError",
         "since": format_time(store.in_ms(now + MINUTE)),
@@ -137,7 +137,7 @@ def test_an_unreadable_state_of_one_pull_request_stops_no_other(ops: Ops) -> Non
     # the first success clears it
     _keep(ops, task, {**third, store.OTHERS: {OLDER_KEY: good}})
     _sweep(ops, now + 5 * MINUTE)
-    assert store.FAILED not in _driver(ops, task)
+    assert failing.FAILED not in _driver(ops, task)
     assert machine.State.of(_driver(ops, task)[store.OTHERS][OLDER_KEY]).number == NUMBER
 
 
@@ -181,7 +181,7 @@ def test_an_unreadable_state_of_the_newest_pull_request_moves_as_it_is(ops: Ops)
     broken = _unreadable(_driver(ops, task))
     _keep(ops, task, broken)
     _sweep(ops, now + MINUTE)
-    assert {key: item for key, item in _driver(ops, task).items() if key != store.FAILED} == broken
+    assert {key: item for key, item in _driver(ops, task).items() if key != failing.FAILED} == broken
     assert _counts(ops, task) == {OLDER_KEY: (1, "KeyError")}
     _another(ops, task, _second_repo(ops), NEWER, "e" * 40)
     _sweep(ops, now + 2 * MINUTE)
@@ -193,7 +193,7 @@ def test_an_unreadable_state_of_the_newest_pull_request_moves_as_it_is(ops: Ops)
 
 def test_a_hand_back_that_fails_stops_no_pull_request_of_the_machine(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """An unreadable hand-back is kept and counted under its own key; a failure of the whole part keeps every one."""
-    task, session, second = _two(ops)
+    task, _session_id, second = _two(ops)
     now = _now(ops)
     _sweep(ops, now)
     before = _driver(ops, task)
@@ -295,11 +295,11 @@ def test_a_failure_of_the_shared_part_is_counted_shown_and_cleared(ops: Ops, mon
             _sweep(ops, now + minute * MINUTE)
             assert _counts(ops, task) == {failing.SHARED: (min(minute, failing.LIMIT), "QueryCanceled")}
     after = _driver(ops, task)
-    assert {key: item for key, item in after.items() if key != store.FAILED} == before
+    assert {key: item for key, item in after.items() if key != failing.FAILED} == before
     row = {"mode": "coordinator", "step": "review_1", "reason": "step_failed", "error": "QueryCanceled"}
     assert _failed_audits(ops) == [row]
     _sweep(ops, now + 5 * MINUTE)
-    assert store.FAILED not in _driver(ops, task)
+    assert failing.FAILED not in _driver(ops, task)
     # a task whose mode went off meanwhile keeps nothing
     _off(ops, task)
     before = _driver(ops, task)

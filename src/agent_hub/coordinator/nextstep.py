@@ -738,10 +738,10 @@ def actor(work: Json, *, ready: bool, release: bool, task: bool) -> str:
         return "person"
     if step in MERGING:
         return "merge"
+    if by is None and step == STEP_FAILED:
+        by = HUB
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if step == STEP_FAILED:
-        return "hub"
     if ready:
         return "merge"
     return "session" if task and step != NO_TASK else "author"

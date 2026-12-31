@@ -1342,7 +1342,7 @@ def test_an_older_pull_request_seen_first_without_clean_reviews_gets_its_closing
     )
     with transaction(ops.hub.pool) as connection:
         newest = cast(tuple[machine.Facts, Any], store.facts(connection, UUID(task), switches, now))[0]
-        newest_key = store.key_of(cast(str, newest.repo), cast(int, newest.number))
+        newest_key = store.key_of(newest.repo, newest.number)
         [read] = store.others(connection, UUID(task), switches, now, newest_key).values()
         found = read()[0]
     # what a kept state holds still counts (`carry_on`, `scope_on`); no new judgement is waited for
@@ -2889,7 +2889,7 @@ def test_one_task_s_failure_never_stops_the_sweep(ops: Ops) -> None:
     assert _state(ops, good).step == "review_1"
     left = _driver(ops, broken)
     assert left["step"] == "woken"
-    assert left[store.FAILED][failing.NEWEST]["count"] == 1  # the hub keeps no pull request of it (`test_failing.py`)
+    assert left[failing.FAILED][failing.NEWEST]["count"] == 1  # the hub keeps no pull request of it (`test_failing.py`)
 
 
 def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
