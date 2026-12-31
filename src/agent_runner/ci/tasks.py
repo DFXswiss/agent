@@ -26,8 +26,8 @@ reports as events `ci.check` of the owner's session through the device's outbox 
 
 Without the file, on a device without work VMs or before enrollment the task ends at once; a file that does not fit is
 a log line and the task ends too. The socket lives while the daemon runs, in a thread beside the daemon's main loop
-(`ci.beside`), so a busy loop does not keep the controller from its answer about Review 1; at shutdown the server closes
-and the area leaves its checks, their VMs and their jobs to the next start, which takes them up before it serves the
+(`ci.beside`), so a busy loop does not keep the controller from its answers about Review 1 and the hub's starts; at
+shutdown the server closes and the area leaves its checks, their VMs and their jobs to the next start, which takes them up before it serves the
 socket (`Area.close`, `Area.take_up`); a check that could not be kept is ended and its VM deleted.
 """
 

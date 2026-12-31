@@ -18,6 +18,7 @@ import pytest
 from agent_runner.ci import beside
 from agent_runner.ci.link import LinkRefused, LinkTimeout, RunnerLink
 from agent_runner.github import review_records
+from agent_runner.sync.http import HubRefusal
 
 REPO, HEAD = "example-org/example-repo", "a" * 40
 AT = "2026-12-31T10:00:00.000Z"
@@ -248,6 +249,122 @@ def test_the_review_is_read_from_the_hub_in_the_thread_and_a_comment_in_the_main
         assert (answer, commented) == ({"ok": True, "first": True, "records": True, "record": "clean"}, [])
     else:
         assert (answer, commented) == ({"ok": True, "first": True}, [here])
+
+
+START = {
+    "id": "01a2cb52-0000-7000-8000-000000000001",
+    "repo": REPO,
+    "number": 7,
+    "head_sha": HEAD,
+    "checks": ["lint"],
+    "wg_id": "01a2cb52-0000-7000-8000-000000000002",
+    "created_at": AT,
+}
+
+
+def test_the_starts_are_read_from_the_hub_in_the_thread_while_the_main_loop_is_blocked(
+    path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Regression of 2026-12-31: `starts` waited for the main loop as `review` did."""
+    hub = Hub({"starts": [START], "past_review": [{**START, "age_ms": 1000}]})
+    monkeypatch.setattr(beside, "own_client", lambda _context: hub)
+    answered: list[tuple[dict[str, Any], float]] = []
+
+    def controller() -> None:
+        answered.append((asyncio.run(RunnerLink(path, timeout=5.0).call("starts")), time.monotonic()))
+
+    async def main() -> float:
+        async with _serving(path, own=beside.answers(SimpleNamespace(), SimpleNamespace())):  # type: ignore[arg-type]
+            asking = threading.Thread(target=controller)
+            asking.start()
+            time.sleep(1.0)  # nothing else runs in the main loop
+            free = time.monotonic()
+            await asyncio.to_thread(asking.join)
+            return free
+
+    free = asyncio.run(main())
+    [(answer, at)] = answered
+    assert at < free
+    assert [start["id"] for start in answer["starts"]] == [START["id"]]
+    assert answer["past_review"][0]["age_ms"] == 1000  # who began the read counts from when it asked
+    assert answer["action"] is True
+    assert threading.get_ident() not in hub.threads
+
+
+def test_a_failed_read_of_the_starts_is_logged_in_the_main_loop(path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Refusing(Hub):
+        async def request(self, _method: str, _target: str) -> Any:
+            raise HubRefusal(503, "unavailable")
+
+    monkeypatch.setattr(beside, "own_client", lambda _context: Refusing(None))
+    logged: list[tuple[str, int]] = []
+    area: Any = SimpleNamespace(log=lambda text: logged.append((text, threading.get_ident())))
+
+    async def main() -> None:
+        async with _serving(path, own=beside.answers(area, SimpleNamespace())):
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await RunnerLink(path).call("starts")
+
+    asyncio.run(main())
+    assert logged == [("runner.ci starts_failed code=unavailable", threading.get_ident())]
+
+
+async def _give_up_starts(path: Path, **body: Any) -> None:
+    with pytest.raises(LinkTimeout):
+        await RunnerLink(path, timeout=0.03).call("starts", **body)
+
+
+@pytest.mark.parametrize("late", ["kept", "joined"])
+def test_a_late_list_of_starts_is_given_with_the_ages_of_now(path: Path, late: str) -> None:
+    """The controller counts an age back from the moment it asked: without the time that passed since the read began, a
+    start given before the pull request left its head would look like one given after it came back."""
+    slow = Slow(0.1, starts=[], past_review=[{"id": "a", "age_ms": 1000}, {"id": "b", "age_ms": None}])
+    now = [0.0]
+
+    async def main() -> None:
+        async with _serving(path, own=_own(starts=slow)) as found:
+            found.clock = lambda: now[0]
+            await _give_up_starts(path)
+            if late == "kept":
+                await asyncio.sleep(0.3)
+            now[0] = 60.0  # the next poll
+            answer = await RunnerLink(path).call("starts")
+            assert (answer["number"], [start["age_ms"] for start in answer["past_review"]]) == (1, [61_000, None])
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize("late", ["kept", "joined"])
+def test_the_end_of_a_start_drops_every_list_read_before_it(path: Path, late: str) -> None:
+    """Such a list still names the start; the controller forgot it with its end and would take it a second time."""
+    slow = Slow(0.1, starts=[])
+
+    async def ends(op: str, _body: Mapping[str, Any]) -> Mapping[str, Any]:
+        return {"state": op}
+
+    async def main() -> None:
+        async with _serving(path, ends, own=_own(starts=slow)):
+            await _give_up_starts(path)
+            if late == "kept":
+                await asyncio.sleep(0.3)
+            assert (await RunnerLink(path).call("start_end"))["state"] == "start_end"
+            assert (await RunnerLink(path).call("starts"))["number"] == 2
+            await asyncio.sleep(0.2)  # the read from before the end is over by now and was not kept
+            assert (await RunnerLink(path).call("starts"))["number"] == 3
+
+    asyncio.run(main())
+
+
+def test_a_fresh_question_never_gets_a_late_answer(path: Path) -> None:
+    slow = Slow(0.1, starts=[])
+
+    async def main() -> None:
+        async with _serving(path, own=_own(starts=slow)):
+            await _give_up_starts(path, fresh=True)
+            await asyncio.sleep(0.3)
+            assert (await RunnerLink(path).call("starts", fresh=True))["number"] == 2
+
+    asyncio.run(main())
 
 
 def test_a_device_without_a_hub_answers_everything_in_the_main_loop(path: Path) -> None:

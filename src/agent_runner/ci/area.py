@@ -803,13 +803,11 @@ class Area:
         knows none; `unknown_op` while the device is not enrolled, `hub_unavailable`
         when the hub did not answer. `action`: whether the hub
         offers the starts (its switch `ci_start_action`), from which the controller ends the comment command
-        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests."""
+        (`Controller.comments_end`); `fresh` true asks the hub also while the read rests. On an enrolled device the
+        thread of the socket answers it with a reader of its own instead (`ci.beside.answers`)."""
         if self.starts is None:
             raise LinkRefused("unknown_op")
-        found = await self.starts.open(fresh=body.get("fresh") is True)
-        lists = {"starts": found, "automatic": self.starts.automatic, "reruns": self.starts.reruns}
-        apart = {"session_reruns": self.starts.session_reruns, "past_review": self.starts.past_review}
-        return {**lists, **apart, "poll_only": self.starts.poll_only, "action": self.starts.on}
+        return await self.starts.relayed(body)
 
     async def start_end(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """End one of the hub's starts (`ci.starts.HubStarts.end`): `start_id`, `outcome` (`taken`, `refused`) and

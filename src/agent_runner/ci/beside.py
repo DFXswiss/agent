@@ -5,16 +5,21 @@ the CI controller's `review` later than the controller waits (`controller.RUNNER
 pull requests stayed without checks although their Review 1 had passed. The socket therefore has a thread with an event
 loop of its own (`Beside`):
 
-- **Answered in the thread** is what `own` gives a function for (`Own`): the `review` whose answer is the hub's
-  (`answers`), read with a hub client of the thread (`sync.runtime.own_client`: its own connections, its own name
-  look-ups). Nothing of it runs in the main loop.
+- **Answered in the thread** is what `own` gives a function for (`Own`): the `review` whose answer is the hub's and the
+  hub's `starts` (`answers`), read with a hub client of the thread (`sync.runtime.own_client`: its own connections, its
+  own name look-ups). Nothing of it runs in the main loop.
 - **Handed to the main loop** is every other operation, whose records, locks and tasks live there. It goes on there
   when the controller stopped waiting, as before.
-- **A late answer is not lost** (`LATE`: `review` and `pull`). A question that is asked again while the first one still
-  runs joins it, and an answer that came after everybody who asked had gone is kept for `LATE_KEEP_S` and given to the
-  next identical question, once. So a hub or a main loop slower than the controller's bound delays the answer to the
-  next question instead of starting it from the beginning each time. A refusal, a failure and an answer whose read of
-  the hub failed (`unread`) are never kept.
+- **A late answer is not lost** (`LATE`: `review`, `pull` and `starts`). A question that is asked again while the first
+  one still runs joins it, and an answer that came after everybody who asked had gone is kept for its time (`LATE`) and
+  given to the next identical question, once. So a hub or a main loop slower than the controller's bound delays the
+  answer to the next question instead of starting it from the beginning each time. A refusal, a failure and an answer
+  whose read of the hub failed (`unread`) are never kept, nor is one to a question with `fresh`.
+- **A late list of starts says nothing untrue.** The end of a start (`start_end`) drops every list whose read began
+  before it: such a list still names the start, and the controller, which forgets a start once its end is confirmed,
+  would take it a second time. And the controller counts the age of an admin's start past the review rule from the
+  moment it asked (`controller._given`), so one who did not begin the read gets the ages with the time since then
+  added (`Found.later`): a start looks older then, never younger.
 
 `serve` starts the thread and returns once the socket listens; `Beside.close` closes the socket and ends the thread.
 Work the thread handed to the main loop is not ended by it.
@@ -27,6 +32,7 @@ import contextlib
 import contextvars
 import functools
 import json
+import math
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -35,6 +41,7 @@ from typing import Any
 
 from agent_runner.ci import link
 from agent_runner.ci.area import Area, recorded_review
+from agent_runner.ci.starts import HubStarts
 from agent_runner.github import review_records
 from agent_runner.sync.runtime import own_client
 
@@ -44,15 +51,44 @@ OnMain = Callable[[Callable[[], Awaitable[Answer]]], Awaitable[Answer]]
 Own = Callable[[OnMain], contextlib.AbstractAsyncContextManager[Mapping[str, Callable[[Answer], Awaitable[Answer]]]]]
 """Opens, in the thread, the functions that answer an operation there, by its name."""
 
-LATE = frozenset({"review", "pull"})
-"""The questions that change nothing and may wait for the hub: asked again they join, and a late answer is kept."""
 LATE_KEEP_S = 30.0
 """How long an answer nobody heard waits for its question to be asked again (three ticks of the controller)."""
+STARTS_KEEP_S = 120.0
+"""The same for `starts`, which only a poll asks: two polls of 60 s."""
+LATE = {"review": LATE_KEEP_S, "pull": LATE_KEEP_S, "starts": STARTS_KEEP_S}
+"""The questions that change nothing and may wait for the hub, each with how long a late answer is kept."""
+
+
+class Found(dict[str, Any]):
+    """An answer to a question of `LATE`, with the answer as it was read and when its reading began."""
+
+    def __init__(self, answer: Answer, began: float) -> None:
+        super().__init__(answer)
+        self.read = answer
+        self.began = began
+
+    def later(self, now: float) -> Found:
+        """The answer for one who asked after its reading began (module docstring)."""
+        found, past = Found(self.read, self.began), self.read.get("past_review")
+        if isinstance(past, list):
+            waited = math.ceil((now - self.began) * 1000)
+            found["past_review"] = [
+                start if start.get("age_ms") is None else {**start, "age_ms": start["age_ms"] + waited}
+                for start in past
+            ]
+        return found
 
 
 def answers(area: Area, context: Any) -> Own:
-    """What the thread answers for `area`: `review` from the hub's records. Where the comments decide, this device's
-    record does (`Area.commented`), read in the main loop. A device without a hub answers everything there."""
+    """What the thread answers for `area`: `review` from the hub's records, and the hub's `starts` with a reader of its
+    own (`HubStarts`; the area's ends them). Where the comments decide, this device's record does (`Area.commented`),
+    read in the main loop. A device without a hub answers everything there. Called in the main loop, which writes the
+    reader's log lines."""
+    main = asyncio.get_running_loop()
+
+    def log(text: str) -> None:
+        with contextlib.suppress(RuntimeError):  # the main loop is closed: the daemon ended
+            main.call_soon_threadsafe(area.log, text)
 
     @contextlib.asynccontextmanager
     async def own(on_main: OnMain) -> AsyncIterator[Mapping[str, Callable[[Answer], Awaitable[Answer]]]]:
@@ -67,7 +103,7 @@ def answers(area: Area, context: Any) -> Own:
             return found if found is not None else await on_main(lambda: area.commented(body))
 
         try:
-            yield {"review": review}
+            yield {"review": review, "starts": HubStarts(client, log).relayed}
         finally:
             await client.aclose()
 
@@ -99,9 +135,11 @@ class Beside:
         self.carried: set[asyncio.Task[None]] = set()
         """The calls that run in the main loop for the thread."""
         self.near: Mapping[str, Callable[[Answer], Awaitable[Answer]]] = {}
-        self.asking: dict[tuple[str, str], asyncio.Task[Answer]] = {}
-        self.unheard: dict[tuple[str, str], tuple[Answer, float]] = {}
+        self.asking: dict[tuple[str, str], asyncio.Task[Found]] = {}
+        self.unheard: dict[tuple[str, str], tuple[Found, float]] = {}
         """Late answers and until when they are kept."""
+        self.ended_at = -math.inf
+        """When the controller last ended a start: a list of starts read from before then is over."""
         self.loop: asyncio.AbstractEventLoop | None = None
         self.ending: asyncio.Event | None = None
         self.thread = threading.Thread(target=self._thread, name="ci-link", daemon=True)
@@ -189,32 +227,48 @@ class Beside:
 
     async def handle(self, op: str, body: Answer) -> Answer:
         """One question of the controller (module docstring)."""
-        if op not in LATE:
+        if op == "start_end":
+            self._end_lists()
+        if op not in LATE or body.get("fresh") is True:  # who asks `fresh` wants the hub's answer of now
             return await self._find(op, body)
         key = _key(op, body)
         kept = self.unheard.pop(key, None)
         if kept is not None and self.clock() < kept[1]:
-            return kept[0]
+            return kept[0].later(self.clock())
         task = self.asking.get(key)
-        if task is None:
-            task = self.asking[key] = asyncio.create_task(self._find(op, body))
-            task.add_done_callback(functools.partial(self._asked, key))
+        if task is not None:
+            return (await asyncio.shield(task)).later(self.clock())
+        task = self.asking[key] = asyncio.create_task(self._read(op, body))
+        task.add_done_callback(functools.partial(self._asked, key))
         return await asyncio.shield(task)
 
-    def _asked(self, key: tuple[str, str], task: asyncio.Task[Answer]) -> None:
-        self.asking.pop(key, None)
+    async def _read(self, op: str, body: Answer) -> Found:
+        began = self.clock()
+        return Found(await self._find(op, body), began)
+
+    def _end_lists(self) -> None:
+        """The controller ends a start: no later question gets a list whose read began before (module docstring)."""
+        self.ended_at = self.clock()
+        self.unheard = {key: kept for key, kept in self.unheard.items() if key[0] != "starts"}
+        self.asking = {key: task for key, task in self.asking.items() if key[0] != "starts"}
+
+    def _asked(self, key: tuple[str, str], task: asyncio.Task[Found]) -> None:
+        if self.asking.get(key) is task:  # not when `_end_lists` left it and the question was asked anew
+            del self.asking[key]
         if not task.cancelled():
             task.exception()  # taken here as well: everybody who asked may be gone
 
     def _told(self, op: str, body: Answer, answer: Answer, heard: bool) -> None:
         """An answer went to the one who asked, or that one had gone. They are told in the order they asked, so an
         answer the last of them heard is not kept."""
-        if op not in LATE:
+        if not isinstance(answer, Found):
             return
         now, key = self.clock(), _key(op, body)
+        if op == "starts" and answer.began <= self.ended_at:
+            return
         self.unheard = {other: kept for other, kept in self.unheard.items() if now < kept[1] and other != key}
         if not heard and answer.get("unread") is None:
-            self.unheard[key] = (answer, now + LATE_KEEP_S)
+            self.unheard[key] = (answer, now + LATE[op])
 
 
 def _key(op: str, body: Answer) -> tuple[str, str]:

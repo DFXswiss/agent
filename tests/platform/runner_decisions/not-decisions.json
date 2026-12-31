@@ -166,7 +166,8 @@
       "schedule_of": "format"
     },
     "agent_runner.ci.beside": {
-      "LATE_KEEP_S": "transport"
+      "LATE_KEEP_S": "transport",
+      "STARTS_KEEP_S": "transport"
     },
     "agent_runner.ci.budgets": {
       "REPORT_TIMEOUT_S": "transport"
