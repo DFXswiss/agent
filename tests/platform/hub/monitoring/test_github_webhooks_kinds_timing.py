@@ -79,7 +79,7 @@ FEED_ROWS = 1_000_000
 CALLS = 50
 ROUTE = "github/webhooks"
 FORGED_BYTES = 1024 * 1024
-"""A forged delivery of the largest body the route reads (`routes.MAX_BODY`)."""
+"""A forged delivery of the largest body the route reads (`intake.MAX_BODY`)."""
 
 HOOKS = f"""
 INSERT INTO hub.github_hook (id, owner, secret, created_at, created_by, retired_at, kind, app_id)

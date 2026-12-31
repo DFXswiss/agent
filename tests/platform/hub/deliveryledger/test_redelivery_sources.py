@@ -1,8 +1,8 @@
 """U-HUB-delivery-redelivery-sources (ADR-2032 S1c): the redelivery as each source sends it, and the webhook's address.
 
 The App's webhook: the provider of "DFX Agent" and the reader App ask `POST /app/hook/deliveries/{id}/attempts` and
-read `GET /app/hook/config` and `GET /app/hook/deliveries/{id}` with the App's JWT, counted by S0's counter, seen by S1b's echo as no write of a
-repository; GitHub's answer is `listing.Answered`, a rate limit answer held to the ledger. The owners' webhooks have no
+read `GET /app/hook/config` and `GET /app/hook/deliveries/{id}` with the App's JWT, counted by S0's counter, seen by
+S1b's echo as no write of a repository; GitHub's answer is `listing.Answered`, a rate limit answer held to the ledger. The owners' webhooks have no
 source: their list and redelivery need the organization permission "Webhooks", which is not set
 (`sources.organization_hooks`, tested in `test_listing.py`). Everything is built and tested against the doubles;
 GitHub's real hooks are checked after the release (the PR's text names what).
