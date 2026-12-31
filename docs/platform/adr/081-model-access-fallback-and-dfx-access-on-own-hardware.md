@@ -9,7 +9,7 @@ subscription.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7: the DFX key issuer and its management key are central.
 Amended by [ADR-791](791-one-model-and-provider-family-per-session.md) (2026-12-08): §3 and §4 move a session only
 inside the provider family it is bound to.
-Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription with the most free quota and decides moves, pauses and waits; the runner reports facts and carries the hub's order out.
+Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §2 to §5 - the hub keeps the limits, walks the order, chooses the subscription and decides moves, pauses and waits; the runner reports facts and carries the hub's order out.
 The cost classes and the crossing rule of §1 stay.
 Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §2, §3 and §6 - a token file is no subscription any more; the operator pool consists of further subscriptions with `use: pool`, and what the text below says of files is history.
 
@@ -123,13 +123,7 @@ on the reading it is sent.)
 ### 3. Order: the next available access of the same cost class
 (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §4, 2026-12-08: the hub walks this
 order, unchanged.
-Within the operator pool the estimated load of a device is replaced: the entry with the highest
-free figure of "My subscriptions" wins, less `START_SHARE` = 10 points for each session the hub placed on it since
-its reading, on any device; `LIVE_SHARE` is dropped, and an entry without a reading ranks last.
-Amended again by ADR-818 §6, 2026-12-16: the highest product of the share left of the 5-hour window and of the week
-wins, unrounded, across the owner's own subscription and the organization's further subscriptions (until 2026-12-27 also the operator's token files);
-the sessions placed since a reading only break a tie.
-Amended again by ADR-818, 2026-12-21: a window a readable reading does not report counts as whole.)
+The estimated load of a device, `START_SHARE` and `LIVE_SHARE` are dropped: the rule that chooses a subscription is defined only in [KONZEPT E-73](../KONZEPT.md#e-73).)
 
 `model.access.resolve` walks the steps of the preference as before (`auto`: own subscription → own API key → operator
 pool → `platform`; ADR-052 §4) and now **skips exhausted accesses**:

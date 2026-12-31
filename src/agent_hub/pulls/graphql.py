@@ -536,6 +536,12 @@ class Page:
     compared: Mapping[str, bool | None] = field(default_factory=dict)
     """GitHub's answer per asked commit (`reconcile_query`'s `bases`) of the default branch at exactly `default_tip`
     (`ancestry`, `agent_hub.automerge.heads.answered`): True contained, False outside, None no answer."""
+    default_read: bool = True
+    """False when GitHub named an error of the default branch (or of no part) and left it or its tip null on an
+    otherwise whole first page: then `default_tip` says nothing, every comparison is no answer and the read confirms
+    nothing; `default_branch` is the name GitHub still gave, which breaks the chain where it differs from the kept one,
+    or None, and the reader keeps the stored branch (`heads.answered` with `default` false; Review 2 of #4558, point 3;
+    Review 1 of #4589). A default branch null without such an error is none: it breaks the chain."""
 
     @property
     def contained(self) -> tuple[str, ...]:
@@ -745,29 +751,42 @@ class Chain:
     default_branch: str | None
     default_tip: str | None
     compared: Mapping[str, bool | None]
+    default_read: bool = True
+    """False when GitHub failed on the default branch, a comparison of it or a part it does not name, or the default
+    branch does not parse (`CHAIN_PARTS`): then `default_branch` and `default_tip` say nothing and every comparison is
+    no answer; only `github_id` counts (`heads.answered` with `default` false, follow-up of #4558)."""
 
 
-CHAIN_PARTS = frozenset({None, "databaseId", "defaultBranchRef"})
-"""The parts of `repository` an error must not name for `parse_chain` to read the chain: GitHub's ID, the default
-branch with its tip and comparisons, and an error that names no part."""
+CHAIN_PARTS = frozenset({None, "defaultBranchRef"})
+"""The parts of `repository` an error must not name for `parse_chain` to read the default branch: the default branch
+with its tip and comparisons, and an error that names no part. GitHub's ID is read on its own (`parse_chain`)."""
 
 
 def parse_chain(answer: GraphQLAnswer, bases: Sequence[str]) -> Chain | None:
     """GitHub's ID of the repository, the default branch, its tip and the comparisons of `bases` of a first page whose
     other parts may fail to parse (a null pull request node beside its error, follow-up of #4526, point S5), as
-    `parse_page` reads them; None when GitHub names an error of one of those parts or of no part (`CHAIN_PARTS`), or
-    they do not parse themselves: the caller keeps only what this proves against the chain (`heads.answered` without
-    `confirm`)."""
-    if _failed(answer) & CHAIN_PARTS:
+    `parse_page` reads them; None only when GitHub names an error of the ID or it does not parse: the caller keeps only
+    what this proves against the chain (`heads.answered` without `confirm`). The ID is read on its own (follow-up of
+    #4558): where GitHub names an error of the default branch, of one of its comparisons or of no part
+    (`CHAIN_PARTS`), or the default branch does not parse, the chain carries the ID alone (`Chain.default_read` false)
+    and every comparison is no answer, never a confirmation, so another ID on the same page still breaks the chain."""
+    failed = _failed(answer)
+    if "databaseId" in failed:
         return None
     try:
         repository = _get(answer.data, "repository")
         github_id = _id(repository, "databaseId")
+    except AnswerInvalid:
+        return None
+    unread = Chain(github_id, None, None, dict.fromkeys(bases), default_read=False)
+    if failed & CHAIN_PARTS:
+        return unread
+    try:
         default = _get(repository, "defaultBranchRef")
         tip, compared = ancestry(default, bases)
         branch = None if default is None else _name(default, "name")
     except AnswerInvalid:
-        return None
+        return unread
     return Chain(github_id, branch, tip, compared)
 
 
@@ -796,13 +815,20 @@ def parse_page(
     if not first:
         return page
     default = _get(repository, "defaultBranchRef")
-    tip, compared = ancestry(default, bases)
+    unread = bool(_failed(answer) & CHAIN_PARTS) and (not isinstance(default, dict) or default.get("target") is None)
+    if unread:  # GitHub failed on the default branch or its tip: a name it still gives counts, the tip and the
+        # comparisons are no answer (Review 2 of #4558, point 3; Review 1 of #4589)
+        named = isinstance(default, dict) and default.get("name") is not None
+        name, tip, compared = _name(default, "name") if named else None, None, dict.fromkeys(bases)
+    else:
+        tip, compared = ancestry(default, bases)
+        name = None if default is None else _name(default, "name")
     return Page(
         page.github_id,
         page.private,
         page.pulls,
         page.cursor,
-        None if default is None else _name(default, "name"),
+        name,
         _count(repository, "issues", "totalCount"),
         tuple(_branch(repository, index, name) for index, name in enumerate(branches)),
         _guard(repository) if guard else None,
@@ -811,6 +837,7 @@ def parse_page(
         _object_ids(answer, repository, "production", production),
         tip,
         compared,
+        default_read=not unread,
     )
 
 

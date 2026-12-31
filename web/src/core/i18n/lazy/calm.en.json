@@ -24,6 +24,8 @@
   "filter.chip": "{label}: {value}",
   "filter.chip.remove": "Remove the filter {label}: {value}",
   "filter.reset": "Reset",
+  "filter.toggle": "Search and filters",
+  "filter.toggle.active": "Search and filters ({count} active)",
   "time.exact": "{time} – show the exact time",
   "time.in": "in {duration}",
   "time.now": "now",

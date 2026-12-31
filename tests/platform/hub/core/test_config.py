@@ -106,6 +106,14 @@ def test_the_bound_of_a_slow_request() -> None:
     assert load_config(hub_environ(AGENT_HUB_SLOW_REQUEST_MS="")).slow_request_ms == 1000
 
 
+def test_the_origin_of_the_relay() -> None:
+    """ADR-4674: without the address of the relay process the data between two devices keeps to the device sockets."""
+    assert load_config(hub_environ()).relay_origin is None
+    assert load_config(hub_environ(AGENT_HUB_RELAY_ORIGIN="")).relay_origin is None
+    origin = "wss://relay.example.test"
+    assert load_config(hub_environ(AGENT_HUB_RELAY_ORIGIN=origin)).relay_origin == origin
+
+
 def test_the_data_volume_directory(tmp_path: Path) -> None:
     """ADR-111 addendum 2026-12-07: an existing absolute directory on the database's file system, else refused."""
     assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path))).data_volume_dir == tmp_path.resolve()
@@ -267,6 +275,8 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_SLOW_REQUEST_MS", "0", "from 1 to 600000"),
         ("AGENT_HUB_SLOW_REQUEST_MS", "600001", "from 1 to 600000"),
         ("AGENT_HUB_SLOW_REQUEST_MS", "1000ms", "from 1 to 600000"),
+        ("AGENT_HUB_RELAY_ORIGIN", "https://relay.example.test", "ws or wss origin"),
+        ("AGENT_HUB_RELAY_ORIGIN", "wss://relay.example.test/v1", "ws or wss origin"),
         ("AGENT_HUB_STATIC_DIR", "/nonexistent/static", "is not a directory"),
         ("AGENT_HUB_MODEL_CATALOG", "/nonexistent/catalog.json", "is not a file"),
     ],
