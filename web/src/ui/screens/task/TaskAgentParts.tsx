@@ -76,9 +76,7 @@ function TaskStandstill({ record, now }: { readonly record: AttentionRow; readon
   return (
     <span className="flex flex-col text-sm text-gray-600">
       {!known && <span data-testid="task.details.agent.reason-unknown">{t('attention.reason.unknown')}</span>}
-      {(!runs || stands === null) && (
-        <AgentSince attention={record} now={now} testId="task.details.agent.since" />
-      )}
+      {(!runs || stands === null) && <AgentSince attention={record} now={now} testId="task.details.agent.since" />}
       {stands !== null && (runs || stands !== record.since) && (
         <span data-testid="task.details.agent.stands">
           {t('attention.stands', { duration: durationLabel(locale, now - parseTime(stands)) })}
