@@ -458,7 +458,8 @@ def test_a_wake_waits_while_the_orchestrators_tools_are_not_back(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`orchestrator.gate`: nothing is bound and nothing handed over while the session's VM serves no orchestrator; the
-    next pass hands the same wake over once."""
+    next pass hands the same wake over once. The same holds while the platform still continues a turn the model
+    provider refused (`queue.continuation_due`)."""
     ref = "0193000c-0000-7000-8000-000000000035"
 
     async def body(pool: AsyncConnectionPool[Any]) -> None:
@@ -478,6 +479,15 @@ def test_a_wake_waits_while_the_orchestrators_tools_are_not_back(
         monkeypatch.setattr(drivers, "deliverer_for", lambda _c: Deliverer(env))
         async with pool.connection() as conn:
             await session(conn)
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'rate_limit', now(), now())",
+                (MAIN,),
+            )
+        assert not await drivers.wake(None, MAIN, ref, CHOOSER)  # behind the continuation of a refused turn
+        assert (env.prompts, asked) == ([], [])
+        async with pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.turn_retry")
         assert not await drivers.wake(None, MAIN, ref, CHOOSER)
         assert env.prompts == []
         assert await drivers.wake(None, MAIN, ref, CHOOSER)

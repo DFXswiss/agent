@@ -209,6 +209,26 @@ def test_a_renewal_wakes_through_the_notification_worker(keys: Keys, monkeypatch
     assert _steps(keys) == [(session, "planned") for session in sorted(sessions)]
 
 
+@each_kind()
+def test_the_refused_login_of_a_subagent_alone_is_told_once(keys: Keys, subscription_kind: str) -> None:
+    """Its task goes on working, so no job finds it standing still: the refusal itself tells the person, once per login
+    and not once per subagent. A main session is told of by its task's record."""
+    writer = keys.bill.scene.writer.id
+    main, child = _on_own(keys, subscription_kind)
+    context = keys.hub.app.state.hub
+    assert _observe(keys, child, "401") == ("ok", None)
+    drained(keys)
+    model_wake.tell_child(context, UUID(child))  # still a main session
+    assert _told(keys) == []
+    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+    with real_decisions(context):
+        for _refusal in range(2):
+            model_wake.on_refused("session.login_refused", {"session_id": child})
+        worker.wait()
+    assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
+    model_wake.tell_child(context, UUID(int=1))  # a session that is gone
+
+
 def test_a_failing_notice_is_logged(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

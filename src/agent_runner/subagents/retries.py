@@ -31,7 +31,7 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
 - `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
   older guest gets its answer as before (it would refuse the fields);
-- `refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
+- `turn_refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
   `idle` with the `cause` of its wait (ADR-4686).
 """
 
@@ -221,7 +221,9 @@ async def explained(
     return out
 
 
-async def refused(conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession) -> dict[str, Any]:
+async def turn_refused(
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession
+) -> dict[str, Any]:
     """`answer` about a live child between two turns: when the model provider refused its last one and the platform
     still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it
     waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done."""

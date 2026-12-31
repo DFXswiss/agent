@@ -93,6 +93,7 @@ def faked(monkeypatch: pytest.MonkeyPatch, *, state: str = "idle", registered: l
     monkeypatch.setattr(records, "get", get)
     monkeypatch.setattr(queue, "open_rows", nothing)
     monkeypatch.setattr(queue, "unrouted_recent", no)
+    monkeypatch.setattr(queue, "continuation_due", no)
     monkeypatch.setattr(credit, "deferred", lambda _env, _session: False)
     monkeypatch.setattr("agent_runner.contexts.obligations.vm_running", running)
     monkeypatch.setattr(acting, "continue_turn", nothing)
@@ -107,15 +108,22 @@ def test_the_instruction_is_handed_with_the_obligation_line(monkeypatch: pytest.
     assert registered == ["guest p-1 True"]
 
 
-@pytest.mark.parametrize("case", ["wanted", "not_resumed", "working", "before_the_lock", "in_the_lock"])
+@pytest.mark.parametrize("case", ["wanted", "not_resumed", "working", "refused", "before_the_lock", "in_the_lock"])
 def test_the_instruction_gives_way(monkeypatch: pytest.MonkeyPatch, case: str) -> None:
     """A person's prompt that waits (also one that arrives just before or inside the lock), a suspended session that
-    does not come up and a session in a turn: nothing is handed, a later round tries again."""
+    does not come up, a session in a turn and one whose refused turn the platform still continues: nothing is handed,
+    a later round tries again."""
     registered: list[str] = []
     faked(monkeypatch, state="working" if case == "working" else "suspended", registered=registered)
     deliverer = Deliverer(answer="not_resumed" if case == "not_resumed" else RESUMED)
     if case == "wanted":
         deliverer.wanted.add(SID)
+
+    async def due(*_args: Any) -> bool:
+        return True
+
+    if case == "refused":
+        monkeypatch.setattr(queue, "continuation_due", due)
     calls: list[int] = []
 
     async def waits(found: Any, session_id: str) -> bool:
