@@ -448,7 +448,8 @@ smallest ID, so mostly on the device it had just failed on.
 ### Consequences
 - A start that really hangs on a device whose reports are late is placed again or ended later by the delay, 30 min at most; on a device that reports on time or not at all, nothing changes.
 - The runner's mode driver records an operation for a task's main session at a change of a working mode; it moves the limit of a hung start once by its length.
-- The evidence is read before the locks of the watchdog and compared under them; no statement was added under the audit lock.
+- The delay is read before the locks of the watchdog and the session's state compared under them; the newest operation is read with the statement that locks the session row, so one registered until then counts. No statement was added under the audit lock.
+- The guard of a `resuming` session of an older runner (ADR-1495 section 7) counts its bound from the real beginning of the resume: an operation moves the limit of the resume, never that bound.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

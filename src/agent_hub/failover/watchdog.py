@@ -196,8 +196,10 @@ _WATCHED = (
 
 @dataclass(frozen=True)
 class Watched:
-    """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts and whether
-    it is suspended for model quota (`QUOTA_PAUSED`)."""
+    """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts, whether
+    it is suspended for model quota (`QUOTA_PAUSED`) and when it requested its newest operation (`worked`, read with
+    the locked row). `began`: since when it is in its state in fact, once `handle` judges it from a later moment
+    (`since`); what counts from the state's real beginning reads it (`began_at`)."""
 
     id: UUID
     device_id: UUID
@@ -206,6 +208,12 @@ class Watched:
     depth: int
     holds: bool
     quota_paused: bool = False
+    worked: datetime | None = None
+    began: datetime | None = None
+
+    @property
+    def began_at(self) -> datetime:
+        return self.since if self.began is None else self.began
 
 
 def overdue(state: str, since: datetime, now: datetime) -> bool:
@@ -255,7 +263,16 @@ def worked_since(connection: Connection, session_id: UUID, state: str, since: da
     if state not in PROVED_BY_WORK:
         return since
     found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
-    return since if found is None else min(cast(datetime, found[0]), max(now, since))
+    return proved_at(state, since, None if found is None else cast(datetime, found[0]), now)
+
+
+def proved_at(state: str, since: datetime, newest: datetime | None, now: datetime) -> datetime:
+    """`worked_since` from the moment of the session's newest operation, however it was read: `since` for a state an
+    operation proves nothing of, without an operation or with one that is not later, else that moment, at `now` at the
+    latest."""
+    if state not in PROVED_BY_WORK or newest is None or newest <= since:
+        return since
+    return min(newest, max(now, since))
 
 
 LAG_SQL = (
@@ -311,28 +328,28 @@ def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) 
     return worked + lag
 
 
-Evidence = tuple[UUID, str, datetime, datetime, timedelta]
-"""`_evidence`: the device, state and `since` of a session, the moment its state is judged from, and the delay of the
-device's reports for a waiting session (none for any other)."""
+Evidence = tuple[UUID, str, datetime, timedelta]
+"""`_evidence`: the device, state and `since` of a session, and the delay of its device's reports."""
+NEWEST_SQL = (
+    "(SELECT o.created_at FROM hub.operation o WHERE o.session_id = s.id"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1)"
+)
+"""SQL over `hub.session s`: when the session requested its newest operation, by the index `operation_session`; part
+of the statement that locks the session row (`_locked`), so an operation registered until then is seen."""
 
 
 def _evidence(connection: Connection, session_id: UUID, now: datetime) -> Evidence | None:
-    """The device, state and `since` of a session on a device as read without a lock (`PLACED_SQL`), with the moment
-    its state is judged from (`judged_since`) and, for a waiting session (`WAITING`), what the reports of its device
-    run behind (`report_lag`, for `lost_prompt`); None for a session without a device. `handle` reads it before the
-    audit lock, so no statement of it runs under that lock, and uses it only when the locked row still shows the
-    same."""
+    """The device, state and `since` of a session on a device as read without a lock (`PLACED_SQL`), with what the
+    reports of its device run behind (`report_lag`; none for a state it moves no limit of); None for an unknown
+    session and for one without a device. `handle` reads it before the audit lock, so no statement of it runs under
+    that lock, and uses it only when the locked row still shows the same."""
     row = connection.execute(PLACED_SQL, (session_id,)).fetchone()
     if row is None or row[0] is None:
         return None
     device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
-    if state in WAITING:
-        return device, state, since, since, report_lag(connection, device, now)
-    if state not in MAX_SECONDS:
-        return device, state, since, since, timedelta(0)
-    worked = worked_since(connection, session_id, state, since, now)
-    lag = report_lag(connection, device, now)
-    return device, state, since, judged_since(state, since, worked, lag), timedelta(0)
+    if state not in MAX_SECONDS and state not in WAITING:
+        return device, state, since, timedelta(0)
+    return device, state, since, report_lag(connection, device, now)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -345,14 +362,14 @@ def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[Ta
     if task is None:
         return None
     found = connection.execute(
-        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {HOLDS_SQL}, {QUOTA_PAUSED} FROM hub.session s"
-        " WHERE s.id = %s"
+        f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {HOLDS_SQL}, {QUOTA_PAUSED}, {NEWEST_SQL}"
+        " FROM hub.session s WHERE s.id = %s"
         " FOR NO KEY UPDATE SKIP LOCKED",
         (list(HOLDING_REASONS), session_id),
     ).fetchone()
     if found is None:
         return None
-    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool, bool], found))
+    return TaskRow(*task), Watched(*cast(tuple[UUID, UUID, str, datetime, int, bool, bool, datetime | None], found))
 
 
 def at_terminal(state: str, depth: int, waited: datetime | None) -> bool:
@@ -406,7 +423,9 @@ def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since:
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime, lag: timedelta = timedelta(0)) -> bool:
     """The locked session is still to be ended now (module docstring); `lag`: what the reports of the device of a
     waiting session run behind, read before the locks (`_evidence`)."""
-    if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, found.since, now):
+    # the guard counts from the real beginning of the resume: an operation since moves the limit, never the guard's bound
+    began = found.began_at
+    if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, began, now):
         return False
     if found.state in WAITING:
         if found.holds:  # a quota or credit pause began since the candidates were read
@@ -541,13 +560,17 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if locked is None:
         return False
     task, found = locked
+    lag = timedelta(0)
     if judged is not None:
         if (found.device_id, found.state, found.since) != judged[:3]:
             return False  # it moved on since the evidence was read: the next pass judges it anew
-        found = replace(found, since=judged[3])
+        lag = judged[3]
+        # the newest operation as the locked row shows it: one registered since the evidence was read counts too
+        worked = proved_at(found.state, found.since, found.worked, now)
+        found = replace(found, since=judged_since(found.state, found.since, worked, lag), began=found.since)
     if _again(connection, task, found, now, effects, room_beside=beside, full=full, move=planned):
         return True
-    if not _due(connection, task, found, now, timedelta(0) if judged is None else judged[4]):
+    if not _due(connection, task, found, now, lag):
         return False
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.state == STOPPING:
