@@ -79,8 +79,9 @@ person waits, also none handed to the guest and not accepted yet (`at_turn`): th
 a newer turn makes the continuation obsolete (`held`, the hub stops listing it)."""
 UNREPORTED_TRIES = 30
 """How many fetches a handed notice of `REPORT_UNLISTED` that is bound to nothing in the runner's store is reported
-again after the hub no longer lists it, while the hub keeps refusing it with another answer than `404`: about an hour
-at the tick of `events.TICK_S`; then it is given up (`report_given_up`), so `Memory.unreported` stays bounded (the hub
+again after the hub no longer lists it under its ID, while the hub keeps refusing it with another answer than `404` (a
+fetch before the hub's `Retry-After` passed sends nothing and does not count): about an hour at the tick of
+`events.TICK_S`; then it is given up (`report_given_up`), so `Memory.unreported` stays bounded (the hub
 counts the answer as delivered after its own hold, `agent_hub.movedtarget.store.DELIVERY_HOLD_MAX`), as on develop. A
 continuation bound to its notice (`REGISTERED`) is never given up by a count (`_settle_unlisted`)."""
 DELIVERED, HELD = "delivered", "held"
@@ -166,8 +167,9 @@ class Memory:
     longer lists them, and reported with every fetch until the hub takes it or answers `404` (`report`), at most
     `UNREPORTED_TRIES` fetches after the listing ended (`tries`)."""
     tries: dict[Key, int] = field(default_factory=dict)
-    """Notice and session -> the fetches its `delivered` was reported again after the hub no longer listed it (only a
-    notice of `unreported`, never a bound continuation)."""
+    """Notice and session -> the fetches that sent its `delivered` again after the hub no longer listed it under this
+    ID (only a notice of `unreported`, never a bound continuation); a fetch before the hub's time (`not_before`) sends
+    nothing and does not count."""
     bound_after: tuple[Any, str] | None = None
     """Where the next page of bound continuations starts: the creation time and the prompt ID of the last one of a full
     page, None to start from the oldest (`bound`)."""
@@ -180,6 +182,13 @@ class Memory:
     waits: dict[str, Wait] = field(default_factory=dict)
     """The ID of a prompt a listed notice waited for -> how long its session rested since (`pending`); it ends once the
     guest accepted or refused the prompt or the session ended (`observed`)."""
+    tried: set[Key] = field(default_factory=set)
+    """What this fetch reported already, whatever became of it: each report goes at most once per fetch."""
+    told: list[Notice] = field(default_factory=list)
+    """The notices whose `delivered` the hub took, or answered with `404`, in this fetch (`_follow`)."""
+    followed: set[Key] = field(default_factory=set)
+    """The reports after which the notices were fetched again at once for the jobs they left (`_follow`), kept while
+    the hub still lists their item: one fetch each, so a hub that goes on listing it never makes the loop spin."""
     unavailable: bool = False
     """The hub answered without the route once (logged once per daemon)."""
 
@@ -361,17 +370,22 @@ def _keeping(context: Any, notice: Notice) -> dict[str, Any]:
 
     Until the answer, and when it is lost, the guest may hold an earlier text or this one: only the jobs both name are
     kept (`sending`), so a job the session may not have got is handed again, never lost. A job only one of them names
-    can then be done twice (ADR-3486, consequences)."""
+    can then be done twice (ADR-3486, consequences).
+
+    A new prompt is stored with an empty list (`acting.continuation`, `holds_jobs`): nothing of it was sent, so the
+    first registration's jobs are kept whole. A prompt stored without a list is an older runner's, which may have
+    registered it with a list nobody knows: only the job that names the prompt was surely in it."""
     covers = list(notice.covers)
-    earlier: list[list[str] | None] = []
+    earlier: list[list[str]] = []
 
     async def sending(conn: Any) -> None:
         memory(context).waits.pop(notice.prompt_id, None)  # the guest gets it anew: so does a wait for it
         row = await (await conn.execute(_KEPT, (notice.prompt_id, notice.session_id))).fetchone()
         if row is None:
             return  # accepted already: what it holds is known
-        earlier.append(row[0])
-        both = covers if row[0] is None else [item for item in row[0] if item in covers]
+        before = [notice.id] if row[0] is None else list(row[0])
+        earlier.append(before)
+        both = [item for item in before if item in covers] if before else covers
         await conn.execute(_KEEP, (both, notice.prompt_id, notice.session_id))
 
     async def answered(conn: Any, refusal: str | None) -> None:
@@ -738,6 +752,7 @@ async def report(context: Any, notice: Notice, outcome: str, *, stored: bool = F
     key = notice.key
     if sync is None or kept.reported.get(key) == outcome or _now() < kept.not_before.get(key, 0.0):
         return
+    kept.tried.add(key)
     body = {"kind": notice.kind, "outcome": outcome, "session_id": notice.session_id, "covers": list(notice.covers)}
     try:
         await sync.client.request("POST", f"{TARGET}/{notice.id}", body)
@@ -752,6 +767,8 @@ async def report(context: Any, notice: Notice, outcome: str, *, stored: bool = F
     except HubTransportError as failed:
         _line(context, f"report_failed id={notice.id} error={type(failed).__name__}")
         return
+    if outcome == DELIVERED:
+        kept.told.append(notice)
     kept.reported[key] = outcome
     kept.delivered.pop(key, None)
     kept.unreported.pop(key, None)
@@ -766,11 +783,14 @@ async def run_once(context: Any) -> int:
     runner's store) is settled by its acceptance, listed or not, registered once more while it is listed and not settled
     (`again`), and its outcome is reported until the hub took it; only then is it unbound (`_told`). A listed notice
     whose platform prompt is bound is never handed again, whatever page of `bound` its binding is on. A failure of one
-    notice is logged and ends only that notice's round."""
+    notice is logged and ends only that notice's round. Jobs a report left over are fetched again at once
+    (`_follow`)."""
     notices = await fetch(context)
     if notices is None:
         return 0
     kept = memory(context)
+    kept.tried.clear()
+    kept.told.clear()
     given = tuple(kept.unreported.values())  # the hub made this listing before it took any of their reports
     listed = {notice.key for notice in notices}
     prompts = {notice.prompt_id for notice in notices if notice.kind in IDLE_ONLY}
@@ -794,7 +814,29 @@ async def run_once(context: Any) -> int:
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     await _settle_unlisted(context, kept, prompts, held_over)
     await _report_unlisted(context, kept, listed)
+    _follow(context, kept, notices)
     return len(notices)
+
+
+def _follow(context: Any, kept: Memory, notices: Collection[Notice]) -> None:
+    """Fetch once more at once when the `delivered` of a part of a listed notice was told (`report`): this round
+    handed nothing of the rest - the session had the part before (`taken`), or the notice waited for that report
+    (`_overlaps`) -, and the hub lists the rest under a prompt of its own only now. Once per report
+    (`Memory.followed`)."""
+    kept.followed = {
+        (item, session)
+        for item, session in kept.followed
+        if any(session == notice.session_id and item in notice.covers for notice in notices)
+    }
+    got = {(told.session_id, item) for told in kept.told for item in told.covers}
+    for told in kept.told:
+        left = any(
+            _shares(told, notice) and any((notice.session_id, item) not in got for item in notice.covers)
+            for notice in notices
+        )
+        if left and told.key not in kept.followed:
+            kept.followed.add(told.key)
+            wake(context)
 
 
 async def _listed(context: Any, kept: Memory, notice: Notice, binding: Notice | None) -> None:
@@ -835,11 +877,14 @@ def _overlaps(kept: Memory, given: Iterable[Notice], notice: Notice) -> bool:
     taken in this round): it waits, since once the hub took that report it lists only what the session did not get, and
     a report given up (`UNREPORTED_TRIES`) holds it no longer."""
     return notice.kind in ("note", "coordinator") and any(
-        earlier.kind == notice.kind
-        and earlier.session_id == notice.session_id
-        and not set(earlier.covers).isdisjoint(notice.covers)
-        for earlier in (*given, *kept.unreported.values())
+        _shares(earlier, notice) for earlier in (*given, *kept.unreported.values())
     )
+
+
+def _shares(one: Notice, other: Notice) -> bool:
+    """Both notices are of one kind and for one session, and cover an item in common."""
+    same = one.kind == other.kind and one.session_id == other.session_id
+    return same and not set(one.covers).isdisjoint(other.covers)
 
 
 def _delivered(kept: Memory, notice: Notice, outcome: str) -> None:
@@ -877,10 +922,13 @@ async def _settle_unlisted(context: Any, kept: Memory, prompts: set[str], held_o
 
 
 async def _report_unlisted(context: Any, kept: Memory, listed: set[Key]) -> None:
-    """The `delivered` of every handed notice of `REPORT_UNLISTED` the hub no longer lists and has not taken, at most
-    `UNREPORTED_TRIES` fetches after its listing ended. A failure of one ends only its report."""
+    """The `delivered` of every handed notice of `REPORT_UNLISTED` the hub has not taken and no longer lists under its
+    ID, at most `UNREPORTED_TRIES` times. The hub may still list its jobs under another ID, as after a report of only
+    some jobs of a prompt (`taken`): what this fetch tried already is not tried again (`Memory.tried`), and while the
+    hub's own time of a refusal runs (`Memory.not_before`) nothing is sent, counted or given up, however often
+    something else wakes the fetch. A failure of one ends only its report."""
     for key, notice in list(kept.unreported.items()):
-        if key in listed:
+        if key in listed or key in kept.tried or _now() < kept.not_before.get(key, 0.0):
             continue
         kept.tries[key] = kept.tries.get(key, 0) + 1
         if kept.tries[key] > UNREPORTED_TRIES:
@@ -911,8 +959,8 @@ async def hint(context: Any, _hint: Mapping[str, object]) -> None:
 
 
 def wake(context: Any) -> None:
-    """Fetch the notices at once (`run`): for the hint, and once the guest accepted or refused a prompt a notice may
-    wait for (`tasks.listen`)."""
+    """Fetch the notices at once (`run`): for the hint, once the guest accepted or refused a prompt a notice may wait
+    for (`tasks.listen`), and for the jobs a report left over (`_follow`)."""
     _wake(context).set()
 
 

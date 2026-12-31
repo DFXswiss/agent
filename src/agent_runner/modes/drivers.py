@@ -288,7 +288,10 @@ async def deliver(
             return False  # a newer turn, a waiting instruction or a pause came after the turn end it answers
         async with env.transaction() as conn:
             acts = None if actor is None else await acting.still_acting(context, conn, session_id, actor)
-            await acting.continuation(conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause)
+            holds = sending is not None  # a new row begins with an empty list of jobs (`notices.delivery._keeping`)
+            await acting.continuation(
+                conn, session_id=session_id, prompt_id=prompt_id, actor_id=acts, cause=cause, holds_jobs=holds
+            )
             if acts != actor:
                 return False  # held: stored for nobody, also a wake stored for the chooser at an earlier pass
         row = await (running_vm(deliverer, session_id) if still is not None else wake_vm(deliverer, session_id))

@@ -86,6 +86,9 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
 - The same prompt can be registered again with another list, when the answer to its first registration was lost.
   The guest never replaces a registered text, so its answer tells which one it holds, and the runner keeps the jobs of that text (`agent_runner.notices.delivery._keeping`).
   With `2xx` it holds the new text; with `id_conflict` it still holds the earlier one.
+  Of a prompt an older runner stored without a list only the job that names it was surely in it, so only that one is kept until the guest takes the new text.
+- When the session took only some jobs of a listed prompt before, the runner reports those and fetches again at once for the others (`agent_runner.notices.delivery._follow`), once per report.
+  Such a report is sent at most once per fetch, and never before the hub's `Retry-After` has passed, however often something else wakes the fetch.
 - Limit: while no such answer tells it - the one to the repeated registration is lost as well, or is `state_conflict` - the runner keeps only the jobs both lists name.
   A job only one of them names is then handed again, so the session can do it twice; to report it could lose a job the session never got.
 - A new job in one prompt with a job that waits for an earlier prompt waits with it, without a limit of its own while the session works.

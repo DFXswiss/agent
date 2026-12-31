@@ -5511,6 +5511,8 @@ minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
 (`notices.session_state`), and fetches at once after its commit.
 It also fetches at the end of such a wait, not only with the next tick (`delivery._pause`).
+After a report of only some items of a listed notice it fetches the others at once, once per report (`delivery._follow`).
+A report goes at most once per fetch, and a fetch before the hub's `Retry-After` passed neither sends it nor counts as a try.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
 

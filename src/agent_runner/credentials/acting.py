@@ -314,6 +314,7 @@ async def continuation(
     actor_id: str | None,
     cause: str,
     actor_typed: bool = False,
+    holds_jobs: bool = False,
 ) -> None:
     """Store a continuation prompt the platform writes for the session's interrupted turn with that turn's acting user
     (module docstring); a repeated hand-over of the same prompt keeps the first row, but a row of the same session the
@@ -324,16 +325,17 @@ async def continuation(
     names a person the latest check did not keep, and it names the person `session.continued` names. `actor_typed`: the
     continued turn was typed into the pane (`TURN_TYPED`), so its person is the attached writer, kept for the audit, and
     the continuation is a typed turn again (`prompt_accepted`): never named as a co-author, never passed on (ADR-636
-    point 5)."""
+    point 5). `holds_jobs`: the prompt keeps the list of the jobs it holds (`notices.delivery._keeping`); a new row
+    begins with an empty one, so a row without a list is one an older runner stored, which may have registered it."""
     if cause not in CAUSES:
         raise ValueError("unknown continuation cause")
     await conn.execute(
-        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, actor_id, cause, actor_typed, notice_covers)"
+        " VALUES (%s, %s, %s, %s, %s, %s::uuid[]) ON CONFLICT (prompt_id) DO UPDATE SET actor_id = EXCLUDED.actor_id,"
         " actor_typed = EXCLUDED.actor_typed, refused_at = CASE WHEN runner.platform_prompt.notice_id IS NULL"
         " THEN NULL ELSE runner.platform_prompt.refused_at END"
         " WHERE runner.platform_prompt.session_id = EXCLUDED.session_id AND runner.platform_prompt.accepted_at IS NULL",
-        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None),
+        (prompt_id, session_id, actor_id, cause, actor_typed and actor_id is not None, [] if holds_jobs else None),
     )
 
 

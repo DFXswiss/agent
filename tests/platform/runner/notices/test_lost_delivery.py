@@ -287,11 +287,11 @@ UNKNOWN = GuestRefused("prompts", 404, "not_found")
         ([("lost", (KEY,)), (UNSENT, (KEY, LATE))], [KEY]),
         ([("lost", (KEY, LATE)), (INACTIVE, (KEY,))], [KEY]),
         # refused at the first try: the prompt holds nothing
-        ([(UNKNOWN, (KEY, LATE))], None),
+        ([(UNKNOWN, (KEY, LATE))], []),
     ],
 )
 def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
-    store_dsn: str, rig: Any, tries: list[tuple[Any, tuple[str, ...]]], kept: list[str] | None
+    store_dsn: str, rig: Any, tries: list[tuple[Any, tuple[str, ...]]], kept: list[str]
 ) -> None:
     async def body(pool: AsyncConnectionPool[Any]) -> None:
         env = Once(pool)
@@ -305,6 +305,163 @@ def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
         async with pool.connection() as conn:
             query = "SELECT notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %s"
             assert await (await conn.execute(query, (PROMPT,))).fetchone() == (kept,)
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("answer", [None, INACTIVE, UNSENT], ids=["id_conflict", "state_conflict", "lost"])
+def test_a_job_added_after_an_update_is_not_reported_with_the_prompt_of_the_older_runner(
+    store_dsn: str, rig: Any, hub: Any, answer: Exception | None
+) -> None:
+    """An older runner registered a prompt with one job and kept no list; the runner was updated before the acceptance
+    was stored. The new one registers it again with a job more, and the guest does not take that text: whatever it
+    answers, the acceptance delivers the first job alone, and the further one is handed."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        both, opened = _jobs(KEY, LATE), {"state": "open"}
+        found = hub([_jobs(KEY), both, both, _jobs(LATE, prompt=LATE)], [opened, opened, TAKEN, TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        async with pool.connection() as conn:
+            await conn.execute("UPDATE runner.platform_prompt SET notice_covers = NULL")
+        updated = _context()
+        env.answers, env.failure = True, answer
+        assert await delivery.run_once(updated) == 1
+        env.failure = None
+        await _ended(pool)
+        assert await delivery.run_once(updated) == 1
+        assert await delivery.run_once(updated) == 1
+        assert _reported(found)[2:] == [("delivered", [KEY]), ("delivered", [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("holds_jobs", "kept"), [(True, [KEY, LATE]), (False, [KEY])], ids=["this", "older"])
+def test_a_prompt_stored_and_never_sent_keeps_its_first_list_whole(
+    store_dsn: str, rig: Any, holds_jobs: bool, kept: list[str]
+) -> None:
+    """The prompt was stored and its registration did not go out, as no VM ran. This runner knows that nothing was
+    sent, so a lost answer to the first registration loses no job of it; of an older runner's prompt nothing is
+    known."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        await _idle(pool)
+        async with pool.connection() as conn:
+            await acting.continuation(
+                conn, session_id=MAIN, prompt_id=PROMPT, actor_id=None, cause="mode", holds_jobs=holds_jobs
+            )
+        notice = delivery.notice_of(_jobs(KEY, LATE)[0])
+        assert notice is not None
+        assert await delivery.hand(_context(), notice) == delivery.HELD
+        async with pool.connection() as conn:
+            query = "SELECT notice_covers::text[] FROM runner.platform_prompt WHERE prompt_id = %s"
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (kept,)
+
+    _run(store_dsn, body)
+
+
+async def _took(pool: AsyncConnectionPool[Any], job: str) -> None:
+    """The session accepted this job before, under a prompt of its own; its report never reached the hub."""
+    async with pool.connection() as conn, conn.transaction():
+        await acting.continuation(conn, session_id=MAIN, prompt_id=job, actor_id=None, cause="mode", holds_jobs=True)
+        await conn.execute(
+            "UPDATE runner.platform_prompt SET notice_covers = ARRAY[%s]::uuid[] WHERE prompt_id = %s", (job, job)
+        )
+        await acting.prompt_accepted(conn, MAIN, job)
+
+
+@pytest.mark.parametrize("leaves", [True, False], ids=["hub lists the rest", "hub lists both again"])
+def test_the_loop_fetches_the_rest_of_a_prompt_at_once_after_a_report_of_a_part(
+    store_dsn: str, rig: Any, hub: Any, leaves: bool
+) -> None:
+    """The session took only one of two listed jobs before: once the hub took that report, the loop fetches again and
+    hands the other one, without a hint and without a tick. It does so once per report: a hub that lists both again
+    does not make it spin."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        both = _jobs(KEY, LATE)
+        found = hub([both, _jobs(KEY) if leaves else both, []], [TAKEN, TAKEN])
+        await _idle(pool)
+        await _took(pool, LATE)
+        sleeps: list[float] = []
+
+        async def never(seconds: float) -> None:
+            sleeps.append(seconds)
+            await asyncio.Event().wait()
+
+        ctx = SimpleNamespace(log=io.StringIO(), stopping=asyncio.Event(), host=SimpleNamespace(sleep=never))
+        task = asyncio.ensure_future(delivery.run(ctx))
+        try:
+            await _until(lambda: len(sleeps) == 1)
+            delivery.wake(ctx)
+            await _until(lambda: len(sleeps) == 2)  # the loop rests again
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        assert _reported(found) == [("delivered", [LATE]), ("delivered", [KEY] if leaves else [LATE])]
+        assert [prompt for _session, prompt, _text in env.prompts] == ([PROMPT] if leaves else [])
+        assert (found.listed, ctx.log.getvalue()) == ([[]], "")
+
+    _run(store_dsn, body)
+
+
+def test_a_report_of_a_part_is_tried_once_per_fetch(store_dsn: str, rig: Any, hub: Any) -> None:
+    """The hub lists the two jobs under the ID of the one the session did not take: a failed report of the other one is
+    not tried a second time in the same fetch, but with the next one."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_jobs(KEY, LATE)] * 2, [HubTransportError("unreachable"), TAKEN])
+        await _idle(pool)
+        await _took(pool, LATE)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found) == [("delivered", [LATE])]
+        assert not delivery._wake(ctx).is_set()  # nothing was told yet
+        assert await delivery.run_once(ctx) == 1
+        assert _reported(found) == [("delivered", [LATE])] * 2
+        assert delivery._wake(ctx).is_set()  # taken now: the other job is fetched at once
+        assert env.prompts == []
+
+    _run(store_dsn, body)
+
+
+@pytest.mark.parametrize("listed", [True, False], ids=["listed under another ID", "no longer listed"])
+def test_no_number_of_fetches_drops_the_hub_s_time_of_a_report_of_a_part(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, listed: bool
+) -> None:
+    """The clock stands still while more unrelated hints than `UNREPORTED_TRIES` wake the fetch: the report waits for
+    the hub's `Retry-After` to the second and is then sent once."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        both, hints = _jobs(KEY, LATE), delivery.UNREPORTED_TRIES + 1
+        refusal = HubRefusal(503, "unavailable", retry_after=120)
+        found = hub([both, *[both if listed else []] * (hints + 2)], [refusal, TAKEN])
+        await _idle(pool)
+        await _took(pool, LATE)
+        ctx = _context()
+        for _fetch in range(1 + hints):
+            await delivery.run_once(ctx)
+        clock[0] += 119
+        await delivery.run_once(ctx)
+        kept = delivery.memory(ctx)
+        assert (len(found.reports), kept.not_before, kept.tries) == (1, {(LATE, MAIN): 1120.0}, {})
+        clock[0] += 1
+        await delivery.run_once(ctx)
+        assert _reported(found) == [("delivered", [LATE])] * 2
+        assert (kept.unreported, kept.not_before, env.prompts) == ({}, {}, [])
 
     _run(store_dsn, body)
 
