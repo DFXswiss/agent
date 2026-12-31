@@ -693,7 +693,9 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         # what its heartbeat names of its sessions names those of both orgs as well
         connection.execute(
             "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, 'working'),"
-            " worked_at = jsonb_build_object(%s::text, 1) WHERE device_id = %s",
+            " worked_at = jsonb_build_object(%s::text, 1),"
+            # the operations of both orgs, counted together
+            ' operations_waiting = \'{"count": 2, "oldest_seconds": 130, "limit_seconds": 120}\' WHERE device_id = %s',
             (str(other_wg), str(other_wg), device),
         )
     kept = estate.rows(
@@ -710,7 +712,8 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         seeded = admin.execute(
             "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
             " SELECT table_name, op, row_key, old_values || jsonb_build_object("
-            "'reported_states', jsonb_build_object(%s::text, 'working'), 'worked_at', jsonb_build_object(%s::text, 1)),"
+            "'reported_states', jsonb_build_object(%s::text, 'working'), 'worked_at', jsonb_build_object(%s::text, 1),"
+            " 'operations_waiting', jsonb_build_object('count', 2)),"
             " sel_kind, sel_id FROM hub.row_history WHERE table_name = 'device_presence'"
             " AND row_key ->> 'device_id' = %s ORDER BY changed_at DESC LIMIT 1 RETURNING id",
             (str(other_wg), str(other_wg), device),
@@ -728,8 +731,9 @@ def test_a_platform_devices_drained_workgroups_stay_behind(estate: Estate, targe
         assert history
         assert all(row["inbox_drained"] is None for row in presence)
         assert str(seeded[0][0]) in {row["id"] for row in history}
-        assert all(not {"inbox_drained", "reported_states", "worked_at"} & set(row["old_values"]) for row in history)
-        assert all((row["reported_states"], row["worked_at"]) == (None, None) for row in presence)
+        left_out = {"inbox_drained", "reported_states", "worked_at", "operations_waiting"}
+        assert all(not left_out & set(row["old_values"]) for row in history)
+        assert all(row[name] is None for row in presence for name in left_out)
         assert not any(str(wg) in json.dumps(presence + history) for wg in both)
     assert run(target, files).startswith("restored ")
 

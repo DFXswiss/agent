@@ -92,10 +92,15 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                     awaited.keep(connection, waits.waiting)
                 raise
 
-    outcome = await turns.REGISTRATIONS.run(run)  # it takes the audit lock: no thread and no connection before its turn
-    await asyncio.to_thread(outcome.effects.flush)
-    await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
-    return outcome.body
+    async def registered() -> dict[str, Any]:
+        # it takes the audit lock: no thread and no connection before its turn
+        outcome = await turns.REGISTRATIONS.run(run)
+        await asyncio.to_thread(outcome.effects.flush)
+        await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
+        return outcome.body
+
+    # a request that is cancelled leaves the registration running: its frames and notices go out all the same
+    return await turns.kept(registered())
 
 
 def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:

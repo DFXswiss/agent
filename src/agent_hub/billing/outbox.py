@@ -292,7 +292,7 @@ def book_runtime(item: ItemContext, body: RuntimeBody) -> None:
     if booked_mac.charged_as_booking(item, ids, body):
         return  # a Mac of a workgroup's booking (ADR-1106): `agent_hub.billing.mac`
     if not platform_device(item):
-        # the normal case of every org device since billing api 2 (one item per holder every 5 s): no log line
+        # the normal case of every org device since billing api 2 (items per holder all the time): no log line
         return
     if body.vm_kind != prices.MAC and not runtime.sells_vms(item.push):
         # a Lima VM of a device whose stored class is not sold (M5) is never charged (owner decision of 2026-12-14);

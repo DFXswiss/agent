@@ -7,7 +7,7 @@ Task 01a2cba7 (the backlog of 2026-12-31), `agent_hub.operations.waiting`, 03-ap
   The device is the central executor an operation was routed to, else the session's.
 - `api/org-devices.response.json` and `api/platform-fleet.response.json`: optional `operations_waiting` per device.
   An older hub does not send it.
-- No new error code and no migration: the read uses the existing partial index `operation_unstarted`.
+- No new error code. The job `operations.waiting` counts every 30 s by the existing partial index `operation_unstarted` and stores the figures (migration `20261231183000_device_operations_waiting`); a request only reads them.
 - Fixtures: `fixtures/api/org-devices.response/{valid/operations-waiting.json,invalid/operations-waiting-without-limit.json}`.
 
 Rollout: the hub alone; no runner or guest change.

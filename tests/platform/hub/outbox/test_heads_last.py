@@ -271,6 +271,41 @@ def test_an_item_that_wrote_a_shared_row_runs_the_push_again_before_it_waits_for
     assert outbox.desk.rows("SELECT requests FROM hub.usage_counter WHERE session_id = %s", session) == [(1,)]
 
 
+AUDIT_HELD = (
+    "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+    " AND objid = %s)"
+)
+
+
+@pytest.mark.parametrize("behind", ["audit", "refused", "usage"])
+def test_a_part_without_events_never_waits_for_the_audit_lock_behind_a_shared_row(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch, behind: str
+) -> None:
+    """The limit of an access is written behind the audit lock by one push and without it by another: a part that wrote
+    one and then needs the lock - for a report or for the audit row of a refused item - runs again with the lock before
+    its first item. A part of measurements alone never takes it."""
+    session = outbox.session()[1]
+    held_at: list[bool] = []
+
+    def worked(connection: Any, *_args: Any, **_kwargs: Any) -> str:
+        held_at.append(connection.execute(AUDIT_HELD, (AUDIT_LOCK,)).fetchone()[0])
+        return new_id()  # it ended the block of an access
+
+    monkeypatch.setattr(limits, "worked", worked)
+    first = outbox.usage(1, session)
+    first["body"]["at"] = outbox.now()
+    second = {
+        "audit": outbox.audit(2, "runner.alert", {"alert": "vm_budget_exceeded", "value": 2}, target_kind="device"),
+        "refused": outbox.usage(2, new_id()),
+        "usage": outbox.usage(2, session),
+    }[behind]
+    status = "rejected" if behind == "refused" else "ok"
+    assert [found for _seq, found, _error in outbox.statuses(first, second)] == ["ok", status]
+    assert held_at == ([False] if behind == "usage" else [False, True])
+    assert runs.last == [True] * len(held_at)
+    assert outbox.position() == 2
+
+
 def test_an_item_with_locks_of_its_own_begins_a_part_and_a_report_takes_the_audit_lock_before_the_heads(
     outbox: Outbox, runs: Runs
 ) -> None:

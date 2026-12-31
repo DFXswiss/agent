@@ -38,6 +38,7 @@ import argparse
 import contextlib
 import importlib.util
 import json
+import math
 import os
 import random
 import re
@@ -80,7 +81,8 @@ second, as in production (12,600 in ten minutes on 2026-12-31, 12:42 UTC)."""
 METER_EVERY_S = 5.0
 METERED = 50
 """The runner's meter: every `METER_EVERY_S` one `runtime` item for each holder of a running VM, in one push. So about
-four of five items are of this kind, as in production then (54,080 of 66,700, 81 %)."""
+four of five items are of this kind, as in production then (54,080 of 66,700, 81 %). A runner since #4765 combines
+the intervals of a holder to items of 120 s: `--item-seconds 120`."""
 CHARGED = 6
 """The devices that are platform devices whose VMs are charged; the others are the organization's (`--charged`)."""
 HUB_CORES, DATABASE_CORES = {0, 1}, {2, 3}
@@ -138,7 +140,7 @@ class Device:
         self.queue: deque[tuple[float, Json, str | None]] = deque()
         self.registrations: deque[tuple[Json, Json]] = deque()
         self.bundles: deque[list[Json]] = deque()
-        self.position, self.turn = 0, 0
+        self.position, self.turn, self.measured = 0, 0, 0.0
         self.lags: list[float] = []
         self.stored: list[int] = []
         self.ends: list[float] = []
@@ -176,8 +178,9 @@ class Device:
             found.append(outbox.event(0, status))
         return found
 
-    def metered(self) -> list[Json]:
-        """One tick of the runner's meter (`agent_runner.billing.meter`): a `runtime` item for each holder."""
+    def metered(self, covers: float) -> list[Json]:
+        """What one tick of the runner's meter writes (`agent_runner.billing.meter`): a `runtime` item for each holder
+        whose last one is `covers` seconds old, the holders one after the other."""
         from agent_hub.crypto.encoding import format_time
         from tests.platform.hub.outbox.support import item
 
@@ -187,13 +190,14 @@ class Device:
             "cpus": 2,
             "memory_mib": 4096,
             "disk_gib": 30,
-            "from": format_time(end - timedelta(seconds=METER_EVERY_S)),
+            "from": format_time(end - timedelta(seconds=covers)),
             "to": format_time(end),
-            "runtime_ms": int(METER_EVERY_S * 1000),
+            "runtime_ms": int(covers * 1000),
             "triggered_by": self.ops.scene.writer.id,
         }
         found = []
-        for at in range(METERED):
+        begun, self.measured = self.measured, self.measured + METERED * METER_EVERY_S / covers
+        for at in (number % METERED for number in range(math.ceil(begun), math.ceil(self.measured))):
             holder = {"session_id": self.sessions[at % SESSIONS], "vm_id": f"vm-{self.index:04x}{at:04x}"}
             found.append(item(0, "runtime", {**ran, **holder}))
         return found
@@ -442,8 +446,9 @@ def reads(devices: list[Device], done: threading.Event, answers: Counter[str]) -
     return [threading.Thread(target=run, args=(device, name), daemon=True) for device in devices for name in rates]
 
 
-def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> Lock:
-    """`rate` operations a minute for `seconds` beside the other load, then only what is left (`DRAIN_S` at most)."""
+def drive(devices: list[Device], rate: float, seconds: float, database: Any, covers: float) -> Lock:
+    """`rate` operations a minute for `seconds` beside the other load, then only what is left (`DRAIN_S` at most).
+    `covers`: the seconds of a `runtime` item."""
     import httpx
 
     answers: Counter[str] = Counter()
@@ -477,7 +482,7 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
                 others += OTHER_EVERY_S
             for at, tick in enumerate(ticks):
                 if now >= tick:
-                    devices[at].write(*devices[at].metered())
+                    devices[at].write(*devices[at].metered(covers))
                     ticks[at] += METER_EVERY_S
             if now >= due:
                 device = devices[len(asked) % len(devices)]
@@ -537,6 +542,7 @@ def main() -> int:
     parser.add_argument("--events", type=int, default=EVENTS, help="the events in the database")
     parser.add_argument("--database-cores", type=int, default=len(DATABASE_CORES), help="the cores of the database")
     parser.add_argument("--charged", type=int, default=CHARGED, help="the devices whose VMs are charged")
+    parser.add_argument("--item-seconds", type=float, default=METER_EVERY_S, help="the seconds a `runtime` item covers")
     parser.add_argument("--seconds", type=float, default=SECONDS)
     parser.add_argument("--phases", nargs="+", default=["65", "65+100x2", "65+100x4"])
     options = parser.parse_args()
@@ -580,7 +586,7 @@ def main() -> int:
                     asked += ["--rate", "200", "--duration", str(int(options.seconds)), "--output", str(folded)]
                     spy = subprocess.Popen([shutil.which("py-spy") or "py-spy", *asked], stdout=subprocess.DEVNULL)
                 print(f"\n## {options.title}, {phase} operations a minute", flush=True)
-                lock = drive(devices, rate, options.seconds, database)
+                lock = drive(devices, rate, options.seconds, database, options.item_seconds)
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)

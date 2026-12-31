@@ -164,6 +164,8 @@ def _read(item: ItemContext, readings: list[Reading]) -> None:
     for key, windows, fetched in readings:
         full = quotas.subscription_state(windows, fetched) is not None
         ended = limits.read(item.connection, key, min(fetched, item.now), full=full)
+        if ended:
+            item.push.took_shared_row()
         used = any(window["used_percent"] >= quotas.FULL for window in windows)
         (changed if used or ended else other).append(key)
     found = {
@@ -321,6 +323,8 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
+    if made:
+        item.push.took_shared_row()
     # a deferral holds for new placements only: the sessions on the access stay; the refused session itself leaves it
     # at the periodic review (`limits.rate_limited`, `access.RATE_LIMITED`), which adds nothing to this push (ADR-1191)
     if key is not None and set(made) - {limits.DEFERRED}:
@@ -346,6 +350,8 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
     elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
         raise HubError("not_found")
+    else:
+        item.push.took_shared_row()
     _again(item, access.REFUSAL, [session])
 
 

@@ -1,4 +1,8 @@
-"""The expiry job of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+"""The jobs of the operations area (03-api.md section 12, ADR-027 section 4 `<area>/jobs.py:JOBS`).
+
+`operations.waiting` counts and stores the operations of each device that wait for their start, every
+`INTERVAL_SECONDS` (`agent_hub.operations.waiting.store`). It is a job of its own, so a failed pass of the other one
+never leaves a backlog unseen.
 
 `operations.expire` runs every `INTERVAL_SECONDS` and ends operations that cannot finish any more:
 
@@ -66,7 +70,7 @@ from uuid import UUID
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
-from agent_hub.operations import reviews
+from agent_hub.operations import reviews, waiting
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.derive import works_sql
@@ -268,4 +272,7 @@ def expire(context: Any) -> int:
     return total
 
 
-JOBS = (Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),)
+JOBS = (
+    Job("operations.expire", INTERVAL_SECONDS, expire, initial_delay_seconds=30.0),
+    Job("operations.waiting", INTERVAL_SECONDS, waiting.store, initial_delay_seconds=15.0),
+)

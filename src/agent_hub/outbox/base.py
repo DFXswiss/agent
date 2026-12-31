@@ -70,6 +70,12 @@ class EventsFirst(Exception):
     the part back and runs it again shorter, its events and its other items apart (`process(..., apart=True)`)."""
 
 
+class AuditFirst(Exception):
+    """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now take the audit
+    lock behind it, while another push may hold that lock and wait for the row. The caller rolls the part back and runs
+    it again with the audit lock before its first item (`process(..., audited=True)`)."""
+
+
 @dataclass
 class PushContext:
     """What every item of one push shares: the transaction, the device, the receive time and the device's view."""
@@ -117,15 +123,27 @@ class PushContext:
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
+    audited: bool = False
+    """Whether the part took the audit lock before its first item (`agent_hub.outbox.process`, rules 2a and 2c)."""
+    shared: bool = False
+    """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that
         takes its scope heads last must not wait for them while it holds that row, so it ends here and runs again with
-        its events apart (`EventsFirst`). Nothing to do in a part without an event."""
+        its events apart (`EventsFirst`). A part without an event goes on, but must not wait for the audit lock behind
+        that row any more (`behind_shared_row`)."""
+        self.shared = True
         if self.heads_last:
             raise EventsFirst
+
+    def behind_shared_row(self) -> None:
+        """What comes next may wait for the audit lock: a part that holds a shared row and took that lock not before it
+        ends here and runs again with the lock first (`AuditFirst`)."""
+        if self.shared and not self.audited:
+            raise AuditFirst
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs, in one
