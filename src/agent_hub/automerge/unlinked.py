@@ -20,9 +20,10 @@ account, or whose task ended, has no link auto-merge would still take and so was
   that outlived its task (`merging.requests.CONDITIONS`: required approvals, a quiet time, named checks;
   `link_conditions`), which this path does not judge. A finished draft gets the hub's Ready
   (`agent_hub.operations.readying.ordered`, `paced`: the next one of a head only once the one before ended without the
-  write, after a failure that passes by itself only once its growing wait ended); a head that misses nothing is handed
-  to the merge executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key
-  `key_of` the head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head,
+  write, after a failure that passes by itself only once its growing wait ended, or once the reader recorded a change
+  back to draft after a written one); a head that misses nothing is handed to the merge executor
+  (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `key_of` the head),
+  which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head,
   assessment) and asks again for a link that is open again, the merge account and a link's conditions
   (`merging.requests.owner_hold`) and for the merge owner's authority right before the write
   (`merging.executor._owner_gone`).

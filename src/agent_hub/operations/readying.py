@@ -215,6 +215,15 @@ NEWEST = (
 whether any hub Ready of the head was written and how many failed for a reason that passes by itself (`failed_many`):
 one statement for all heads of a report, a head without a hub Ready absent (ADR-1191, #1939: per link it was one round
 trip of the report each)."""
+DRAFTED_AGAIN = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change c WHERE c.repo_id = %(repo)s AND c.number = %(number)s"
+    " AND c.kind = 'draft' AND c.to_value = 'true' AND c.at > (SELECT max((SELECT max(r.ran_at)"
+    " FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key AND r.outcome = 'done'))"
+    " FROM hub.core_pull_intent i WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(head)s"
+    " AND i.kind = 'ready' AND i.mode = 'hub'))"
+)
+"""The reader recorded that the pull request became a draft again after the last written hub Ready of the head ended
+(`_waits`; `core_pull_change_cycle`, `core_pull_intent_pull`, the run's key); false without a written one."""
 SHOWN = (
     "SELECT p.repo_id, p.number, p.org_id, r.full_name, p.head_sha, p.state, p.draft"
     " FROM unnest(%s::uuid[], %s::int[]) AS k(repo, number)"
@@ -847,10 +856,11 @@ def ordered(
     names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487), and again only when
     the head or the reason changed (`_LOGGED`).
 
-    A link's state marks the head readied, so its decision asks `failed` before it wants the next Ready
-    (`automerge.store._ready_failed`). A caller without a link has no such mark and is `paced`: `NOT_NOW` as long as
-    `failed` finds nothing for the head - its newest hub Ready still waits or runs, was written, or waits out a failure
-    that passes by itself (`plan.unsent_wait`)."""
+    A link's state marks the one head readied last, so its decision asks `failed` before it wants the next Ready of that
+    head (`automerge.store._ready_failed`), and wants a Ready of any other head without asking. A caller without a link
+    has no such mark and is `paced`: `NOT_NOW` while the newest hub Ready of the head waits or runs, waits out a failure
+    that passes by itself (`plan.unsent_wait`), or was written and the reader recorded no change back to draft since
+    (`_waits`). After such a change the next Ready follows, within `MAX_ATTEMPTS` as every other."""
 
     def dropped(outcome: str, reason: str) -> str:
         if _LOGGED.get((repo_id, number)) != (head_sha, reason):
@@ -872,7 +882,7 @@ def ordered(
     if assessment is None or assessment.head_sha != head_sha:
         return dropped(NOT_NOW, "facts_unavailable")
     refused = refusal_of(assessment)
-    if refused is None and paced and failed(connection, repo_id, number, head_sha, now) is None:
+    if refused is None and paced and _waits(connection, _head(repo_id, number, head_sha), now):
         refused = "ready_waits"
     if refused is not None:
         return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
@@ -885,6 +895,23 @@ def ordered(
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)
     return RECORDED
+
+
+def _waits(connection: Connection, head: Head, now: datetime) -> bool:
+    """The hub's next Ready of a draft without a link waits (`ordered`, `paced`): `failed` finds nothing for the head.
+    Unlike there, a written Ready is final only until the reader recorded a change back to draft after it
+    (`DRAFTED_AGAIN`), such as after a push of another head; then a newer Ready of the head is judged on its own."""
+    found = connection.execute(NEWEST, _arrays([head])).fetchone()
+    newest = None if found is None else tuple(found[3:])
+    if newest is not None and newest[3]:  # a hub Ready of the head was written
+        values = {"repo": head[0], "number": head[1], "head": head[2]}
+        if connection.execute(DRAFTED_AGAIN, values).fetchone() != (True,):
+            return True
+        if newest[1] == "done":
+            return False
+        newest = (*newest[:3], False, newest[4])
+    shown = shown_many(connection, [head[:2]]).get(head[:2])
+    return _failed(newest, shown, head[2], now) is None
 
 
 def attempts(connection: Connection, repo_id: UUID, number: int, head_sha: str, *, looks: Looks | None = None) -> int:
