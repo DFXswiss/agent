@@ -18,7 +18,9 @@ from .support import RealHub, pair, person, run_ok
 def test_a_connected_agent_publishes_what_it_saves(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
     ada = person(real, "Ada")
     pair(real, ada)
-    org = str(run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme")["org_id"])
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
     wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Research")["wg_id"])
     path = f"/v1/workgroups/{wg}/merge-constraints"
 
