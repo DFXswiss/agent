@@ -50,13 +50,16 @@ def test_a_stored_job_quick_checks_holds_no_review(given: bool) -> None:
 
 def test_a_head_is_finished_once_its_author_only_waits_or_pushes_nothing_more() -> None:
     """ADR-3486 point 2: no wait of hours between a pushed head and its Review 1."""
-    for author, reason in (({"turn_ended": False}, "turn_open"), ({"writing": True}, "work_running")):
+    for author, reason, bound in (
+        ({"turn_ended": False}, "turn_open", machine.OWN_TURN_WAIT),
+        ({"writing": True}, "work_running", machine.AUTHOR_WAIT),
+    ):
         waiting = step(led(**author), State())
         assert (waiting.step, waiting.wait_reason, waiting.order) == ("observe", reason, None)
-        assert step(led(**author), waiting, machine.AUTHOR_WAIT).order is None
+        assert step(led(**author), waiting, bound).order is None
         for found, later in (
             (led(), MINUTE),  # its turn ended
-            (led(**author), machine.AUTHOR_WAIT + MINUTE),
+            (led(**author), bound + MINUTE),
         ):
             assert order_of(step(found, waiting, later)).kind == "review_1"
     # it waits for a test run or the checks of the pushed head; a subagent that does is no `writing` one any more
