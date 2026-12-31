@@ -85,6 +85,10 @@
         {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "merge_constraints",
+          "data": "ws/sse/merge_constraints.json"
         }
       ],
       "from_client": []

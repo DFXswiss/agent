@@ -172,6 +172,23 @@ def test_a_lost_publication_is_named_told_and_repaired_later_and_the_merge_resum
     assert shown(checkpoints).get("detail") is None
 
 
+def test_a_merge_that_first_waits_right_after_the_save_tells_the_admins_later_without_an_event(
+    checkpoints: Checkpoints,
+) -> None:
+    """The first decision falls into the time a publication may still take (`constraints.GRACE`), and then nothing
+    happens any more: no report, no build, no other merge. The hub's own pass decides the waiting link again."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    seq, _event = saved(checkpoints, checkpoints.scene.writer)
+    finished(checkpoints, facts())
+    assert hub_pass(checkpoints) == 0
+    assert shown(checkpoints)["detail"] == told("stale")
+    assert alarms(checkpoints) == []
+    checkpoints.outbox.hub.clock.advance(hubdecide.TRIED_SECONDS + 1)
+    assert hub_pass(checkpoints) == 0
+    assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
+
+
 def test_disputed_constraints_hold_the_merges_until_the_next_save(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
     ready(checkpoints)

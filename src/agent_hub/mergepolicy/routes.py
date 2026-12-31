@@ -7,7 +7,9 @@
 
 A publication the hub accepts lets it take up the merges that waited for the constraints again by itself
 (`agent_hub.automerge.hubdecide.again`), and one it refuses for its author or as a dispute tells the organization's
-admins (`agent_hub.notifications.constraints`). Both run after the transaction and cost the request no statement.
+admins (`agent_hub.notifications.constraints`). One that sets or disputes the kept constraints reaches the open pages of
+the workgroup's readers as the live frame `merge_constraints` (`constraints.announce`). All of it runs after the
+transaction and costs the request no statement.
 
 No device publishes them (KONZEPT E-88, ADR-1316: a device coordinates nothing): a workgroup no person published has
 its finished links wait `constraints_unjudged` (WP-29a: no device merges).
@@ -52,7 +54,7 @@ async def get_merge_constraints(context: Context, principal: CurrentPrincipal, w
 def _publish(context: HubContext, principal: Principal, wg: UUID, body: ConstraintsBody) -> dict[str, Any]:
     try:
         with context.pool.connection() as connection, connection.transaction():
-            kept = constraints.publish_user(
+            published = constraints.publish_user(
                 connection,
                 cast(UUID, principal.principal_id),
                 wg,
@@ -62,8 +64,10 @@ def _publish(context: HubContext, principal: Principal, wg: UUID, body: Constrai
                 now=context.clock(),
                 session=session_agent(connection, principal),
             )
+        # after the commit, also of a dispute: the open pages of the workgroup's readers read the state again
+        constraints.announce(wg, published)
         # a dispute is committed first and answered as a conflict after (`constraints.answer`)
-        answer = constraints.answer(kept)
+        answer = constraints.answer(published)
     except HubError as error:
         if (error.detail or {}).get("reason") in ALARMS:
             alarm.told_now(wg)  # the organization's admins, on the notification worker

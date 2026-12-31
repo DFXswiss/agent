@@ -292,7 +292,12 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes, by an occurrence and never by a timer.
   A publication refused for its author and a dispute tell them at once.
   An event whose publication never came tells them at the first merge that waits or is refused for it, but not within 60 seconds of the event: every save is `stale` between its event and its publication, and a waiting merge is decided again anyway.
+  A merge that first waited within these 60 seconds needs no further event: the hub's own pass (`hubdecide.sweep`) decides every waiting pull request again after `TRIED_SECONDS`, one without a link after `unlinked.LEFT_SECONDS`, and that decision tells the admins.
+  A merge a person ordered themselves that is refused within these 60 seconds names the cause to that person and tells no admin by itself.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
+- **Live.**
+  A publication that sets or disputes the kept constraints sends the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after its commit, and an open page reads the constraints again.
+  The settings event itself, which makes them `stale`, reaches the page as the frame `event`, as before.
 - **Resume.**
   A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
   A merge a person ordered through the API ends with its refusal and is asked again by that person.

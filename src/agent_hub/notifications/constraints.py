@@ -17,7 +17,9 @@ Told by an occurrence, never by a timer:
 - **At the first merge that waits or is refused for it** (`noticed`, called where `automerge.store`,
   `automerge.unlinked` and `merging.executor` read the cause): the save whose publication never came. Every normal save
   is `stale` for the moment between its event and its publication, so a merge decided in that moment alarms nobody
-  (`GRACE`): the waiting merge is decided again, and the alarm comes then if the publication still did not.
+  (`GRACE`): the waiting merge is decided again, and the alarm comes then if the publication still did not. That needs
+  no further event: the hub's own pass (`automerge.hubdecide.sweep`) decides a waiting pull request again after
+  `hubdecide.TRIED_SECONDS`, one without a link after `unlinked.LEFT_SECONDS`.
 
 Neither costs the request or the pass a statement: both only queue the work on the notification worker
 (`agent_hub.notifications.signals.queue`), which reads the state again in a transaction of its own, so constraints

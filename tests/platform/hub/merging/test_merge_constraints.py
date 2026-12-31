@@ -13,6 +13,7 @@ Red on the old state: the hub kept no constraint at all and refused every merge 
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -26,6 +27,7 @@ from agent_hub.mergepolicy import constraints, engine
 from agent_hub.mergepolicy import kept as keptstate
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import leftovers
+from agent_hub.stream.publish import MemoryPublisher, set_publisher
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.agents.test_own_identity_areas import admin_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
@@ -253,6 +255,46 @@ def test_a_person_who_did_not_write_the_settings_sets_nothing(checkpoints: Check
     assert disputed is True
     actors = [str(row[1]) for row in audit_rows(desk, constraints.AUDIT)]
     assert actors == [scene_.writer.id, other.id]
+
+
+@pytest.fixture
+def live() -> Iterator[MemoryPublisher]:
+    """Every frame the hub publishes to open pages, recorded."""
+    recorder = MemoryPublisher()
+    previous = set_publisher(recorder)
+    yield recorder
+    set_publisher(previous)
+
+
+def test_every_change_of_what_is_kept_reaches_the_open_pages(checkpoints: Checkpoints, live: MemoryPublisher) -> None:
+    """A publication that sets or disputes the constraints tells the readers of the workgroup once, by the frame
+    `merge_constraints`; one that changes nothing, or is refused, tells nothing."""
+    scene_ = checkpoints.scene
+
+    def told() -> int:
+        """The frames since the last call, each for this workgroup's readers alone and without any content."""
+        frames = [item for item in live.items() if item.frame == constraints.FRAME]
+        live.clear()
+        for item in frames:
+            assert (item.audience.kind, str(item.audience.id)) == ("org", str(scene_.org))
+            assert str(item.wg_id) == str(scene_.wg)
+            assert item.data == {"org_id": str(scene_.org), "wg_id": str(scene_.wg)}
+        return len(frames)
+
+    assert publish(checkpoints, body())[0] == 200
+    assert told() == 1
+    assert publish(checkpoints, body())[0] == 200  # unchanged
+    seq, event = settings_event(checkpoints)
+    assert publish(checkpoints, body()) == STALE
+    assert publish(checkpoints, body(seq, event), scene_.admin)[0] == 409  # not the author
+    assert publish(checkpoints, body(seq, event), scene_.reader)[0] == 403
+    assert told() == 0
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert told() == 1
+    assert publish(checkpoints, body(seq, event, separate_duties=True)) == MISMATCH  # disputed now
+    assert told() == 1
+    assert publish(checkpoints, body(seq, event)) == MISMATCH  # disputed already
+    assert told() == 0
 
 
 def state(checkpoints: Checkpoints) -> str:

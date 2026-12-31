@@ -34,6 +34,8 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   what this means for the workgroup's merges (`agent_hub.mergepolicy.kept`): `current`, `disputed`, `stale` (the newest
   settings event has no kept constraints, only an older one or none at all) or `unpublished` (neither constraints nor
   a settings event).
+- **Live** (`announce`): a publication that sets or disputes the kept constraints reaches the open pages of the
+  workgroup's readers at once as the frame `merge_constraints`; a newer settings event reaches them as its own `event`.
 - **Cause** (`causes`): why the constraints of a workgroup are not `current`, for every merge that waits or is refused
   for it; and **alarm** (`agent_hub.notifications.constraints`): the organization's admins learn of it.
 - **Check** (`KeptCriteria`): the seam of the merge assessment (`agent_hub.mergepolicy.engine.HubAssessor`, the
@@ -99,8 +101,11 @@ from agent_hub.merging.policy import Pinned
 from agent_hub.orgs import rights
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.pulls import leftovers
+from agent_hub.stream import publish as live
 
 Connection = psycopg.Connection[Any]
+FRAME = "merge_constraints"
+"""The live frame of a change of what the hub keeps (`announce`, 03-api.md section 5)."""
 KIND = "settings.workgroup"
 AUDIT = "workgroup.merge_constraints"
 READ_AUDIT = "read.workgroup.merge_constraints"
@@ -232,6 +237,17 @@ class Cause:
     received_at: datetime | None
 
 
+@dataclass(frozen=True)
+class Publication:
+    """What a publication did (`publish`): the workgroup's organization, the kept constraints - None when it disputed
+    them now: the caller commits the dispute and answers `409 conflict` `constraints_mismatch` (`answer`) - and whether
+    it changed what the hub keeps (`announce`)."""
+
+    org: UUID
+    kept: dict[str, Any] | None
+    changed: bool
+
+
 def view(row: Sequence[Any], newest: int) -> dict[str, Any]:
     """The answer form of kept constraints (`api/objects.json#/$defs/merge_constraints`)."""
     (_wg, _org, seq, event, verdicts, profile, green, approvals, separate, patterns, kind, by, at, disputed) = row[:14]
@@ -349,10 +365,9 @@ def publish(
     actor_kind: str,
     actor: UUID,
     now: datetime,
-) -> dict[str, Any] | None:
+) -> Publication:
     """Keep the constraints of the settings event `scope_seq`/`event_id` (module docstring, "Publish") after the
-    caller's right was checked: the kept constraints, or None when the publication disputed them now (the caller
-    commits the dispute and answers `409 conflict` `constraints_mismatch`, `answer`)."""
+    caller's right was checked (`Publication`)."""
     if (scope_seq == 0) != (event_id is None):
         raise HubError("request_invalid", detail={"pointers": ["/event_id"]})
     org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: the caller's right passed, none is deleted
@@ -368,7 +383,7 @@ def publish(
             raise HubError("conflict", detail={"reason": MISMATCH})
         if _of(kept) == constraints:
             unchanged()
-            return view(kept, scope_seq)
+            return Publication(org, view(kept, scope_seq), changed=False)
         # other constraints for the same event: one of the publications is not what the sealed settings hold, and the
         # hub cannot tell which, so it trusts neither (fail closed, module docstring)
         connection.execute(_DISPUTE, (now, wg))
@@ -382,7 +397,7 @@ def publish(
             now=now,
             result="rejected",
         )
-        return None
+        return Publication(org, None, changed=True)
     if not _author(connection, found, actor):
         # a person who wrote the settings event neither themselves nor through their connected agent sets nothing for it
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
@@ -417,15 +432,25 @@ def publish(
     ).fetchone()
     done = cast(tuple[Any, ...], row)
     _audit(connection, wg, org, _detail(constraints, scope_seq), actor_kind=actor_kind, actor=actor, now=now)
-    return view(done, scope_seq)
+    return Publication(org, view(done, scope_seq), changed=True)
 
 
-def answer(kept: dict[str, Any] | None) -> dict[str, Any]:
+def announce(wg: UUID, published: Publication) -> None:
+    """Tell the open pages of the workgroup's readers after the commit that what the hub keeps changed (live frame
+    `merge_constraints`, content-free: the page reads `GET /v1/workgroups/{wg}/merge-constraints` again); nothing for a
+    publication that changed nothing. That a newer settings event made the constraints `stale` reaches them already as
+    the frame `event` of that event."""
+    if published.changed:
+        data = {"org_id": str(published.org), "wg_id": str(wg)}
+        live.publish(live.Audience("org", published.org), FRAME, data, wg_id=wg)
+
+
+def answer(published: Publication) -> dict[str, Any]:
     """The answer of a publication after its transaction committed: the kept constraints, or `409 conflict`
     `constraints_mismatch` for a publication that disputed them (`publish`)."""
-    if kept is None:
+    if published.kept is None:
         raise HubError("conflict", detail={"reason": MISMATCH})
-    return kept
+    return published.kept
 
 
 def publish_user(
@@ -438,7 +463,7 @@ def publish_user(
     constraints: Constraints,
     now: datetime,
     session: bool = False,
-) -> dict[str, Any] | None:
+) -> Publication:
     """`PUT /v1/workgroups/{wg}/merge-constraints` (`wg:write`, never a session; module docstring, "Publish")."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
