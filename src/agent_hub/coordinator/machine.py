@@ -1438,6 +1438,46 @@ class State:
         )
 
 
+_REBUILT = ("changes", "changes_asked", "taken")
+"""What `rebuilt` takes over whatever the head is, as far as each reads by itself."""
+_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given")
+"""What `rebuilt` takes over for the head the unreadable state names."""
+
+
+def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> State:
+    """The state a pull request goes on from when its kept one, `value`, cannot be read
+    (`agent_hub.coordinator.failing`, ADR-1417 addendum "One failing pull request stops no other"): the hub no longer
+    knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
+    review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
+    without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
+    fact tells. Without facts it is the start."""
+    if facts is None:
+        return State()
+    same = value.get("head") == facts.head
+    empty = State(repo=facts.repo, number=facts.number, head=facts.head, since=now).json(now)
+    kept: dict[str, Any] = {}
+    for key in (*_REBUILT, *(_REBUILT_OF_HEAD if same else ())):
+        if key in value:
+            try:
+                State.of({**empty, key: value[key]})
+            except Exception:  # whatever is wrong with it, it is not taken over
+                continue
+            kept[key] = value[key]
+    rounds, order = value.get("rounds"), value.get("order")
+    unnamed = isinstance(order, Mapping) and bool(order.get("light")) and order.get("delivered_at") is None
+    state = replace(
+        State.of({**empty, **kept}),
+        rounds=rounds if type(rounds) is int else 0,
+        closed_head=same and value.get("closed_head") is True,
+        lit=same and value.get("lit") is True and not unnamed,
+        tries=1,
+    )
+    first = _carried(facts, state, 1)
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
+    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
 def runs_of(value: object) -> Runs:
     """Runs as the driver state keeps them (`[[run id, attempt], ...]`); none for a missing value."""
     if not isinstance(value, list):
@@ -2348,8 +2388,7 @@ def _review(
     unknown = _merge_unknown(facts, state, now, make_id)  # point 4a, also before the run's second start
     if unknown is not None:
         return unknown
-    again = _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
-    return _labelled(facts, again, now, make_id)
+    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=state.tries + 1)
 
 
 def _run_ended(facts: Facts, began: datetime, now: datetime) -> bool:
@@ -2387,7 +2426,6 @@ def _first_review(
 ) -> State:
     """The first job of review run `run` for the head (`_review`), unless the hub holds no merge state to order it on
     (point 4a), a review of the head may run already (`_review_running`) or its author still writes (`_authored`)."""
-    kind = REVIEW_1 if run == 1 else REVIEW_2
     unknown = _merge_unknown(facts, state, now, make_id)
     if unknown is not None:
         return unknown
@@ -2395,13 +2433,28 @@ def _first_review(
         return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
-    first = _review_facts(facts, state, run, reviews)
+    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=1)
+
+
+def _review_ordered(
+    facts: Facts,
+    state: State,
+    run: int,
+    now: datetime,
+    make_id: MakeId,
+    *,
+    reviews: Mapping[int, Review | None],
+    tries: int,
+) -> State:
+    """The job of review run `run`, its `tries`-th start on the head."""
+    kind = REVIEW_1 if run == 1 else REVIEW_2
+    named = _review_facts(facts, state, run, reviews)
     if run == 1 and facts.light and not state.lit:
         # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
         # parallel with the review; every later job of the head names none (the checks ran on this head)
-        first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
-        return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
-    return _labelled(facts, _order(state, now, make_id, kind, tries=1, **first), now, make_id)
+        named = {**named, "light": facts.light, "branch": facts.branch, "base": facts.base}
+        return replace(_order(state, now, make_id, kind, tries=tries, **named), lit=True)
+    return _labelled(facts, _order(state, now, make_id, kind, tries=tries, **named), now, make_id)
 
 
 def _authored(facts: Facts, state: State, now: datetime) -> bool:
