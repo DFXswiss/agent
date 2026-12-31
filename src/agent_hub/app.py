@@ -193,6 +193,16 @@ def attributed_lifespan(
     return lifespan
 
 
+async def _live_started(stream: StreamService, context: Any, *, run_jobs: bool) -> None:
+    """Start the live service of the process. A process that runs its jobs binds the notification worker first, so its
+    subscribers work from the first signal on: the signal of a device that connects right after the start is not one
+    nobody takes (ADR-4581, `agent_hub.sessions.signals`); the job `notifications.bind_context` binds the same context
+    again later."""
+    if run_jobs:
+        notification_signals.bind(context)
+    await stream.start()
+
+
 def _merging_started(context: Any, config: HubConfig, *, run_jobs: bool) -> bool:
     """The merge pieces at the hub's start: the executor's job decides with the merge assessment while its switch is on
     (ADR-1688), and auto-merge hands its orders to the executor in every process alike (ADR-1660 section 3); whether
@@ -351,12 +361,7 @@ def create_app(
         stream = StreamService(context)
         app.state.stream = stream
         await read_log.start()
-        if run_jobs:
-            # the subscribers of the notification worker work from the first signal on: a device that connects right
-            # after the start is not answered by a signal nobody takes (ADR-4581, `agent_hub.sessions.signals`); the
-            # job `notifications.bind_context` binds the same context again later
-            notification_signals.bind(context)
-        await stream.start()
+        await _live_started(stream, context, run_jobs=run_jobs)
         installed = _merging_started(context, config, run_jobs=run_jobs)
         if run_jobs:
             runner.start()
