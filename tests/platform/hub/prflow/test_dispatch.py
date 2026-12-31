@@ -234,7 +234,7 @@ def test_the_dispatcher_answers_its_availability_and_the_light_list() -> None:
         (_write(org=None), Provider(), "not_found"),
         (_write(), None, "not_configured"),
         (_write(), Provider(refuse=DfxAppError("cross_tenant")), "cross_tenant"),
-        (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # its retries are a person's
+        (_write("ci_recover", repo=AGENT), Provider(), "manual_retry"),  # not marked as of a head without a run
         (_write(repo="invented-org/no-light"), Provider(), "no_light_workflows"),
         (_write(repo=BACKEND), Provider(), "platform_ci"),  # the platform runs its light checks: no workflow
         (_write("ci_recover", repo=BACKEND.upper()), Provider(), "platform_ci"),
@@ -247,19 +247,6 @@ def test_a_start_the_hub_may_not_send_is_refused_before_any_request(
     with pytest.raises(WriteRefused, match=f"^{code}$"):
         dispatcher.write(write)
     assert provider is None or provider.calls == []
-
-
-@pytest.mark.parametrize("kind", ["ci_recover", "ci_rerun"])
-def test_where_retries_are_a_person_s_only_the_recovery_of_the_hub_s_own_base_merge_is_sent(kind: str) -> None:
-    provider = Provider()
-    write = dataclasses.replace(_write(kind, repo=AGENT), detail={"records": "true", "base_merge": "true"})
-    if kind == "ci_recover":
-        _dispatcher(provider).write(write)
-        assert [path for _, path, _ in provider.calls] == [_path(AGENT, "platform-pr-check.yml")]
-    else:
-        with pytest.raises(WriteRefused, match=r"^manual_retry$"):
-            live.GitHubWriter(Dispatcher._call(Client(provider.calls, {})), {}).write(write)
-        assert provider.calls == []
 
 
 @pytest.mark.parametrize(

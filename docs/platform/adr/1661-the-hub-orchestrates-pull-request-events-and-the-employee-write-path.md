@@ -120,8 +120,16 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `ci_approve` approves the initial runs GitHub holds for a fork's head once per head and open cycle, where the hub's own facts allow it as the guard's `workflow_approval` does (the addendum of the fork run approval below); it starts and re-runs nothing.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
 - On DFXswiss/agent the ten-minute automatic budget leaves retries to a person (ADR-1467 section 2).
-  A failed run gets `fix_checks` directly and a missing run after the dispatch wait gets `ask` directly.
+  A failed run gets `fix_checks` directly.
   The GitHub writer refuses earlier queued `ci_rerun` and `ci_recover` writes for this repository.
+  Amended on 2026-12-31 (#4696): a start that brought no run gets the one `ci_recover` there as well (detail `no_run`), while the records decide.
+  - Reason: nothing ran, so it is no retry and costs no second budget; before, a start GitHub answered with a server error or not at all left the head without checks until a person came.
+  - It is planned only on facts that prove a light workflow without a run two minutes after the start (`runs.KNOWN_AFTER`), and is sent only on fresh facts of the head.
+    Facts prove it until 355 seconds before their build (`mirrored.UNSEEN_S`), or before the time a renewal proves: the longest a lost delivery of a run stays unseen by a build the webhook mirror answers.
+    The question `ci_lost` after the recovery needs the same proof about the recovery, so a run that exists leads to neither.
+    A quiet head is built again before its facts are too old to decide on (`hubfacts.MAX_AGE_S`), so the proof comes without a change of the pull request.
+  - It starts only the workflows without a run (`live._ran`); a run that ended with `startup_failure` ran no job and counts as none (`checks.without_job`).
+  - When it brings no run either, `ci_lost` follows, and where the hub leads, the coordinator orders its job on it at once ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
 - An unreadable light state asks a person, and Review 2 waits for green light checks, as today.
 - An event that moves the head or changes the base clears the conflict flag, since GitHub has not judged the new pair yet.
@@ -131,6 +139,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   Amended on 2026-12-24: while the switch `hub_leads_pulls` is on and the records decide, a red head that only the time limit of its light jobs ended gets one `ci_recover` of its own (detail `reason` = `time_limit`), also in DFXswiss/agent, whose other retries stay a person's.
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
+  Amended on 2026-12-31 (#4696): a proven failure of a runner or of GitHub counts like the time limit ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
@@ -480,13 +489,8 @@ The start of the light checks was refused before any request, counted as carried
     The wait after each one follows its number in this budget, whether it was a dispatch or the recovery and whatever starts lie between them (#3643).
     So the waits sum up to at least 61 minutes, longer than the hourly quota lasts.
   - Every other answer stays as it was: a `403` for a missing permission, an answer that leaves open whether a run began, and a lost one use the start up.
-- Amended on 2026-12-31 (#4680): a head the hub made itself by taking the base in ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4) gets the one recovery `ci_recover` also in DFXswiss/agent.
-  - Reason: no session pushed that head and none looks after it, so a start whose answer was lost would leave it without light checks.
-  - The hub knows such a head by its parents, which are the head it sent a base merge for and a commit of the base (`basetake.made`); every other head of that repository keeps the rule of before.
-  - It follows `CI_WAIT_SECONDS` after the start, once per head and open cycle, and is sent only while fresh facts show no run (`dispatch._deciding`).
-    A run that GitHub makes only after that wait is the one case left in which a head could get two, as with every recovery.
-  - Without a run after it the question `ci_lost` follows as everywhere, and the entry of the light checks on the commit says that GitHub shows no run.
-- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
+- Amended on 2026-12-31 (#4696): a start that is used up and brought no run gets the one recovery of section 5 in every repository, also where the retries of a run are a person's.
+  A `401` uses no start up: the provider sends the request once more with a new token ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 6).- "No CI before Review 1" stays as it is: every start is judged anew against the record of exactly its head.
 
 ## Addendum: a draft hold is not written, and the hub's own statuses are no checks
 

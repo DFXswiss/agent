@@ -153,6 +153,7 @@ PLACES: Mapping[str, str] = {
     "merge_unconfirmed_workflows": "last_attempt",
     "not_found": "last_attempt",
     "attempts_exhausted": "last_attempt",
+    "unclear": "last_attempt",  # GitHub gave the merge no clear answer (`merging.executor.UNCLEAR`)
     "cancelled": "last_attempt",
     "superseded": "last_attempt",  # ended for the merge of a person's own account (`merging.requests._end_stopped`)
     "refused": "last_attempt",
@@ -205,6 +206,7 @@ ATTEMPT_REASONS = frozenset(
         "merge_unconfirmed",
         "not_found",
         "attempts_exhausted",
+        "unclear",
         "read_failed",
         "cancelled",
         "superseded",

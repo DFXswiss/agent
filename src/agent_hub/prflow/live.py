@@ -86,7 +86,8 @@ Each intent is carried out at most once:
    assessment of the head, so the job asks the assessor (`jobs.ASSESSOR`, the hub's own facts) again (`RECHECK`): a
    dispatch or recovery needs a clean Review 1 and missing
    light checks (the second start after a time limit, a recovery with the detail `reason` =
-   `plan.TIME_LIMIT`, needs light checks that only their time limit ended instead, `_time_limited`), a re-run failed
+   `plan.TIME_LIMIT`, needs light checks that only their time limit or a failure of a runner ended instead,
+   `_time_limited`), a re-run failed
    light checks that may be re-run, a clean Review 1 and no hold (`_rerunnable`), the approval of a fork's held runs
    `fork_approval_allowed` and no hold. The pull request with the results of a measuring run needs no Review 1 here
    either (`measured`). An approval, a dispatch or a recovery of an earlier open cycle is `stale`
@@ -180,7 +181,7 @@ from agent_hub.jobs import Job
 from . import measured, runs, store, unled
 from .assessors import Assessor
 from .facts import FactsAssessor
-from .plan import BASE_MERGE, CARRIED, CONTEXT, RECORDS, TIME_LIMIT, Assessment, IntentKind
+from .plan import CARRIED, CONTEXT, NO_RUN, RECORDS, TIME_LIMIT, Assessment, IntentKind
 
 LOG = logging.getLogger("agent_hub.prflow")
 ORG_REFUSED = "org_not_authorized"
@@ -267,15 +268,16 @@ def _rerunnable(assessment: Assessment) -> bool:
 
 
 def restarts(kind: str, detail: Mapping[str, Any]) -> bool:
-    """The intent is the second start of a light run that only its time limit ended (`plan.TIME_LIMIT`). It and the
-    recovery of a lost start never stand for each other, so a head gets one start for one reason (`_time_limited`)."""
+    """The intent is the second start of a light run that only its time limit or a failure of a runner ended
+    (`plan.TIME_LIMIT`). It and the recovery of a lost start never stand for each other, so a head gets one start for
+    one reason (`_time_limited`)."""
     return kind == "ci_recover" and detail.get("reason") == TIME_LIMIT
 
 
-def recovers(kind: str, detail: Mapping[str, Any]) -> bool:
-    """The intent is the one recovery of a lost start in a repository whose other retries are a person's: that of a head
-    the hub made by taking the base in (`plan.BASE_MERGE`). It is checked and sent like every other recovery."""
-    return kind == "ci_recover" and detail.get(BASE_MERGE) == "true"
+def without_run(kind: str, detail: Mapping[str, Any]) -> bool:
+    """The intent is the recovery of a start that brought no run, in a repository whose retries are a person's
+    (`plan.NO_RUN`)."""
+    return kind == "ci_recover" and detail.get(NO_RUN) == "true" and detail.get(RECORDS) == "true"
 
 
 RECHECK: Mapping[str, Callable[[Assessment], bool]] = {
@@ -332,6 +334,17 @@ RERAN = (
 )
 """When this job claimed the newest re-run of the head that may have reached GitHub (`reran_at`), by the indexes
 `TRIED` reads."""
+STARTS = (
+    "SELECT coalesce(bool_or(i.kind = 'ask'), false), max(c.ran_at) FROM hub.core_pull_intent i"
+    " LEFT JOIN hub.core_pull_intent_run c ON c.org_id = i.org_id AND c.key = i.key AND c.outcome = 'claimed'"
+    " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = %(head)s"
+    " AND (i.kind IN ('ci_dispatch', 'ci_recover')"
+    "   OR (i.kind = 'ask' AND i.detail ->> 'reason' = 'ci_lost'))"
+    " AND coalesce(i.detail ->> 'cycle', '0') = (SELECT count(*)::text FROM hub.core_pull_change o"
+    "   WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.kind = 'reopened')"
+)
+"""Whether the planner asked `ci_lost` for the head in its present open cycle, and when the hub claimed its newest start
+of the light checks there (`starts_of`), by the indexes `TRIED` reads and `core_pull_change_cycle`."""
 ORDERED = (
     "SELECT tm.driver_state FROM hub.core_pull_task ct JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
     " WHERE ct.repo_id = %s AND ct.number = %s AND tm.mode = 'coordinator'"
@@ -611,10 +624,11 @@ class GitHubWriter:
             "ci_approve": lambda found: self._posted(found, "approve"),
         }
         # The planner no longer emits these intents for a manual retry. Refuse older queued writes too.
-        # The two that are the hub's: the second start of a run that only its time limit ended (`TIME_LIMIT`), and the
-        # recovery of a head the hub made itself (`BASE_MERGE`).
-        own = restarts(write.kind, write.detail) or recovers(write.kind, write.detail)
-        if write.kind in {"ci_rerun", "ci_recover"} and light.manual_retry(write.repo) and not own:
+        # The hub's own two: the second start of a run that only its time limit or a failure of a runner ended
+        # (`TIME_LIMIT`), and the recovery of a start that brought no run (`NO_RUN`).
+        own = restarts(write.kind, write.detail) or without_run(write.kind, write.detail)
+        manual = light.manual_retry(write.repo) and not own
+        if write.kind in {"ci_rerun", "ci_recover"} and manual:
             raise WriteRefused("manual_retry")
         # nor for a repository whose light checks the platform runs itself: no GitHub workflow of it is started
         if write.kind in PLATFORM_KINDS and light.platform_runs(write.repo):
@@ -855,6 +869,13 @@ def reran_at(connection: Any, repo_id: UUID, number: int, head_sha: str) -> date
     """When the hub claimed its newest re-run of the head that may have reached GitHub, whatever the switches say now
     (`RERAN`); None without one."""
     return cast("datetime | None", connection.execute(RERAN, (repo_id, number, head_sha)).fetchone()[0])
+
+
+def starts_of(connection: Any, repo_id: UUID, number: int, head_sha: str) -> tuple[bool, datetime | None]:
+    """Whether every start of the light checks of the head was lost, so that the planner plans no further one, and when
+    the hub claimed the newest of them (`STARTS`); None without one."""
+    row = connection.execute(STARTS, {"repo": repo_id, "number": number, "head": head_sha}).fetchone()
+    return bool(row[0]), cast("datetime | None", row[1])
 
 
 def _ordered(connection: Any, repo_id: UUID, number: int, head_sha: str) -> bool | None:

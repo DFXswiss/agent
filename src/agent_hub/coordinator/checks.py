@@ -118,27 +118,60 @@ TIME_LIMIT = re.compile(r"exceeded the maximum execution time", re.IGNORECASE)
 """GitHub's annotation of a job its `timeout-minutes` stopped."""
 
 
-async def time_limited(
+RUNNER_LOST = re.compile(
+    r"lost communication with the server|the runner has received a shutdown signal"
+    r"|the job was not (?:acquired|started)|github actions has encountered an internal error",
+    re.IGNORECASE,
+)
+"""GitHub's annotations of a job that lost its runner, never got one, or that an error of GitHub ended."""
+STOPPED = re.compile(r"the operation was cancell?ed", re.IGNORECASE)
+"""GitHub's annotation of a job that was cancelled while it ran."""
+BY_SOMEBODY = re.compile(r"cancell?ed by|higher priority waiting request", re.IGNORECASE)
+"""GitHub's annotations of a run somebody, or a newer run of its concurrency group, cancelled: no runner failed."""
+EXIT_CODE = re.compile(r"process completed with exit code (\d+)", re.IGNORECASE)
+"""GitHub's annotation of a step that failed by itself."""
+KILLED = frozenset({130, 137, 143})
+"""The exit codes of a step a signal ended, as the end of its runner does; every other one is a failed step."""
+
+
+def outside(conclusion: object, messages: Sequence[str]) -> bool:
+    """A check run ended with `conclusion` by a proven failure of its runner or of GitHub, by its annotations: no step
+    failed by itself, and nobody cancelled it."""
+    if conclusion == "startup_failure":
+        return True
+    codes = {int(code) for message in messages for code in EXIT_CODE.findall(message)}
+    if codes - KILLED or any(BY_SOMEBODY.search(message) for message in messages):
+        return False
+    lost = any(RUNNER_LOST.search(message) for message in messages)
+    return lost or (conclusion == "cancelled" and any(STOPPED.search(message) for message in messages))
+
+
+async def ended_outside(
     read: Any, repo: str, runs: Sequence[Mapping[str, Any]], verdicts: frozenset[str]
-) -> list[int]:  # fmt: skip
-    """GitHub's IDs of the check runs the time limit of their job stopped, by the annotations of at most `READS`
-    cancelled or failed ones; a run whose annotations do not read is not named."""
+) -> dict[str, list[int]]:  # fmt: skip
+    """GitHub's IDs of the check runs no check of the change ended, by the annotations of at most `READS` cancelled or
+    failed ones: `time_limit`, those the time limit of their job stopped, and `runner`, only when there is one, those a
+    proven failure of their runner or of GitHub ended (`outside`). One whose annotations do not read is not named."""
     ended = [
-        run["id"]
+        run
         for run in runs
-        if run.get("conclusion") in ("cancelled", "failure")
+        if run.get("conclusion") in ("cancelled", "failure", "startup_failure")
         and run.get("name") not in verdicts
         and isinstance(run.get("id"), int)
     ]
-    found: list[int] = []
-    for ident in ended[:READS]:
-        notes = await annotations_of(read, repo, ident)
-        messages = [item.get("message") for item in notes if isinstance(item, dict)] if isinstance(
-            notes, list
-        ) else []  # fmt: skip
-        if any(isinstance(message, str) and TIME_LIMIT.search(message) for message in messages):
-            found.append(ident)
-    return found
+    limited: list[int] = []
+    lost: list[int] = []
+    for run in ended[:READS]:
+        notes = await annotations_of(read, repo, run["id"])
+        if not isinstance(notes, list):
+            continue
+        said = [item.get("message") for item in notes if isinstance(item, dict)]
+        messages = [message for message in said if isinstance(message, str)]
+        if any(TIME_LIMIT.search(message) for message in messages):
+            limited.append(run["id"])
+        elif outside(run["conclusion"], messages):
+            lost.append(run["id"])
+    return {"time_limit": limited, **({"runner": lost} if lost else {})}
 
 
 async def _workflow_runs(read: Any, repo: str, head: str) -> list[dict[str, Any]] | None:

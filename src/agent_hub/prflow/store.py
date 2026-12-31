@@ -67,7 +67,7 @@ import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 from psycopg import Connection
@@ -80,7 +80,6 @@ from .events import LEFT_LIMIT, View
 from .plan import (
     AGAIN_TRIES,
     CARRIED,
-    CI_WAIT_SECONDS,
     LIMITED_TRIES,
     RECORDED,
     RECORDS,
@@ -114,6 +113,16 @@ LIMITED = "refused:limited_"
 """The start of the outcome of a claimed start of the light checks (`_marked`) that GitHub answered with its rate limit
 before it accepted any request of it (`live._carried_out`), with the code of the answer (`limited_github_403`): at most
 `plan.LIMITED_TRIES` are lost (`_lost_limited`). A `403` for a missing permission is `refused:github_403`."""
+READY_PASSES: LiteralString = (
+    "^refused:(unsent_|limited_|github_5|(github_429|throttled|timeout|unreachable|unavailable|invalid_answer)$)"
+)
+"""The outcomes of a hub Ready (`prflow.ready`) that say only that GitHub could not be asked or did not answer, as a
+regular expression PostgreSQL and Python read alike: nothing left the hub, a rate limit, a server error, no answer or
+none it could read. They pass by themselves, so none is an attempt of the head (`readying.MAX_ATTEMPTS`), and the next
+Ready waits longer after each (`plan.unsent_wait`). A refusal (a missing permission, `graphql_error`), `stale` and
+`failed` do not."""
+READY_UNCLEAR: LiteralString = "^(failed$|refused:(github_5|(timeout|unreachable|invalid_answer)$))"
+"""The outcomes after which GitHub may have carried out a hub Ready (`prflow.ready.unclear`), read as `READY_PASSES`."""
 LIVE_WINDOW = timedelta(hours=1)
 """How long after its record `prflow.live` still carries out a `live` intent (`live.LIVE_WINDOW`); one that has not
 run by then never runs."""
@@ -382,19 +391,6 @@ def _waits(rows: Sequence[Any], again: frozenset[str], limited: Mapping[str, int
     return found
 
 
-def _base_merge(connection: Connection[Any], pull: Pull, started: datetime | None, now: datetime | None) -> bool:
-    """`plan.Done.base_merge`, asked only where it decides something: in a repository whose retries are a person's, of a
-    head whose start of `started` was not recovered (None else) and brought no run within the planner's wait. So no
-    other pull request costs a statement."""
-    from agent_hub.merging import basetake  # noqa: PLC0415 - the merging area imports this one
-
-    if started is None or now is None or pull.light_seen or not light.manual_retry(pull.view.repo):
-        return False
-    if now - started < timedelta(seconds=CI_WAIT_SECONDS):
-        return False
-    return basetake.made(connection, pull.repo_id, pull.view.number, pull.view.head_sha)
-
-
 def read_done(
     connection: Connection[Any],
     pull: Pull,
@@ -462,12 +458,10 @@ def read_done(
     status = carried[-1].get("description") if carried else None
     reached = [str(row[0]) in again for row in statuses if row[6] or str(row[0]) in again]
     last = holding[-1] if holding else None
-    recovered = any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci)
-    started = dispatched[-1] if records and dispatched and not recovered else None
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,
-        recovered=recovered,
+        recovered=any(row[1] == "ci_recover" and row[5] is not None and row not in restarts for row in ci),
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
         transitions=sum(1 for row in every if row[1] in ("ready", "draft_hold")),
@@ -487,9 +481,7 @@ def read_done(
         waits=_waits(rows if live else [row for row in rows if _marked(row)], again, limited),
         # unsent, outdated or expired: GitHub has none of them; a repeated one (`again`) may have reached it
         status_unsent=sum(1 for row in statuses if live and not row[6] and str(row[0]) not in again),
-        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),
-        base_merge=_base_merge(connection, pull, started, now),
-    )
+        restarted_at=max((row[5] for row in restarts if row[5] is not None), default=None),    )
 
 
 def _mode_of(intent: Intent, mode: str) -> str:

@@ -72,6 +72,7 @@ Since #3341 each end has a lane of its own, which holds every frame it may be ha
 A grant beyond the window ends the transfer (`flow`), as a fragment beyond the credit does, and a sender whose credit does not come within 60 s breaks its end (`stalled`) and begins again.
 The hub never retains, buffers or queues a workspace, encrypted or not, beyond the fragments a receiver granted.
 The hub bounds the pairing (60 s) and a transfer (1 h); the same frames serve a placement on the session's own device, whose one socket then holds both roles.
+Since [ADR-4674](4674-data-between-two-devices-passes-a-process-of-its-own.md) this section describes the way of a device whose runner does not know the relay process of the hub; two devices that know it use the relay, with the same credit and the same admission.
 
 ### 5. Sealed end to end
 

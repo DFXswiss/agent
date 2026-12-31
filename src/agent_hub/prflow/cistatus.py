@@ -692,9 +692,8 @@ def _over(head: Head, now: datetime) -> bool:
     (`plan._light`), or did not within `SPARE` of when it could. A person's hold keeps it from planning, so nothing is
     over then. The planner records a recovery only on fresh facts of the head: while they are out of date for longer
     than the wait, the entry is an `error` although the recovery may still come, and that start sets it back to
-    `pending`. So does the recovery of a head the hub made by taking the base in, the only one where retries are a
-    person's (`plan.BASE_MERGE`). A start that was never sent is planned again, so it is over only once the planner
-    gave up (`Start.last`)."""
+    `pending`. So does the recovery where retries are a person's, which waits for a proof (`plan.NO_RUN`). A start that
+    was never sent is planned again, so it is over only once the planner gave up (`Start.last`)."""
     start = head.start
     if start is None or head.held:
         return False
@@ -703,8 +702,6 @@ def _over(head: Head, now: datetime) -> bool:
     passed = now - start.ran_at
     if start.repeats:
         return passed > plan.UNSENT_WAIT_MAX + SPARE
-    if light.manual_retry(head.repo):  # no recovery follows: only a run that may still come is waited for
-        return passed > NO_RUN or start.ran_nothing(len(head.workflows))
     return passed > timedelta(seconds=plan.CI_WAIT_SECONDS) + SPARE  # the recovery is a start of its own by then
 
 

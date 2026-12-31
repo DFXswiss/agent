@@ -882,16 +882,12 @@ def test_a_base_that_moves_before_the_call_keeps_the_count(world_: World) -> Non
 
 
 def test_a_base_merge_of_a_newer_tip_is_known_as_the_hub_s_own(world_: World) -> None:
-    """Its signature is looked at, and a lost start of its light checks is the hub's matter (`made`)."""
+    """So its signature is looked at."""
     _behind(world_, "a.py")
     _moving(world_, "other.py")
     world_.step()
     world_.pulls[1].verified = False
     world_.step()
-    head, repo = world_.pulls[1].head, UUID(repo_id(world_.checkpoints))
-    with world_.hub.pool.connection() as connection:
-        assert basetake.made(connection, repo, 1, head)
-        assert not basetake.made(connection, repo, 1, sha("another head"))
     new = world_.request(1)
     world_.step()
     assert _ended(world_, new) == ("refused", basetake.UNVERIFIED)
