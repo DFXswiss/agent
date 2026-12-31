@@ -15,6 +15,7 @@
 //   "Not mentioned", never that a person was told.
 // - **A mention** stands in the sealed text as `@[<name>](user:<user id>)`, the form both clients read; the writing
 //   client names the people to the hub in IDs after it stored the text (`POST /v1/tasks/{task}/mentions`).
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { type OrgState, USER } from '../log/state';
 import { isRecord } from '../registry';
@@ -64,18 +65,22 @@ export function parseWatcherPage(body: unknown): WatcherPage | null {
   return { watchers: body.watchers, next: body.next_before, total: body.total as number };
 }
 
-/** Reads a page of the watchers of `task`. */
+/** Reads a page of the watchers of `task`; with `view` in its order, where the hub takes one (`core/lists/view.ts`). */
 export async function loadWatchers(
   context: Pick<TasksContext, 'client'>,
   task: string,
   before: string | null,
   limit: number,
-): Promise<WatcherPage> {
-  const query = new URLSearchParams({ limit: String(limit), ...(before !== null && { before }) });
-  const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/watchers?${query}`);
-  const page = parseWatcherPage(body);
-  if (page === null) throw new HubError('unavailable', 200);
-  return page;
+  view?: HubView,
+): Promise<WatcherPage & { readonly viewed?: boolean }> {
+  return readViewed(context.client, `watchers ${task}`, view, before, async (asked) => {
+    const order = asked !== null && { sort: asked.sort };
+    const query = new URLSearchParams({ limit: String(limit), ...order, ...(before !== null && { before }) });
+    const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/watchers?${query}`);
+    const page = parseWatcherPage(body);
+    if (page === null) throw new HubError('unavailable', 200);
+    return page;
+  });
 }
 
 /** Watches (`on`) or stops watching `task`; returns the hub's `watching`, which must be what was asked. */

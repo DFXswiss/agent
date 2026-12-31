@@ -5947,6 +5947,76 @@
     },
     {
       "method": "POST",
+      "path": "/v1/platform/ops-sources",
+      "name": "platform-ops-sources-create",
+      "section": "4.11c",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-ops-sources-create.request.json",
+      "response": "api/platform-ops-sources-create.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4755"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/ops-sources",
+      "name": "platform-ops-sources",
+      "section": "4.11c",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/platform-ops-sources.request.json",
+      "response": "api/platform-ops-sources.response.json",
+      "read_resource": "platform.ops_sources",
+      "streaming": false,
+      "owner": "ADR-4755"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/ops-sources/{id}/retire",
+      "name": "platform-ops-sources-retire",
+      "section": "4.11c",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-ops-sources-retire.request.json",
+      "response": "api/platform-ops-sources-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4755"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ops/reports",
+      "name": "ops-reports",
+      "section": "4.11c",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/ops-reports.request.json",
+      "response": "api/ops-reports.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4755"
+    },
+    {
+      "method": "POST",
       "path": "/v1/platform/github-hooks/{id}/retire",
       "name": "platform-github-hooks-retire",
       "section": "4.17",
