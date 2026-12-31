@@ -480,6 +480,30 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     assert [("reconcile" in item.reasons) for item in again] == [True], "the refused read was not queued again"
 
 
+def test_a_reconciliation_that_began_before_a_delivered_push_never_sets_the_branch_back(scene: Scene) -> None:
+    """Follow-up of #4731 and #4777 (MEDIUM): a reconciliation that asked GitHub before the hand-off of a push to
+    `develop` stored the pushed head wrote the older head it was answered over it, and marked itself complete. Reads
+    are ordered by when they began (`hub.core_branch.read_at`): the older read keeps the pushed head, queues the branch
+    again and marks no reconciliation (`store.BranchWritten.older`). Red on develop at c523e917: the head went back."""
+    scene.run()
+    repo, delivered, pushed = scene.repo(), scene.clock() + timedelta(seconds=30), "9" * 40
+    with scene.writer.transaction():  # the hand-off of the push, after the read below began
+        scene.writer.execute(
+            "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
+            (pushed, delivered, repo.id),
+        )
+    marked = scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)[0]
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
+    scene.reader.loop.run_until_complete(scene.reader.reconcile(older, repo))
+    branch = "SELECT head_sha, read_at FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    found = scene.one(branch, repo.id)
+    assert tuple(found) == (pushed, delivered), "the older read set the branch's head back"
+    assert scene.one("SELECT reconciled_at FROM hub.core_repo WHERE id = %s", repo.id)[0] == marked
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.branch_of(repo.id, "develop")]
+    assert [("push" in item.reasons) for item in again] == [True], "the refused branch was not queued again"
+
+
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
     scene.run()
     pull = scene.github.repos[NAME].pulls[11]

@@ -14,7 +14,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
-  pull requests into it old where the platform runs the light checks of the repository (`BASE_READ`).
+  pull requests into it old where the platform runs the light checks of the repository (`BASE_READ`); a read that
+  began before the read or hand-off the row holds (`hub.core_branch.read_at`) writes nothing (`BranchWritten.older`).
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison, and whether
   a run of its review columns rests on the source the switch `records_decide` does not count (`Stored.stale_source`,
@@ -307,9 +308,18 @@ BASE_READ = (
 table keeps an own `changed_at` only where no other column of the row moves."""
 
 
+class BranchWritten(NamedTuple):
+    """What `write_branch` did: whether its head, CI or a check changed, the open pull requests into it to read again,
+    and whether the read began before the push or read the row holds and so wrote nothing (`older`)."""
+
+    changed: bool
+    outdated: frozenset[int]
+    older: bool = False
+
+
 def write_branch(
     connection: Any, repo: Repo, branch: Branch, now: datetime, *, written: datetime | None = None
-) -> tuple[bool, frozenset[int]]:
+) -> BranchWritten:
     """A listed branch's head and CI with its checks; whether its head, CI or a check changed, and the open pull
     requests into it to read again, those a head other than the stored one outdated. A branch GitHub does not have
     keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
@@ -320,14 +330,22 @@ def write_branch(
     for the head before: their merge state is not current any more (`BASE_UNKNOWN`), and their kept facts, which where
     the platform runs the light checks judged the aggregate under the definition at that head, decide nothing and are
     built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's time after GitHub answered (default `now`, the
-    time before the read): facts of a build begun until then may have read the older tip."""
+    time before the read): facts of a build begun until then may have read the older tip.
+
+    `now` is when the read began. Under the row's lock a read that began before the one or the hand-off the row holds
+    (`hub.core_branch.read_at`: a read, a delivered push or a check of its head) writes nothing, so an older answer
+    never sets the head back (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731 and #4777).
+    A read that began at the same time writes, so equal facts stay a write without a change."""
     outdated: frozenset[int] = frozenset()
     if branch.head_sha is None:
-        return False, outdated
-    before = connection.execute(
-        "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
+        return BranchWritten(False, outdated)
+    row = connection.execute(
+        "SELECT head_sha, ci, ci_counts, read_at FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
+    if row is not None and row[3] is not None and row[3] > now:
+        return BranchWritten(False, outdated, older=True)
+    before = None if row is None else tuple(row[:3])
     ci, counts = _ci(branch.checks)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
@@ -339,7 +357,7 @@ def write_branch(
         outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
         connection.execute(BASE_READ, moved)
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
-    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
+    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated)
 
 
 @dataclass(frozen=True)
