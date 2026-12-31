@@ -2089,7 +2089,7 @@ def _kept_as(item: Decision, stored_others: Kept, now: datetime) -> dict[str, An
     kept for the task that drives the pull request now with its own time (`Decision.at`), so it never looks newer than
     it is."""
     if item.key in stored_others and item.after == item.before and not (item.taken or item.anew):
-        return stored_others[cast(str, item.key)]
+        return stored_others[item.key]
     return {**item.after.json(now), **({} if item.at is None else {"at": item.at})}
 
 
