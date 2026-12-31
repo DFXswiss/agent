@@ -239,8 +239,9 @@ def _write_checks(
     (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
     this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names. A row of an earlier read that the answer leaves out for no such reason counts no
-    more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
+    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
+    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
+    left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
