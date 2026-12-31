@@ -78,8 +78,9 @@ of it as `effect`):
   one session cannot take many subscriptions away, and a wave is not refused session by session. The wait is the
   untrusted guest's word: besides the cap, a reading that shows the access free ends such a mark (`read`), so a forged
   wait does not keep a subscription away beyond that reading. It must be taken `SETTLED` after the refusal, since the
-  figures lag, and show no full window but the week of one model that resets when the wait ends (`frees`). A success is an answered request of a session on the
-  access (`success`, from its `usage` item; kept as a row only while a streak is open).
+  figures lag, and show no full window but the week of one model that resets when the wait ends (`frees`). A success is
+  an answered request of a session on the access (`success`, from its `usage` item; kept as a row only while a streak
+  is open).
 
 **The refused session** (`rate_limited`, ADR-818 amendments of 2026-12-22 and 2026-12-31). Whatever a `429` means for
 everybody, the access is none for the session that got it until the provider's time (`Turned`), and the hub decides it
@@ -548,8 +549,8 @@ _RATE_LIMITED = (
     " FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
     " AND access_key = ANY(%(keys)b) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
 )
-"""The session's own `429` of `keys` that may still hold (index `access_observation_session`): a late one is a fact about
-the former access, so its long wait says nothing of this one."""
+"""The session's own `429` of `keys` that may still hold (index `access_observation_session`): a late one is a fact
+about the former access, so its long wait says nothing of this one."""
 
 
 def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now: datetime) -> dict[str, Turned]:

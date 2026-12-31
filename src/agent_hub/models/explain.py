@@ -20,8 +20,8 @@ is the one the decision was made with and logged.
   competed with the organization's subscriptions and lost (`agent_hub.models.access.Reader.logged`);
 - `most_free`: the session runs on the chosen one - it was eligible and the order has no wait -, it had a figure and
   no eligible candidate ranked before it: it had the most left for one more session of the subscriptions the session
-  may use (`agent_hub.models.access.share`). False for a session that keeps the subscription it runs on while another one has become freer (ADR-818
-  section 6: it is moved only when its access must change, no running work is interrupted), for a session that waits
+  may use (`agent_hub.models.access.share`). False for a session that keeps the subscription it runs on while another
+  one has become freer (ADR-818 section 6: it is moved only when its access must change, no running work is interrupted), for a session that waits
   on a subscription that is used up or refuses its model (the one with the earliest release, not the freest), for a
   chosen one without a figure and without a chosen one. The hub says it, so no client compares figures (E-58);
 - `in_flight`: the sessions already on the subscriptions decided: the chosen one ranked first although another eligible

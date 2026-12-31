@@ -13,7 +13,8 @@ task, the same for both:
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
   with a platform device, as the walk takes it. A record its owner logged out of takes no part (`records.LOGGED_IN`).
 - The free subscription with the highest share for one more session wins (`access.choose`: the selection figure divided
-  by one more than the sessions on it, then the fewest placements, then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
+  by one more than the sessions on it, then the fewest placements, then the smallest ID). One that is used up, deferred,
+  refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.

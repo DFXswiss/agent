@@ -483,8 +483,8 @@ def test_the_wait_of_an_adopted_session_reaches_the_browsers(keys: Keys) -> None
 
 def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -> None:
     """ADR-818 section 4: the count of the sessions placed on a subscription since its reading, live or ended, which
-    divides its figure (amendment of 2026-12-31). A session that gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
-    its place in the count stays its first placement."""
+    divides its figure (amendment of 2026-12-31). A session that gets a new order for the subscription it is on (a wait
+    that ended, a change of the wait) was placed there before: its place in the count stays its first placement."""
     writer = keys.bill.scene.writer.id
     first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
     session, order = _placed(keys)

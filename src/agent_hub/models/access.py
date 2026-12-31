@@ -320,8 +320,8 @@ NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_rele
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 RATE_LIMITED = "rate_limited"
 """The same word as `limits.RATE_LIMITED`. Excluded for this session only: it got a `429` on the subscription
-and the provider's wait holds (`limits.rate_limited`). The session leaves it for the next eligible candidate by the selection
-figure, or waits until the mark ends."""
+and the provider's wait holds (`limits.rate_limited`). The session leaves it for the next eligible candidate by the
+selection figure, or waits until the mark ends."""
 REASONS = (
     USED_UP,
     BLOCKED,
@@ -917,7 +917,8 @@ def choose(candidates: Iterable[Candidate]) -> Candidate | None:
 def product(windows: Iterable[dict[str, Any]] | None, now: datetime, *, fable: bool = False) -> float | None:
     """The selection figure of a subscription (the owner's rule of 2026-12-16, ADR-818 amendment): the share left of
     its 5-hour window times the share left of its week, in percent and unrounded - 80 % x 40 % = 32 %, less than
-    60 % x 60 % = 36 %. The choice divides it by the sessions on the subscription (`share`). A window whose reset has passed is whole again (`summary.free_percent`). For a Fable model
+    60 % x 60 % = 36 %. The choice divides it by one more than the sessions on the subscription (`share`). A window
+    whose reset has passed is whole again (`summary.free_percent`). For a Fable model
     (`fable`) the week is the tighter of the week and a week of Fable, and a week of Fable alone measures the
     subscription as well - its 5-hour window and week whole, capped by the week of Fable -, as the Fable variant of
     "My subscriptions" counts it (`summary.for_fable`, `summary.window_product`); for any other session a week of
@@ -2205,8 +2206,8 @@ STATES = (FREE, USED_UP, UNUSABLE, REFUSED, MISSING)
 def best_own(marked: Step, further: Step, *, keep: str | None = None, on_marked: bool = False) -> Step:
     """The one of the owner's own subscriptions the session runs on: `marked` is the marked record (`own_step`),
     `further` the best of the others (`further_own`). Of two free ones the one the session runs on already (`keep`, or
-    `on_marked`), else the higher share for one more session (`outranks`; the marked one at a tie); of two used-up ones the one
-    that is free again first, one with a known release before one without; else the one in the better state. While none
+    `on_marked`), else the higher share for one more session (`outranks`; the marked one at a tie); of two used-up ones
+    the one that is free again first, one with a known release before one without; else the one in the better state. While none
     is free, the session looks again when the other one may serve before that (`Step.again`)."""
     if marked.state == further.state == FREE:
         if on_marked:

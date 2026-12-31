@@ -1,8 +1,8 @@
 """U-HUB-models (KONZEPT E-73, ADR-818 sections 1 to 4 and 8): the hub decides the model access of a session - the
 kind by the order and the crossing rules that moved from the runner, and among the subscriptions the one with the
 most left for one more session - the product of its 5-hour and week share divided by one more than the sessions on it,
-on any device (ADR-818 amendment of 2026-12-31) - keeps the order per session and logs every decision with all candidates.
-Nothing is deleted."""
+on any device (ADR-818 amendment of 2026-12-31) - keeps the order per session and logs every decision with all
+candidates. Nothing is deleted."""
 
 from __future__ import annotations
 

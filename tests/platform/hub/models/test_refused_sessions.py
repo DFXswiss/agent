@@ -1,0 +1,329 @@
+"""U-HUB-models (ADR-818 section 6, amendment of 2026-12-31): what a `429` of a subscription of the organization means
+for the session it refused and for everybody else.
+
+Measured on 2026-12-31: a wave of sessions emptied one subscription and got the `429` together. Within 60 s of an order
+it counted for nobody, not even for the refused session; one of a session that had acted on another subscription within
+600 s was ignored; a deferral decided nobody again; and any reading that did not show the whole subscription used up
+ended the provider's wait. So sessions waited for hours, or were placed on the used-up subscription again, while others
+were free.
+
+Now the refused session leaves the subscription right after the push whatever the `429` means for everybody
+(`limits.rate_limited`), a first placement's `429` counts at once, an ambiguous long wait holds for everybody once a
+session of another task confirms it, and only a settled reading without a full window ends a provider's wait. No test
+here runs the periodic review unless it says so: every move is the worker's right after the push."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from datetime import datetime, timedelta
+from uuid import UUID
+
+import pytest
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.models import access, limits, occasions
+from agent_hub.models.access import SHARED, Order
+from agent_hub.scheduler import settings
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import (
+    LATER,
+    T0,
+    _candidates,
+    _current,
+    _decide,
+    _further,
+    _limit,
+    _read,
+    _settings,
+)
+from tests.platform.hub.models.test_deferral import _placed
+from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
+from tests.platform.hub.usage.support import window
+
+HOURS = 4 * 3600
+"""The wait a provider names for a used-up five-hour window."""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The configuration the decisions of the outbox handlers need, bound."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
+
+
+def _on(keys: Keys, *sessions: str) -> list[str | None]:
+    """The subscription each session runs on; `None` for one that waits or has no access."""
+    found = [_current(keys, session) for session in sessions]
+    return [None if row[4] is not None else row[3] for row in found]
+
+
+def _turned(keys: Keys, session: str, key: str) -> datetime | None:
+    """Until when the subscription is none for the session after its own `429` (`limits.rate_limited`)."""
+    with keys.hub.pool.connection() as connection:
+        found = limits.rate_limited(connection, UUID(session), [key], _now(keys)).get(key)
+    return None if found is None else found.until
+
+
+def _moved(keys: Keys, count: int) -> tuple[list[str], str, str, str]:
+    """`count` sessions that ran on a first subscription and got their second order, on another one, just now: the
+    sessions, the former subscription (blocked), the one they run on and a further free one with little left."""
+    _settings(keys, "subscription")
+    writer = keys.bill.scene.writer.id
+    former, now_on, spare = _further(keys, writer, 1), _further(keys, writer, 50), _further(keys, writer, 90)
+    sessions = [_placed(keys)[0] for _ in range(count)]
+    assert _on(keys, *sessions) == [former] * count
+    _limit(keys, former, "blocked", sessions[0], at=_now(keys))
+    for session in sessions:
+        assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, now_on)
+    return sessions, former, now_on, spare
+
+
+# --- a first placement ---
+
+
+def test_a_long_wait_of_a_first_placement_uses_the_subscription_up_at_once(keys: Keys) -> None:
+    """A session that ran nowhere before carried no other access: its `429` with hours of wait, seconds after the
+    order, is a fact about this subscription. Everybody leaves it at once and no new session is placed there."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
+    session, stayer = _placed(keys)[0], _placed(keys)[0]
+    assert _on(keys, session, stayer) == [first, first]
+    _wait(keys, 5)
+    assert _observe(keys, session, "429", retry_after=HOURS) == ("ok", None)
+    now = _now(keys)
+    assert _effects(keys, session) == ["deferred"]
+    assert sorted(_held(keys, first)) == [
+        ("deferred", now + limits.DEFER, None),
+        ("exhausted", now + timedelta(seconds=HOURS), None),
+    ]
+    assert _on(keys, session, stayer) == [second, second]
+    assert _placed(keys)[1].key == second
+
+
+@pytest.mark.parametrize(
+    ("wait", "holds"), [(None, 300), (0, 60), (37, 60), (120, 120), (300, 300)], ids=["none", "0", "37", "120", "300"]
+)
+def test_a_deferral_ends_at_the_providers_time(keys: Keys, wait: int | None, holds: int) -> None:
+    """A short `429` keeps new placements away until the time the provider named - at least `SHORTEST_WAIT`, so the
+    decision right after the push cannot put the session back - and for `DEFER` without one. Only the refused session
+    moves."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
+    session, stayer = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, 5)
+    named = {} if wait is None else {"retry_after": wait}
+    assert _observe(keys, session, "429", **named) == ("ok", None)
+    until = _now(keys) + timedelta(seconds=holds)
+    assert _held(keys, first) == [("deferred", until, None)]
+    assert _turned(keys, session, first) == until
+    assert _on(keys, session, stayer) == [second, first]
+    assert _placed(keys)[1].key == second
+    # at the end the subscription is a choice again, and nobody moves back
+    _wait(keys, holds)
+    assert _placed(keys)[1].key == first
+    assert occasions.review(keys.hub) >= 1
+    assert _on(keys, session, stayer) == [second, first]
+
+
+# --- a session that moved, within the grace of its order ---
+
+
+def test_an_ambiguous_long_wait_keeps_only_the_refused_session_away(keys: Keys) -> None:
+    """Within `GRACE` of an order that moved the session its `429` may answer a request on the former access: it makes
+    no limit for anybody. The session itself still leaves the subscription, until the provider's own time and not only
+    for some minutes."""
+    [session], _former, now_on, spare = _moved(keys, 1)
+    _wait(keys, 5)
+    assert _observe(keys, session, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    until = _now(keys) + timedelta(seconds=HOURS)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, now_on) == []
+    assert _on(keys, session) == [spare]
+    assert _turned(keys, session, now_on) == until
+    assert _placed(keys)[1].key == now_on
+    _wait(keys, 3600)
+    assert _turned(keys, session, now_on) == until
+    _wait(keys, HOURS - 3600)
+    assert _turned(keys, session, now_on) is None
+
+
+@pytest.mark.parametrize("same_task", [False, True])
+def test_a_second_task_confirms_an_ambiguous_long_wait(keys: Keys, same_task: bool) -> None:
+    """Two tasks told the same long wait on one subscription: it holds for everybody. A second session of the same task
+    confirms nothing, so one task alone takes no subscription away."""
+    (one, two), _former, now_on, spare = _moved(keys, 2)
+    if same_task:
+        keys.execute(
+            "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1',"
+            " task_id = (SELECT task_id FROM hub.session WHERE id = %s) WHERE id = %s",
+            one,
+            one,
+            two,
+        )
+    _wait(keys, 5)
+    assert _observe(keys, one, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    assert _held(keys, now_on) == []
+    assert _on(keys, two) == [now_on]
+    assert _observe(keys, two, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    until = _now(keys) + timedelta(seconds=HOURS)
+    assert _effects(keys, two) == ["grace"]
+    assert _held(keys, now_on) == ([] if same_task else [("exhausted", until, None)])
+    assert _on(keys, one, two) == [spare, spare]
+    assert _placed(keys)[1].key == (now_on if same_task else spare)
+
+
+def test_a_confirmation_must_come_soon(keys: Keys) -> None:
+    """More than `CONFIRMS` after the first long wait the second one stands alone again."""
+    (one, two), _former, now_on, _spare = _moved(keys, 2)
+    _wait(keys, 5)
+    _observe(keys, one, "429", seq=2, retry_after=HOURS)
+    # the second session acted on another subscription before, so its long wait is ignored for everybody (`limited`)
+    _wait(keys, limits.CONFIRMS.total_seconds())
+    other = _further(keys, keys.bill.scene.writer.id, 95)
+    keys.execute(
+        "INSERT INTO hub.access_observation (id, session_id, seq, org_id, device_id, access_key, status, effect, at,"
+        " received_at) VALUES (gen_random_uuid(), %s, 1, %s, %s, %s, '429', 'deferred', %s, %s)",
+        two,
+        keys.org,
+        keys.device.id,
+        other,
+        _now(keys),
+        _now(keys),
+    )
+    _observe(keys, two, "429", seq=2, retry_after=HOURS)
+    assert _effects(keys, two)[-1] == "limited"
+    assert _held(keys, now_on) == []
+
+
+def test_a_late_429_of_the_former_subscription_marks_nothing(keys: Keys) -> None:
+    """A wave: one session's `429` uses the first subscription up and moves both, then the answers of requests that
+    still ran there arrive under the new orders, with the same end. They are `late`: the new subscription stays free for
+    everybody, also when two tasks report it, and is none for these sessions only for `DEFER`."""
+    _settings(keys, "subscription")
+    writer = keys.bill.scene.writer.id
+    first, second, spare = _further(keys, writer, 1), _further(keys, writer, 50), _further(keys, writer, 90)
+    sessions = [_placed(keys)[0] for _ in range(2)]
+    assert _on(keys, *sessions) == [first, first]
+    _wait(keys, 5)
+    assert _observe(keys, sessions[0], "429", retry_after=HOURS) == ("ok", None)
+    [ends] = [until for kind, until, _ended in _held(keys, first) if kind == "exhausted"]
+    assert _on(keys, *sessions) == [second, second]
+    for session in sessions:
+        _wait(keys, 2)
+        left = int((ends - _now(keys)).total_seconds())
+        assert _observe(keys, session, "429", seq=2, retry_after=left) == ("ok", None)
+        assert _effects(keys, session)[-1] == "late"
+        assert _turned(keys, session, second) == _now(keys) + limits.DEFER
+    assert _held(keys, second) == []
+    assert _on(keys, *sessions) == [spare, spare]
+    assert _placed(keys)[1].key == second
+
+
+# --- the limit of the untrusted guest ---
+
+
+def test_a_session_that_acted_elsewhere_leaves_the_next_subscription_too(keys: Keys) -> None:
+    """The second subscription a session is refused on within `ONE_ACT` stays free for everybody (one session takes no
+    second one away), but the session itself leaves it until the provider's time. A forged wait costs nobody else
+    anything, and a later settled reading that shows the subscription free ends it for the session as well."""
+    writer = keys.bill.scene.writer.id
+    first, second, third = (_further(keys, writer, used) for used in (20, 30, 40))
+    session = _placed(keys)[0]
+    _wait(keys, 61)
+    _observe(keys, session, "429")
+    assert _on(keys, session) == [second]
+    _wait(keys, 61)
+    assert _observe(keys, session, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    refused, until = _now(keys), _now(keys) + timedelta(seconds=HOURS)
+    assert _effects(keys, session) == ["deferred", "limited"]
+    assert _held(keys, second) == []
+    assert _on(keys, session) == [third]
+    _wait(keys, limits.DEFER.total_seconds() + 60)
+    _decide(keys, session, _now(keys))
+    found = _candidates(keys, session)
+    assert (found[second]["reason"], found[second]["until"]) == (access.RATE_LIMITED, format_time(until))
+    assert found[first]["reason"] is None
+    free = [window("five_hour", 10, format_time(LATER)), window("seven_day", 0, format_time(LATER))]
+    for after, reason in ((limits.SETTLED - timedelta(seconds=1), access.RATE_LIMITED), (limits.SETTLED, None)):
+        _read(keys, second, writer, free, refused + after)
+        _decide(keys, session, _now(keys))
+        assert _candidates(keys, session)[second]["reason"] == reason
+
+
+# --- the reading that ends a provider's wait ---
+
+
+def test_the_full_windows_of_a_reading() -> None:
+    later, past = format_time(LATER), format_time(T0 - timedelta(seconds=1))
+    windows = [
+        window("five_hour", 100, later),
+        window("seven_day", 99.9, later),
+        window("weekly:Fable", 100, past),
+        window("weekly:Other", 120, None),
+    ]
+    assert limits.full_until(windows, T0) == [LATER, None]
+    assert limits.full_until([], T0) == []
+    # free: no full window, or only one that resets when the wait ends
+    assert limits.frees([], LATER)
+    assert limits.frees([LATER + limits.SAME_RESET], LATER)
+    assert not limits.frees([LATER + limits.SAME_RESET + timedelta(seconds=1)], LATER)
+    assert not limits.frees([LATER, None], LATER)
+
+
+@pytest.mark.parametrize(
+    ("after", "fable", "ends"),
+    [
+        (limits.SETTLED - timedelta(seconds=1), None, False),
+        (limits.SETTLED, None, True),
+        # the week of one model is full: the refusal was about that model when both end together, else it proves nothing
+        (limits.SETTLED, timedelta(0), True),
+        (limits.SETTLED, timedelta(hours=2), False),
+    ],
+    ids=["lagging", "settled", "one-models-week", "another-full-window"],
+)
+def test_only_a_settled_reading_without_a_full_window_ends_the_wait(
+    keys: Keys, after: timedelta, fable: timedelta | None, ends: bool
+) -> None:
+    """Through the outbox: the figures lag behind a refusal, so a reading taken right after it still shows quota;
+    before, it ended the mark and the sessions went back into the used-up subscription. A forged wait still ends at the first
+    settled free reading. `fable`: the full week of one model resets this long after the wait's end."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 65)
+    session = _placed(keys)[0]
+    _wait(keys, 5)
+    assert _observe(keys, session, "429", retry_after=HOURS) == ("ok", None)
+    at = _now(keys)
+    until = at + timedelta(seconds=HOURS)
+    _wait(keys, limits.SETTLED.total_seconds() + 5)
+    meter.desk.online(meter.low)
+    windows = [window("five_hour", 5, format_time(LATER)), window("seven_day", 5, format_time(LATER))]
+    if fable is not None:
+        windows.append(window("weekly:Fable", 100, format_time(until + fable)))
+    body = meter.quota_body(writer, *windows, fetched=format_time(at + after))
+    assert meter.status("quota", {**body, "subscription_id": first}, meter.low) == ("ok", None)
+    [ended] = [row[2] for row in _held(keys, first) if row[0] == "exhausted"]
+    assert ended == (at + after if ends else None)
+    assert _placed(keys)[1].key == (first if ends else second)
+    assert _on(keys, session) == [second]
+
+
+# --- no paid access because of a short limit ---
+
+
+def test_a_short_429_moves_no_session_to_paid_access(keys: Keys) -> None:
+    """With no other subscription a session refused for a short time waits for that time; only a used-up subscription is
+    a reason for DFX access, as before."""
+    keys.bill.platform(keys.device)
+    _settings(keys, "auto")
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session, stayer = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, 61)
+    assert _observe(keys, session, "429", retry_after=90) == ("ok", None)
+    until = _now(keys) + timedelta(seconds=90)
+    current = _current(keys, session)
+    assert current[1:4] == ("subscription", SHARED, only)
+    assert current[4]["until"] == format_time(until + access.offset(session))
+    assert _on(keys, stayer) == [only]
+    assert _observe(keys, stayer, "429", retry_after=HOURS) == ("ok", None)
+    assert [_current(keys, found)[1] for found in (session, stayer)] == ["platform", "platform"]
