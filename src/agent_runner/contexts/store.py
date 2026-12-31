@@ -1003,6 +1003,23 @@ def _facts(row: _Known) -> tuple[str | None, str | None, str | None]:
 _NOTHING = (None, None, None)
 
 
+def _named(rows: list[_Known] | None) -> tuple[set[str], set[str], set[str]]:
+    """The IDs of a pull request, head branches and IDs of the head's repository the rows of one group name (`_facts`);
+    none for a group whose facts contradict each other (`_spans`)."""
+    named: tuple[set[str], set[str], set[str]] = (set(), set(), set())
+    for row in rows or []:
+        for place, fact in enumerate(_facts(row)):
+            if fact is not None:
+                named[place].add(fact)
+    return named
+
+
+def _contradict(one: tuple[set[str], set[str], set[str]], other: tuple[set[str], set[str], set[str]]) -> bool:
+    """Whether two groups of a number name another ID of a pull request, another head branch or another ID of the
+    head's repository (`_named`): they are two pull requests, whatever lies between them in time."""
+    return any(mine and theirs and mine != theirs for mine, theirs in zip(one, other, strict=True))
+
+
 _Span = tuple[datetime, bool, datetime, list[_Known] | None, int]
 """A pull request of one number (`_spans`): when it began, whether a creation opened it then, its last proof, its rows
 (None where its facts contradict each other) and its part (the openings before it)."""
@@ -1048,12 +1065,13 @@ def _moments(rows: list[_Known]) -> list[datetime]:
 
 
 def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
-    """A recorded outcome (`merged` or `closed` of `runner.pr_outcome`) of a creation reaches every other pull request
-    of its part whose facts it does not exclude (follow-up of #4532): one that names its branch and no other, no other
-    ID of a pull request and no other ID of the head's repository than the creation's group names (the creation or a
-    row joined with it), that was not over before the creation and that began before the outcome was recorded (a group
-    that begins only after it is a newer pull request of the number, also where the creation's group names no ID of
-    the head's repository to tell them apart). A creation stored without the ID of its head's repository between reads
+    """A recorded merge (`merged` of `runner.pr_outcome`) of a creation reaches every other pull request of its part
+    whose facts it does not exclude (follow-up of #4532; a merged pull request never opens again, while a closed one
+    may be reopened unseen, so `closed` stays with the creation's group, Review 1 of #4598 at 1ab81b29): one that
+    names its branch and no other, no other ID of a pull request and no other ID of the head's repository than the
+    creation's group names (the creation or a row joined with it), that was not over before the creation and that
+    began before the merge was recorded (a group that begins only after it is a newer pull request of the number, also
+    where the creation's group names no ID of the head's repository to tell them apart). A creation stored without the ID of its head's repository between reads
     that name one makes two groups of one pull request (`_joined`), and only the creation's group knew its merge, so the
     other one took the pushes after it; no link is better than a wrong one. The outcome reaches it as a copy of the
     creation that names no fact and opens nothing (`existing`), so it proves no branch, no name and no ID there."""
@@ -1063,7 +1081,9 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
         head_ids = {fact[2] for fact in group} - {None}
         for made in span[3] or []:
             _pull_id, branch, _head_id = _facts(made)
-            if made.kind != "github.create_pull_request" or made.outcome_at is None or branch is None:
+            if made.kind != "github.create_pull_request" or made.outcome != "merged" or made.outcome_at is None:
+                continue
+            if branch is None:
                 continue
             for place, other in enumerate(spans):
                 pull = other[3]
@@ -1080,11 +1100,11 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
 
 
 def _state_only(row: _Known) -> _Known:
-    """A row of one pull request as another one that may be open then holds it (`_pulls`): only its time, type and
-    state (`_observed`). It names no branch, so it neither makes that one a candidate of its task nor tells when the
-    task last named it (`_judged`), no ID of the head's repository (`_fits`), no ID of a pull request, no name and no
-    opening (finding A of the review of #4532: the read of another task, which two pull requests of a number may hold,
-    gave both of them that task and its time)."""
+    """A recorded merge of one group as another group of the same pull request holds it (`_reached`): only its time,
+    type and outcome. It names no branch, so it neither makes that one a candidate of its task nor tells when the task
+    last named it (`_judged`), no ID of the head's repository (`_fits`), no ID of a pull request, no name and no
+    opening. A row placed by time goes whole to every pull request that may hold it, as on develop (Review 1 of #4598
+    at 1ab81b29 took finding A of the review of #4532 back: taking only the state lost the right pull request)."""
     return replace(row, branch=None, head_id=None, pull_id=None, name=None, existing=True)
 
 
@@ -1095,23 +1115,39 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
     time. A creation that did not find its pull request open opened a new one then: rows before it and rows from it on
     are never one pull request. Within that, rows that name two IDs of a pull request, two head branches or two IDs of
     the head's repository (`_facts`) are of two pull requests, joined only by these facts (`_joined`). From the first
-    row that proves a newer one begun after the older one's last proof, the older one is over, whichever pull requests
-    of the number lie between (a newer one that interleaves with it does not end it, rows that interleave tell no
-    order; follow-up of #4532: a third pull request ended only the one next to it); a row that names no ID and no
+    row that proves a newer one begun after the older one's last proof, the older one is over: the next one, as on
+    develop, or a later one whose facts contradict the older one's (`_contradict`; follow-up of #4532: a third pull
+    request ended only the one next to it); a group that names less, such as an adoption without the ID of its head's
+    repository, ends or delays only its neighbour (Review 1 of #4598 at 1ab81b29). A row that names no ID and no
     branch, or a branch both name, belongs to the one whose time it lies in (if that one names its branch). A row of
     that kind that states a state - a closing, a reopening, a read - counts for every one that may be open then: each
     begun by then that no newer one ended before it (Review 2 of #4461), and a newer one not known opened after the
     older one's last proof; a reopening thus reaches exactly the pull requests a closing then would (Review 1 of
-    #4532). Each but the one whose time it lies in takes only its state (`_state_only`, finding A of the review of
-    #4532): no task names a pull request by a row another one may hold. A recorded merge or closing of a creation
-    reaches the other groups of its pull request (`_reached`)."""
+    #4532). A recorded merge of a creation reaches the other groups of its pull request (`_reached`)."""
     spans, bare = _spans(rows)
+    named = [_named(span[3]) for span in spans]
+
+    def apart(one: int, other: int) -> bool:
+        # the next one, as on develop, or one whose facts contradict (Review 1 of #4598 at 1ab81b29: a group that names
+        # less, such as an adoption without the ID of its head's repository, is no other pull request)
+        return abs(one - other) == 1 or _contradict(named[one], named[other])
+
     ends = [
-        min((later[0] for later in spans[place + 1 :] if span[2] < later[0]), default=None)
+        min(
+            (
+                later[0]
+                for step, later in enumerate(spans[place + 1 :], place + 1)
+                if span[2] < later[0] and apart(place, step)
+            ),
+            default=None,
+        )
         for place, span in enumerate(spans)
     ]
     after = [
-        max((older[2] for older in spans[:place] if older[2] < span[0]), default=None)
+        max(
+            (older[2] for step, older in enumerate(spans[:place]) if older[2] < span[0] and apart(place, step)),
+            default=None,
+        )
         for place, span in enumerate(spans)
     ]
     for row in bare:
@@ -1130,7 +1166,7 @@ def _pulls(rows: list[_Known]) -> list[tuple[list[_Known], datetime | None, date
         for held in holders:
             pull = spans[held][3]
             if pull is not None and (branch is None or any(_facts(other)[1] == branch for other in pull)):
-                pull.append(row if held == index else _state_only(row))
+                pull.append(row)  # whole, as on develop (Review 1 of #4598 at 1ab81b29)
     _reached(spans, ends)
     return [
         (kept, ends[place], None if opened else after[place])
@@ -1430,13 +1466,13 @@ async def pull_of_branch(
     | two pull requests | rows of one number that contradict each other, or lie before and from a creation that |
     | | did not find it open, are never one pull request |
     | one after another | from the first row that proves a newer one of a number begun after the older one's last |
-    | | proof, the older one is over, whichever lie between; a row |
+    | | proof, the older one is over: the next one, or a later one whose facts contradict it; a row |
     | | without an ID that names no branch, or one both name, belongs to the one whose time it lies in |
-    | outcome | a recorded merge or closing of a creation counts for every group of its part its facts allow |
+    | outcome | a recorded merge of a creation counts for every group of its part its facts allow; a recorded |
+    | | closing only for its own group |
     | found again | the session's own pull request found again after a lost answer, a creation without `existing`, |
     | | opened it at its row, as on develop |
-    | shared row | a row two pull requests may hold is a row of the one whose time it lies in; each other one |
-    | | takes only its state: no candidate of its task, no time of it |
+    | shared row | a row two pull requests may hold counts whole for each one that may be open then, as on develop |
     | closing | a closing without an ID or a branch counts against every one that may be open then: each begun by |
     | | then that no newer one ended before it (rows that interleave tell no order), and a newer one not known |
     | | opened, after the older one's last proof; a reopening, or a read that states a state, without an ID or |

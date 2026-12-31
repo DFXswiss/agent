@@ -1198,7 +1198,7 @@ def test_a_closing_counts_against_every_pull_request_of_its_number_that_may_be_o
 
 Step = tuple[str, dict[str, Any], dict[str, Any], int | None]
 """A row of `test_every_row_of_a_pull_request_counts_for_all_of_it`: type, params, result and the ID of the head's
-repository it names; type `merged` records the merge of the creation of the step `params["of"]`."""
+repository it names; type `merged` (or `closed`) records that outcome of the creation of the step `params["of"]`."""
 
 
 def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
@@ -1244,13 +1244,13 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
             made: list[str] = []
             pushed = ""
             for step in steps:
-                if step[0] == "merged":
+                if step[0] in ("merged", "closed"):
                     async with ck.contexts.sessions.transaction() as conn:
                         at = start + timedelta(seconds=next(moments))
                         await conn.execute(
                             "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at)"
-                            " VALUES (%s, 'merged', %s, %s)",
-                            (made[step[1]["of"]], at, at),
+                            " VALUES (%s, %s, %s, %s)",
+                            (made[step[1]["of"]], step[0], at, at),
                         )
                     made.append("")
                     continue
@@ -1281,7 +1281,19 @@ def test_every_row_of_a_pull_request_counts_for_all_of_it(rig: Rig) -> None:
         ]
         third = [seen(1, "a", 5), seen(1, "b", 7), seen(1, "a", 5), seen(1, "c", 9), push("a", 5)]
         third_begun = [seen(1, "a", 5), seen(1, "b", 7), push("c", 9), seen(1, "a", 5), seen(1, "c", 9)]
+        # Review 1 of #4598 at 1ab81b29: a recorded closing stays with the creation's group, for the pull request may
+        # have been reopened unseen; the reads' group takes the push, as on develop
+        closed_half: list[Step] = [
+            seen(1, "b", 7),
+            (CREATE, {"head": "b"}, {"number": 1, "id": 2001, "existing": True}, None),
+            seen(1, "b", 7),
+            ("closed", {"of": 1}, {}, None),
+            push("b", 7),
+        ]
         assert (await answer("owner/case-merged-half", "b", 7, merged_half))[0] is None
+        found, _made = await answer("owner/case-closed-half", "b", 7, closed_half)
+        assert found is not None
+        assert found[0] == 1
         assert (await answer("owner/case-third", "a", 5, third))[0] is None
         assert (await answer("owner/case-third-begun", "c", 9, third_begun))[0] is None
 
@@ -1411,19 +1423,23 @@ def test_a_sole_pull_request_found_again_near_the_push_keeps_the_push_of_its_tas
 
 
 TaskStep = tuple[str, str, dict[str, Any], dict[str, Any], int | None]
-"""A row of `test_a_shared_row_proves_neither_and_a_recovery_opens_as_on_develop`: task, type,
+"""A row of `test_a_shared_row_and_a_recovery_count_as_on_develop`: task, type,
 params, result and the ID of the head's repository it names."""
 
 
-@pytest.mark.parametrize("case", ["shared", "recovered"])
-def test_a_shared_row_proves_neither_and_a_recovery_opens_as_on_develop(rig: Rig, case: str) -> None:
-    """Findings A (`shared`, red at develop 7e0b2964) and D (`recovered`, develop's behaviour kept) of the review of
-    #4532.
+@pytest.mark.parametrize("case", ["shared", "recovered", "adopted"])
+def test_a_shared_row_and_a_recovery_count_as_on_develop(rig: Rig, case: str) -> None:
+    """Findings A (`shared`) and D (`recovered`) of the review of #4532, both with develop's behaviour kept, and
+    (`adopted`) Review 1 of #4598 at 1ab81b29: Y adopts the new #1 of `a` twice without an ID of its head's repository,
+    X's stale read of the old #1 of `b` in 5 lies between, X reads #1 of `a` in 7, and Y pushes to `a` in 7. X's read
+    names less than the adoptions but nothing else, so it ends nothing beyond its neighbour: the push takes #1, as on
+    develop.
 
     (A) Task X read the old #1 of `a` in 5, task Y read #1 of `a` through the hub (no ID of the head's repository), X
     read the new #1 of `a` in 7 (the repository made anew, its creation not on this device); Y pushed to `a` in 7 and
-    then opened #2. Y's read, which both may hold, made the new #1 a candidate of Y with Y's time, so the push took #1;
-    it takes #2 now, which Y opened after it.
+    then opened #2. The new #1 was open at the push, so the push takes it, as on develop: Y's read, which both may
+    hold, counts whole for each of them (Review 1 of #4598 at 1ab81b29 took the repair of finding A back, which gave
+    the push to #2).
 
     (D) Two creations of #7 that name the same ID of the pull request (the session's own one found again after a lost
     answer): the second one opened it at its row, as on develop (ADR-650, addendum of 2026-12-31: the rows found again
@@ -1478,7 +1494,19 @@ def test_a_shared_row_proves_neither_and_a_recovery_opens_as_on_develop(rig: Rig
             ]
             found, _made = await answer("owner/case-shared-read", "a", 7, shared)
             assert found is not None
-            assert found[0] == 2
+            assert found[0] == 1  # the new #1, open at the push, as on develop
+            return
+        if case == "adopted":
+            adopted: list[TaskStep] = [
+                (y, CREATE, {"head": "a"}, {"number": 1, "id": 2001, "existing": True}, None),
+                (x, read, {"number": 1}, {"head": {"ref": "b"}, "state": "open"}, 5),
+                (y, CREATE, {"head": "a"}, {"number": 1, "id": 2001, "existing": True}, None),
+                (x, read, {"number": 1}, {"head": {"ref": "a"}, "state": "open"}, 7),
+                (y, "github.push", {"branch": "a"}, {"sha": "d" * 40}, 7),
+            ]
+            found, _made = await answer("owner/case-adopted-twice", "a", 7, adopted)
+            assert found is not None
+            assert found[0] == 1
             return
         recovered: list[TaskStep] = [
             (y, CREATE, {"head": "h"}, {"number": 7, "id": 70}, 5),

@@ -85,6 +85,7 @@ import math
 import random
 import uuid
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -97,6 +98,7 @@ from agent_runner.contexts import store
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..sessions.kit import ORG, TASK, WG, session_id
+from .develop_pull import develop_proof
 from .kit import ckit
 
 REPO = "Owner/Repo"
@@ -1327,8 +1329,9 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig) ->
     run(rig, body)
 
 
-HISTORIES = 240
-"""The seeds of `test_recovered_rows_never_give_a_link_develop_did_not_give`, each one history of one branch."""
+HISTORIES = 300
+"""The seeds of `test_the_rule_never_does_worse_than_develop_over_generated_histories`, each one history of one
+repository."""
 SKEW = 30
 """The seconds by which pushes are drawn on purpose before and after an opening or a recovery: the allowance of the
 two clocks of `github.pulls.OWN_SKEW_S`."""
@@ -1338,14 +1341,28 @@ OWN = TASK
 """The task of every push asked of a history."""
 OTHER = str(uuid.uuid5(uuid.UUID(TASK), "recovered/other"))
 UPDATE = "github.update_issue"
+READ = "github.get_pull_request"
+ISSUE = "github.get_issue"
+MERGE = "github.merge_base"
+HEAD_IDS = (5, 7)
+"""GitHub's ID of the repository of a history in its first life and of the one made anew under its name."""
 PURPOSES = (
     "recovered_with_opened_at",
     "recovered_without_opened_at",
     "push_at_skew_of_a_recovery",
     "push_at_skew_of_an_opening",
     "reopened",
+    "made_anew",
     "made_anew_with_an_old_closing",
     "another_task",
+    "read_of_a_pull_request",
+    "merge_preparation",
+    "adopted",
+    "outcome_merged",
+    "outcome_closed",
+    "head_ids_present",
+    "head_ids_absent",
+    "other_branch",
 )
 """What the histories must reach (`_purposes`), each at least five times."""
 STATED = (
@@ -1354,17 +1371,20 @@ STATED = (
 )
 
 
-@dataclass
+@dataclass(eq=False)
 class Opened:
     """A pull request of a history (`_history`): its number in the life of its repository (0: the repository, 1: the one
-    made anew under its name), the task that works it, the times it was open `[start, end)`, and how the device stored
-    its creation (`stored`: `normal` at its opening, `recovered` at `row` after the answer of the creation at its
-    opening was lost, `unseen` not at all) with the keys of that result beyond its number."""
+    made anew under its name), the task that works it, its head branch (`b`, the one pushed, or `c`), the times it was
+    open `[start, end)`, whether its last closing was a merge, and how the device stored its creation (`stored`:
+    `normal` at its opening, `recovered` at `row` after the answer of the creation at its opening was lost, `unseen`
+    not at all) with the keys of that result beyond its number."""
 
     number: int
     life: int
     task: str
+    branch: str
     spans: list[tuple[int, int]]
+    merged: bool = False
     stored: str = "normal"
     row: int = 0
     keys: dict[str, Any] = field(default_factory=dict)
@@ -1373,32 +1393,33 @@ class Opened:
         return any(start <= at < end for start, end in self.spans)
 
 
-@dataclass
+@dataclass(eq=False)
 class Kept:
-    """A row the device stored of a history: its second, task, type, state (`succeeded` or `failed`), pull request, the
-    state it names (`open`, `closed` or none), params and result."""
+    """A row the device stored of a history: its second, task, type, state (`succeeded` or `failed`), pull request,
+    params and result, and for a creation the outcome recorded of it (`runner.pr_outcome`) with its second."""
 
     at: int
     task: str
     kind: str
     outcome: str
     pull: Opened
-    state: str | None
     params: dict[str, Any]
     result: dict[str, Any] | None
+    recorded: tuple[str, int] | None = None
     id: str = field(default_factory=lambda: str(uuid.uuid4()))
 
 
 @dataclass
 class History:
-    """One branch `b` of one repository (`repo`), made anew under its name at `gone` (None: never), its pull requests,
-    the rows the device stored of them and the moments of the pushes of `OWN` asked."""
+    """The pull requests of one repository (`repo`), made anew under its name at `gone` (None: never), the rows the
+    device stored of them and the pushes of `OWN` to `b` asked, each with the ID of its repository it names (or
+    none)."""
 
     repo: str
     gone: int | None
     pulls: list[Opened]
     rows: list[Kept] = field(default_factory=list)
-    pushes: list[int] = field(default_factory=list)
+    pushes: list[tuple[int, int | None]] = field(default_factory=list)
 
 
 def _free(taken: set[int], at: int) -> int:
@@ -1409,54 +1430,93 @@ def _free(taken: set[int], at: int) -> int:
     return at
 
 
+def _died(history: History, pull: Opened) -> int:
+    """When the repository of `pull` was deleted, or the end of the history."""
+    return LATE if pull.life == 1 or history.gone is None else history.gone
+
+
 def _kept_rows(rng: random.Random, history: History, pull: Opened, taken: set[int]) -> None:
     """The rows of `pull` (`History.rows`): its creation as `pull.stored` says (a recovery also keeps the failed
-    creation at the opening), most of its closings and reopenings (`github.update_issue`, no branch) and reads of it as
-    an issue that state its state, by either task."""
+    creation at the opening) and most often the outcome `merged` or `closed` of its last closing; in one of four an
+    adoption (a creation that found it open) with and without the IDs; most of its closings and reopenings
+    (`github.update_issue`, no branch); up to one read of it as an issue and two as a pull request (with and without
+    the state and the ID of its head's repository); and a merge preparation while it is open in four of ten, by
+    either task."""
     named = {"repo": history.repo, "number": pull.number}
-    create = {"repo": history.repo, "head": "b", "base": "develop"}
+    create = {"repo": history.repo, "head": pull.branch, "base": "develop"}
     made = {"number": pull.number, **pull.keys}
-    opened, died = pull.spans[0][0], pull.spans[-1][1]
+    opened, last, died = pull.spans[0][0], pull.spans[-1][1], _died(history, pull)
+    creation = None
     if pull.stored == "normal":
-        history.rows.append(Kept(_free(taken, opened), pull.task, CREATE, "succeeded", pull, "open", create, made))
+        creation = Kept(_free(taken, opened), pull.task, CREATE, "succeeded", pull, create, made)
     elif pull.stored == "recovered":
-        history.rows.append(Kept(_free(taken, opened), pull.task, CREATE, "failed", pull, None, create, None))
-        history.rows.append(Kept(_free(taken, pull.row), pull.task, CREATE, "succeeded", pull, "open", create, made))
-    gone = LATE if pull.life == 1 or history.gone is None else history.gone
-    changes = [(end, "closed") for _start, end in pull.spans if end < gone]
+        history.rows.append(Kept(_free(taken, opened), pull.task, CREATE, "failed", pull, create, None))
+        creation = Kept(_free(taken, pull.row), pull.task, CREATE, "succeeded", pull, create, made)
+    if creation is not None:
+        history.rows.append(creation)
+        if last < died and rng.random() < 0.7:
+            creation.recorded = ("merged" if pull.merged else "closed", last)
+    if rng.random() < 0.25:
+        start, end = rng.choice(pull.spans)
+        found: dict[str, Any] = {"number": pull.number, "existing": True}
+        if rng.random() < 0.5:
+            found["id"] = 1000 * (pull.life + 1) + pull.number
+        if rng.random() < 0.5:
+            found["head_repo_id"] = HEAD_IDS[pull.life]
+        at = _free(taken, rng.randint(start, end - 1))
+        history.rows.append(Kept(at, rng.choice((pull.task, OWN, OTHER)), CREATE, "succeeded", pull, create, found))
+    changes = [(end, "closed") for _start, end in pull.spans[: len(pull.spans) - pull.merged] if end < died]
     changes += [(start, "open") for start, _end in pull.spans[1:]]
     for at, state in changes:
         if rng.random() < 0.85:
-            row = Kept(_free(taken, at), pull.task, UPDATE, "succeeded", pull, state, {**named, "state": state}, {})
+            row = Kept(_free(taken, at), pull.task, UPDATE, "succeeded", pull, {**named, "state": state}, {})
             history.rows.append(row)
+    result: dict[str, Any]
+    for _read in range(rng.randint(0, 1)):
+        at = _free(taken, rng.randint(opened, died - 1))
+        result = {"state": "open" if pull.open_at(at) else "closed", "pull_request": True}
+        history.rows.append(Kept(at, rng.choice((OWN, OTHER)), ISSUE, "succeeded", pull, named, result))
     for _read in range(rng.randint(0, 2)):
-        at = _free(taken, rng.randint(opened, min(died, gone) - 1))
-        state = "open" if pull.open_at(at) else "closed"
-        result = {"state": state, "pull_request": True}
-        reader = rng.choice((OWN, OTHER))
-        history.rows.append(Kept(at, reader, "github.get_issue", "succeeded", pull, state, named, result))
+        at = _free(taken, rng.randint(opened, died - 1))
+        result = {"head": {"ref": pull.branch}}
+        if rng.random() < 0.75:
+            result["state"] = "open" if pull.open_at(at) else "closed"
+        if rng.random() < 0.5:
+            result["head_repo_id"] = HEAD_IDS[pull.life]
+        history.rows.append(Kept(at, rng.choice((OWN, OTHER, pull.task)), READ, "succeeded", pull, named, result))
+    if rng.random() < 0.4:
+        start, end = rng.choice(pull.spans)
+        at = _free(taken, rng.randint(start, end - 1))
+        result = {"branch": pull.branch, "up_to_date": False}
+        if rng.random() < 0.5:
+            result["head_repo_id"] = HEAD_IDS[pull.life]
+        history.rows.append(Kept(at, pull.task, MERGE, "succeeded", pull, named, result))
 
 
-def _open_spans(rng: random.Random, start: int, died: int) -> list[tuple[int, int]]:
-    """The times one pull request is open from `start` on: closed and opened again, closed at `died` at the latest
-    (its repository deleted, or the end of the history)."""
+def _open_spans(rng: random.Random, start: int, died: int) -> tuple[list[tuple[int, int]], bool]:
+    """The times one pull request is open from `start` on - closed and opened again, closed at `died` at the latest
+    (its repository deleted, or the end of the history) - and whether its last closing was a merge (never opened
+    again)."""
     spans: list[tuple[int, int]] = []
     while True:
         end = start + rng.randint(40, 500)
         if end >= died:
             spans.append((start, died))
-            return spans
+            return spans, False
         spans.append((start, end))
+        if rng.random() < 0.3:
+            return spans, True
         start = end + rng.randint(1, 200)
         if rng.random() < 0.6 or start >= died - 10:
-            return spans
+            return spans, False
 
 
-def _drawn(rng: random.Random, number: int, life: int, spans: list[tuple[int, int]]) -> Opened:
+def _drawn(rng: random.Random, number: int, life: int, spans: list[tuple[int, int]], merged: bool) -> Opened:
     """A pull request of a history and how the device stored its creation: at its opening, recovered after a lost
     answer up to 200 s later - also exactly `SKEW` s and one second around it - or not at all; with and without
-    GitHub's ID of it, `opened_at` and `found_again`, keys the rule does not read."""
-    pull = Opened(number, life, rng.choice((OWN, OWN, OTHER)), spans)
+    GitHub's ID of it, the ID of its head's repository, `opened_at` and `found_again`, keys develop does not read."""
+    branch = "b" if rng.random() < 0.75 else "c"
+    pull = Opened(number, life, rng.choice((OWN, OWN, OTHER)), branch, spans, merged)
     first = spans[0]
     chance = rng.random()
     if chance < 0.1:
@@ -1466,6 +1526,8 @@ def _drawn(rng: random.Random, number: int, life: int, spans: list[tuple[int, in
         pull.stored = "recovered" if pull.row < first[1] else "normal"
     if rng.random() < 0.8:
         pull.keys["id"] = 1000 * (life + 1) + number
+    if rng.random() < 0.6:
+        pull.keys["head_repo_id"] = HEAD_IDS[life]
     if rng.random() < 0.5:
         pull.keys["opened_at"] = first[0]
     if pull.stored == "recovered" and rng.random() < 0.5:
@@ -1474,18 +1536,20 @@ def _drawn(rng: random.Random, number: int, life: int, spans: list[tuple[int, in
 
 
 def _history(rng: random.Random, index: int) -> History:
-    """A history of one branch: the repository, made anew under its name in four of ten; in each life up to three pull
-    requests of the branch one after another (at most one open at a time, as GitHub keeps it), each worked by `OWN` or
-    `OTHER`, closed and opened again, its creation stored as `_drawn` says; four pushes of `OWN`, one at random and
-    three at an opening or a recovery, exactly `SKEW` s or one second more or less before or after it, or at it."""
+    """A history of one repository: made anew under its name in four of ten; in each life up to four pull requests
+    one after another (at most one open at a time, as GitHub keeps it), of `b` or of `c`, each worked by `OWN` or
+    `OTHER`, closed, opened again or merged, its rows as `_kept_rows` says; four pushes of `OWN` to `b`, one at random
+    and three at an opening or a recovery, exactly `SKEW` s or one second more or less before or after it, or at it,
+    each naming the ID of the repository alive then in six of ten."""
     gone = rng.randint(600, 1600) if rng.random() < 0.4 else None
     lives = [(0, LATE if gone is None else gone)] + ([] if gone is None else [(gone + 1, LATE)])
-    history = History(f"owner/recovered-{index}", gone, [])
+    history = History(f"owner/generated-{index}", gone, [])
     for life, (born, died) in enumerate(lives):
         at, number = born + rng.randint(1, 120), 0
-        while at < died - 60 and number < 3:
+        while at < died - 60 and number < 4:
             number += 1
-            pull = _drawn(rng, number, life, _open_spans(rng, at, died))
+            spans, merged = _open_spans(rng, at, died)
+            pull = _drawn(rng, number, life, spans, merged)
             history.pulls.append(pull)
             at = pull.spans[-1][1] + rng.randint(1, 200)
     taken: set[int] = set()
@@ -1494,7 +1558,10 @@ def _history(rng: random.Random, index: int) -> History:
     marks = [pull.spans[0][0] for pull in history.pulls] + [pull.row for pull in history.pulls if pull.row]
     around = (-SKEW - 1, -SKEW, -SKEW + 1, 0, SKEW - 1, SKEW, SKEW + 1)
     pushes = [rng.randint(1, LATE - 1), *(rng.choice(marks) + rng.choice(around) for _push in range(3) if marks)]
-    history.pushes = [push for push in pushes if 0 < push < LATE and push != gone]
+    for push in pushes:
+        if 0 < push < LATE and push != gone:
+            life = 0 if gone is None or push < gone else 1
+            history.pushes.append((push, HEAD_IDS[life] if rng.random() < 0.6 else None))
     return history
 
 
@@ -1504,35 +1571,36 @@ def _examples() -> list[tuple[History, int]]:
     repository made anew at 50; the push at 100; the new #1 opened at 201, recovered at 300 and closed at 400; #2
     opened at 500. (2) `OWN` pushes at 100, opens #1 at 110, recovers it at 200 and closes it at 300; `OTHER` opens #2
     at 500. The truth of both is the #1 opened after the push."""
+    again = {"found_again": True}
     first = History("owner/recovered-example-1", 50, [])
     first.pulls = [
-        Opened(1, 0, OWN, [(2, 10)], keys={"id": 1001}),
-        Opened(1, 1, OWN, [(201, 400)], "recovered", 300, {"id": 2001, "opened_at": 201, "found_again": True}),
-        Opened(2, 1, OWN, [(500, LATE)], keys={"id": 2002}),
+        Opened(1, 0, OWN, "b", [(2, 10)], keys={"id": 1001}),
+        Opened(1, 1, OWN, "b", [(201, 400)], False, "recovered", 300, {"id": 2001, "opened_at": 201, **again}),
+        Opened(2, 1, OWN, "b", [(500, LATE)], keys={"id": 2002}),
     ]
     second = History("owner/recovered-example-2", None, [])
     second.pulls = [
-        Opened(1, 0, OWN, [(110, 300)], "recovered", 200, {"id": 1001, "opened_at": 110, "found_again": True}),
-        Opened(2, 0, OTHER, [(500, LATE)], keys={"id": 1002}),
+        Opened(1, 0, OWN, "b", [(110, 300)], False, "recovered", 200, {"id": 1001, "opened_at": 110, **again}),
+        Opened(2, 0, OTHER, "b", [(500, LATE)], keys={"id": 1002}),
     ]
     for history in (first, second):
         for pull in history.pulls:
             create = {"repo": history.repo, "head": "b", "base": "develop"}
             made = {"number": pull.number, **pull.keys}
             row = pull.row or pull.spans[0][0]
-            history.rows.append(Kept(row, pull.task, CREATE, "succeeded", pull, "open", create, made))
+            history.rows.append(Kept(row, pull.task, CREATE, "succeeded", pull, create, made))
             if pull.spans[0][1] < LATE:
                 closed = {"repo": history.repo, "number": pull.number, "state": "closed"}
-                history.rows.append(Kept(pull.spans[0][1], pull.task, UPDATE, "succeeded", pull, "closed", closed, {}))
-        history.pushes = [100]
+                history.rows.append(Kept(pull.spans[0][1], pull.task, UPDATE, "succeeded", pull, closed, {}))
+        history.pushes = [(100, None)]
     return [(first, 1), (second, 0)]
 
 
 def _true_pull(history: History, at: int) -> Opened | None:
-    """The pull request of the push at `at` (`truth`): of the repository alive then, the one open at it, else the one
-    opened or opened again first after it."""
+    """The pull request of the push to `b` at `at` (`truth`): of the repository alive then, the one of `b` open at it,
+    else the one of `b` opened or opened again first after it."""
     life = 0 if history.gone is None or at < history.gone else 1
-    mine = [pull for pull in history.pulls if pull.life == life]
+    mine = [pull for pull in history.pulls if pull.life == life and pull.branch == "b"]
     for pull in mine:
         if pull.open_at(at):
             return pull
@@ -1540,63 +1608,53 @@ def _true_pull(history: History, at: int) -> Opened | None:
     return min(later, key=lambda item: item[:2])[2] if later else None
 
 
-def _develop_rule(history: History, at: int, *, own: bool) -> Opened | None:
-    """Develop's rule (`store.pull_of_branch` of c592324a, the base of #4598) for these histories, by the task's rows
-    (`own`) or by the others': every creation stored as succeeded opened its pull request at its row - a recovered one
-    too, since develop reads neither `found_again` nor `opened_at` -, so the rows of a number from one creation to the
-    next are one pull request (no two of these rows name two IDs, branches or repositories, and the rows before the
-    first creation name no branch: no candidate). One of the scope is none where the next creation of its number came
-    at or before the push (over), or where its newest state at or before the push is closed (at the same moment open
-    over closed) and the device did not open it again after the push; else it is placed by that reopening, by its
-    opening after the push, or, open at it, by its creation (the newest first). The first by place, then by number."""
-    best: tuple[tuple[bool, int], int, Opened] | None = None
-    kept = [row for row in history.rows if row.outcome == "succeeded"]
-    for number in sorted({row.pull.number for row in kept}):
-        rows = sorted((row for row in kept if row.pull.number == number), key=lambda row: row.at)
-        made = [row for row in rows if row.kind == CREATE]
-        for place, creation in enumerate(made):
-            following = made[place + 1].at if place + 1 < len(made) else math.inf
-            if (creation.task == OWN) != own or following <= at:
-                continue
-            part = [row for row in rows if creation.at <= row.at < following]
-            before = [(row.at, row.state == "open") for row in part if row.state is not None and row.at <= at]
-            key: tuple[bool, int]
-            if before and not max(before)[1]:
-                again = [row.at for row in part if row.kind == UPDATE and row.state == "open" and row.at > at]
-                if not again:
-                    continue
-                key = (True, min(again))
-            else:
-                key = (True, creation.at) if creation.at > at else (False, -creation.at)
-            if best is None or (key, number) < best[:2]:
-                best = (key, number, creation.pull)
-    return None if best is None else best[2]
+Proving = Callable[..., Awaitable[tuple[Any, ...] | None]]
+"""`store.proof_of_branch` or develop's (`develop_pull.develop_proof`)."""
+Meant = frozenset[Opened] | None
+"""The pull requests of the rows that name one with its branch among the rows an answer judged (`_pulls_meant`)."""
 
 
-async def _rule(
-    conn: AsyncConnection[Any], history: History, start: datetime, at: int, *, others: bool
-) -> Opened | None:
-    """The rule's answer (`store.proof_of_branch`) for the push of `OWN` at `at`: the pull request of the creation
-    among the rows it judged (one creation only: no two pull requests share them, `_history`)."""
-    found = await store.proof_of_branch(
-        conn, OWN, history.repo, "b", at=start + timedelta(seconds=at), others=others, head_repo=history.repo
-    )
+def _pulls_meant(history: History, found: tuple[Any, ...] | None) -> Meant:
+    """The pull requests the answer `found` meant: those of its creations, reads as a pull request and merge
+    preparations (a closing, a reopening or a read as an issue names no branch, and develop holds it in every pull
+    request that may be open then)."""
     if found is None:
         return None
     by_id = {row.id: row for row in history.rows}
-    made = [by_id[operation] for operation in found[1] if by_id[operation].kind == CREATE]
-    assert len({id(row.pull) for row in made}) == 1, (history.repo, at, found)
-    return made[0].pull
+    return frozenset(by_id[made].pull for made in found[1] if made in by_id and by_id[made].kind in NAMING)
 
 
-def _named(pull: Opened | None) -> str:
-    if pull is None:
+async def _pushed(
+    conn: AsyncConnection[Any], history: History, start: datetime, push: tuple[int, int | None]
+) -> tuple[Meant, Meant, Meant, Meant]:
+    """For the push of `OWN` to `b`: the rule's answer by the task's rows and its final one (by the others' rows where
+    the task's give none), then develop's two."""
+    at, head_id = push
+    asked: dict[str, Any] = {"at": start + timedelta(seconds=at), "head_repo": history.repo}
+    asked["head_repo_id"] = head_id
+    found: list[Meant] = []
+    proofs: tuple[Proving, Proving] = (store.proof_of_branch, develop_proof)
+    for prove in proofs:
+        own = _pulls_meant(history, await prove(conn, OWN, history.repo, "b", others=False, **asked))
+        if own is None:
+            found += [own, _pulls_meant(history, await prove(conn, OWN, history.repo, "b", others=True, **asked))]
+        else:
+            found += [own, own]
+    return found[0], found[1], found[2], found[3]
+
+
+def _named(meant: Meant) -> str:
+    if meant is None:
         return "none"
-    return f"#{pull.number} of life {pull.life} by {pull.task[:8]}, {pull.stored}, open {pull.spans}"
+    return " and ".join(
+        f"#{pull.number} of {pull.branch} in life {pull.life} by {pull.task[:8]}, {pull.stored}, open {pull.spans}"
+        for pull in sorted(meant, key=lambda pull: (pull.life, pull.number))
+    )
 
 
-def _purposes(history: History, at: int) -> set[str]:
-    """What of the purpose of these histories (`PURPOSES`) the push at `at` reaches, besides `another_task`."""
+def _purposes(history: History, push: tuple[int, int | None]) -> set[str]:
+    """What of the purpose of these histories (`PURPOSES`) the push reaches, besides `another_task`."""
+    at, head_id = push
     found: set[str] = set()
     for pull in history.pulls:
         if pull.stored == "recovered":
@@ -1605,75 +1663,163 @@ def _purposes(history: History, at: int) -> set[str]:
                 found.add("push_at_skew_of_a_recovery")
         if abs(at - pull.spans[0][0]) == SKEW:
             found.add("push_at_skew_of_an_opening")
-    if any(row.kind == UPDATE and row.state == "open" for row in history.rows):
+        if pull.branch != "b":
+            found.add("other_branch")
+    rows = [row for row in history.rows if row.outcome == "succeeded"]
+    named = {"read_of_a_pull_request": READ, "merge_preparation": MERGE}
+    found |= {purpose for purpose, kind in named.items() if any(row.kind == kind for row in rows)}
+    if any(row.kind == UPDATE and row.params["state"] == "open" for row in rows):
         found.add("reopened")
-    old = any(row.pull.life == 0 and row.kind == UPDATE for row in history.rows)
-    recovered = any(pull.life == 1 and pull.stored == "recovered" for pull in history.pulls)
-    if history.gone is not None and old and recovered:
-        found.add("made_anew_with_an_old_closing")
+    if any(row.kind == CREATE and (row.result or {}).get("existing") for row in rows):
+        found.add("adopted")
+    found |= {f"outcome_{row.recorded[0]}" for row in rows if row.recorded is not None}
+    ids = any("head_repo_id" in (row.result or {}) for row in rows if row.kind in NAMING)
+    found |= {"head_ids_absent"} if head_id is None else ({"head_ids_present"} if ids else set())
+    if history.gone is not None:
+        found.add("made_anew")
+        old = any(row.pull.life == 0 and row.kind == UPDATE for row in rows)
+        if old and any(pull.life == 1 and pull.stored == "recovered" for pull in history.pulls):
+            found.add("made_anew_with_an_old_closing")
     return found
 
 
 async def _compared(conn: AsyncConnection[Any], histories: list[History], start: datetime) -> tuple[list[str], str]:
-    """Every push of every history, the rule against develop's and the truth (the test below): the failures and what
-    the pushes reached."""
+    """Every push of every history, the rule against develop's own and the truth (the test below): the failures and
+    what the pushes reached."""
     failures: list[str] = []
     reached: Counter[str] = Counter()
     asked = equal = linked = 0
     for history in histories:
-        for at in history.pushes:
-            right = _true_pull(history, at)
-            own = await _rule(conn, history, start, at, others=False)
-            head = own if own is not None else await _rule(conn, history, start, at, others=True)
-            old_own = _develop_rule(history, at, own=True)
-            old = old_own if old_own is not None else _develop_rule(history, at, own=False)
-            asked, equal, linked = asked + 1, equal + (head is old), linked + (head is not None)
-            reached.update(_purposes(history, at) | ({"another_task"} if own is None and head is not None else set()))
-            seen = f"{history.repo} at {at}: right {_named(right)}; develop {_named(old)}; rule {_named(head)}"
-            if right is not None and old is right and head is not right:
+        for push in history.pushes:
+            right = _true_pull(history, push[0])
+            true = None if right is None else frozenset({right})
+            own, head, old_own, old = await _pushed(conn, history, start, push)
+            asked, equal, linked = asked + 1, equal + (head == old), linked + (head is not None)
+            other = {"another_task"} if own is None and head is not None else set()
+            reached.update(_purposes(history, push) | other)
+            seen = f"{history.repo} at {push}: right {_named(true)}; develop {_named(old)}; rule {_named(head)}"
+            if true is not None and old == true and head != true:
                 failures.append("develop right, the rule not: " + seen)
-            if head is not None and head is not right and head is not old:
+            if head is not None and head != true and head != old:
                 failures.append("a wrong link develop did not give: " + seen)
-            if own is None and head is not None and old_own is not None:
-                failures.append("another task's pull request where develop's own rows gave one: " + seen)
-    if asked <= 600 or any(reached[purpose] < 5 for purpose in PURPOSES):
+            if own is None and head is not None and head != true and old_own is not None:
+                failures.append("another task's wrong pull request where develop's own rows gave one: " + seen)
+    if asked <= 800 or any(reached[purpose] < 5 for purpose in PURPOSES):
         failures.append(f"too few pushes or purposes reached: {asked} pushes, {dict(reached)}")
     return failures, f"{asked} pushes, {linked} linked, {equal} as develop, reached {dict(reached)}"
 
 
-def test_recovered_rows_never_give_a_link_develop_did_not_give(rig: Rig) -> None:
-    """Review 2 of #4598 at de3a2718: the rule against develop's (`_develop_rule`) over generated histories (`_history`,
-    fixed seeds): recoveries of a creation whose answer was lost, with and without `opened_at`, a repository made anew
-    whose old pull request of the number has a closing that names no branch, two tasks, closings and reopenings, the
-    resolution delayed past the task's own wait (the others' rows where the task's own name none) and pushes exactly
-    `SKEW` s and one second around an opening or a recovery; and the two examples of the review (`_examples`). Where
-    develop gives the true pull request, the rule gives the same; it gives no wrong one develop did not give; and where
-    the task's own rows give none, it takes no other task's pull request where develop's own rows gave one. A recovered
-    creation is the opening of its pull request at its row, as on develop (ADR-650, addendum of 2026-12-31)."""
+Written = tuple[int, str, dict[str, Any], dict[str, Any]]
+"""A row of `DIFFERING`: its second, type (`merged`: that outcome of the creation at the second `params["of"]`),
+params beyond the repository and result."""
+
+
+def _seen(at: int, branch: str, head: int) -> Written:
+    """A read of #1 of `branch` whose head lies in the repository of ID `head`, open."""
+    return (at, READ, {"number": 1}, {"head": {"ref": branch}, "state": "open", "head_repo_id": head})
+
+
+DIFFERING: dict[str, tuple[list[Written], str, int, int]] = {
+    "merged_half": (
+        [
+            (1, CREATE, {"head": "a", "base": "develop"}, {"number": 1, "id": 1001, "head_repo_id": 5}),
+            _seen(2, "b", 7),
+            (3, CREATE, {"head": "b", "base": "develop"}, {"number": 1, "id": 2001, "existing": True}),
+            _seen(4, "b", 7),
+            (5, "merged", {"of": 3}, {}),
+        ],
+        "b",
+        6,
+        7,
+    ),
+    "third": ([_seen(1, "a", 5), _seen(2, "b", 7), _seen(3, "a", 5), _seen(4, "c", 9)], "a", 5, 5),
+    "third_begun": ([_seen(1, "a", 5), _seen(2, "b", 7), _seen(4, "a", 5), _seen(5, "c", 9)], "c", 3, 9),
+}
+"""The only histories where the rule may answer otherwise than develop (findings (a) and (b) of Review 2 of #4532,
+`test_involvement.test_every_row_of_a_pull_request_counts_for_all_of_it`): its rows, the branch, second and ID of the
+head's repository of the push of `OWN`. `merged_half`: the merge of an adoption stored without the ID of its head's
+repository between two reads that name one; develop links the push after the merge to the reads' group of the merged
+pull request, the rule to none. `third`: #1 of `a` read between two reads of #1 of `b` (they interleave), then #1 of
+`c`; develop links the push to `a` to the first one, which the third ended, the rule to none. `third_begun`: a push to
+`c` between the reads of `a`; develop links it to the third one, which began only after the last read of `a`, the rule
+to none."""
+
+
+def _written(name: str, rows: list[Written]) -> History:
+    """The history of `DIFFERING` `name`: its rows, all of `OWN`, held by one pull request the comparison does not
+    read."""
+    history = History(f"owner/differing-{name}", None, [Opened(1, 0, OWN, "b", [(0, LATE)])])
+    by_second: dict[int, Kept] = {}
+    for at, kind, params, result in rows:
+        if kind == "merged":
+            by_second[params["of"]].recorded = ("merged", at)
+            continue
+        by_second[at] = Kept(at, OWN, kind, "succeeded", history.pulls[0], {"repo": history.repo, **params}, result)
+        history.rows.append(by_second[at])
+    return history
+
+
+async def _kept(ck: Any, histories: list[History], start: datetime) -> None:
+    """Every row of the histories, with the outcomes recorded of their creations."""
+    inserts = [
+        (
+            *(row.id, session_id(1), row.task, WG, ORG, row.kind, row.outcome, Jsonb(row.params)),
+            None if row.result is None else Jsonb(_github_times(row.result, start)),
+            start + timedelta(seconds=row.at),
+        )
+        for history in histories
+        for row in history.rows
+    ]
+    recorded = [
+        (row.id, row.recorded[0], *[start + timedelta(seconds=row.recorded[1])] * 2)
+        for history in histories
+        for row in history.rows
+        if row.recorded is not None
+    ]
+    async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+        await cur.executemany(STATED, inserts)
+        await cur.executemany(OUTCOME, recorded)
+
+
+def test_the_rule_never_does_worse_than_develop_over_generated_histories(rig: Rig) -> None:
+    """Review 1 of #4598 at 1ab81b29: the rule against develop's own (`develop_pull.develop_proof`, a true copy of its
+    statements and functions) over generated histories (`_history`, fixed seeds): creations at the opening, recovered
+    with and without `opened_at`, adopted or unseen, with and without the IDs of the pull request and of its head's
+    repository, their outcomes `merged` and `closed`, closings and reopenings without a branch, reads as an issue and
+    as a pull request, merge preparations, another branch under the numbers, a repository made anew, two tasks, the
+    resolution delayed past the task's own wait (the others' rows where the task's own name none), and pushes with and
+    without the ID of their repository, exactly `SKEW` s and one second around an opening or a recovery; and the two
+    examples of Review 2 of #4598 at de3a2718 (`_examples`). Where develop gives the true pull request, the rule gives
+    the same; it gives no wrong one develop did not give; and where the task's own rows give none, it takes no other
+    task's wrong pull request where develop's own rows gave one. The only histories where it answers otherwise are
+    named (`DIFFERING`): there develop links the push and the rule does not."""
 
     async def body(env: Any) -> None:
         ck = await ckit(env)
         start = ck.contexts.now() - timedelta(days=1)
         examples = _examples()
         histories = [_history(random.Random(9000 + seed), seed) for seed in range(HISTORIES)]
-        histories += [history for history, _right in examples]
-        inserts = [
-            (
-                *(row.id, session_id(1), row.task, WG, ORG, row.kind, row.outcome, Jsonb(row.params)),
-                None if row.result is None else Jsonb(_github_times(row.result, start)),
-                start + timedelta(seconds=row.at),
-            )
-            for history in histories
-            for row in history.rows
-        ]
-        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
-            await cur.executemany(STATED, inserts)
+        differing = {
+            name: (_written(name, rows), branch, at, head) for name, (rows, branch, at, head) in DIFFERING.items()
+        }
+        kept = [*histories, *(history for history, _right in examples), *(item[0] for item in differing.values())]
+        await _kept(ck, kept, start)
         async with ck.contexts.sessions.transaction() as conn:
             failures, stats = await _compared(conn, histories, start)
             for history, right in examples:
-                own = await _rule(conn, history, start, 100, others=False)
-                if own is not history.pulls[right]:
+                own, _head, _old_own, _old = await _pushed(conn, history, start, (100, None))
+                if own != frozenset({history.pulls[right]}):
                     failures.append(f"{history.repo}: the rule names {_named(own)}")
+            for name, (history, branch, at, head) in differing.items():
+                asked: dict[str, Any] = {
+                    "at": start + timedelta(seconds=at),
+                    "head_repo": history.repo,
+                    "head_repo_id": head,
+                }
+                rule = await store.proof_of_branch(conn, OWN, history.repo, branch, others=False, **asked)
+                old = await develop_proof(conn, OWN, history.repo, branch, others=False, **asked)
+                if rule is not None or old is None:
+                    failures.append(f"{name}: the rule {rule}, develop {old}")
         print(stats)
         assert failures == [], failures[:5]
 
