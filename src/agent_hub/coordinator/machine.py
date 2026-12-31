@@ -1855,7 +1855,7 @@ def _beside(facts: Facts, order: Order) -> bool:
     """While the hub leads, a review the session started itself (`Facts.own_review_since`) is the one the undelivered
     review job `order` asks for: hub and session acted at the same time, so the job is withdrawn and no second review of
     the head starts. Only one started within `DELIVERY_BOUND` before the job or after it: an older one was known when
-    the job was ordered, which is then the run's next start after `REVIEW_WAIT`."""
+    the job was ordered, whose text says whether that review answers it (`texts.OWN_REVIEW`)."""
     if order.kind not in (REVIEW_1, REVIEW_2):
         return False
     own = _own_review(facts, cast(int, order.run))
@@ -1863,13 +1863,18 @@ def _beside(facts: Facts, order: Order) -> bool:
 
 
 def _own_review(facts: Facts, run: int) -> datetime | None:
-    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`,
-    None without one. The hub knows no run of a review, but Review 2 starts only after the result of Review 1: one that
-    is older is the head's Review 1, whose subagent may run on for a moment after its result."""
-    own = facts.own_review_since
-    if not facts.leads or own is None:
+    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`
+    (`_of_run`), None without one."""
+    return _of_run(facts, run, facts.own_review_since) if facts.leads else None
+
+
+def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None:
+    """`created`, when a review that runs was created, if it can be review run `run`, else None. The hub knows no run
+    of a review, but Review 2 starts only after the result of Review 1: one that is older is the head's Review 1, whose
+    subagent may run on after its result."""
+    if created is None or (run == 2 and facts.review1 is not None and created <= facts.review1.at):
         return None
-    return None if run == 2 and facts.review1 is not None and own <= facts.review1.at else own
+    return created
 
 
 def _rows_over(facts: Facts, state: State) -> bool:
@@ -2603,8 +2608,8 @@ def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
     (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
-    head (`_own_review`)."""
-    busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
+    head (`_own_review`); neither is a Review 2 when it is older than the result of Review 1 (`_of_run`)."""
+    busy = _of_run(facts, run, facts.reviewing_since) if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
     return facts.helpers_read and runs and now - since <= REVIEW_WAIT
