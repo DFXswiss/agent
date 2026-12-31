@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 
 from agent_hub.sessions import rows as hub_rows
-from agent_platform import sessions, tasks, terminal, window
+from agent_platform import diagnose, sessions, tasks, terminal, window
 from agent_platform.account import Account
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
@@ -1368,9 +1368,9 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
          "The model provider refused the session's last request for a while; its turn goes on by itself."),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "continues"},
-         window.REASONS["task_continues"]),
+         diagnose.REASONS["task_continues"]),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "working", "hub_next": "unknown"},
-         window.REASONS["task_unknown"]),
+         diagnose.REASONS["task_unknown"]),
         ({"state": "working"}, {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "works"},
          "The session works."),
         # the record of another task, and a record that needs nobody, say nothing of their own
