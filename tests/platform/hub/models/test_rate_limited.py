@@ -71,10 +71,11 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     _settings(keys, "subscription")
     best, next_, third = program.shared(keys, 10, 0), program.shared(keys, 20, 0), program.shared(keys, 30, 0)
     sessions = [_started(keys, program)[0] for _ in range(4)]
-    # the owner's ranking (ADR-818 amendment 2026-12-16): all of them on the highest figure, placements break ties only
-    assert {_on(keys, session) for session in sessions} == {("subscription", SHARED, best, None)}
+    # spread by the quota left for one more session (ADR-818 amendment of 2026-12-31)
+    assert [_on(keys, session)[2] for session in sessions] == [best, next_, third, best]
+    before = {session: _on(keys, session) for session in sessions[1:]}
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)  # past the grace of the placement
-    refused, other = sessions[0], sessions[1:]
+    refused = sessions[0]
     # the push itself decides nobody again (it stays as fast as before, ADR-1191) ...
     at = _refused(keys, refused, review=False)
     assert _on(keys, refused) == ("subscription", SHARED, best, None)
@@ -87,7 +88,7 @@ def test_a_refused_session_leaves_its_subscription_for_the_next_by_the_figure(
     assert found[best]["until"] == format_time(at + limits.DEFER)
     assert (found[next_]["reason"], found[third]["reason"]) == (None, None)
     # nobody else moves: the deferral of a `429` still holds for new placements only
-    assert {_on(keys, session) for session in other} == {("subscription", SHARED, best, None)}
+    assert {session: _on(keys, session) for session in before} == before
     # a refusal on the next subscription moves it on again, although it acted on the first within `limits.ONE_ACT`
     keys.hub.clock.advance(limits.GRACE.total_seconds() + 1)
     _refused(keys, refused)

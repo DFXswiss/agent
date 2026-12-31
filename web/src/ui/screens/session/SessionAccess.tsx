@@ -3,7 +3,7 @@
 // `GET /v1/sessions/{id}`): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." The figure is the
 // figure "net free" of "My subscriptions" the decision was made with, written as that page writes it (`freeText`);
 // that it was the most is the hub's statement (`mostFree`) - nothing is computed or compared here (E-58). So is
-// `inFlight`: another subscription had the higher figure and the sessions started on it since its reading put it
+// `inFlight`: another subscription had the higher figure and the sessions already on it put it
 // behind the chosen one - then the line says that instead of "the most". A session that keeps its subscription, one
 // on its owner's own access or on DFX access, one that waits on a subscription it cannot use now and one without any
 // access say so with the hub's reason - for a session without an access with the text of the error catalog for that

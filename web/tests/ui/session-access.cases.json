@@ -55,7 +55,7 @@
       "chosen": { "free_percent": 75, "rank": 75 },
       "more": { "most_free": true, "in_flight": true },
       "key": "decision.chosen.flight",
-      "text": "Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it.",
+      "text": "Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions already on that one were counted against it.",
       "wait": null
     },
     {

@@ -190,13 +190,13 @@ describe('why a session runs on its subscription', () => {
   });
 
   it('says that the starts in flight decided when the hub says so', async () => {
-    // the scenario of `test_explain.py`: 75 % free chosen, 80 % free with one placement since its reading behind it
-    const behind = candidate(80, { subscription_id: SUB, placements: 1, rank: 70 });
+    // 75 % free chosen, 80 % free with one session already on it behind it
+    const behind = candidate(80, { subscription_id: SUB, placements: 1, rank: 40 });
     const chosen = candidate(75, { source: 'file', label: 'max-01' });
     const found = await line(decision(chosen, { in_flight: true, candidates: [behind] }));
     expect(found).toHaveTextContent(
-      'Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions started on' +
-        ' that one since its reading were counted against it.',
+      'Runs on max-01 – 75% free. Another subscription it may use had more free quota; the sessions already on' +
+        ' that one were counted against it.',
     );
     expect(found).not.toHaveTextContent('the most of the subscriptions');
     // nothing is compared here: without the hub's statement the same figures read "the most"

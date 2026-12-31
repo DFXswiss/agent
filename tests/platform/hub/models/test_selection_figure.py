@@ -1,11 +1,11 @@
-"""U-HUB-models (ADR-818 amendment 2026-12-16, the owner's rule): at every selection of a subscription - a main
+"""U-HUB-models (ADR-818 amendments of 2026-12-16 and 2026-12-31): at every selection of a subscription - a main
 session, a child session such as a review, a retry, the end of a wait - the hub takes the eligible subscription with
-the highest product of the share left of its 5-hour window and the share left of its week, across the owner's own
-subscription, the organization's further subscriptions and those of the operator's pool. No owner, parent, current
-access, source or placement outweighs a higher figure; ties go by placements, then key; a subscription without a
-reading never outranks a measured one; refused, login-required and used-up ones never compete. Authorization, the
-crossing rules, the pinned combination and the catalog stay as they are, and a running session is never moved for a
-higher figure.
+the most left for one more session: the product of the share left of its 5-hour window and the share left of its week,
+divided by one more than the sessions on it, across the owner's own subscription, the organization's further
+subscriptions and those of the operator's pool. No owner, parent, current access or source outweighs a higher share;
+ties go by placements, then key; a subscription without a reading never outranks a measured one; refused,
+login-required and used-up ones never compete. Authorization, the crossing rules, the pinned combination and the
+catalog stay as they are, and a running session is never moved for a higher share.
 
 The model picker (`GET /v1/orgs/{org}/models`, ADR-641 section 4) judges the same subscriptions by the same rules and
 names the same states for both agent programs: the caller's own one, those of the organization and the crossing rules
@@ -86,8 +86,9 @@ def _shared(keys: Keys, five: float | None = None, week: float | None = None) ->
 
 def _figure(keys: Keys, session: str, key: str) -> float:
     found = _candidates(keys, session)[key]
-    assert found["free"] == found["rank"]  # the log shows the figure the choice compares
-    return float(found["rank"])
+    # the log shows the true quota, and beside it the share the choice compares
+    assert found["rank"] == pytest.approx(found["free"] / (1 + found["placements"]))
+    return float(found["free"])
 
 
 def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> None:
@@ -140,6 +141,10 @@ def test_the_own_and_the_organizations_subscription_compete_by_their_figures(
     alone = program.session(keys)
     assert _decide(keys, alone, _now(keys), applied=True) == Order("subscription", SHARED, shared)
     program.own(keys, 20, 60)  # 80 % x 40 % = 32 %
+    # the first session has ended and a new reading holds what it used: nobody is on the organization's one now
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", alone)
+    _wait(keys, 1)
+    _shared_reading(keys, shared, 40, 40)
     crossing = program.session(keys)
     assert _decide(keys, crossing, _now(keys), applied=True) == Order("subscription", SHARED, shared)
     assert _figure(keys, crossing, shared) == pytest.approx(36.0)
@@ -300,19 +305,40 @@ def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys, prog
 
 
 @programs.both
-def test_placements_in_flight_never_invert_the_order_of_the_figures(keys: Keys, program: programs.Program) -> None:
-    """Many concurrent starts land on the subscription with the higher figure until a reading changes it: the old
-    penalty of 10 points per placement would have sent the third start to the lower one."""
+def test_concurrent_starts_spread_by_the_figures(keys: Keys, program: programs.Program) -> None:
+    """Many concurrent starts share the subscriptions by their quota: before the amendment of 2026-12-31 all of them
+    landed on the one with the higher figure until a reading changed it, and emptied it together."""
     _settings(keys, "subscription")
     high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
     sessions = [program.session(keys, keys.issuer if n % 2 else None) for n in range(6)]
-    for n, session in enumerate(sessions):
-        assert _decide(keys, session, _now(keys) + timedelta(seconds=n + 1), applied=True) == Order(
-            "subscription", SHARED, high
-        )
+    orders = [
+        _decide(keys, session, _now(keys) + timedelta(seconds=n + 1), applied=True)
+        for n, session in enumerate(sessions)
+    ]
+    assert orders == [Order("subscription", SHARED, key) for key in (high, low, high, low, high, low)]
     found = _candidates(keys, sessions[-1])
-    assert (found[high]["placements"], found[high]["rank"]) == (5, pytest.approx(36.0))
-    assert (found[low]["placements"], found[low]["rank"]) == (0, pytest.approx(32.0))
+    assert (found[high]["placements"], found[high]["rank"]) == (3, pytest.approx(9.0))
+    assert (found[low]["placements"], found[low]["rank"]) == (2, pytest.approx(32 / 3))
+
+
+@programs.both
+def test_the_own_subscription_is_divided_by_its_own_sessions(keys: Keys, program: programs.Program) -> None:
+    """Like is compared with like: the sessions on the owner's marked subscription, whose orders name no key, divide
+    its figure as those on an organization's one divide that one's."""
+    _settings(keys, "auto", own_to_dfx=True)
+    program.own(keys, 0, 10)  # 90 %
+    shared = program.shared(keys, 0, 40)  # 60 %
+    orders = []
+    for _ in range(3):
+        _wait(keys, 1)
+        session = program.session(keys)
+        orders.append(_decide(keys, session, _now(keys), applied=True))
+    # 90 against 60, then 45 against 60, then 45 against 30
+    own = Order("subscription", "own")
+    assert orders == [own, Order("subscription", SHARED, shared), own]
+    session = program.session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) is not None  # 30 each: the own one stays, by the walk
+    assert _current(keys, session)[1:4] == ("subscription", "own", None)
 
 
 @programs.both
@@ -439,9 +465,9 @@ def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Ke
 @programs.both
 def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, program: programs.Program) -> None:
     """The same rule at every selection: a main session's start, a review child's creation, the end of a wait and a
-    move after the access was refused all take the highest figure."""
+    move after the access was refused all take the highest share."""
     _settings(keys, "subscription")
-    high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
+    high, low = program.shared(keys, 40, 40), program.shared(keys, 80, 80)  # 36 % and 4 %
     main = program.session(keys)
     assert _decide(keys, main, _now(keys), applied=True) == Order("subscription", SHARED, high)
     review = program.pinned(keys, _child(keys, main, model_id=OPUS))

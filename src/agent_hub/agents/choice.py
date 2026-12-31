@@ -38,9 +38,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
-  decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
+  decision judges it. The free one with the highest share for one more session wins - its selection figure divided by
+  one more than the sessions on it (`access.share`) -, then the fewest placements, then the ID
   (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
-  to one of the organization only when that has the higher figure (`access.outranks`) and the owner allows the crossing
+  to one of the organization only when that has the higher share (`access.outranks`) and the owner allows the crossing
   (`fallback_own_to_dfx`, `access.barred`): without it the organization's subscriptions do not serve an owner who has an
   own subscription, opened by a device or not; one its provider refused or that needs a login is none they have, also
   where no device opens it. A further record of the own sessions is an own one only on a device that takes such records
@@ -66,7 +67,7 @@ which subscription a session runs on is the access decision's, made anew for eve
   choices one after the other. It misses only a creation that chose and did not store its task yet, so at worst equal
   accesses get their tasks unevenly.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
-- **A tie favours no program**: equal figures, release times or numbers of sessions go to the fewest placements, then to
+- **A tie favours no program**: equal shares, release times or numbers of sessions go to the fewest placements, then to
   the smallest ID of the record, which names no program.
 - **A program counts only where it can run**: an access of the second program takes part only while a device of the
   workgroup runs that program and opens the record (`_devices`, `credentials.eligibility.owners_by_device`): an online
@@ -1034,8 +1035,13 @@ def _ranked(
                 reason,
                 free,
                 at,
-                # the order of a marked record names no key (`OWN_LIVE`), every other one names its record's ID
-                (counts[(draft.key, at)] if draft.key == draft.name else mine.get(draft.key, 0))
+                # the order of a marked record names no key (`OWN_LIVE`), every other one names its record's ID; the
+                # larger of the live ones and those since the reading, as in `access.candidates`
+                (
+                    max(live[draft.key].count, counts[(draft.key, at)])
+                    if draft.key == draft.name
+                    else mine.get(draft.key, 0)
+                )
                 + pending.get(draft.key, 0),
                 until,
             ),

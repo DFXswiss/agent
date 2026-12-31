@@ -12,8 +12,8 @@ task, the same for both:
   no device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
   with a platform device, as the walk takes it. A record its owner logged out of takes no part (`records.LOGGED_IN`).
-- The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
-  then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
+- The free subscription with the highest share for one more session wins (`access.choose`: the selection figure divided
+  by one more than the sessions on it, then the fewest placements, then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
   for no release (refused, in need of a login) last.
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
@@ -314,8 +314,10 @@ def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> l
         judged.append((item, reason, until, free, None if free is None else read_at))
     counts = access.counted(connection, NOBODY, live, [(item.key, at) for item, _reason, _until, _free, at in judged])
     return [
-        (item.program, access.Candidate(item.key, access.SHARED, reason, free, at, counts[(item.key, at)], until))
+        (item.program, access.Candidate(item.key, access.SHARED, reason, free, at, on, until))
         for item, reason, until, free, at in judged
+        # the larger of the live sessions and those since the reading, as in `access.candidates`
+        for on in (max(live[item.key].count, counts[(item.key, at)]),)
     ]
 
 
