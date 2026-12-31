@@ -225,11 +225,15 @@
             "$ref": "../common.json#/$defs/time"
           },
           "age_ms": {
-            "type": [
-              "integer",
-              "null"
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
             ],
-            "minimum": 0,
             "description": "how long before this answer the hub took the start, by the hub's clock alone, in milliseconds, rounded up; null when that clock was set back behind the start. The controller tells by it whether the pull request left the head after the start was given, and ends a start without an age (ADR-4463 point 13)"
           }
         },
