@@ -224,6 +224,7 @@ def test_sessions_that_are_not_paused_main_sessions_hold_the_vm(
     harness.sql("UPDATE runner.session SET depth = %s WHERE id = %s", (depth, holder))
     paused = harness.session(old.id, WG_A, "suspended")
     hook = Checkpoints(harness)
+    hook.busy.add(holder)  # a child of no known parent, and no word of the hub that the parent rests
     calls = len(harness.fake.ops())
 
     assert run_pass(harness, hook) == []
@@ -1073,6 +1074,7 @@ def test_nothing_is_paused_while_another_session_works_or_a_child_lives(harness:
     assert run_pass(harness, hook) == []
     assert hook.paused == []
     harness.sql("UPDATE runner.session SET state = 'suspended', depth = 1 WHERE id = %s", (working,))
+    hook.busy.add(working)  # no word of the hub that its parent, unknown here, rests
     assert run_pass(harness, hook) == []
     assert hook.paused == []  # a paused child holds its VM (it never moves)
     assert (harness.sql("SELECT state FROM runner.session WHERE id = %s", (idle,))[0]["state"]) == "idle"

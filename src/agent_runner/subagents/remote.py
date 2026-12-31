@@ -668,7 +668,8 @@ class Remote:
         the store (`_restore`)."""
         self.released: set[str] = set()
         """The children that began to end while they were `suspended` and that no `subagent.stop` of their parent ended:
-        their device ended them for a VM move (`turns.Turns.release`, ADR-093 addendum PR-4761). Their end is pinged
+        their device ended them for a VM move (`turns.Turns.release`, ADR-093 addendum PR-4761), or something else did
+        that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
         with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. In memory only: after
         a restart in between, the end repeats the ID of the last turn's ping, and `view` answers `stopped` all the
         same."""
