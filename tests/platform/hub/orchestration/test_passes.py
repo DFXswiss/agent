@@ -86,13 +86,16 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for reason in reasons
     }
     assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
-    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {"failed", "stopped"}
+    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {"failed", "stopped", None}
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task and the work itself wakes, also one that is added later
-    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {("done", "unstarted")}
+    # every reason but the start of a task, the work itself, an unknown state and the wait for the wake of an agent
+    # (ADR-4685: it ends by itself) wakes, also one that is added later
+    silent = {key for key, kind in found.items() if kind is None and key[0] != "working"}
+    waits = {("blocked", "wake_pending"), ("blocked", "wake_unknown")}
+    assert silent == {("done", "unstarted"), ("blocked", "pulls_unheard"), *waits}
 
 
 # --- the schedule ---

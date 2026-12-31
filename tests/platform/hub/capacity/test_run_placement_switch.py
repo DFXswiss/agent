@@ -11,6 +11,7 @@ admits no end of a run's stream. The switch is read only on these paths of place
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -90,6 +91,7 @@ def test_the_routes_of_placed_runs_do_not_exist_while_the_switch_is_off(scene: M
 def test_the_device_socket_admits_no_end_of_a_run_stream_while_the_switch_is_off(switches: Switches) -> None:
     """`StreamService._admit_run_end` answers no before any statement, so every `run.open` is refused."""
     service = SimpleNamespace(context=SimpleNamespace(config=SimpleNamespace(features=switches)))
+    service._admitted_peer = partial(StreamService._admitted_peer, service)  # type: ignore[arg-type]
     admitted = asyncio.run(
         StreamService._admit_run_end(service, UUID(PLACEMENT), UUID(PLACEMENT), "workspace", "target")  # type: ignore[arg-type]
     )

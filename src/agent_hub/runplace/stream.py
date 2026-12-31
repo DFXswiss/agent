@@ -15,10 +15,11 @@ and answers `run.paired` and `run.closed`; `agent_runner.runplace.stream` is the
 
 - `run.open {placement, phase, role}`: the end joins the phase `workspace` or `result` of the attempt in the role it
   names (`source` or `target`). The hub checks it once against the attempt's recorded row (`admitted`: the device holds
-  that role, the phase is open, the lease lives), in a worker thread, and refuses it with `run.closed {reason:
-  not_found}` otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`.
-  An end that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; beyond the places below an end is
-  refused `busy`.
+  that role, the phase is open, the lease lives), together with the other ends that ask at the moment and beside the
+  other streams of the socket (`agent_hub.stream.backlog`), and refuses it with `run.closed {reason: not_found}`
+  otherwise; a second end of a role is refused (`role_taken`). Once both ends joined, both get `run.paired`. An end
+  that waits longer than `PAIR_SECONDS` gets `run.closed {reason: unpaired}`; beyond the places below an end is refused
+  `busy`.
 - `run.credit {placement, phase, role, n}`: the receiving end grants the other end `n` more fragments. An end holds at
   most `WINDOW` fragments of credit; the hub counts it together with the fragments that still wait for the receiver,
   and a grant beyond that ends the transfer (`flow`).
