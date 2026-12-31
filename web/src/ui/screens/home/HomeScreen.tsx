@@ -4,8 +4,9 @@
 //
 // - The head "Home" with "Capture task" (the capture form of the Tasks page) and "New task with agent", the one control
 //   of the composer.
-// - The filter line (`PeriodFilter.tsx`): the one period of every chart of the page, in the address (`?range=`). The
-//   workgroup selector is no filter of the page - it chooses where a new task goes - and stays in the composer.
+// - The one period of every chart of the page (`PeriodFilter.tsx`), in the address (`?range=`) and in the header after
+//   the organization switcher (ADR-4707), so it takes no row of the page. The workgroup selector is no filter of the
+//   page - it chooses where a new task goes - and stays in the composer.
 // - The first tile (`DeployApprovals.tsx`, ADR-849 section 7): how many open deploy requests wait for the reader's
 //   approval, always there, also with 0.
 // - The composer (section 4.1), open while the organization has no task yet, and for a person
@@ -137,10 +138,16 @@ export function HomeScreen() {
   const [search] = useSearchParams();
   const former = formerTarget(org, search);
   if (former !== null) return <Navigate to={former} replace />;
+  // the one period of every chart of the page, in the header (ADR-3861, ADR-4707); it stays there while the page loads
+  // another organization
+  const filter = <PeriodFilter period={period} onPeriod={setPeriod} />;
   const loading = (
-    <p className="p-4" data-testid="home.loading">
-      {t('home.loading')}
-    </p>
+    <>
+      {filter}
+      <p className="p-4" data-testid="home.loading">
+        {t('home.loading')}
+      </p>
+    </>
   );
   // two checks (KOR-32): each condition on its own
   if (state === null) return loading;
@@ -237,8 +244,7 @@ export function HomeScreen() {
         }
         testId="home.head"
       />
-      {/* the one period of every chart of the page (ADR-3861) */}
-      <PeriodFilter period={period} onPeriod={setPeriod} />
+      {filter}
       {/* the first tile: the deploy requests that wait for the reader's approval (ADR-849 section 7) */}
       <DeployTile org={org} />
       {/* the composer near the head, reachable without scrolling (ADR-796 C2: with its model, device and attachment

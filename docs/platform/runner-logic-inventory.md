@@ -124,6 +124,8 @@ On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_wor
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
+On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
+On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -1022,7 +1024,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, rank, estimate, local-state
   - Where: `src/agent_runner/model/operator.py` `bind` (443)
-  - Decides: the choice of the pool entry (the subscription with the most free quota) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
+  - Decides: the choice of the pool entry (rule [E-73](KONZEPT.md#e-73)) is made by the hub (ADR-818, `agent_hub.models.access`); the device only binds the session to the entry the hub ordered and estimates nothing.
   - Package: WP-SUB
 - ID: MQ-26
   - Risk: high
@@ -2481,7 +2483,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command (the hub sends no `heavy` part any more, ADR-1929).
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a rerun or a person's new command, a heavy one never (ADR-4552).
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -4799,6 +4801,7 @@ covers that.
   - Decides: the device's own bounds of a placed test run (ADR-1776 sections 4 and 6): how often each side polls and reports, and how long one try of its stream waits for its partner and for the target's answer.
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
     Also how long a sender waits for its receiver's next credit, how much credit its end grants, how many whole records it holds for its reader, the size of one fragment on its socket, and how often a report to a hub that is away is tried again.
+    `stream.py` `RENEW_SECONDS` and `RENEW_AGAIN_SECONDS` and `relay.py` `OPEN_SECONDS` and `CLOSE_SECONDS`: when an end on the relay asks the hub for its next ticket, and how long its connection may take to open and to close (ADR-4674); who may join and for how long the hub decides with the ticket.
     `modelaccess.py` `POLL_SECONDS` and `WAIT_SECONDS`: how often a target asks for the relay grant of its run and how long at most before the run ends without its command (ADR-2970); its `SHELL_SECONDS`, the timeout of a short call into the run's VM, is transport (`not-decisions.json`).
     When the hub refuses the key because the attempt is bound to another one, the target gives the attempt back (`KEY_TAKEN`), and the hub decides where the run goes next.
     That count, `target.REPORT_TRIES`, is a transport retry of ADR-820 section 3 that the guard's word list does not name, so neither allow-list carries it; it bounds only `alive`, `refused` and `ended`, while `accepted` and `started`, which decide whether an attempt goes on, are asked until the hub answers (`target.UNTIL_ANSWERED`), so the hub's lease decides.
@@ -5379,12 +5382,14 @@ covers that.
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
+- Module: `src/agent_runner/ci/reports.py`
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
 - Module: `src/agent_runner/ci/starts.py`
-  - Items: none - relays the hub's starts of heavy checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
+  - Items: none - relays the hub's starts of light checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
 - Module: `src/agent_runner/ci/tail.py`
   - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`
@@ -6568,6 +6573,8 @@ covers that.
 - Module: `src/agent_runner/runplace/reconcile.py`
   - Items: none - follows the attempts the hub placed on this device from the desired state (ADR-1776 section 1)
     The hub names them only while its switch `placed_test_runs` is on (`src/agent_hub/features.json`).
+- Module: `src/agent_runner/runplace/relay.py`
+  - Items: WV-51
 - Module: `src/agent_runner/runplace/seal.py`
   - Items: none - sealing and signing of the order, the workspace parts and the result (ADR-1776 section 5)
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).

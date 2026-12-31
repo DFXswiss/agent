@@ -2212,6 +2212,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
   (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
   Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten.
+  Überholt seit 2026-12-30 (ADR-4554, unten): In der CI startet sie auch niemand von Hand.
   Das Label `CI`
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu.
   Ein Pull Request
@@ -2227,6 +2228,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
+  Der Start von Hand auf GitHub Actions ist seit 2026-12-30 entfallen (ADR-4554, unten).
   Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Für `DFXswiss/agent` gilt diese Ausnahme seit 2026-12-24 nicht (ADR-2559, unten).
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
@@ -2252,6 +2254,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
+  Seit 2026-12-30 läuft auf GitHub Actions keine aufwendige Suite mehr, auch nicht von Hand (ADR-4554, unten).
   Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Für `DFXswiss/agent` gilt sie nicht (ADR-2559, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
@@ -2301,7 +2304,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   protocol“) gilt für jedes Kern-Repository.
   Ein Feature-Pull-Request geht nach `develop`; die leichten Prüfungen nach
   dem Review-1-Kommentar seines Heads führen jeden leichten Test aus, den die Änderung berührt (Auswahl fail-closed);
-  ein berührter aufwendiger Test startet weiter nur von Hand.
+  ein berührter aufwendiger Test startet weiter nur von Hand (seit 2026-12-30 nur ausserhalb der CI, ADR-4554, unten).
   Der Release-Pull-Request `develop` → `staging` hat nur
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
@@ -2351,6 +2354,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
+- **Since 2026-12-30 [ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)** (owner order of the same day): no heavy suite runs as a workflow of the CI, neither by itself nor on an order, and no start of the hub runs one.
+  A check of the CI only judges the rows of the heavy runs.
+  The runs themselves happen in test VMs: the hub's measuring run and `python3 scripts/due_tests.py run`.
+  The sentences above that let a person start a heavy suite on GitHub Actions hold no more.
 
 <a id="e-60"></a>
 
@@ -3271,16 +3278,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-73"></a>
 
-### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent
+### E-73 – Der Hub wählt das Abo einer Session, nicht das Gerät: das Abo mit dem meisten freien Kontingent je Session
 
-- **Datum:** 2026-12-08
+- **Datum:** 2026-12-08, Wahl des Abos geändert 2026-12-31 (ersetzt die Fassung vom 2026-12-16)
 - **Regel:** Der Hub, nicht das Gerät, wählt für jede Session, auf welchem Abo – und allgemein auf welchem
   Modellzugang – sie läuft, und er entscheidet alles, was daraus folgt: den Wechsel, wenn ein Abo aufgebraucht,
   gesperrt, entzogen oder nicht mehr freigegeben ist, das Warten und die Pausen, die Folgen der Kontingent-Messungen
   und die Gründe, die Menschen sehen.
-  Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
-  Kontingent: seit der Regel des Auftraggebers vom 2026-12-16 (ADR-818, Ergänzung) das höchste ungerundete Produkt aus dem freien Anteil des 5-Stunden-Fensters und der Woche, über eigene, Organisations- und Operator-Abos; eine unvollständige Messung zählt als ungemessen, und laufende Starts entscheiden nur bei Gleichstand.
-  Geändert 2026-12-21 (ADR-818, Ergänzung vom 2026-12-21): ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz, sodass die Zahl der Wahl für jede lesbare Messung der Zahl „netto frei“ von „Meine Abos“ gleicht.
+  **Wahl des Abos:** Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem höchsten Wert aus (freier Anteil des 5-Stunden-Fensters × freier Anteil der Woche) ÷ (Zahl der Sessions, die gerade auf diesem Abo arbeiten oder ihm für einen Start zugeteilt sind, + 1).
+  Das gilt gleich für eigene, Organisations- und Operator-Abos, und der Wert wird ungerundet verglichen.
+  Ein Fenster, das eine lesbare Messung nicht meldet, zählt als ganz frei; ein Abo ohne Messung kommt nach jedem gemessenen.
+  **Einziger Ort:** Diese Regel steht nur hier.
+  Jeder andere Text, auch ein ADR, eine Spezifikation oder ein Kommentar im Code, verweist auf E-73 und wiederholt sie nicht; weicht einer ab, gilt E-73.
   Ein Runner-Gerät führt die Entscheidung nur aus; es
   enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
   Jede Entscheidung ist zentral
@@ -3300,7 +3309,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral.
   Schärft
   [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
-  sehen, ist die Zahl, nach der gewählt wird.
+  sehen, geht in die Wahl ein, geteilt nach der Regel oben.
   Folgt [E-58](#e-58) (Berechnungen gehören in den Hub).
   Ist der erste
   gebaute Teil von [E-76](#e-76) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
@@ -3308,7 +3317,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
-- **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
+- **Umsetzung:** gebaut bis auf die Wahl des Abos nach der Regel vom 2026-12-31 ([Offene Abweichungen](#d-offen)) – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
@@ -5198,6 +5207,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
     welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
   - Schließt: Entscheid des Auftraggebers, KOR-47
+- Regel / Stelle: [E-73](#e-73) Wahl des Abos
+  - Gebauter Stand heute: Der Hub vergleicht nur das freie Kontingent; die Zahl der Sessions entscheidet erst bei Gleichstand (`agent_hub.models.access.order_key`), und mehrere Kommentare im Code wiederholen die frühere Regel.
+  - Schließt: der Code-PR zur Regel vom 2026-12-31, erste Fassung in Pull Request #4726
 - Regel / Stelle: [E-103](#e-103) Zuweisung der Repositories
   - Gebauter Stand heute (`develop` 9daef3ca): Die Liste der Repositories einer Workgroup liegt versiegelt in `settings.workgroup`, der Hub kann sie nicht lesen, und nur das Gerät prüft sie; eine leere Liste erlaubt jedes Repository, das die GitHub-Verbindung erreicht ([ADR-054](adr/054-repository-list-optional.md)).
     Die Lese-Routen zu Pull Requests, Repositories und GitHub-Eigentümern verlangen nur die Mitgliedschaft in der Organisation, auch für private Repositories.
@@ -5214,7 +5226,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
-    [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at the places that carry such an event, `README.md` the poll of `agent knock`.
+    [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
@@ -5656,6 +5668,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)); V2 für `test.run`: [ADR-1776](adr/1776-placed-test-runs.md);
     für Arbeits-VM, Testlauf, Browser-VM, CI-Check und Kind-Session die Pakete ML-18, ML-19, ML-20 und ML-17 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 vor allen anderen (Schärfung von E-78 vom 2026-12-22),
     mit dem Arbeitsverzeichnis nach [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-13 (Abschnitt „Placement of work on any device“, mit den Zahlen vom 2026-12-22);
+    die Daten zwischen zwei Geräten laufen seit [ADR-4674](adr/4674-data-between-two-devices-passes-a-process-of-its-own.md) (Entscheid des Auftraggebers vom 2026-12-31) über den Vermittler, einen eigenen Prozess des Hubs, statt durch den Hauptprozess;
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start auf einem anderen Gerät: ML-18 und ML-17; eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
     Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)

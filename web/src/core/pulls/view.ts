@@ -37,9 +37,9 @@
 //   `author`) – the person's own account or a company account – null when the row names none;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2): the commit status or check run
-//   `agent/migrations` of its head from the hub's row (`checks.migrationStatus`: passed, failed - "not mergeable" -
-//   or running); null for a closed or merged one and for a head without either.
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2): the hub's judgement of the
+//   migrations of its head from the hub's row (`migrations`: passed, failed - "not mergeable" - or running); null for
+//   a closed or merged one and for a head without a migration.
 import { httpsUrl } from '../operations/view';
 import type { HubReader, MigrationStatus, PullState } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';

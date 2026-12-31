@@ -321,6 +321,32 @@ def test_the_bounds_of_the_reads(monkeypatch: pytest.MonkeyPatch) -> None:
     assert list(migrations.REQUIRED) == [f"o/r@{TREE}"]
 
 
+def test_a_green_status_the_app_did_not_post_passes_no_migration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the hub cannot judge a migration, a `success` of any account passed it. A head without a migration, one
+    the hub judges and a status that is not green need no proof."""
+    asked: list[bool] = []
+
+    def state(word: str, files: Any, *, own: bool, client: FakeGitHub | None = None) -> str:
+        async def proven() -> bool:
+            asked.append(own)
+            return own
+
+        migrations.REQUIRED.clear()
+        statuses = [{"context": "agent/migrations", "state": word}]
+        read = Read(client or _declaring())
+        return str(run(migrations.state(read, "o/r", "develop", statuses, files, proven=proven)))
+
+    readme = [{"filename": "README.md", "status": "modified"}]
+    assert [state("success", files, own=False) for files in (ADDED, readme)] == ["success", "success"]
+    assert [state(word, None, own=False) for word in ("failure", "pending")] == ["failure", "pending"]
+    assert asked == []
+    broken: Any = migration_cases.files(b"{", None)
+    monkeypatch.setattr(migrations, "MAX_NEW", 0)
+    for files, client in ((ADDED, None), (None, None), (ADDED, broken)):
+        assert [state("success", files, own=own, client=client) for own in (True, False)] == ["success", "missing"]
+    assert asked == [True, False] * 3
+
+
 def test_the_requirements_of_a_blob_are_read_once() -> None:
     client = _declaring("-- requires: 0001_a\n")
     assert _state(client) == "success"
@@ -692,6 +718,16 @@ def test_a_held_guard_read_is_raised() -> None:
             run(guard.guarded(GuardRead(api), repo, number, pull, head))
         assert raised.value.code == "rate_limited"
     assert run(guard.guarded(GuardRead(guard_cases.Api({})), "o/r", 7, pull, head)).draft_hold == "none"
+
+
+def test_the_guard_asks_the_review_rules_at_the_tip_the_build_names() -> None:
+    """#4601: `rules_at` reaches the read of REVIEW.md; without it the recorded base is asked as before."""
+    repo, number, head = guard_cases.REPO, guard_cases.NUMBER, guard_cases.HEAD
+    tip, pull = "1" * 40, guard_cases.pull(head, False)
+    api = guard_cases.Api({f"/repos/{repo}/contents/REVIEW.md?ref={tip}": guard_cases.RateLimit()})
+    with pytest.raises(GitHubAppError):
+        run(guard.guarded(GuardRead(api), repo, number, pull, head, rules_at=tip))
+    assert run(guard.guarded(GuardRead(api), repo, number, pull, head)).review1 == "missing"
 
 
 def test_a_failing_file_list_and_a_policy_that_does_not_load(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -960,7 +960,8 @@ main session failed and no retry is pending; `closed` only by user action.
 A task works also while something of it runs whose end wakes it (ADR-4581, `agent_hub.sessions.derive.works_sql`): a subagent that starts or resumes, or an operation in `accepted` or `executing` of a session that has not ended (a test run, a review, a wait for checks).
 A session whose device failed (`interrupted_at`) counts in neither, so its task shows the failure as before, also while an operation of it stays `executing`.
 An operation counts neither while the device of its session is offline or retired nor while a live main session of the task is interrupted.
-The hub derives the state at a write of a session or an operation of the task; after a device went away or returned, which writes neither, the job `operations.expire` derives the tasks with a running operation whose stored state disagrees (`agent_hub.operations.jobs.settle_lagging`), within 30 seconds.
+The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired writes neither, so the subscriber of its signals (`device.presence`, `device.retired`; `agent_hub.sessions.signals`) derives the tasks with a running operation of a session on it at once.
+The job `operations.expire` compares beside that path: it logs and derives again a task with a running operation whose stored state disagrees (`agent_hub.operations.jobs.settle_lagging`).
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
 The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
@@ -2049,7 +2050,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the deliberate exception of an admin of the organization (`role`) for the checks of exactly `head` that did not pass and that GitHub did not require at the read `rules_read_at`, given with exactly one verified release approval and written in its transaction (ADR-1821 section 12, hub migration `20261224111936_release_page`, `agent_hub.release.exception`)
 - Table: `ci_start`
   - Columns: `id` PK, `org_id`, `wg_id`, `repo` text (`owner/name` in lower case, a listed and coordinated repository of the organization, or one it does not list whose pull request `pull_record_pull` keeps), `number` integer (> 0), `head_sha` text (40 or 64 lower-case hex),
-    `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`; a new start names at least one, and one that names a heavy check ends `refused`; only a row from before ADR-4552 may be empty, which meant every heavy check),
+    `checks` text[] (0-20 check names of `[a-z0-9][a-z0-9_-]{0,39}`; a new start names at least one, and one that names a heavy check is not stored where the head's facts name it heavy, else ends `refused`; only a row from before ADR-4552 may be empty, which meant every heavy check),
     `rerun` boolean (default false; true runs the named checks, at least one, again whatever their end was and always has an `actor_id`, hub migration `20261228231658_ci_start_rerun`),
     `past_review` boolean (default false; true: the Review 1 of the head was missing and an admin passed over it, always with an `actor_id` and never with `rerun`, hub migration `20261230054312_ci_start_past_review`),
     `unserved_by` uuid NULL (the first device whose CI controller reported that it does not serve the repository; the start stays open, the same migration),
@@ -2550,6 +2551,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `asked_at` NULL (when the hub last asked GitHub for the content of lists of the repository, the same on all of its files)
   - Keys: PK (`repo_id`, `branch`, `list`)
   - Notes: one list of a core repository on one branch (hub migration `20261226090000_core_lists`), written by the job `pulls.read` (`agent_hub.pulls.lists`) only when something changed; when GitHub was asked last is `core_repo.read_at`.
+    The hub migration `20261231035700_response_times_read_again` cleared the `refused_sha` of every list of response times refused as `unreadable`, so that the job reads it again.
     For a list with a folder of entries one ID stands for the file and the folder in `seen_sha`, `blob_sha` and `refused_sha`, and for the `production-values.csv` beside it where there is one (ADR-3245).
     The rows are current exactly while `blob_sha` = `seen_sha` and `failed_at` is NULL, and only of a repository and a branch that are still listed; every overwrite is kept by `hub.keep_row()` (bump column `asked_at`).
 - Table: `core_list_row` **(new, ADR-2784)**
@@ -2609,7 +2611,7 @@ The backup exports none of them: a restored hub projects its audit again.
     the sync of the list takes the repository locks of every repository whose `coordinated` it changes in the order of their keys before its first change (`agent_hub.pulls.sync.write_list`).
     `changed_at` is kept by the database for every writer (`hub.core_pull_changed()` before an insert or update of the row: the written `read_at` when a column but the bump columns changed; `hub.core_pull_changed_by()` after an insert of a `core_check` row of the head or a `core_review` row of the pull request, or an update that changes its state, result or head; none during a restore);
     the hub's own commit status `agent/hub` never moves it (hub migration `20261218195431_core_pull_changed_own_status`, ADR-1661 step 5);
-    nor does its entry `agent/light-checks` (hub migration `20261226132046_core_head_light`); `ci` and `ci_counts` leave both out (`agent_hub.pulls.derive.HUB_STATUSES`);
+    nor does its entry `agent/light-checks` (hub migration `20261226132046_core_head_light`); `ci` and `ci_counts` leave both out (`agent_hub.pulls.derive.HUB_STATUSES`), and the status a heavy check of an earlier CI controller left as well (`agent_hub.pulls.leftovers`, [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md));
     the check runs with which the hub shows a run (ADR-3794, `agent_hub.dfx_app.display`) have no row in `core_check` at all;
     nor does a change of only `ci`, `ci_counts` and the `class` and `merge_ready` derived from them, which a check moves through its own row (hub migration `20261218204032_core_pull_changed_ci`);
     nor does a change of only the derived `responsible_task` (hub migration `20261222190503_core_pull_responsible_task`, also during its back-fill);
@@ -2635,6 +2637,7 @@ The backup exports none of them: a restored hub projects its audit again.
     The webhook route writes it from a `check_run`, `check_suite` or `status` payload without a call to GitHub (the newer `updated_at` wins; a run or suite it holds is matched by `github_id`, a new one has `workflow` '' because the payload names no workflow).
     A check run whose App contradicts itself (ADR-3794) has a row of its own: its `workflow` is `app contradicts itself: ` with its GitHub ID, from the webhook route and for GitHub's merge commit from the build, and the CI rollup counts it beside the others of its name.
     The CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head but the hub's own statuses (`agent_hub.pulls.derive`).
+    That of `core_pull` also leaves out the status of a heavy check of the base's definition where the facts of the head name it (`core_pull_facts.facts`, `heavy_checks`, [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)); a branch has no base, so there it counts.
     A check suite is named by its app, so the webhook route keeps the suites of one app on one head (one per GitHub Actions workflow) in one row with `workflow` '', the newest suite winning; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of ADR-1137, kept on purpose).
 - Table: `core_review` **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `comment_id` NULL, `run` (1, 2), `head_sha` NULL, `result` (`no_defect`, `defects`, `invalid`), `defects` NULL (none exactly for `invalid`, above 0 exactly for `defects`), `model` NULL (run 2 only), `author`, `at`, `read_at`, `model_read`, `blocks_merge` boolean NULL, `record_id` NULL → `pull_record`
@@ -2656,6 +2659,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
     The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`, and `reviews_on_head`: no review comment counts through the visual baseline carry of an earlier head.
     The release pull request `staging` -> `main` of DFXswiss/agent also has `ignored_checks`: GitHub's IDs of the check runs (`runs`) and of the check suites (`suites`) of the workflows the trusted lifecycle ignores, and `red_checks` without them (ADR-1821 section 12).
+    Where the platform runs a repository's light checks and the `.agent/ci.json` at the tip of the base branch names heavy ones, `heavy_checks` holds their contexts (`agent/<name>`, sorted).
+    None runs in the CI, so the stored CI of the pull request, a workgroup's `checks_green` and a link's named checks leave their statuses out ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)); without the key every status counts.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
     Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
@@ -4523,6 +4528,7 @@ notices: {<session>: text}}`), not in a table of its own.
     A migration inside a transaction must not require one outside a transaction, which runs after it in the same run (rule `requires_outside`).
     Only the hub's series takes such files; the runner's store runs every file inside a transaction and refuses the header (rule `transaction`, the series in `migration_files.OUTSIDE_SERIES`).
     A migration of `RECORDED_ONLY` (ADR-111 addendum 2026-12-14) is recorded without running its text, inside and outside a transaction alike.
+    The row of a migration of `RENUMBERED`, whose file got another ID after a database had applied it, gets the version and the checksum of the file of today, and its text does not run again.
   - Runner: applied by `agent-runner` at start under advisory lock `742180200`
   - Guest: applied by `agent-guest` at start
 - Item: Version table

@@ -1,0 +1,75 @@
+"""E-87 (ADR-4550, ADR-1191): the read of a CI controller from the hub's mirror (`agent_hub.ghmirror.cireports`) answers
+every single call within 100 ms in the hub's process, and its statement stays within 100 ms, on a real PostgreSQL.
+
+Measured as `test_mirror_session_checks_timing` does, over its tables (`VOLUME`: the checks of a large organization's
+other commits and 100,000 deliveries the hub never stored). The commit read has more check runs and statuses of the App
+than one answer names, beside as many of others; the second one has none. Marked `timing`: it runs only in a measuring
+run (CONTRIBUTING, "Tests marked `timing`")."""
+
+from __future__ import annotations
+
+import gc
+
+import pytest
+
+from agent_hub.dfx_app import display
+from agent_hub.ghmirror import cireports
+from agent_hub.http import limits, timing
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contexts.test_core_pull_task import core_org, fresh_budget, ops
+from tests.platform.hub.contexts.test_mirror_ci_reports import Reports, scene
+from tests.platform.hub.contexts.test_mirror_session_checks_timing import TABLES, VOLUME
+from tests.platform.hub.ghmirror.support import HEAD, NEXT_HEAD
+from tests.platform.hub.quiet import quiet
+
+__all__ = ["core_org", "fresh_budget", "ops", "scene"]  # the fixtures of the modules they come from
+CALLS, WARM = 200, 5
+OWN = 400
+"""The check runs and the statuses the App has on the commit, and as many of another App and account."""
+REPORTED = """
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  fact_digest, seq, as_of, written_at, source, owner)
+SELECT 9000000 + k, 7, %(sha)s, 'agent/check-' || mod(k, 40), 9000000, CASE WHEN k <= %(own)s THEN %(app)s ELSE 778 END,
+  'invented', 'completed', 'success', sha256('f'), 1, now(), now(), 'delivery', 'invented-org'
+  FROM generate_series(1, 2 * %(own)s) k;
+INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source, owner)
+SELECT 9000000 + k, 7, %(sha)s, 'agent/check-' || mod(k, 40), 'success',
+  CASE WHEN k <= %(own)s THEN %(login)s ELSE 'someone' END, 1, now(), now(), 'delivery', 'invented-org'
+  FROM generate_series(1, 2 * %(own)s) k
+"""
+
+
+@pytest.mark.timing
+def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
+    scene: Reports, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
+        monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+    for statement in VOLUME.split(";"):
+        scene.write(statement)
+    app_id, slug = display.app()
+    named = {"sha": HEAD, "own": OWN, "app": app_id, "login": f"{slug}[bot]"}
+    for statement in REPORTED.split(";"):
+        scene.owner.execute(statement.encode(), named)
+    quiet(migrated_db, *(f"hub.{table}" for table in TABLES))
+    figures_now = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures_now)
+    timer = Timer(scene.ops.hub.app.middleware_stack)
+    monkeypatch.setattr(scene.ops.hub.app, "middleware_stack", timer)
+    late: list[tuple[str, float]] = []
+    for sha, runs, current in ((HEAD, cireports.RUNS_MAX, False), (NEXT_HEAD, 0, True)):
+        for index in range(WARM + CALLS):
+            if index == WARM:
+                gc.collect()
+                del timer.seen[:]
+            answer = scene.ask(sha)
+            assert (len(answer["check_runs"]), answer["current"]) == (runs, current)
+        print("timing ci-reports", runs, "ms max/p99/median", [round(value, 1) for value in figures(timer.seen)])
+        late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
+    statements = [item for item in figures_now.snapshot().statements if "ci-reports" in item.owner]
+    for item in sorted(statements, key=lambda found: -found.largest)[:4]:
+        print("timing statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:60])
+    assert [item for item in statements if "gh_position" in item.shape.text or "replay_until" in item.shape.text]
+    assert late == []
+    assert [(item.shape.text[:80], item.largest) for item in statements if item.largest >= BOUND_SECONDS] == []

@@ -43,14 +43,16 @@ from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import policy
 from agent_hub.merging.requests import PULL_OFF
 from agent_hub.orgs import rights
+from agent_hub.pulls import leftovers
 from agent_hub.records.lists import DECIDING
 
 Connection = psycopg.Connection[Any]
 READ_AUDIT = "read.workgroup.merge_conditions"
-VIEWED = ("approvals", "head_at", "check_details", check_rules.ROWS, hubfacts.EVIDENCE_CHECK)
+VIEWED = ("approvals", "head_at", "check_details", check_rules.ROWS, hubfacts.EVIDENCE_CHECK, leftovers.KEY)
 """The keys of the kept facts `PULL` reads, each exactly as the facts have it (Review 2 of #4245): the view shows the
 approvals, the time of the head and the details of the checks, and judges the facts by what `constraints.fact_states`
-reads of them (`hubfacts.fresh`: the state of the rows and the mark of the judged evidence). A JSON null stays null,
+reads of them (`hubfacts.fresh`: the state of the rows and the mark of the judged evidence; the heavy checks of the
+base's definition, whose statuses are no checks of the head, ADR-4552). A JSON null stays null,
 since the enforcement reads a key with null as present: dropped, facts with a mark of null read as facts without one
 and the view showed constraints as held that the enforcement refuses."""
 
@@ -58,8 +60,8 @@ PULL = (
     "SELECT r.id, r.org_id, p.state, p.base, p.head_sha,"
     " CASE WHEN p.mergeable_current THEN p.mergeable END, p.read_at, p.created_at,"
     # what the view shows of the kept facts and what `hubfacts.fresh` and `constraints.fact_states` read of them (the
-    # state of the rows, the mark of the judged evidence, the approvals, and whether the repository owes the mark), each
-    # key exactly as the facts have it: absent where they lack it, a JSON null as null (`VIEWED`)
+    # state of the rows, the mark of the judged evidence, the approvals, the heavy checks, and whether the repository
+    # owes the mark), each key exactly as the facts have it: absent where they lack it, a JSON null as null (`VIEWED`)
     " f.head_sha, CASE WHEN f.facts IS NULL THEN NULL WHEN jsonb_typeof(f.facts) <> 'object' THEN f.facts ELSE"
     " (SELECT COALESCE(jsonb_object_agg(e.key, e.value), '{}'::jsonb) FROM jsonb_each(f.facts) e WHERE e.key IN ("
     + ", ".join(f"'{key}'" for key in VIEWED)
@@ -168,12 +170,18 @@ def strictest(stored: Sequence[Any]) -> Conditions:
     )
 
 
-def _named_state(names: tuple[str, ...], read: bool, found: Sequence[tree.Check]) -> str:
-    """The state of the checks the links name, as `hubfacts.named_checks` takes it."""
+def _named_state(
+    names: tuple[str, ...], read: bool, found: Sequence[tree.Check], heavy: frozenset[str] = frozenset()
+) -> str:
+    """The state of the checks the links name, as `hubfacts.named_checks` takes it: of one of the contexts `heavy` only
+    a check run counts (`leftovers.asked`)."""
     if not names:
         return "none"
     if not read:
         return "failure"
+    names = leftovers.asked(names, heavy, ((check.kind, check.name) for check in found))
+    if not names:
+        return "success"
     runs = [
         {"name": check.name, "status": check.status, "conclusion": check.conclusion}
         for check in found
@@ -182,7 +190,7 @@ def _named_state(names: tuple[str, ...], read: bool, found: Sequence[tree.Check]
     statuses = [
         {"context": check.name, "state": "pending" if check.status == "pending" else check.conclusion}
         for check in found
-        if check.kind == "status"
+        if check.kind == "status" and check.name not in heavy
     ]
     return check_rules.named_state(names, runs, statuses)
 
@@ -228,7 +236,11 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
     reviews_at = shown_rules.get("reviews_at") if isinstance(shown_rules, dict) else None
     of_now = built_head == head and built_base == base
     heads = [head, merge_sha] if of_now and merge_sha is not None else [head]
+    current = facts if isinstance(facts, dict) and of_now else {}
+    heavy = leftovers.of_facts(current)
     rows = connection.execute(CHECKS, (repo_id, heads)).fetchall()
+    # what a heavy check of an earlier CI controller left is no check of the head, so the view does not show it as one
+    rows = [row for row in rows if not (row[0] == "status" and row[1] in heavy)]
     found = tuple(tree.Check(*row[:9]) for row in rows)
     reviews = connection.execute(REVIEWS, (repo_id, number, head)).fetchall() if review_columns.records() else []
     keys = {"wg": wg, "org": org, "repo": repo, "repo_id": repo_id, "number": number, "base": base}
@@ -241,7 +253,6 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
                for check, one in zip(found, rows, strict=True) if one[9] == head]  # fmt: skip
     fresh_row = (head, built_head, facts, failure, built_at, source_at, changed_at, reader, read_error, read_failure)
     held = constraints.fact_states((*fresh_row, checks_read, of_head), head, green, approvals, now, repo=repo)
-    current = facts if isinstance(facts, dict) and of_now else {}
     head_at = facts.get("head_at") if isinstance(facts, dict) and built_head == head else None  # of the commit alone
     counted = current.get("approvals")
     wanted = strictest(row[12])
@@ -278,7 +289,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         approvals_asked=approvals if known else None,
         approvals=counted if type(counted) is int else None,
         head_at=None if head_at is None else parse_time(str(head_at)),
-        named_state=_named_state(wanted.checks, checks_read is True and built_head == head, found),
+        named_state=_named_state(wanted.checks, checks_read is True and built_head == head, found, heavy),
         conditions=wanted,
         switch_on=bool(row[9]),
         account=bool(row[10]),

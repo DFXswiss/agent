@@ -28,6 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
+from agent_hub.pulls import leftovers
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
 from tests.platform.hub.sessions.test_question_rule import _registry
@@ -642,6 +643,7 @@ KEPT_VALUES: list[tuple[str, tuple[object, ...]]] = [
     (hubfacts.EVIDENCE_CHECK, (ABSENT, None, "unidentified-creator-moved-files", hubfacts.EVIDENCE_VERSION)),
     (check_rules.ROWS, (ABSENT, None, "failure", "success")),
     ("approvals", (ABSENT, None, 0, 2)),
+    (leftovers.KEY, (ABSENT, None, ["agent/coverage"])),
 ]
 """Each key the enforcement reads of the kept facts: absent, a JSON null, an old or other value and the current one."""
 KEPT_CASES = [(key, value) for key, values in KEPT_VALUES for value in values]
@@ -660,7 +662,7 @@ def test_the_view_reads_the_kept_facts_as_the_enforcement_reads_them(
     facts(checkpoints)
     desk = checkpoints.outbox.desk
     kept: dict[str, Any] = {check_rules.ROWS: "success", "approvals": 2}
-    kept |= {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}
+    kept |= {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION, leftovers.KEY: ["agent/coverage"]}
     kept["check_details"] = {"not_started": [], "helpers": [], "time_limit": []}
     if value is ABSENT:
         del kept[key]
@@ -867,6 +869,21 @@ def test_the_checks_a_link_names_are_read_from_the_kept_rows(
         tree.Check("status", "deploy", "", "completed", "success", 2, at),
     )
     assert conditions._named_state(names, read_checks, kept) == state
+    # a heavy check never runs, so a name of one asks for nothing (ADR-4552)
+    found = conditions._named_state((*names, "agent/coverage"), read_checks, kept, frozenset({"agent/coverage"}))
+    assert found == (state if names else "success")
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "success"])
+def test_a_check_run_of_a_heavy_check_a_link_names_still_counts(conclusion: str) -> None:
+    """The view says what the decision says (`hubfacts.named_checks`): the check run counts, the status does not."""
+    at, heavy = datetime(2026, 12, 24, tzinfo=UTC), frozenset({"agent/coverage"})
+    kept = (
+        tree.Check("check_run", "agent/coverage", "", "completed", conclusion, 1, at),
+        tree.Check("status", "agent/coverage", "", "completed", "error", 2, at),
+    )
+    assert conditions._named_state(("agent/coverage",), True, kept, heavy) == conclusion
+    assert conditions._named_state(("agent/coverage",), True, kept[1:], heavy) == "success"
 
 
 def test_the_freeze_and_a_merge_into_the_same_base_hold_the_point_of_the_hub(checkpoints: Checkpoints) -> None:

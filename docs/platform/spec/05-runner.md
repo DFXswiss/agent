@@ -158,7 +158,13 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   save_failed`) still happens but is not counted by the next daemon.
   A planned restart (reasons `vm_class` and `decisions`) waits while a session starts or resumes, for at most 20 minutes, and while `image build` or `workvm image build` runs beside the daemon, for at most 2 hours (`check.PLANNED_WAIT_S`).
   It writes `runner.selfcheck restart_waits reason=<reason> for=session_start|image_build` once per wait, `restart_wait_over` when the time is up and the restart comes all the same.
+  Each limit counts from the moment the restart first met that kind of work, also when the kinds take turns; a restart nobody asked for during 5 minutes begins its wait anew (`check.WAIT_LEFT_S`).
+  A start counts from the moment it is scheduled.
   A build holds a shared lock on `$AGENT_RUNNER_HOME/image-build.lock` while it runs (`vm.building`), because it needs the store the daemon stops at its end.
+  It takes that lock behind the gate `$AGENT_RUNNER_HOME/image-build.gate`.
+  A daemon that decided a planned restart keeps the gate closed until its process ends, also when the time for a running build is over, so a build begun meanwhile waits at the gate and says so on stderr.
+  While a build passes the gate the daemon decides no planned restart and asks again.
+  Then it waits until the next daemon has the store, at most 60 seconds (`building.NEXT_DAEMON_S`), and uses that store; a build that took the store first would hold the next daemon up until its end.
   Once a restart is decided or the daemon stops, it starts no session of the device state any more (`start_left`): the session stays `requested` and the next daemon starts it.
   A restart for a fault of the process waits for nothing.
   When the daemon fails after it decided to end,
@@ -3533,8 +3539,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
 - **The order of the kinds, the crossing rules and the choice within the organization's subscriptions** are the
   hub's (`agent_hub.models.access`, 03-api.md `sessions[].access`): own subscription → own API key → the
   organization's subscriptions → DFX platform access, the owner's preference, `fallback` and the task's
-  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one with
-  the most free quota.
+  `model_consent`, the hosted orchestrator's organization, and among the organization's subscriptions the one
+  the rule of [KONZEPT E-73](../KONZEPT.md#e-73) names.
   The runner reads none of these inputs for a decision; `sessions[].fallback` and
   `sessions[].model_consent` of the device state are not read any more.
 - **The operator's pool** (`model.operator`): the operator's further subscriptions with `use: pool`, entries of the next point.
@@ -4151,7 +4157,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`.
-  This poll is the only way a changed quota reaches the user, a defect against [E-105](../KONZEPT.md#e-105): that the provider sends no event is not shown here, and no decision of the owner under point 7 is recorded; the same holds for the other quota and spend polls of §10.6 and §10.8.
+  That a changed quota reaches the user by the timer of this poll is a defect against [E-105](../KONZEPT.md#e-105): that the provider sends no event is not shown here, and no decision of the owner under point 7 is recorded here; the same holds for the other quota and spend polls of §10.6.
   Only one device polls per owner: among the online devices that can open the credential the one with the newest
   runner, among equals the one with the smallest ID (ADR-1027 §2).
   Since ADR-538 step P2 only the central executors that take the measurement are candidates, by the smallest ID, for
@@ -4929,7 +4935,7 @@ It opens the App record `dfx-agent` of an organization the person is an active m
 It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the App's bot account.
 Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
 Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub about the pull request; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record and the App's token included.
-That the executor learns the hub's answer and the kept approval only by asking again is a defect against [E-105](../KONZEPT.md#e-105).
+That the executor, when its first question does not settle it, learns the hub's answer and the kept approval by asking again on a timer is a defect against [E-105](../KONZEPT.md#e-105).
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.
 Such a review is `given`, whatever the hub answers afterwards, except for an account that may not push (`review_no_access`).
 It answers `done` with the outcome, which it also posts beside the sealed response; its slot at the runner is the release text (at the hub the release request), and every runner of the release announces the feature `github.release_review`, which the hub uses only for a central executor.
@@ -5688,7 +5694,7 @@ Pipeline for every `request_operation`:
    unchanged the access is checked again at most every 30 s (an installation, an approval or an authorisation at
    GitHub reaches the runner only through a new check); a new credential is checked at once; a changed reason or step
    is announced again.
-   That a granted access ends the hold only at such a repeated check is a defect against [E-105](../KONZEPT.md#e-105).
+   That an access granted at GitHub, with the credential unchanged, ends the hold by such a timed check and not by the event is a defect against [E-105](../KONZEPT.md#e-105).
    At `until` it is rejected with the timeout text followed by the step.
    A credential GitHub refused is remembered by its record
    version (`held_credential`): the pre-check asks GitHub again only when a new version arrives.
@@ -7709,7 +7715,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
 4. Mirror (`telegram.mirror`, a pass every 2 s): every assistant text message of the served main session
    (`session.output` with text; tool calls and tool results are other kinds and never mirrored) goes at least once to every
    linked chat, in order - the answers to web prompts and the texts the orchestrator writes by itself as well.
-   That a message waits for the next pass instead of starting it is a defect against [E-105](../KONZEPT.md#e-105).
+   That a message reaches the chat by the timer of these passes and does not start one itself is a defect against [E-105](../KONZEPT.md#e-105).
    Only the fixed answer of a pass that found nothing (`mirror.NOTHING_NEW`, ADR-2807) goes to no chat.
    A chat
    gets the messages written from its `linked_at` on.

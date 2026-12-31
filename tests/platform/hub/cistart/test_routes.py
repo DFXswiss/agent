@@ -24,6 +24,7 @@ from tests.platform.hub.cistart.support import (
     copies,
     device_end,
     device_open,
+    heavy_facts,
     listed,
     other_workgroup,
     release,
@@ -105,8 +106,9 @@ def test_a_start_without_a_name_is_refused_and_stores_nothing(
 
 @pytest.mark.parametrize("rerun", [False, True], ids=["start", "rerun"])
 def test_a_named_heavy_check_is_stored_and_the_controller_refuses_it(checkpoints: Checkpoints, rerun: bool) -> None:
-    """The hub keeps no kinds of checks: it hands a start that names a heavy one to the controller as any other, whose
-    end `unknown_check` (ADR-4552) the person reads, and nothing stays open for the head."""
+    """Without facts of the head the hub knows no kinds of checks: it hands a start that names a heavy one to the
+    controller as any other, whose end `unknown_check` (ADR-4552) the person reads, and nothing stays open for the
+    head."""
     writer = checkpoints.scene.writer
     reviewed(checkpoints, 39)
     status, made = ask(checkpoints, writer, 39, checks=["coverage"], rerun=rerun)
@@ -119,6 +121,43 @@ def test_a_named_heavy_check_is_stored_and_the_controller_refuses_it(checkpoints
     assert (shown["state"], shown["reason"]) == ("refused", "unknown_check")
     assert device_open(checkpoints) == (200, NOTHING_OPEN)
     assert ask(checkpoints, writer, 39)[0] == 200  # no duplicate: a light check starts at once
+
+
+@pytest.mark.parametrize("kind", [{}, {"rerun": True}, {"past_review": True}], ids=["start", "rerun", "past-review"])
+def test_the_hub_refuses_a_check_its_facts_name_heavy(checkpoints: Checkpoints, kind: dict[str, Any]) -> None:
+    """Review 2 of #4552: a controller from before ADR-4552 takes a start that names a heavy check, so the hub hands
+    none out that it knows to be heavy, also beside a light one and for an admin. Red on the old state: stored and
+    delivered."""
+    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin
+    reviewed(checkpoints, 38)
+    heavy_facts(checkpoints, 38)
+    for names in (["coverage"], ["coverage", "unit"]):
+        assert ask(checkpoints, admin, 38, checks=names, **kind) == _refusal("unknown_check")
+    assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert [(row[3]["event"], row[3]["reason"]) for row in audit_rows(desk, store.AUDIT)] == [
+        ("refused", "unknown_check")
+    ] * 2
+    assert ask(checkpoints, admin, 38, **kind)[0] == 200  # a light check starts as before
+
+
+def test_the_newest_facts_say_which_check_the_hub_refuses(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4599: the facts built after a push to the base name the heavy checks at its tip. A check it made
+    heavy is refused, and one it made light starts."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 36)
+    heavy_facts(checkpoints, 36)
+    built = "UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE repo_id = %s AND number = 36"
+    desk.execute(built, '{"heavy_checks": ["agent/coverage", "agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["unit"]) == _refusal("unknown_check")
+    desk.execute(built, '{"heavy_checks": ["agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["coverage"])[0] == 200
+
+
+def test_facts_of_another_head_name_no_check_heavy(checkpoints: Checkpoints) -> None:
+    reviewed(checkpoints, 37)
+    heavy_facts(checkpoints, 37, head="e" * 40)
+    assert ask(checkpoints, checkpoints.scene.writer, 37, checks=["coverage"])[0] == 200
 
 
 def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: Checkpoints) -> None:
