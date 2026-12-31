@@ -144,9 +144,9 @@ class Facts:
     of 2026-12-24): the gauges `agent_hub_pull_facts_waiting` (open heads whose kept facts are older than their newest
     change, or than `hubfacts.AGED_WAIT_S` without one) and `agent_hub_pull_facts_wait_seconds` (how long the oldest of
     them waits, aged facts since that age, so more than 120 is more than `hubfacts.BOUND_S`, but not before the pull
-    request became due), as the reader last measured them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`), and `agent_hub_pull_facts_failing` (open heads
-    whose last build failed with nothing changed since, which wait for no change and are measured apart, Reviews 1 and 2
-    of #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the lag of each build of a change when it was taken,
+    request became due), as the reader last measured them (`hubfacts.look`, every `hubfacts.WAITING_EVERY_S`), and
+    `agent_hub_pull_facts_failing` (open heads whose last build failed with nothing changed since, which wait for no
+    change and are measured apart, Reviews 1 and 2 of #2576); the histogram `agent_hub_pull_facts_lag_seconds` of the lag of each build of a change when it was taken,
     and the counter `agent_hub_pull_facts_late_total` of those taken later than `hubfacts.LATE_S`. Cumulative since the
     start of the hub process where it counts, written by the job `storage.textfile`; the alert rule
     `agent-hub-pull-facts-late` fires on the wait. Thread-safe."""

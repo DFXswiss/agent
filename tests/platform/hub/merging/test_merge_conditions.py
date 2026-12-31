@@ -363,7 +363,7 @@ def test_what_rests_on_facts_nothing_is_decided_on_is_shown_with_their_time_and_
 
 
 @pytest.mark.parametrize("changes", [{"head": NEW_HEAD}, {"base": "staging"}], ids=["another head", "another base"])
-def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints, changes: dict[str, str]) -> None:
+def test_facts_of_another_head_or_base_are_never_shown(checkpoints: Checkpoints, changes: dict[str, Any]) -> None:
     pull(checkpoints, NUMBER)
     facts(checkpoints)
     aged(checkpoints, **changes)

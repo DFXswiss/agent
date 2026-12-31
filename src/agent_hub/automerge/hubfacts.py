@@ -3048,7 +3048,7 @@ _AGED_SEEN: dict[tuple[UUID, int], datetime] = {}
 """Per due pull request whose facts are older than `AGED_WAIT_S`, the last measurement that did not find it so
 (`waiting`), or the time it was found where there was none: it became due later than that, so its age before that - the
 repository could not be read, or no task named the pull request - is no wait of the reader."""
-_MEASURED: dict[UUID, datetime] = {}
+_REPO_MEASURED: dict[UUID, datetime] = {}
 """When `waiting` last measured each repository; one the last measurement left out has none."""
 
 
@@ -3217,11 +3217,11 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
         if never is True:
             since = max(since, _SEEN.setdefault(key, now))
         elif key in aged:
-            seen = _AGED_SEEN.setdefault(key, _MEASURED.get(key[0], now))
+            seen = _AGED_SEEN.setdefault(key, _REPO_MEASURED.get(key[0], now))
             since = min(since, max(cast(datetime, built_at) + timedelta(seconds=AGED_WAIT_S), seen))
         ages.append((str(name), int(number), max(0.0, (now - since).total_seconds())))
-    _MEASURED.clear()
-    _MEASURED.update(dict.fromkeys(known, now))
+    _REPO_MEASURED.clear()
+    _REPO_MEASURED.update(dict.fromkeys(known, now))
     ages.sort(key=lambda age: (-age[2], age[0], age[1]))
     late = tuple(age for age in ages if age[2] > LATE_S)[:LATE_SHOWN]
     return Waiting(len(ages), ages[0][2] if ages else 0.0, late, failing)
@@ -3326,8 +3326,8 @@ _SLOW_RENEWED: dict[str, datetime] = {}
 def reset() -> None:
     """Forget the settled answers, what this process measured waiting, whose turn it is and what the builds asked
     and cost (`SETTLED`, `standing.STANDING`, `unchanged.UNCHANGED`, `readied.DRAFTS`, `buildhours.BUILDS`, `_SEEN`,
-    `_AGED_SEEN`, `_MEASURED`, `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`): the state a process
-    starts with, for a test."""
+    `_AGED_SEEN`, `_REPO_MEASURED`, `_LOOKED`, `_RENEW_TURN`, `_SLOW_RENEWED`, `SHAPES`, `_IN_LANE`): the state a
+    process starts with, for a test."""
     with _SETTLED_LOCK:
         SETTLED.clear()
     standing.STANDING.clear()
@@ -3336,7 +3336,7 @@ def reset() -> None:
     buildhours.BUILDS.clear()
     _SEEN.clear()
     _AGED_SEEN.clear()
-    _MEASURED.clear()
+    _REPO_MEASURED.clear()
     _LOOKED.clear()
     _RENEW_TURN.clear()
     _SLOW_RENEWED.clear()
