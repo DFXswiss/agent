@@ -288,13 +288,22 @@ final class MenuBarStore: ObservableObject {
         }
     }
 
+    /// An answer beside the check of the pairing, none when that names another one or fails. The pairing can also end
+    /// while the answer waits for the check: then it is one to an earlier pairing as well.
+    private func result<Value>(_ read: () async throws -> Value, of known: String,
+                               _ check: Task<String?, Never>) async -> Result<Value, Error>? {
+        let asked = pairing
+        let result = await result(read)
+        guard await check.value == known, !Task.isCancelled else { return nil }
+        return asked == pairing ? result : .failure(ReadError.unpaired)
+    }
+
     private func note(_ error: Error) {
         if case ReadError.unpaired = error { endPairing() }
     }
 
     private func updateSummary(of known: String, _ check: Task<String?, Never>) async {
-        let result = await result(client.fetchSummary)
-        guard await check.value == known, !Task.isCancelled else { return }
+        guard let result = await result(client.fetchSummary, of: known, check) else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
         // The hub names the days of the chart in this answer.
@@ -302,8 +311,7 @@ final class MenuBarStore: ObservableObject {
     }
 
     private func updateCounts(of known: String, _ check: Task<String?, Never>) async {
-        let result = await result(client.fetchCounts)
-        guard await check.value == known, !Task.isCancelled else { return }
+        guard let result = await result(client.fetchCounts, of: known, check) else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
         guard !counts.failed else { return }

@@ -107,9 +107,22 @@ A signed and notarised download, an updater and a release workflow are not part 
 The head `c6c4578d539a7001735ca88fe083bbc8cc0504f0`, which still computed figures itself, was checked on macOS 27.3.1: all 154 tests passed, install and uninstall worked with only the Command Line Tools and Python 3.9.6, the signature is valid, the app read real figures after 3 seconds, and every demo state was rendered in both languages without a failure.
 
 The head `aa393b679a8211a36bc1d6094ace3ffde52052b3`, which shows the figures of the hub, was checked on the same system: all 140 tests passed, install and uninstall worked with only the Command Line Tools, and the signature is valid.
-Its first figures took 14, 9 and 9 seconds, because every read waited for the ID of the paired agent and perhaps because the hub was slower; since then the reads start beside that question.
+Every read of it waited for the ID of the paired agent.
 
-Not checked: how long the first figures take since then, clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
+The head `dc192258c39aa2602cb82b7006ccbd1583f12096`, whose reads start beside that question, was checked on a Mac with Apple silicon: all 146 tests passed, install and uninstall worked, the signature is valid, and every demo state was rendered in both languages.
+Both heads ran in turn on this Mac under high load, with the real hub, six times each; the table names the mean seconds until a value was visible.
+
+| Start | Value | `aa393b67` | `dc192258` |
+| --- | --- | --- | --- |
+| Restart with a remembered pairing | subscriptions | 4.8 | 3.3 |
+| Restart with a remembered pairing | counts | 2.9 | 1.5 |
+| Restart with a remembered pairing | whole refresh with the questions | 9.9 | 7.6 |
+| Very first start | subscriptions | 4.6 | 4.6 |
+| Very first start | counts | 2.8 | 2.7 |
+
+One command took about 1 second, half of it the start of the agent tool.
+
+Not checked: clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
 ## Alternatives considered
 
