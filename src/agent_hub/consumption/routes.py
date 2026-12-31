@@ -8,8 +8,9 @@
   `read.task.consumption.workvms`).
 - `GET /v1/orgs/{org}/market-prices` (`org:admin`): the market price list of the USD equivalent
   (`agent_hub.consumption.prices`): every entry with its source, newest valid-from first, and per resource the entry
-  in force now; with `before` or `limit` one page of the entries and their total. The list is the platform's, the same
-  for every organization; an admin of any organization reads it.
+  in force now; with `before`, `limit` or `sort` one page of the entries and their total, with `sort=oldest` from the
+  oldest valid-from on. The list is the platform's, the same for every organization; an admin of any organization reads
+  it.
   Read-logged (`read.org.market_prices`). The operator changes it with `agent-hub consumption price add`.
 """
 
@@ -25,7 +26,7 @@ from agent_hub.consumption import prices
 from agent_hub.consumption.read import session_page, task_consumption, workvm_page
 from agent_hub.db import snapshot
 from agent_hub.errors import HubError
-from agent_hub.events import paging
+from agent_hub.events import paging, views
 from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -69,26 +70,29 @@ def market_prices(connection: Any, now: Any) -> dict[str, Any]:
     return {"currency": "USD", "prices": prices.entries(connection), "in_force": in_force}
 
 
-def _window(before: str | None, limit: str | None) -> paging.Window | None:
-    """The page a request with a parameter asks for, None without one. A `limit` longer than the largest one is
-    refused before its conversion, which does not convert a text of thousands of digits, and so is a cursor longer than
-    the contract allows before it is decoded: a deeply nested text would end the decoder with a RecursionError. The
-    cursor names a resource of the price list."""
-    if before is None and limit is None:
+def _window(before: str | None, limit: str | None, asked: views.View = views.PLAIN) -> paging.Window | None:
+    """The page a request with a parameter asks for in the view `asked`, None without one. A `limit` longer than the
+    largest one is refused before its conversion, which does not convert a text of thousands of digits, and so is a
+    cursor longer than the contract allows before it is decoded: a deeply nested text would end the decoder with a
+    RecursionError. The cursor names a resource of the price list."""
+    if before is None and limit is None and not asked.named:
         return None
     if limit is not None and len(limit) > len(str(paging.LIST_MAX)):
         raise HubError("request_invalid")
     if before is not None and len(before) > CURSOR_MAX:
         raise HubError("request_invalid", detail={"pointers": ["/before"]})
     count = parse_count(limit, paging.LIST_DEFAULT, 1, paging.LIST_MAX)
-    return paging.Window(paged=True, limit=count, before=None if before is None else prices.decode_cursor(before))
+    place = None if before is None else prices.decode_cursor(before, asked)
+    return paging.Window(paged=True, limit=count, before=place)
 
 
-def _prices(context: HubContext, user: UUID, org: UUID, window: paging.Window | None) -> dict[str, Any]:
+def _prices(
+    context: HubContext, user: UUID, org: UUID, window: paging.Window | None, asked: views.View
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
         if window is not None:
-            return {"currency": "USD", **prices.page(connection, context.clock(), window)}
+            return {"currency": "USD", **prices.page(connection, context.clock(), window, asked)}
         return market_prices(connection, context.clock())
 
 
@@ -137,8 +141,14 @@ async def get_task_consumption_workvms(
 
 @router.get("/v1/orgs/{org}/market-prices", auth="browser", right="org:admin", read_resource="org.market_prices")
 async def get_market_prices(
-    context: Context, principal: CurrentPrincipal, org: str, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
-    user = cast(UUID, principal.principal_id)
-    org_id, window = path_id(org), _window(before, limit)
-    return await asyncio.to_thread(_prices, context, user, org_id, window)
+    user, asked = cast(UUID, principal.principal_id), views.view(sort)
+    org_id, window = path_id(org), _window(before, limit, asked)
+    return await asyncio.to_thread(_prices, context, user, org_id, window, asked)

@@ -2471,6 +2471,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   A delivery of a core repository is also handed by the relay, after it is stored, to the hub's reader of ADR-1137, which writes what it reads into the row "Pull requests of the core repositories".
   The body of a delivery that is refused passes through the hub's memory only
   - Purpose: verifying GitHub's deliveries, replay guard, keeping every delivery GitHub sent (E-94), the feed of the platform devices, monitoring
+- Data: Operations sources (ADR-4755): per registered hub environment its name and public origin, per source of the live tests its name; the SHA-256 of the report token, never the token;
+  who registered it and when, when it ended; per source and kind the newest state, colour and measured values with their times.
+  Only people with a platform role read them
+  - Purpose: the operations page of the platform
 - Data: Context checkpoints (ADR-072): object, task, session, author device and workgroup IDs, epoch, chunk count, sizes, digest and chunk hashes, the manifest (salt, times), upload and commit times; pull-request links: opaque tag, epoch, task and session or the user who linked it (KOR-48), when, and the sealed body of fixed length (§4.11a);
   per operation that touched a pull request the same tag with the task, session, role and time, per person who asked a task the same with the user (ADR-650); restore outcomes (`context_restore`, `context_reason`: restored, workspace partial/omitted, from git or unsaved, fallback reason)
   - Purpose: storage, quotas, pruning, the newest checkpoint for a restore, PR → task lookup, the notice on the task
