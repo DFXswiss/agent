@@ -129,7 +129,8 @@ started twice. A defect fixed without a new head (only in the pull request's tex
 again the same way: the review job tells the session to give its subagent the run once more, or a new one when the hub
 ended it after its verdict (`texts.REVIEW_LOOP`, `given`), and a run that ends without a result is started again.
 While the hub leads (ADR-4700), a review that has no device yet is named `review_waits_device` and holds both its first
-job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); a review whose subagent a limit
+job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); one the session started itself holds
+the first job for `REVIEW_WAIT` at most while it waits (`store.Subagent.unread_until`); a review whose subagent a limit
 refused (`Facts.review_refused`) is ordered again after a growing time, named `review_refused` until then, and counts as
 no try.
 
@@ -2892,7 +2893,9 @@ def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
     (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
-    head (`_own_review`), and one that waits for a device holds it without that bound (`Facts.review_waits`)."""
+    head (`_own_review`), and one that waits for a device holds it without that bound (`Facts.review_waits`). One the
+    session started itself is tied to no head by a job, so while it waits the facts name it for `REVIEW_WAIT` after its
+    creation at most (`store.Subagent.unread_until`)."""
     busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None

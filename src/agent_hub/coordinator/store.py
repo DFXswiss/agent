@@ -800,7 +800,8 @@ class Work:
     review_began: datetime | None = None
     """When it began to work, else when it was created."""
     review_refused: datetime | None = None
-    """When a limit refused the newest request for a subagent of the pull request, unless a review was created since."""
+    """When a limit refused the newest request for a subagent of the pull request, unless a review was created since.
+    Never a request of a review subagent (`Touches.reviewer`): that review runs."""
     own_review_since: datetime | None = None
     """As `busy_since`, only of the reviews of the head the session started itself (`Working.own_review`)."""
     wrote_at: datetime | None = None
@@ -837,6 +838,17 @@ class Subagent:
     waits: bool = False
     worked: datetime | None = None
     lane: bool = False
+
+    @property
+    def unread_until(self) -> datetime:
+        """Until when a review that read no pull request yet may be of any head (ADR-3486 point 10): it reads its pull
+        request first, so `DELIVERY_BOUND` after its first turn. Before that turn it can read nothing: while it waits
+        for a device, `machine.REVIEW_WAIT` after its creation, and once it has one `DELIVERY_BOUND` after its newest
+        state change, never past that longest wait."""
+        if self.worked is not None:
+            return self.worked + DELIVERY_BOUND
+        longest = self.at + machine.REVIEW_WAIT
+        return longest if self.waits else min((self.moved or self.at) + DELIVERY_BOUND, longest)
 
 
 class Touches:
@@ -934,6 +946,10 @@ class Touches:
         when the task was asked for a review by a job that names no profile (`_asked`)."""
         subagent = self._subagents[session]
         return subagent.reviews or (session not in self._own and self._asked(subagent) is not None)
+
+    def reviewer(self, session: UUID) -> bool:
+        """Whether `session` is a subagent of the task and a review (`reviews`), never its main session."""
+        return session in self._subagents and self.reviews(session)
 
     def fixes(self, session: UUID | None, pull: str) -> bool:
         """Whether `session` is a subagent without a head of its own yet, no review, and was created while the delivered
@@ -1074,11 +1090,11 @@ class Working:
     def own_review(self, item: Item, pull: str) -> bool:
         """Whether `item` is a running review of the head of `pull` that the session started itself
         (`Touches.own_review`), created since the newest push to `pull`. One that read no pull request yet may be of any
-        head, for `DELIVERY_BOUND` after its creation: a review reads its pull request first."""
+        head, until `Subagent.unread_until`: also while it waits for a device, so no second one takes its place."""
         review, pushed = item.subagent, self.touches.pushed.get(pull)
         if item.began is not None or review is None or not review.runs or pushed is None or review.at < pushed:
             return False
-        mine = item.pull == pull or (item.pull is None and self.now - review.at <= DELIVERY_BOUND)
+        mine = item.pull == pull or (item.pull is None and self.now <= review.unread_until)
         return mine and self.touches.own_review(cast(UUID, item.session))
 
 
@@ -1186,7 +1202,9 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         key=lambda helper: helper.at,
         default=None,
     )
-    refused = next((at for session, at in working.refused if working.touches.on(session, at) in (None, pull)), None)
+    # a review that was refused a subagent of its own runs itself: only a refusal of the review's start is no try
+    starts = [(session, at) for session, at in working.refused if not working.touches.reviewer(session)]
+    refused = next((at for session, at in starts if working.touches.on(session, at) in (None, pull)), None)
     if refused is not None and any(reviews and helper.at > refused for helper, reviews in helpers):
         refused = None  # a later request started a review
     own = [cast(Subagent, item.subagent).at for item in helping if working.own_review(item, pull)]

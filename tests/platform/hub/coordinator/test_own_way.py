@@ -17,7 +17,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator import test_machine as cases
 from tests.platform.hub.coordinator.test_coordinator import NUMBER, _ended, _helper, _jobs, _now, _post, _review, _sweep
-from tests.platform.hub.coordinator.test_leads import _two_pulls, _wrote
+from tests.platform.hub.coordinator.test_leads import _two_pulls, _unchanged, _wrote
 from tests.platform.hub.coordinator.test_leads_machine import led, order_of
 from tests.platform.hub.coordinator.test_parallel import _kinds, _states
 from tests.platform.hub.operations.support import Ops
@@ -234,8 +234,93 @@ def test_a_withdrawn_second_start_still_counts_the_first_one() -> None:
     assert (order_of(ended).kind, ended.tries) == ("review_2", 1)  # that review gave its result: a new run
 
 
+def _waiting_review(ops: Ops, now: datetime) -> tuple[str, str]:
+    """A task whose newest head alone needs a review, and the review its session started itself a minute before `now`,
+    which waits for a device: `(task, reviewer)`."""
+    task, session = _two_pulls(ops, now)
+    _unchanged(ops, OLDER)
+    return task, _helper(ops, session, now - MINUTE, state="requested")
+
+
+def test_a_review_the_session_started_itself_keeps_its_place_while_it_waits_for_a_device(ops: Ops) -> None:
+    """It can read no pull request before its first turn, and holds the job all the same; then it has 15 minutes to read
+    one and `REVIEW_WAIT` for its result. Red on the old state: 15 minutes after its creation the hub ordered a second
+    review, whose text ends the one that waits."""
+    now = _now(ops)
+    task, reviewer = _waiting_review(ops, now)
+    for minutes in (0, 16, 120):
+        _sweep(ops, now + minutes * MINUTE)
+        assert (_kinds(ops, task)[NEWEST], _states(ops, task)[NEWEST]["wait_reason"]) == (None, "review_waits_device")
+    # it has a device now, but no turn yet
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), reviewer)
+    _ended(ops, reviewer, "vm_assigning", now + 121 * MINUTE)
+    _sweep(ops, now + 130 * MINUTE)
+    assert _kinds(ops, task)[NEWEST] is None
+    began = now + 131 * MINUTE
+    _ended(ops, reviewer, "working", began)
+    ops.desk.execute("UPDATE hub.session SET first_working_at = %s WHERE id = %s", began, reviewer)
+    _sweep(ops, began + 14 * MINUTE)
+    assert (_kinds(ops, task)[NEWEST], _states(ops, task)[NEWEST]["wait_reason"]) == (None, "review_running")
+    _wrote(ops, task, reviewer, _repo(ops), number=NEWEST, at=began + 14 * MINUTE, role="read")
+    _sweep(ops, began + machine.REVIEW_WAIT - MINUTE)
+    assert _kinds(ops, task)[NEWEST] is None
+    _sweep(ops, began + machine.REVIEW_WAIT + MINUTE)
+    assert _kinds(ops, task)[NEWEST] == "review_1"
+
+
+def test_a_review_that_never_gets_a_device_holds_the_head_for_four_hours_only(ops: Ops) -> None:
+    """The end ADR-3486 point 10 names. The hub's own job then stays, though the other review still waits, and its text
+    says that it replaces an older one."""
+    now = _now(ops)
+    task, _reviewer = _waiting_review(ops, now)
+    _sweep(ops, now)
+    _sweep(ops, now + machine.REVIEW_WAIT - 2 * MINUTE)
+    assert _kinds(ops, task)[NEWEST] is None
+    late = now + machine.REVIEW_WAIT
+    _sweep(ops, late)
+    order = _states(ops, task)[NEWEST]["order"]
+    assert order["kind"] == "review_1"
+    assert _own_text(late) in texts.text(machine.Order.of(order), cases.REPO, NEWEST)
+    _sweep(ops, late + MINUTE)
+    assert _states(ops, task)[NEWEST]["order"]["id"] == order["id"]
+
+
+def test_the_page_and_the_machine_agree_on_a_review_that_waits_for_a_device(ops: Ops) -> None:
+    now = _now(ops)
+    task, reviewer = _waiting_review(ops, now)
+    key = store.key_of(cases.REPO, NEWEST)
+
+    def holds(at: datetime) -> list[bool]:
+        with transaction(ops.hub.pool) as connection:
+            machines = store.working_of(connection, UUID(task), at)
+            page = nextstep._tasks(connection, {UUID(task): True}, at)[UUID(task)].working
+        assert page is not None
+        found = [[item for item in kept.items if item.session == UUID(reviewer)] for kept in (machines, page)]
+        assert [len(items) for items in found] == [1, 1]
+        return [kept.own_review(items[0], key) for kept, items in zip((machines, page), found, strict=True)]
+
+    assert holds(now + 120 * MINUTE) == [True, True]
+    assert holds(now + machine.REVIEW_WAIT) == [False, False]
+    began = now + 120 * MINUTE
+    _ended(ops, reviewer, "working", began)
+    ops.desk.execute("UPDATE hub.session SET first_working_at = %s WHERE id = %s", began, reviewer)
+    assert holds(began + DELIVERY_BOUND) == [True, True]
+    assert holds(began + DELIVERY_BOUND + MINUTE) == [False, False]
+
+
+def test_until_when_a_review_that_read_nothing_may_be_of_any_head() -> None:
+    at, longest = cases.NOW, cases.NOW + machine.REVIEW_WAIT
+    new = store.Subagent(at, runs=True, reviews=True)
+    assert new.unread_until == at + DELIVERY_BOUND
+    assert replace(new, waits=True, moved=at).unread_until == longest
+    assert replace(new, moved=at + 60 * MINUTE).unread_until == at + 60 * MINUTE + DELIVERY_BOUND
+    assert replace(new, moved=longest - MINUTE).unread_until == longest
+    assert replace(new, worked=longest, moved=longest + 60 * MINUTE).unread_until == longest + DELIVERY_BOUND
+
+
 def test_a_review_the_session_started_itself_has_its_time_from_its_first_turn() -> None:
-    """While it waits for a device it holds the job without an end, as one the hub ordered does (ADR-4700)."""
+    """While the facts name it as one that waits for a device it holds the job, and `REVIEW_WAIT` begins with its first
+    turn, as for one the hub ordered (ADR-4700); how long the facts name it so is `store.Subagent.unread_until`."""
     waits = led(helpers_read=True, own_review_since=cases.NOW, review_waits=True)
     held = cases.step(waits, machine.State())
     assert (held.order, held.wait_reason) == (None, "review_waits_device")

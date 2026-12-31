@@ -42,9 +42,11 @@ There is no feature switch.
    It is cleared once the session has ended.
 3. **A review that waits for a device is named `review_waits_device`.**
    No second one is ordered while it waits, and its four hours (`REVIEW_WAIT`) begin with its first turn.
+   One the session started itself is tied to no head by a job, so it holds the first job for at most four hours after its creation while it waits (ADR-3486 point 10).
 4. **A review a limit refused is no try.**
    The job comes again after 15, 30, 60 and then every 120 minutes, and the number of tries stays.
    Until then the wait is named `review_refused`, never as a review that runs.
+   Only the refused start of the review counts: a review that was refused a subagent of its own ran, so its end without a verdict is a try (`store.Touches.reviewer`).
    The entry on GitHub (ADR-2915) names this wait and the one of point 3 for Review 1 as the page does.
 5. **The hub ends a finished review subagent** (`agent_hub.coordinator.given`).
    It gave its verdict in its newest turn, rests for 15 minutes, and has no operation and no subagent that goes on.

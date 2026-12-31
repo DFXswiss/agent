@@ -92,7 +92,10 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
     The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
     A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
-    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its first turn (`store.Subagent.unread_until`).
+    It cannot read one while it waits for a device, so it holds them then too and keeps its place in the queue, for at most four hours (`REVIEW_WAIT`) after its creation.
+    Between the device and its first turn it holds them for 15 minutes after its newest change of state, never past those four hours.
+    After that the hub orders its own review, whose text says that it replaces the one that waits.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
 
 ## Amendment of 2026-12-31: three waits instead of three useless jobs

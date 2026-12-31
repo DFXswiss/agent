@@ -247,6 +247,31 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
         at = later
 
 
+def test_a_review_that_was_refused_a_subagent_of_its_own_is_a_try(ops: Ops) -> None:
+    """Its review ran and ended without a verdict, so the run counts, and after the last try the job `ask` comes. Red on
+    the old state: the refusal of its lane was taken for one of the review itself, and the job never reached `ask`."""
+    task, session, at = _reviewing(ops)
+    for kind in ("review_1", machine.ASK):
+        reviewer = _helper(ops, session, at + MINUTE)
+        _operation(ops, reviewer, "subagent.request", "denied", at=at + 2 * MINUTE, error="limit_exceeded")
+        _ended(ops, reviewer, "stopped", at + 3 * MINUTE)
+        _sweep(ops, at + 4 * MINUTE)
+        assert _state(ops, task).wait_reason != machine.REVIEW_REFUSED
+        at += timedelta(minutes=30)
+        _sweep(ops, at)
+        order = _order(ops, task)
+        assert (order.kind, order.rested) == (kind, 0)
+        if kind == "review_1":
+            assert _state(ops, task).tries == 2
+            ops.desk.execute(
+                "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order}', (driver_state -> 'order')"
+                " || jsonb_build_object('delivered_at', driver_state -> 'order' -> 'at', 'session_id', %s::text))"
+                " WHERE task_id = %s",
+                *(session, task),
+            )
+    assert machine.REVIEW_REFUSED not in _reasons(ops)
+
+
 def test_a_refusal_just_after_the_delivery_still_counts_at_the_end_of_the_longest_wait(ops: Ops) -> None:
     """Red on the old state: the refusal was read for `REVIEW_WAIT` only, so a pass right after the longest wait of a
     job did not see it and counted a try."""
