@@ -1477,7 +1477,7 @@ An hour before the back-fill's bound has no figures (null, never 0), nor has an 
 **The kind CI.**
 A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
 Its cores are those of a work VM, by the rule of **Measurement** above.
-What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
+What names it a CI VM are its `runtime` items (`vm_kind` `ci`, about every 120 s and when the VM ends), which the hub counts in `reservation_counter` (ADR-477 §7).
 Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
 The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.
 The migration fills `hub.ci_vm` from every VM the counter holds with `vm_kind` `ci`, the counter the hub keeps since migration `0070_task_consumption` (its prices start on 2026-12-02).

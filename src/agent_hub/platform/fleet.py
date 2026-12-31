@@ -60,7 +60,7 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
     workgroup; `sessions` null;
   - CI VMs (16-ci-runners.md section 17): a work VM the hub knows as a CI VM (`CI_SQL`) is kind `ci` instead of `work`,
     never both, with the same fields. The runner samples a CI VM as a work VM; its `runtime` items name it a CI VM
-    (`vm_kind` `ci`, every 5 s of the runner's meter), which the hub adds up in `hub.reservation_counter` as they
+    (`vm_kind` `ci`, about every 120 s), which the hub adds up in `hub.reservation_counter` as they
     arrive and records in `hub.ci_vm` with the next rollup pass. Until its first `runtime` item has arrived, a new CI
     VM is listed as `work` - unless its metric samples named the purpose `ci` (`hub.test_vm`, ADR-1836);
   - test VMs (ADR-1836): a work VM `hub.test_vm` names with its session is of the kind `ci` (the VM of one CI check,

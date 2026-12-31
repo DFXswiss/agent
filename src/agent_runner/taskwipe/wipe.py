@@ -38,8 +38,9 @@ that waits asks nothing and an attempt asks at most once, so these questions fol
 (`listed`), while one of its sessions has not ended, while one of its work, browser or test VMs, a workgroup VM made
 for it (ADR-112) or a dedicated Mac is live, while one of its operations runs, while a context checkpoint of it is due
 or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint or log the hub refused, for a quota
-or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage of its
-sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
+or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage or measured
+runtime (`runtime`, `runner.billing_item`) of its sessions is not written to the outbox, while the outbox still holds
+an item of the task (`outbox`: by its `task_tag`;
 also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
 epoch - the item is sealed with the task's key, and a restored hub may ask for it again), while a pull-request link or
 involvement of its operations is not registered at the hub, and while an auto-merge attempt of the task
@@ -227,6 +228,11 @@ GATES: tuple[tuple[str, str], ...] = (
         " AND (n.created_at, n.object_id) > (o.created_at, o.object_id)))))",
     ),
     ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
+    (
+        "runtime",
+        "SELECT 1 FROM runner.billing_item WHERE body->>'session_id' IN"
+        " (SELECT id::text FROM runner.session WHERE task_id = %(task)s)",
+    ),
     (
         "outbox",
         # an outbox item of the task, or one held for a newer key epoch: its body is sealed with the task's key
