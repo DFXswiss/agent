@@ -175,7 +175,8 @@ def test_a_pass_of_the_projector_tells_all_its_ended_runs_at_once(
     for head in ("a", "b"):
         world.workflow(head, "completed")
     if broken:
-        project, seen = projector.project_one, []
+        project = projector.project_one
+        seen: list[Any] = []
 
         def fails(*args: Any, **named: Any) -> Any:
             seen.append(args)
