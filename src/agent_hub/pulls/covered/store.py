@@ -454,7 +454,8 @@ def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]
     if outside.kept():
         row = connection.execute(OUTSIDE, (repo.id, repo.org_id, repo.full_name, pull.number)).fetchone()
     records = [] if row is None else connection.execute(outside.REVIEWS, (row[0], pull.head_sha)).fetchall()
-    records = [record for record in records if row[1] is None or record[3] >= row[1]]
+    since = None if row is None else row[1]
+    records = [record for record in records if since is None or record[3] >= since]
     values: dict[str, Any] = {}
     for run in (1, 2):
         result, head = _of_comments(of_comments, run, model)

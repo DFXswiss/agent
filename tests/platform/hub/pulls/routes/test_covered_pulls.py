@@ -561,16 +561,13 @@ def test_a_delivery_only_the_timed_pass_handed_on_is_logged_as_a_lost_announceme
 
     def announced() -> None:
         """The announcement of the store transaction reaches this process (`agent_hub.stream.service`)."""
-        before = jobs.wakes(RELAY_JOB)
         jobs.wake(RELAY_JOB)
-        assert jobs.wakes(RELAY_JOB) == before + 1
 
     def lost() -> list[str]:
         """One pass of the job, and the deliveries it logged as lost."""
         caplog.clear()
         relay.run_job(context)
-        said = [record.getMessage() for record in caplog.records]
-        return [line for line in said if "handed on by the timed pass" in line]
+        return [line for line in caplog.messages if "handed on by the timed pass" in line]
 
     delivered()
     assert (lost(), lost()) == ([], [])  # stored before this process began: its first pass, no lost event
@@ -578,13 +575,10 @@ def test_a_delivery_only_the_timed_pass_handed_on_is_logged_as_a_lost_announceme
     seq = delivered()
     assert lost() == []
     [said] = lost()
-    assert f"seq={seq} " in said
-    assert "defect of the event path" in said
-    assert "example-org" not in said  # by its number, never by a repository's name
-    assert lost() == []  # once
+    assert said == relay.LOST % seq  # by its number, never by a repository's name
     # the timed pass read while the announcement was on its way: the same instant, no lost event
     delivered()
-    assert lost() == []
+    assert lost() == []  # and the delivery before is named once
     announced()
     assert (lost(), lost()) == ([], [])
     # announced as ever: the woken pass hands it on
