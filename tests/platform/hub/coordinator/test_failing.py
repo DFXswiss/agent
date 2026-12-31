@@ -822,7 +822,7 @@ def test_a_failure_of_the_joint_run_alone_is_logged(caplog: pytest.LogCaptureFix
 def test_when_an_unreadable_state_is_given_up() -> None:
     since = parse_time("2026-12-31T08:00:00.000Z") - failing.UNREAD_WAIT
     long = format_time(since - timedelta(milliseconds=1))
-    kept = {
+    kept: dict[str, dict[str, Any]] = {
         "bound": {"count": 3, "since": long, "unreadable_since": format_time(since)},
         "over": {"count": 3, "since": long, "unreadable_since": long},
         "no time": {"count": 1, "unreadable_since": None},
