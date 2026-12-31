@@ -73,6 +73,13 @@ Each part that lived in the memory of one process, and its form between two:
   In one process it uses the guard of the hub's reader; between two the guards are exchanged as above.
 - **No read twice.**
   A queued pull request the other reader read after the reason arose is not read again, one the reconciliation found waits 2 seconds for the read of its event, only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+- **No older answer over a newer one.**
+  Two reconciliations of one repository can overlap: at a takeover, and when an event asks the hub's reader for a page while the lane reads one.
+  What each writes of the repository, its branches and its lists is ordered by the time its read began (`hub.core_repo.read_at`): under the lock of the repository's row, a first page whose read began before that of the stored one writes nothing, and that reconciliation ends there without a mark, because the later one covers it (`store.superseded`).
+  The read errors and the recorded failures follow the same rule.
+  Nothing waits for the other reader, only for the row during its short write.
+  The proofs of the default branch's ancestry keep their own rule: an older answer never confirms anything, and a break it shows still counts, which is the safe side.
+  The times are those of the hub's clock; both processes run on one host.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.

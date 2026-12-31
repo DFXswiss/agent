@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections import Counter
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -14,11 +15,14 @@ import httpx
 import psycopg
 import pytest
 
+from agent_core.record.connection import parse_connection_string
 from agent_hub import github_access
-from agent_hub.pulls import reader, reconciler, told
+from agent_hub.db.pool import open_pool
+from agent_hub.pulls import reader, reconciler, store, told
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.reconciler import FOUND_WAIT_SECONDS, REACH_SECONDS, Reconciler
-from tests.platform.hub.conftest import FIXED_NOW
+from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
+from tests.platform.hub.pulls.github_double import FakeBranch
 from tests.platform.hub.pulls.test_pull_reader import DOCS_NAME, NAME, ORG, Scene, entries, frames, key, pool, scene
 
 __all__ = ["entries", "frames", "key", "pool", "scene"]  # the neighbours' fixtures
@@ -161,6 +165,90 @@ def test_an_answer_older_than_the_stored_one_writes_nothing(two: Two) -> None:
     before = SimpleNamespace(**{**vars(scene.context), "clock": lambda: later - timedelta(seconds=1)})
     assert two.job.loop.run_until_complete(two.job.read_pull(before, repo, 12, True)) is False
     assert scene.pull(12, "title, read_at") == ("The later answer", later)
+
+
+@pytest.mark.parametrize("processes", [1, 2])
+def test_the_earlier_of_two_overlapping_reconciliations_writes_nothing_over_the_later(
+    two: Two, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, processes: int
+) -> None:
+    """The job's reconciliation got its first page, then the hub's reader read a later one whole, in the same process
+    or over connections of another one; the job's answer ends last. The repository, its branches, its guard file and
+    what is queued stay those of the later one, and the earlier one marks nothing."""
+    scene, job = two.scene, two.job
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(700)  # the guard file is due as well
+    repo, began = scene.repo(), scene.clock()
+    beside = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=2)
+    context = SimpleNamespace(**{**vars(scene.context), "pool": beside}) if processes == 2 else scene.context
+    answers = job._answers
+    job.guard_read.clear()
+
+    def later() -> None:
+        scene.clock.advance(1)
+        github = scene.github.repos[NAME]
+        github.default_branch, github.open_issues, github.guard = "trunk", 8, None
+        github.branches["develop"] = FakeBranch("9" * 40, "FAILURE", [])
+        reading = scene.reader
+        reading.loop.run_until_complete(reading.reconcile(context, repo))
+
+    async def overtaken(*args: Any, **kwargs: Any) -> Any:
+        found = await answers(*args, **kwargs)
+        await asyncio.to_thread(later)
+        return found
+
+    monkeypatch.setattr(job, "_answers", overtaken)
+    try:
+        assert job.loop.run_until_complete(job.reconcile(scene.context, repo)) is False
+    finally:
+        beside.close()
+    facts = "SELECT default_branch, open_issues, one_review_authors, read_at FROM hub.core_repo WHERE id = %s"
+    assert scene.one(facts, repo.id) == ("trunk", 8, [], began + timedelta(seconds=1))
+    branch = "SELECT head_sha, ci FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    assert scene.one(branch, repo.id) == ("9" * 40, "none")
+    assert (job.reconciling, job.guard_read, job.wanted_lists.get(repo.id)) == ({}, {}, ())
+    assert job.queue.stats()["waiting"] == 0
+    marked = "SELECT reconciled_at FROM hub.core_repo WHERE id = %s"
+    assert scene.one(marked, repo.id)[0] < began
+    scene.run(1)  # the later one's reads complete it
+    assert scene.one(marked, repo.id)[0] == began + timedelta(seconds=1)
+
+
+def test_an_error_of_an_earlier_read_is_not_kept_over_a_later_success(two: Two) -> None:
+    """The read error and the failure of a read that began before the stored one say nothing any more; a failure after a
+    reconciliation began outlives its success, and a refusal of a later read is kept."""
+    scene = two.scene
+    two.both()
+    repo, now = scene.repo(), scene.clock()
+    [stored] = scene.one("SELECT read_at FROM hub.core_repo WHERE id = %s", repo.id)
+    earlier = stored - timedelta(seconds=1)
+    failure = store.Failure("unavailable", 502, "Server Error", 4000, None)
+    kept = "SELECT read_error, read_failure, read_at FROM hub.core_repo WHERE id = %s"
+
+    def facts(began: datetime) -> None:
+        store.write_repo(
+            scene.writer,
+            repo,
+            github_id=4242,
+            private=False,
+            default_branch="main",
+            open_issues=3,
+            one_review_authors=None,
+            now=began,
+        )
+
+    with scene.writer.transaction():
+        assert store.set_read_error(scene.writer, repo, "forbidden", earlier) is False
+        store.set_read_failure(scene.writer, repo, failure, now, began=earlier)
+    assert scene.one(kept, repo.id) == (None, None, stored)
+    with scene.writer.transaction():
+        store.set_read_failure(scene.writer, repo, failure, now, began=stored)
+        facts(stored)
+    assert scene.one(kept, repo.id) == (None, "unavailable", stored)
+    with scene.writer.transaction():
+        facts(now)
+        assert store.set_read_error(scene.writer, repo, "forbidden", now) is True
+    assert scene.one(kept, repo.id) == ("forbidden", None, now)
 
 
 def test_a_hold_of_either_reader_stops_both_and_every_repository_follows_it_at_once(two: Two) -> None:

@@ -360,6 +360,7 @@ class Reader:
         """Run one read; a hold ends the pass, any other failure is logged with its code. A read GitHub refused or that
         did not reach it is recorded on the repository with GitHub's words and the budget then (`_failed`). True when
         the read ran to its end; a failed one also drops the repository's waiting mark of a reconciliation."""
+        began = context.clock()  # `work` begins only when it is awaited
         try:
             if await work:
                 changed.add(repo.org_id)
@@ -367,13 +368,13 @@ class Reader:
         except GitHubAppError as error:
             self.reconciling.pop(repo.id, None)
             if error.code != "throttled":  # the guard refused it before any request: the reader's state names it
-                self._failed(context, repo, error)
+                self._failed(context, repo, error, began)
             if error.code in HOLDING:
                 raise Held from None
             LOG.warning("pulls.read repo=%s failed: %s", repo.id, error.code)
         except AnswerInvalid:
             self.reconciling.pop(repo.id, None)
-            self._failed(context, repo, GitHubAppError("invalid_answer"))
+            self._failed(context, repo, GitHubAppError("invalid_answer"), began)
             LOG.warning("pulls.read repo=%s failed: invalid_answer", repo.id)
         return False
 
@@ -392,11 +393,11 @@ class Reader:
         with transaction(context.pool) as connection:
             store.write_reconciled(connection, repo, started)
 
-    def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError) -> None:
-        """Record the failed read (`store.set_read_failure`, ADR-1316 P5): the code, status and message of GitHub's
-        answer, and the remaining points and reset of the guard of the repository's installation (`_guard_on`), of the
-        tightest live window of its two quotas (`RateGuard.tightest`) - the time a rate limit names, else the
-        window's."""
+    def _failed(self, context: Any, repo: store.Repo, error: GitHubAppError, began: datetime | None = None) -> None:
+        """Record the failed read, which began at `began` (`store.set_read_failure`, ADR-1316 P5): the code, status and
+        message of GitHub's answer, and the remaining points and reset of the guard of the repository's installation
+        (`_guard_on`), of the tightest live window of its two quotas (`RateGuard.tightest`) - the time a rate limit
+        names, else the window's."""
         now = context.clock()
         reading = self._guard_on(repo).tightest(now.timestamp())
         reset = error.reset_at if error.reset_at is not None else reading.reset_at
@@ -408,7 +409,7 @@ class Reader:
             reset_at=None if reset is None else datetime.fromtimestamp(reset, UTC),
         )
         with transaction(context.pool) as connection:
-            store.set_read_failure(connection, repo, failure, now)
+            store.set_read_failure(connection, repo, failure, now, began=began)
         metrics.READ_FAILURES.count(error.code)  # after the record, which is the durable one
 
     def _stored(
@@ -496,7 +497,10 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                changed, outdated = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                written = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                if written is None:
+                    return False  # a reconciliation that began later has read all of this, and more recently
+                changed, outdated = written
                 counting_base = derive.counting_base(repo.branches, _default_branch(repo, page))
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -670,17 +674,19 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> tuple[bool, frozenset[int]]:
+    ) -> tuple[bool, frozenset[int]] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
-        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Whether
-        an answer changed, and the open pull requests into a branch found at another head (`store.write_branch`),
-        which this reconciliation reads again."""
+        branch's ancestry for `ask` (`heads.answered`, which orders its reads itself); `now` is the hub's time before
+        the read asked GitHub. Whether an answer changed, and the open pull requests into a branch found at another
+        head (`store.write_branch`), which this reconciliation reads again. None, and nothing of the page written, when
+        a reconciliation that began later wrote the repository meanwhile (`store.superseded`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
-        if page.guard is not None:
-            self.guard_read[repo.id] = now.timestamp()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
+            if store.superseded(connection, repo, now):
+                LOG.info("pulls.read repo=%s a later reconciliation has written: this page is dropped", repo.id)
+                return None
             changed = store.write_repo(
                 connection,
                 repo,
@@ -705,6 +711,8 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+        if page.guard is not None:
+            self.guard_read[repo.id] = now.timestamp()
         if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
         for file in files:

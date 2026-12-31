@@ -10,6 +10,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `set_reader`: the reader's state of a repository (`ok` with `reconcile_seconds`, `throttled` with
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
+- `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
+  earlier one then writes nothing (ADR-4716 section 4).
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -126,9 +128,13 @@ def set_reader(
 
 
 def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bool:
-    """The read error of a repository GitHub does not let the App read; its last read state stays."""
-    connection.execute("UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s", (error, now, repo.id))
-    return repo.read_error != error
+    """The read error of a repository GitHub does not let the App read; its last read state stays. `now` is when the
+    read began: one that began before the read the row holds writes nothing (`superseded`)."""
+    written = connection.execute(
+        "UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s AND (read_at IS NULL OR read_at <= %s)",
+        (error, now, repo.id, now),
+    )
+    return bool(written.rowcount) and repo.read_error != error
 
 
 def write_reconciled(connection: Any, repo: Repo, started: datetime) -> None:
@@ -170,18 +176,45 @@ class Failure:
     reset_at: datetime | None
 
 
-def set_read_failure(connection: Any, repo: Repo, failure: Failure, now: datetime) -> None:
+def set_read_failure(
+    connection: Any, repo: Repo, failure: Failure, now: datetime, *, began: datetime | None = None
+) -> None:
     """Record the newest failed read of `repo` (module docstring); its other values stay. A code outside `FAILURES`
-    and a status outside 100-599 are no failure of GitHub's and are recorded without (`invalid_answer`, no status)."""
+    and a status outside 100-599 are no failure of GitHub's and are recorded without (`invalid_answer`, no status).
+    `began` is when the failed read began: a reconciliation that began later and succeeded has cleared it already."""
     code = failure.code if failure.code in FAILURES else "invalid_answer"
     status = failure.status if failure.status is not None and 100 <= failure.status <= 599 else None
     remaining = None if failure.remaining is None else max(failure.remaining, 0)
     connection.execute(
         "UPDATE hub.core_repo SET read_failure = %s, read_failure_status = %s, read_failure_words = %s,"
-        " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s",
-        (code, status, failure.message, now, remaining, failure.reset_at, repo.id),
+        " read_failure_at = %s, read_failure_remaining = %s, read_failure_reset_at = %s WHERE id = %s"
+        " AND (read_at IS NULL OR read_at <= %s)",
+        (code, status, failure.message, now, remaining, failure.reset_at, repo.id, now if began is None else began),
     )
 
+
+def superseded(connection: Any, repo: Repo, began: datetime) -> bool:
+    """Whether the row holds the first page of a reconciliation that began after `began`, or a read error found since.
+    Two reconciliations of one repository can overlap (`agent_hub.pulls.reconciler` in two processes, or beside the
+    page an event asked the hub's reader for), and the one that began earlier may be answered later: everything its
+    first page says is older then. The row stays locked to the end of the transaction, so what the caller writes in
+    it (`write_repo`, `write_branch`, `lists.see`) is decided once."""
+    row = connection.execute("SELECT read_at FROM hub.core_repo WHERE id = %s FOR UPDATE", (repo.id,)).fetchone()
+    return bool(row and row[0] and row[0] > began)
+
+
+_CLEARED = "".join(
+    f", {name} = CASE WHEN read_failure_at > %(now)s THEN {name} END"
+    for name in (
+        "read_failure",
+        "read_failure_status",
+        "read_failure_words",
+        "read_failure_at",
+        "read_failure_remaining",
+        "read_failure_reset_at",
+    )
+)
+"""A successful read clears the failed read, but not one of a read beside it that failed after this one began."""
 
 def write_repo(
     connection: Any,
@@ -196,7 +229,7 @@ def write_repo(
 ) -> bool:
     """GitHub's facts of a repository after a successful read (its read error and its failed read cleared) and, when
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key); True
-    when an answered value changed."""
+    when an answered value changed. `now` is when the read began; the caller asks `superseded` first."""
     before = connection.execute(
         "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
         " WHERE id = %s FOR UPDATE",
@@ -204,11 +237,19 @@ def write_repo(
     ).fetchone()
     authors = before[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
-        "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
-        " read_error = NULL, one_review_authors = %s, read_at = %s, read_failure = NULL, read_failure_status = NULL,"
-        " read_failure_words = NULL, read_failure_at = NULL, read_failure_remaining = NULL,"
-        " read_failure_reset_at = NULL WHERE id = %s",
-        (github_id, private, default_branch, open_issues, authors, now, repo.id),
+        "UPDATE hub.core_repo SET github_id = %(github_id)s, private = %(private)s, default_branch = %(branch)s,"
+        " open_issues = %(issues)s, read_error = NULL, one_review_authors = %(authors)s, read_at = %(now)s"
+        + _CLEARED
+        + " WHERE id = %(repo)s",
+        {
+            "github_id": github_id,
+            "private": private,
+            "branch": default_branch,
+            "issues": open_issues,
+            "authors": authors,
+            "now": now,
+            "repo": repo.id,
+        },
     )
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
 
