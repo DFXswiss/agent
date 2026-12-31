@@ -6,9 +6,10 @@ load. So the watch keeps what it sees in `hub.hub_wait` (migration `202612311430
 one per minute, kind, subject and holder, which every look of that minute raises. Every `TICK_SECONDS` it looks for
 
 - `lock`: an advisory lock or a transaction (a row it changed or locked) somebody has waited for longer than
-  `WAIT_SECONDS`: how many wait, the longest wait, the work of this process that holds it (`agent_hub.db.holders`), how
-  long its transaction has run, its state (`idle in transaction`: the work computes or waits elsewhere while it holds
-  the lock) and where its thread is;
+  `WAIT_SECONDS`, or waits for while the holder's transaction has run for longer than that - the queue and many jobs
+  give up a wait after a moment, so a holder that stops only them is named as well: how many wait, the longest wait,
+  the work of this process that holds it (`agent_hub.db.holders`), how long its transaction has run, its state (`idle
+  in transaction`: the work computes or waits elsewhere while it holds the lock) and where its thread is;
 - `queue`: rows of `hub.access_pending` are due and none has been closed for longer than `STILL_SECONDS`
   (`agent_hub.models.pending_figures`): how many are due, and which thread works on the queue and where it is, else
   where the notification worker is, which should.
@@ -37,7 +38,7 @@ from agent_hub.models import pending_figures
 Connection = psycopg.Connection[Any]
 TICK_SECONDS = 2.0
 WAIT_SECONDS = 3.0
-"""The shortest wait for a lock the watch keeps."""
+"""How long a wait for a lock, or the transaction that holds one somebody waits for, runs before the watch keeps it."""
 STILL_SECONDS = 30.0
 """How long the queue closes nothing before the watch keeps it."""
 SLOTS = 2000
@@ -67,16 +68,18 @@ WAITS: LiteralString = (
     " FROM pg_catalog.pg_locks WHERE locktype = 'transactionid' OR (locktype = 'advisory' AND database ="
     " (SELECT oid FROM pg_catalog.pg_database WHERE datname = pg_catalog.current_database()))),"
     " w AS (SELECT subject, changed, count(*) AS waiting,"
-    " max(EXTRACT(epoch FROM clock_timestamp() - waitstart))::float8 AS waited"
+    " COALESCE(max(EXTRACT(epoch FROM clock_timestamp() - waitstart)), 0)::float8 AS waited"
     " FROM l WHERE NOT granted GROUP BY subject, changed)"
     " SELECT DISTINCT ON (w.subject, w.changed) w.subject, w.waiting, w.waited, a.pid, COALESCE(a.state, ''),"
     " COALESCE(EXTRACT(epoch FROM clock_timestamp() - a.xact_start), 0)::float8"
     " FROM w LEFT JOIN l AS h ON h.granted AND h.subject = w.subject AND h.changed IS NOT DISTINCT FROM w.changed"
     " LEFT JOIN pg_catalog.pg_stat_activity a ON a.pid = h.pid"
-    " WHERE w.waited >= %s ORDER BY w.subject, w.changed, a.xact_start"
+    " WHERE w.waited >= %(bound)s OR EXTRACT(epoch FROM clock_timestamp() - a.xact_start) >= %(bound)s"
+    " ORDER BY w.subject, w.changed, a.xact_start"
 )
-"""Every lock waited for longer than a bound with its holder, the oldest one of a shared lock: the advisory locks of the
-hub's database, and the transactions the waiters of a row wait for."""
+"""Every lock waited for longer than a bound, or waited for at all while its holder's transaction has run for longer,
+with that holder, the oldest one of a shared lock: the advisory locks of the hub's database, and the transactions the
+waiters of a row wait for."""
 RAISE: LiteralString = (
     "UPDATE hub.hub_wait SET samples = samples + 1, waiting = GREATEST(waiting, %(waiting)s), seen_at = %(now)s,"
     " waited_seconds = GREATEST(waited_seconds, %(waited)s), held_seconds = GREATEST(held_seconds, %(held)s),"
@@ -125,9 +128,9 @@ def place(thread: int | None) -> str:
 
 
 def held(connection: Connection) -> list[Seen]:
-    """The locks somebody has waited for longer than `WAIT_SECONDS`."""
+    """The locks somebody waits for of which the wait or the holder's transaction is longer than `WAIT_SECONDS`."""
     found = []
-    for subject, waiting, waited, pid, state, ran in connection.execute(WAITS, (WAIT_SECONDS,)).fetchall():
+    for subject, waiting, waited, pid, state, ran in connection.execute(WAITS, {"bound": WAIT_SECONDS}).fetchall():
         holder = None if pid is None else holders.holding(int(pid))
         name = ELSEWHERE if holder is None else holder.name[:256]
         where = place(None if holder is None else holder.thread)

@@ -5,20 +5,33 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.db import lockwatch
+from agent_hub.http import timing
+from agent_hub.jobs import turns
 from agent_hub.models import access, pending
 from agent_hub.sessions.effects import Effects
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_first_start_timing import _LIVE
 from tests.platform.hub.models.test_occasions import _placed
+from tests.platform.hub.models.test_program_limits_timing import clone
+from tests.platform.hub.operations.test_remote_children_timing import _TASK
 
 SESSIONS = 5
+MANY = 350
+"""The sessions two reports name at once: production saw batches of 300 to 400 rows on 2026-12-31."""
+BUSY_SECONDS = 1.8
+"""Longer than the brief waits of a drain of `SESSIONS` rows together (about 1.2 s), shorter than with the last one."""
 
 
 @pytest.fixture
@@ -144,6 +157,104 @@ def test_a_held_lock_stops_no_row_after_it(
     ]
     pending.drain(keys.hub)
     assert decided == [*sessions[1:], sessions[0]]
+    assert open_count(keys) == 0
+
+
+def test_a_batch_of_reports_leads_to_one_decision_per_session(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two reports on an access that hundreds of sessions use, as production saw them: each session is decided once,
+    although its order would change."""
+    session = _placed(keys)[0]
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        clone(connection, "task", task, MANY - 1, _TASK)
+        clone(connection, "session", session, MANY - 1, _LIVE)
+    found = [UUID(str(row[0])) for row in keys.rows("SELECT id FROM hub.session ORDER BY id")]
+    assert len(found) == MANY
+    _looked(monkeypatch, changes=True)
+    decided: list[UUID] = []
+    monkeypatch.setattr(access, "decide_again", lambda _connection, asked, _now, **_options: decided.extend(asked))
+    _reported(keys, found)
+    _reported(keys, found, access.READING)
+    with caplog.at_level(logging.INFO, logger=pending.LOG.name):
+        assert pending.drain(keys.hub) == 2 * MANY
+    assert sorted(decided) == found
+    assert f"rows={2 * MANY} decided={MANY} unchanged=0 combined={MANY} held=0 failed=0" in _line(caplog)
+    assert open_count(keys) == 0
+
+
+def test_a_lock_that_stays_held_costs_a_round_a_few_waits(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each round waits longer than the one before, and once a holder stopped several decisions in a row the rest of
+    the round only takes what is free: a drain of any length ends within seconds."""
+    _reported(keys, sessions)
+    _looked(monkeypatch, changes=True)
+    waits: list[str] = []
+
+    def refused(connection: Any, _asked: list[UUID], _now: datetime, **_options: Any) -> None:
+        [(bound,)] = connection.execute("SHOW lock_timeout").fetchall()
+        waits.append(bound)
+        raise psycopg.errors.LockNotAvailable
+
+    monkeypatch.setattr(access, "decide_again", refused)
+    pending.drain(keys.hub)
+    rest = ["1ms"] * (SESSIONS - turns.REFUSALS)
+    assert waits == [wait for long in ("80ms", "320ms", "2s") for wait in ([long] * turns.REFUSALS + rest)]
+    assert open_count(keys) == SESSIONS
+
+
+def test_a_drain_gets_a_busy_lock_in_the_end(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock of the audit chain is free only after longer than every brief wait together: the last round stands in
+    its line until then, so the queue moves under a load where each wait takes a second."""
+    _reported(keys, sessions)
+    _looked(monkeypatch, changes=True)
+    taken = threading.Event()
+
+    def busy() -> None:
+        with keys.hub.pool.connection() as holder, holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            taken.set()
+            time.sleep(BUSY_SECONDS)
+
+    holder = threading.Thread(target=busy)
+    holder.start()
+    assert taken.wait(10)
+    pending.drain(keys.hub)
+    holder.join()
+    assert open_count(keys) == 0
+
+
+def test_a_holder_that_is_idle_in_transaction_stops_only_what_needs_its_lock_and_is_named(
+    keys: Keys, sessions: list[UUID], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One session's order would change and needs the lock of the audit chain; the rows of the others are closed, and
+    the watch keeps who holds the lock (`hub.hub_wait`), without the log."""
+    monkeypatch.setattr(lockwatch, "WAIT_SECONDS", 0.5)
+    _reported(keys, sessions)
+    monkeypatch.setattr(access, "changes", lambda _connection, session, *_rest: session == sessions[0])
+    watch = lockwatch.LockWatch(
+        lambda: migrated_db.connect(migrated_db.writer_role, autocommit=True), clock=keys.hub.clock
+    )
+    drain = threading.Thread(target=pending.drain, args=(keys.hub,))
+    try:
+        with timing.attributed("sample.work"), keys.hub.pool.connection() as holder, holder.transaction():
+            holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            drain.start()
+            while drain.is_alive():
+                watch.tick()
+            assert keys.rows("SELECT subject, attempts FROM hub.access_pending WHERE decided_at IS NULL") == [
+                (str(sessions[0]), 0)
+            ]
+        kept = keys.rows("SELECT kind, subject, holder, holder_state FROM hub.hub_wait")
+        assert kept == [("lock", f"advisory:{AUDIT_LOCK}", "job sample.work", "idle in transaction")]
+    finally:
+        watch.stop()
+        drain.join(30)
+    pending.drain(keys.hub)
     assert open_count(keys) == 0
 
 

@@ -13,6 +13,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
@@ -23,6 +24,7 @@ from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _log
@@ -88,6 +90,71 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
     assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+
+
+def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4716 section 7: the row the lock left over stays open as it is, without a failed attempt, and the next pass
+    decides it once. It keeps its place in front, with the longer wait, when a device reports on it again."""
+    session = _placed(keys)[0]
+    monkeypatch.setattr(access, "changes", lambda *_args: True)
+    decided: list[str] = []
+    decide_again = access.decide_again
+
+    def counted(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        found = decide_again(connection, sessions, *args, **options)
+        decided.extend(str(session) for session in sessions)
+        return found
+
+    monkeypatch.setattr(access, "decide_again", counted)
+
+    def reported() -> None:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        keys.hub.clock.advance(pending.GRACE_SECONDS)
+
+    row = ("session", session, access.READING)
+    reported()
+    with held(keys.hub.pool):
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert (_me(keys)["pending"], _me(keys)["failed"], pending.LEFT.left()) == (1, 0, {row: 1})
+        reported()
+        assert brief(lambda: pending.left_over(keys.hub)) == 1
+        assert pending.LEFT.left() == {row: 2}
+    assert decided == []
+    assert pending.left_over(keys.hub) == 1
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+    assert decided == [session]
+
+
+def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row of many sessions whose pass ends at a held lock decides only the rest in the next one, so it comes to its
+    end however often a lock is held."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    monkeypatch.setattr(access, "changes", lambda *_args: True)
+    first, second = sorted(_placed(keys)[0] for _ in range(2))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    decided: list[str] = []
+    decide_again = access.decide_again
+
+    def once_held(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        decided.extend(str(session) for session in sessions)
+        if decided == [first, second]:
+            raise psycopg.errors.LockNotAvailable
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(access, "decide_again", once_held)
+    assert pending.left_over(keys.hub) == 1
+    assert _me(keys)["pending"] == 1
+    assert pending.left_over(keys.hub) == 1
+    assert decided == [first, second, second]
+    assert (_me(keys), pending._PART) == (ME_NONE, {})
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

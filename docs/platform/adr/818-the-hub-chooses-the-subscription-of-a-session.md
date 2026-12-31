@@ -358,7 +358,10 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
   A child that waits without a device keeps its named reason and is decided where it is placed.
   The queue of the other decisions keeps up (`agent_hub.models.pending`): a drain reads its list once and decides each row at the version the row has when its turn comes, claimed so that no second drain decides it as well;
-  it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and it waits for no lock longer than 80 ms.
+  it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and every wait for a lock is bounded.
+  The notification worker tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
+  Once a holder stopped three decisions in a row, the rest of that try takes only locks that are free.
+  The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
   Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
   The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
   The hub's textfile names how long a start is without a decision and how long the queue closes nothing, and an alert fires on each (`08-monitoring.md` section 3); `diagnose` names both.*

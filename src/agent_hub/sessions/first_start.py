@@ -16,9 +16,11 @@ serves its first request (`at_start`) and then every `JOB_SECONDS`, with the sam
 
 Each one is started by `agent_hub.sessions.child_retry.begin` in a transaction of its own, which reads under the locks
 whether the start is still missing: whoever comes second finds it done and changes nothing. No child holds up another
-one: a lock another transaction holds is waited for at most `agent_hub.audit.chain.BRIEF_WAIT_MS`, a failure is rolled
-back, and either leaves the child to the next pass while this one goes on. A try alone would not do for the audit lock:
-under load it is held nearly every time.
+one: a failure is rolled back, the row of a task is waited for at most `agent_hub.audit.chain.BRIEF_WAIT_MS`, and either
+leaves the child to the next pass while this one goes on. The audit lock every start needs is waited for by the passes
+in a row that did not get it (`WAITS_MS`): PostgreSQL grants it in the order of the waits, so under a load where each
+wait takes a second a pass that only waited briefly would never start anything. A pass that did not get it ends there,
+since no other child of it would.
 
 The pass at the hub's start also binds the configuration an access decision needs (`agent_hub.scheduler.settings.bind`),
 before the first registration can ask for one: without it `agent_hub.models.access.decide_placed` decides nothing, and
@@ -40,8 +42,9 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, brief_audit_lock
+from agent_hub.audit.chain import BRIEF_WAIT_MS, AuditHeld, brief_audit_lock
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import turns
 from agent_hub.scheduler import settings
 from agent_hub.sessions import child_retry, start_figures
 from agent_hub.sessions.effects import Effects
@@ -53,6 +56,8 @@ JOB_SECONDS = 5.0
 """The period of the job."""
 GRACE_SECONDS = 3.0
 """How long a placed child may be without an order before it counts as missed."""
+WAITS_MS = (BRIEF_WAIT_MS, 320, 2000)
+"""The wait for the audit lock by how many passes in a row did not get it, the last one for every further pass."""
 QUEUE, MISSING = "queue", "missing"
 """The path that left the child (module docstring)."""
 
@@ -69,6 +74,19 @@ MISSING_SQL = (
 )
 """The placed children without an order, oldest first. A placed child has no VM until its runner names one, so the
 partial index `session_device_awaited`, which holds only sessions on their way to a VM, serves the read."""
+
+
+class Refusals:
+    """The passes in a row that did not get the audit lock (the job runs one pass at a time)."""
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def wait_ms(self) -> int:
+        return WAITS_MS[min(self.count, len(WAITS_MS) - 1)]
+
+
+REFUSALS = Refusals()
 
 
 def found(connection: Connection, now: datetime) -> dict[UUID, tuple[str, datetime]]:
@@ -90,21 +108,38 @@ def run(context: Any) -> int:
             start_figures.PLACEMENT: start_figures.unjudged(connection, now),
         }
     start_figures.STATE.keep(now, due)
-    return sum(_start(context, child, path, since) for child, (path, since) in children.items())
+    started, held = 0, False
+    for child, (path, since) in children.items():
+        if not held:
+            try:
+                started += _start(context, child, path, since)
+                continue
+            except AuditHeld:
+                held = True
+        _held(child, path, (now - since).total_seconds())
+    REFUSALS.count = REFUSALS.count + 1 if held else 0
+    return started
+
+
+def _held(child: UUID, path: str, age: float) -> None:
+    LOG.warning("first_start.held session=%s age_seconds=%.1f path=%s", child, age, path)
 
 
 def _start(context: Any, child: UUID, path: str, since: datetime) -> bool:
-    """Start one child in its own transaction; whether this pass did it. Nothing leaves this function: a failure is
-    logged, and the next pass tries again."""
+    """Start one child in its own transaction; whether this pass did it. Only `AuditHeld` leaves this function: any
+    other failure is logged, and the next pass tries again."""
     now, effects = context.clock(), Effects()
     age = (now - since).total_seconds()
     try:
         with transaction(context.pool) as connection:
-            brief_audit_lock(connection)
+            brief_audit_lock(connection, REFUSALS.wait_ms())
+            turns.bound(connection, BRIEF_WAIT_MS)  # the locks after it
             started = child_retry.begin(connection, child, now, effects)
         effects.flush()
-    except (AuditHeld, psycopg.errors.LockNotAvailable):
-        LOG.warning("first_start.held session=%s age_seconds=%.1f path=%s", child, age, path)
+    except AuditHeld:
+        raise
+    except psycopg.errors.LockNotAvailable:
+        _held(child, path, age)
         return False
     except Exception as error:
         LOG.error(

@@ -31,9 +31,11 @@ faster than a drain gets through them:
   turn, and the drain ends;
 - a session that several rows of the list name is judged once for all of them (`Round.covers`): the facts of each were
   committed before that judgement;
-- no lock is waited for longer than `agent_hub.audit.chain.BRIEF_WAIT_MS`, so no row stops the ones after it. A row
-  that found a lock held is tried again after the others (`ROUNDS`), then by the next drain or the job; that is no
-  failed attempt;
+- every wait for a lock is bounded, so no row stops the ones after it. A row that found a lock held is tried again after
+  the others, each round with a longer wait (`ROUNDS_MS`), then by the next drain or the job; that is no failed attempt.
+  The longest wait is one the line of a busy lock is through in: PostgreSQL grants a lock in the order of the waits, so
+  a drain that only ever waited briefly would decide nothing while the lock changes hands all the time. A lock that
+  stays held costs a round `agent_hub.jobs.turns.REFUSALS` such waits, not one per row (`Round.wait`);
 - each drain writes one line `access.pending_drained`: the rows of its list, the sessions decided, unchanged and
   combined, the rows left behind a held lock and the failed ones, the longest decision of one session with its waits
   for locks, the age of the oldest row and how long the drain took. The hub's textfile names how long rows have been
@@ -50,7 +52,9 @@ attempt, at most `RETRY_MAX_SECONDS`), and it is decided again - every session o
 time of a decision is the request's while the row is younger than `GRACE_SECONDS`, else the hub's clock less that
 grace: a row left over by a restart or retried is not decided at a time long past. The job `models.access_pending`
 (`agent_hub.models.jobs`) drains the rows older than `GRACE_SECONDS` every `JOB_SECONDS`, so a row whose signal was
-lost (a hub process that stopped after the commit) or whose retry is due is decided within that period.
+lost (a hub process that stopped after the commit) or whose retry is due is decided within that period. The job waits
+for a lock only for a moment: a row it left over because of one stays open without a failed attempt and comes first in
+a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7).
 
 `user_id` names the person whose live sessions a row concerns (migration `20261218193348_access_pending`): the owner
 of the settings or the record, also for a device's write of it, the person who changed the task, the owner of the
@@ -71,8 +75,9 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import BRIEF_WAIT, BRIEF_WAIT_MS
+from agent_hub.audit.chain import BRIEF_WAIT_MS, AuditHeld
 from agent_hub.crypto.encoding import format_time
+from agent_hub.jobs import turns
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.pending_claim import claimed
 from agent_hub.models.pending_figures import PROGRESS
@@ -95,12 +100,22 @@ JOB_SECONDS = 30.0
 """The period of the job `models.access_pending`."""
 BATCH = 100
 """The open rows one statement of a drain's list takes; it reads on until a statement takes fewer."""
-ROUNDS = 3
-"""How often one drain tries a row while other transactions hold the locks it needs."""
+ROUNDS_MS = (BRIEF_WAIT_MS, 320, 2000)
+"""How often one drain of the worker tries a row while other transactions hold the locks it needs, and how long each
+try waits for a lock. No request waits for the worker, and on 2026-12-31 a wait for the lock of the audit chain took
+about a second in production."""
+FREE_ONLY_MS = 1
+"""The wait of the rest of a round once a holder stopped several decisions in a row: a free lock is taken."""
 RETRY_SECONDS = 30.0
 """The wait before the first retry of a row whose decision failed; it doubles with each failed attempt."""
 RETRY_MAX_SECONDS = 3600.0
 """The longest wait between two tries of a row whose decision keeps failing."""
+LEFT: turns.Turns[tuple[str, str, str]] = turns.Turns("models.access_pending")
+"""The rows (`Pending.key`) another transaction's lock left over in a pass of the job. The place and the longer wait of
+a row stay with it when a report opens it again with a new version."""
+_PART: dict[int, set[UUID]] = {}
+"""The sessions the job decided already of a row it left over, by the row's version; only the job's one pass uses it,
+and a restart decides them once more."""
 
 _REOPEN = (
     " ON CONFLICT (occasion, subject, trigger) DO UPDATE SET user_id = EXCLUDED.user_id, kind = EXCLUDED.kind,"
@@ -160,6 +175,11 @@ class Pending:
     pos: int
     requested_at: datetime
     attempts: int = 0
+
+    @property
+    def key(self) -> tuple[str, str, str]:
+        """The primary key of the row, the same for each of its versions."""
+        return self.occasion, self.subject, self.trigger
 
 
 def _signal(effects: Effects) -> None:
@@ -310,10 +330,11 @@ class Round:
     decided: int = 0
     unchanged: int = 0
     combined: int = 0
-    held: int = 0
     failed: int = 0
     longest: float = 0.0
     """The longest decision of one session with its waits for locks, in seconds."""
+    refused: int = 0
+    """The waits for a lock that ended without it since the last decision that got its locks."""
 
     def covers(self, session: UUID, row: Pending) -> bool:
         """The session was judged after the list was read, at a time not before the request of `row`: a second
@@ -321,10 +342,10 @@ class Round:
         judged = self.at.get(session)
         return judged is not None and judged >= row.requested_at
 
-
-def _bounded(connection: Connection) -> None:
-    """No lock of the rest of this transaction is waited for longer than `BRIEF_WAIT_MS` (`LockNotAvailable`)."""
-    connection.execute(BRIEF_WAIT, (f"{BRIEF_WAIT_MS}ms",))
+    def wait(self, longest: int) -> int:
+        """The bound of the next wait for a lock in milliseconds: `longest`, and `FREE_ONLY_MS` once a holder stopped
+        `turns.REFUSALS` decisions in a row."""
+        return longest if self.refused < turns.REFUSALS else FREE_ONLY_MS
 
 
 def _session(
@@ -336,11 +357,12 @@ def _session(
     now: datetime,
     verified: access.Pass,
     work: Round,
+    wait_ms: int,
 ) -> None:
     """Decide one session: a look without a lock first, and under the locks only when its order would change
-    (`access.changes`, as `occasions.review`). No lock is waited for longer than `BRIEF_WAIT_MS`; the lock of the audit
-    chain is taken where the decision takes it, right before the task row, so nothing is read while it is held that
-    could be read before."""
+    (`access.changes`, as `occasions.review`). No lock is waited for longer than `wait_ms` (`turns.REFUSED`); the lock
+    of the audit chain is taken where the decision takes it, right before the task row, so nothing is read while it is
+    held that could be read before."""
     with connection.transaction():
         verified.holds.expect([session])
         changes = access.changes(connection, session, now, verified)
@@ -351,7 +373,7 @@ def _session(
     begun = time.perf_counter()
     try:
         with connection.transaction():
-            _bounded(connection)
+            turns.bound(connection, work.wait(wait_ms))
             access.decide_again(
                 connection,
                 [session],
@@ -363,8 +385,12 @@ def _session(
                 # no request waits for this decision: the hold by urgency begins and ends here (ADR-1148)
                 after_answer=True,
             )
+    except turns.REFUSED:
+        work.refused += 1
+        raise
     finally:
         work.longest = max(work.longest, time.perf_counter() - begun)
+    work.refused = 0
     work.decided += 1
     effects.flush()
     publish_rows(notices, context.pool)
@@ -376,7 +402,7 @@ def _close(context: Any, connection: Connection, row: Pending, *, failed: bool) 
     closed = 0
     try:
         with connection.transaction():
-            _bounded(connection)
+            turns.bound(connection, BRIEF_WAIT_MS)
             if failed:
                 connection.execute(_FAILED, (retry_at(context.clock(), row.attempts + 1), row.pos))
             else:
@@ -388,19 +414,29 @@ def _close(context: Any, connection: Connection, row: Pending, *, failed: bool) 
 
 
 def _judged(
-    context: Any, connection: Connection, row: Pending, verified: access.Pass, work: Round, *, listed: bool
+    context: Any,
+    connection: Connection,
+    row: Pending,
+    verified: access.Pass,
+    work: Round,
+    *,
+    listed: bool,
+    wait_ms: int,
+    part: set[UUID] | None = None,
 ) -> tuple[list[UUID], bool]:
     """`decide` within a drain: the sessions judged, and whether a lock another transaction holds left a part undone.
-    `listed`: the row is the version of the drain's list."""
+    `listed`: the row is the version of the drain's list. With `part` (the job) the first held lock ends the row, and
+    the sessions judged are kept there: they are not judged again when the row's turn comes."""
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
     done: list[UUID] = []
     failed = held = False
     try:
         with connection.transaction():
             # a stored record writes the audit rows of `renewed` while its sessions are found
-            _bounded(connection)
+            turns.bound(connection, work.wait(wait_ms))
             found = asked(connection, row, now, context.config, verified)
-    except psycopg.errors.LockNotAvailable:
+    except turns.REFUSED:
+        work.refused += 1
         found, held = [], True
     except Exception as error:
         LOG.warning(
@@ -408,14 +444,27 @@ def _judged(
         )
         found, failed = [], True
     for session in found:
+        if part is not None and session in part:
+            continue
         if listed and work.covers(session, row):
             work.combined += 1
             done.append(session)
             continue
         try:
-            _session(context, connection, session, trigger=row.trigger, now=now, verified=verified, work=work)
-        except psycopg.errors.LockNotAvailable:
+            _session(
+                context,
+                connection,
+                session,
+                trigger=row.trigger,
+                now=now,
+                verified=verified,
+                work=work,
+                wait_ms=wait_ms,
+            )
+        except turns.REFUSED:
             held = True
+            if part is not None:
+                break
             continue
         except Exception as error:
             LOG.warning(
@@ -425,6 +474,8 @@ def _judged(
             continue
         work.at[session] = now
         done.append(session)
+        if part is not None:
+            part.add(session)
     if failed or not held:
         _close(context, connection, row, failed=failed)
     work.failed += failed
@@ -435,17 +486,27 @@ def decide(context: Any, connection: Connection, row: Pending, verified: access.
     """Decide the sessions of one open row and close its version, or keep it open for its next try when a part
     failed (module docstring); the sessions judged, also those whose order stays. A row for which another transaction
     held a lock stays open as it is."""
-    return _judged(context, connection, row, verified, Round(), listed=False)[0]
+    return _judged(context, connection, row, verified, Round(), listed=False, wait_ms=BRIEF_WAIT_MS)[0]
 
 
-def _done(context: Any, connection: Connection, listed: Pending, verified: access.Pass, work: Round) -> bool:
+def _done(  # noqa: PLR0917 - the drain's own state
+    context: Any,
+    connection: Connection,
+    listed: Pending,
+    verified: access.Pass,
+    work: Round,
+    wait_ms: int,
+    part: set[UUID] | None = None,
+) -> bool:
     """Take one row of the list at its version of now (`agent_hub.models.pending_claim`); False when a lock another
-    transaction holds left it open."""
-    with claimed(connection, (listed.occasion, listed.subject, listed.trigger), context.clock()) as found:
+    transaction holds left it open. `part` holds for the version of the list alone."""
+    with claimed(connection, listed.key, context.clock()) as found:
         if found is None:
             return True
         row = Pending(*found)
-        return not _judged(context, connection, row, verified, work, listed=row.pos == listed.pos)[1]
+        same = row.pos == listed.pos
+        kept = part if part is None or same else set[UUID]()
+        return not _judged(context, connection, row, verified, work, listed=same, wait_ms=wait_ms, part=kept)[1]
 
 
 def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[Pending]:
@@ -459,22 +520,9 @@ def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[
             return found
 
 
-def drain(context: Any, *, older_than: float | None = None) -> int:
-    """Decide every row that is open now and whose next try is due - with `older_than` only those whose request is
-    older by that many seconds (the job); the rows of the list. The list is read once, so a drain ends however fast
-    rows are opened again, and each row of it gets its turn: what is opened meanwhile has a signal of its own. A row a
-    held lock left open is tried again after the others, `ROUNDS` times in all, then by the next drain."""
-    bound.bind(context.config)
-    verified = access.platform_once(context.config.platform_root_key)
-    work, begun = Round(), time.perf_counter()
-    now = context.clock()
-    with context.pool.connection() as connection:
-        listed = _list(connection, None if older_than is None else now - timedelta(seconds=older_than), now)
-        left = listed
-        for _ in range(ROUNDS):
-            left = [row for row in left if not _done(context, connection, row, verified, work)]
+def _drained(listed: Sequence[Pending], held: int, work: Round, now: datetime, begun: float) -> int:
+    """Write the log line of a drain that had rows (module docstring); the rows of its list."""
     if listed:
-        work.held = len(left)
         LOG.info(
             "access.pending_drained rows=%d decided=%d unchanged=%d combined=%d held=%d failed=%d"
             " longest_ms=%.1f oldest_seconds=%.1f seconds=%.1f",
@@ -482,7 +530,7 @@ def drain(context: Any, *, older_than: float | None = None) -> int:
             work.decided,
             work.unchanged,
             work.combined,
-            work.held,
+            held,
             work.failed,
             work.longest * 1000,
             (now - min(row.requested_at for row in listed)).total_seconds(),
@@ -491,9 +539,42 @@ def drain(context: Any, *, older_than: float | None = None) -> int:
     return len(listed)
 
 
+def drain(context: Any) -> int:
+    """Decide every row that is open now and whose next try is due; the rows of the list. The list is read once, so a
+    drain ends however fast rows are opened again, and each row of it gets its turn: what is opened meanwhile has a
+    signal of its own. A row a held lock left open is tried again after the others (`ROUNDS_MS`), then by the next
+    drain or the job."""
+    bound.bind(context.config)
+    verified = access.platform_once(context.config.platform_root_key)
+    work, begun, now = Round(), time.perf_counter(), context.clock()
+    with context.pool.connection() as connection:
+        left = listed = _list(connection, None, now)
+        for wait_ms in ROUNDS_MS:
+            work.refused = 0
+            left = [row for row in left if not _done(context, connection, row, verified, work, wait_ms)]
+    return _drained(listed, len(left), work, now, begun)
+
+
 def left_over(context: Any) -> int:
-    """The job `models.access_pending`: the rows older than `GRACE_SECONDS` (module docstring)."""
-    return drain(context, older_than=GRACE_SECONDS)
+    """The job `models.access_pending`: the rows older than `GRACE_SECONDS` (module docstring); the rows of its list,
+    which is read once as that of `drain`. A pass ends after a few held locks (`agent_hub.jobs.turns`)."""
+    bound.bind(context.config)
+    verified = access.platform_once(context.config.platform_root_key)
+    work, begun, now = Round(), time.perf_counter(), context.clock()
+    with context.pool.connection() as connection, LEFT.round() as pass_:
+        listed = _list(connection, now - timedelta(seconds=GRACE_SECONDS), now)
+        rows = {row.key: row for row in listed}
+        for key in pass_.turns(rows):
+            row = rows[key]
+            with pass_.step(key) as wait_ms:
+                part = _PART.setdefault(row.pos, set())
+                if not _done(context, connection, row, verified, work, wait_ms, part):
+                    raise AuditHeld
+    kept = LEFT.left()
+    open_versions = {row.pos for row in listed if row.key in kept}
+    for pos in [pos for pos in _PART if pos not in open_versions]:
+        del _PART[pos]
+    return _drained(listed, len(kept), work, now, begun)
 
 
 def after_answer(context: Any) -> None:

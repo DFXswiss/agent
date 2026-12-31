@@ -22,6 +22,7 @@ from agent_hub.sessions import child_retry, first_start, jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import HubDatabase, real_decisions
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _log
@@ -231,6 +232,68 @@ def test_two_that_start_the_same_child_at_once_start_it_once(
         thread.join(30)
     assert sorted(answers) == [False, True]
     _started_once(keys, published, child)
+
+
+def test_a_registration_its_repetition_and_the_net_start_the_child_once(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The runner sends the same registration twice at the same moment and the net runs beside both, all of them held
+    up at the lock of the audit chain: one child, one decision, one order and one hint."""
+    session, ops = parent
+    settings.bind(keys.hub.config)
+    monkeypatch.setattr(first_start, "GRACE_SECONDS", 0.0)
+    monkeypatch.setattr(first_start, "WAITS_MS", (10_000,))
+    left = _lost(keys, parent, monkeypatch, queued=True)
+    body = {**ops.request(session, "subagent.request"), "child_model": ASTRA, "child_profile": "review"}
+    answers: list[dict[str, Any]] = []
+    passes: list[int] = []
+    threads = [
+        *(threading.Thread(target=lambda: answers.append(dict(ops.register(body).json()))) for _ in range(2)),
+        threading.Thread(target=lambda: passes.append(first_start.run(keys.hub))),
+    ]
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        for thread in threads:
+            thread.start()
+        until_waiting(keys.hub.pool, 3, what="both registrations and the net")
+    for thread in threads:
+        thread.join(30)
+    [child] = {str(answer["child_session_id"]) for answer in answers}
+    assert sorted(answer.get("replayed", False) for answer in answers) == [False, True]
+    assert answers[0]["child_access"] == answers[1]["child_access"] is not None
+    assert passes == [1]
+    assert first_start.run(keys.hub) == 0
+    for started in (left, child):
+        _started_once(keys, published, started)
+
+
+def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
+    keys: Keys,
+    parent: tuple[str, Any],
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The audit lock is granted in the order of the waits, so a net that only ever waits briefly starts nothing under
+    load. A pass ends at the first refusal and names every child it leaves."""
+    children = [_lost(keys, parent, monkeypatch, queued=True) for _ in range(2)]
+    real, waits = first_start.brief_audit_lock, list[int]()
+
+    def noted(connection: Any, wait_ms: int) -> None:
+        waits.append(wait_ms)
+        real(connection, 1)
+
+    monkeypatch.setattr(first_start, "brief_audit_lock", noted)
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
+            assert [first_start.run(keys.hub) for _ in range(4)] == [0] * 4
+    assert waits == [80, 320, 2000, 2000]
+    assert _lines(caplog) == 4 * [f"first_start.held session={child} age_seconds=0.0 path=queue" for child in children]
+    assert first_start.run(keys.hub) == 2
+    assert first_start.REFUSALS.wait_ms() == 80
+    for child in children:
+        _started_once(keys, published, child)
 
 
 def test_a_child_that_fails_or_is_held_stops_no_other(

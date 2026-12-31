@@ -3,6 +3,8 @@ lock, the queue that closes nothing, the ring and the loss of its connection."""
 
 from __future__ import annotations
 
+import contextlib
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -117,6 +119,69 @@ def test_the_work_that_holds_a_lock_others_wait_for_is_kept(
     with pool.connection() as connection:
         found = lockwatch.lines(connection, clock.now)
     assert float(found[-1].rsplit(" ", 1)[1]) >= 0.4
+
+
+def test_a_holder_that_stops_only_brief_waits_is_kept(
+    pool: Pool, watch: lockwatch.LockWatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whoever waits gives up long before the bound, so the age of the holder's transaction tells."""
+    monkeypatch.setattr(lockwatch, "WAIT_SECONDS", 1.0)
+    ended = threading.Event()
+
+    def brief() -> None:
+        while not ended.is_set():
+            with contextlib.suppress(psycopg.errors.LockNotAvailable), pool.connection() as connection:
+                with connection.transaction():
+                    connection.execute("SET LOCAL lock_timeout = '300ms'")
+                    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+    with _convoy(pool, 0):
+        waiter = threading.Thread(target=brief)
+        waiter.start()
+        try:
+            until = time.monotonic() + 20
+            while not (rows := _rows(pool)) and time.monotonic() < until:
+                watch.tick()
+        finally:
+            ended.set()
+            waiter.join()
+    [row] = rows
+    assert (row["holder"], row["holder_state"]) == ("job sample.work", "idle in transaction")
+    assert row["held_seconds"] >= 1.0 > row["waited_seconds"]
+
+
+def test_a_row_holds_nothing_but_names_counts_and_times(pool: Pool, watch: lockwatch.LockWatch) -> None:
+    """No statement, no parameter and no ID of a session, a task or a person can come into the ring: every text of a
+    find is one of the fixed names, the name of a piece of the hub's own work or places of its code."""
+    secret = "8f14e45f-ceea-7e7a-9c3b-1d2f3a4b5c6d"
+    with pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s), %s::text", (AUDIT_LOCK, secret))
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(lockwatch, "WAIT_SECONDS", 0.0)
+
+            def wait() -> None:
+                with contextlib.suppress(psycopg.errors.LockNotAvailable), pool.connection() as connection:
+                    with connection.transaction():
+                        connection.execute("SET LOCAL lock_timeout = '10s'")
+                        connection.execute(
+                            "SELECT pg_catalog.pg_advisory_xact_lock(%s), %s::text", (AUDIT_LOCK, secret)
+                        )
+
+            waiter = threading.Thread(target=wait)
+            waiter.start()
+            until = time.monotonic() + 8
+            while not (rows := _rows(pool)) and time.monotonic() < until:
+                watch.tick()
+    waiter.join()
+    [row] = rows
+    assert set(row) == {
+        *("slot", "minute", "kind", "subject", "holder", "holder_state", "place", "samples", "waiting"),
+        *("waited_seconds", "held_seconds", "seen_at"),
+    }
+    assert (row["kind"], row["subject"]) == ("lock", f"advisory:{AUDIT_LOCK}")
+    assert secret not in repr(row)
+    for part in filter(None, row["place"].split(" < ")):
+        assert re.fullmatch(r"agent_hub(\.\w+)+\.[\w<>]+:\d+", part), part
 
 
 def test_a_queue_that_closes_nothing_is_kept_with_what_its_worker_does(
