@@ -632,9 +632,9 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     for no pass (ADR-1191 V51). That does not always end as a wait would. When the holding pass commits, the row is
     the pass's, written from a snapshot without the new setting, as after a wait. When nothing that holds it writes the
     row - a brief lock of the table, or a pass that rolls back - no row is stored; then `counted` answers the stored
-    setting with nothing counted, the state this insert stores, so the page reads that state after the save's frame
-    `pulls` either way. A later pass of `coordinator.next_steps` reads the committed setting and settles it (`settle`).
-    The caller's own `lock_timeout` holds again afterwards."""
+    setting and its stored size with nothing counted, the state this insert stores, so the page reads that state after
+    the save's frame `pulls` either way. A later pass of `coordinator.next_steps` reads the committed setting and
+    settles it (`settle`). The caller's own `lock_timeout` holds again afterwards."""
     repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
@@ -883,29 +883,32 @@ def source_of(repo: Mapping[str, Any]) -> Source:
 
 
 COUNTED_OR_SET: LiteralString = (
-    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos FROM (SELECT %s::uuid AS org_id) k"
+    "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, o.repos, o.size FROM (SELECT %s::uuid AS org_id) k"
     " LEFT JOIN hub.core_pull_counted c ON c.org_id = k.org_id"
     " LEFT JOIN hub.core_pull_overview o ON o.org_id = k.org_id"
 )
-"""The organization's row of `hub.core_pull_counted` and its setting, in one statement by both primary keys."""
+"""The organization's row of `hub.core_pull_counted` and its setting with its stored size, in one statement by both
+primary keys."""
 
 
 def counted(connection: Connection, org_id: UUID) -> Counted:
     """The stored state of the setting. Before the end of the first pass no repository of it is counted (`first`);
     `counted_at` stays null until a pass worked out every pull request.
 
-    Without a row the state is the one `first` stores, read from the stored setting: its names in order, none counted
-    (none without a setting). A first save leaves its row out when another transaction holds it (`first`), and then
-    no pass may follow at once - the lock was brief, or the pass that held it rolled back -, so without this the page
-    would read the empty state after the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). It
-    reads only stored rows and counts nothing (KONZEPT E-101)."""
+    Without a row the state is the one `first` stores, read from the stored setting: its names in order, none counted,
+    and its size as the setting's row stores it (`hub.core_pull_overview.size`, written with the names by the
+    statement that writes them, migration `20261231082400_pull_overview_size`); none and 0 without a setting. A first
+    save leaves its row out when another transaction holds it (`first`), and then no pass may follow at once - the
+    lock was brief, or the pass that held it rolled back -, so without this the page would read the empty state after
+    the save's frame `pulls` until a later pass settles it (CONTRIBUTING E-105). It reads only stored rows and figures
+    and counts nothing (KONZEPT E-101, Review 2 of #4672)."""
     row = connection.execute(COUNTED_OR_SET, (org_id,)).fetchone()
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
         return Counted(tuple(row[0]), *row[1:5])
-    names = list(row[5] or [])
-    repos = tuple({"name": name, "id": None, "current": False, "worked_at": None} for name in names)
-    return Counted(repos, len(repos), len(repos), False, None)
+    repos = tuple({"name": name, "id": None, "current": False, "worked_at": None} for name in row[5] or [])
+    size = 0 if row[6] is None else int(row[6])  # no setting: no repository
+    return Counted(repos, size, size, False, None)
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:

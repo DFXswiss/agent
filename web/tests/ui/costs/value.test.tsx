@@ -1126,8 +1126,51 @@ describe('the counted subscriptions and their tiers', () => {
     await waitFor(() => expect(screen.getAllByTestId('value.subscription.row')).toHaveLength(2));
     const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
     expect(titles()).toEqual(['team@example.com', second]);
+    fireEvent.change(screen.getByTestId('value.subscriptions.page.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(titles()).toEqual([second, 'team@example.com']));
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'team@' } });
     await waitFor(() => expect(titles()).toEqual(['team@example.com']));
+  });
+
+  it('orders by name only once the last page is read, also when that page is late or fails', async () => {
+    const [first, second, third] = ['a', 'b', 'd'].map((end) => `01a26000-0000-7000-8000-00000000000${end}`);
+    const row = { key: first, provider: 'claude', source: 'record', primary: false, name: 'Team', status: 'measured' };
+    own.rows = new Map([[first, { ...row, email: 'team@example.com', use: 'own', code: null, need: null }]]);
+    const rows = answerOf().subscriptions as Record<string, unknown>[];
+    const waiting: { fail: () => void; answer: () => void }[] = [];
+    open(
+      PAGE,
+      hub((target) =>
+        paramsOf(target).before === undefined
+          ? closed(answerOf({ subscriptions: rows, next: 'c1' }))
+          : new Promise((resolve, reject) =>
+              waiting.push({
+                fail: () => reject(new HubError('not_found', 404)),
+                answer: () =>
+                  resolve(closed(answerOf({ subscriptions: [{ ...rows[1]!, subscription_id: third }], next: null }))),
+              }),
+            ),
+      ),
+      { role: 'admin' },
+    );
+    const titles = () => screen.getAllByTestId('value.subscription.name.text').map((item) => item.textContent);
+    await waitFor(() => expect(titles()).toEqual(['team@example.com', second]));
+    expect(screen.queryByTestId('value.subscriptions.page.reading')).toBeNull();
+    fireEvent.change(screen.getByTestId('value.subscriptions.page.sort'), { target: { value: 'name' } });
+    // the second page is late: the order of the hub, and the page says that the chosen one follows
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(titles()).toEqual(['team@example.com', second]);
+    expect(screen.getByTestId('value.subscriptions.page.reading')).toHaveTextContent('once the whole list is loaded');
+    // it fails: no order over a part of the list
+    await act(async () => waiting[0]!.fail());
+    const retry = await screen.findByTestId('value.subscriptions.page.rows.retry');
+    expect(titles()).toEqual(['team@example.com', second]);
+    expect(screen.getByTestId('value.subscriptions.page.reading')).toBeVisible();
+    fireEvent.click(retry);
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer());
+    await waitFor(() => expect(titles()).toEqual([second, third, 'team@example.com']));
+    expect(screen.queryByTestId('value.subscriptions.page.reading')).toBeNull();
   });
 
   describe('with the address the hub sends', () => {

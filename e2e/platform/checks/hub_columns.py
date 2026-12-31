@@ -486,7 +486,7 @@ task: tasks | id:uuid org_id:uuid wg_id:uuid owner_id:uuid state:code state_reas
   points:number@sprints spent_seconds:number@worklogs
   model_id:word status_id:uuid@workflows resolution_id:uuid@workflows status_at:time@workflows handling:code
   model_by_role:flag issue_type:code@issuetypes type_id:uuid@issuetypes parent_id:uuid@issuetypes
-  color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid
+  color:code@issuetypes rank:code count_xid:number open_todos:number opener_id:uuid agent_program:code
 task_link: tasks | id:uuid org_id:uuid from_task_id:uuid to_task_id:uuid kind:code created_by:uuid created_at:time
 task_pin: tasks | id:uuid user_id:uuid task_id:uuid org_id:uuid pinned_at:time unpinned_at:time
 task_watcher: watchers | id:uuid task_id:uuid org_id:uuid user_id:uuid since:time source:code ended_at:time
@@ -724,7 +724,7 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
   refused:codes
-core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time
+core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
