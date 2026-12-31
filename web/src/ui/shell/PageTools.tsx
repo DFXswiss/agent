@@ -18,9 +18,11 @@ import { createPortal } from 'react-dom';
 /** The element in the header: null until the header has it, undefined outside the shell. */
 export const PageToolsSlot = createContext<HTMLElement | null | undefined>(undefined);
 
-/** The look of the element: no place and no gap while empty; above the page, as its menus open over it. */
+/** The look of the element: no place and no gap while empty. Its layer lies above the page and the bottom bar (`z-30`),
+ *  as its menus open over them, and below every dialog (`z-40`, `Sheet`): one opened from the switcher stands before
+ *  this element in the document, so on the same layer the control would paint and take clicks above its backdrop. */
 export const PAGE_TOOLS_PLACE =
-  'relative z-40 flex min-w-[4.25rem] flex-1 items-center [container-type:inline-size] empty:hidden lg:shrink-[1000000] lg:basis-[27rem]';
+  'relative z-[35] flex min-w-[4.25rem] flex-1 items-center [container-type:inline-size] empty:hidden lg:shrink-[1000000] lg:basis-[27rem]';
 
 /** The header items give up their width (the search's) before the place of the page does. */
 export const PAGE_ITEMS_SHRINK = 'lg:shrink-[1000000000000]';

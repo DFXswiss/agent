@@ -50,13 +50,16 @@ def test_a_stored_job_quick_checks_holds_no_review(given: bool) -> None:
 
 def test_a_head_is_finished_once_its_author_only_waits_or_pushes_nothing_more() -> None:
     """ADR-3486 point 2: no wait of hours between a pushed head and its Review 1."""
-    for author, reason in (({"turn_ended": False}, "turn_open"), ({"writing": True}, "work_running")):
+    for author, reason, bound in (
+        ({"turn_ended": False}, "turn_open", machine.OWN_TURN_WAIT),
+        ({"writing": True}, "work_running", machine.AUTHOR_WAIT),
+    ):
         waiting = step(led(**author), State())
         assert (waiting.step, waiting.wait_reason, waiting.order) == ("observe", reason, None)
-        assert step(led(**author), waiting, machine.AUTHOR_WAIT).order is None
+        assert step(led(**author), waiting, bound).order is None
         for found, later in (
             (led(), MINUTE),  # its turn ended
-            (led(**author), machine.AUTHOR_WAIT + MINUTE),
+            (led(**author), bound + MINUTE),
         ):
             assert order_of(step(found, waiting, later)).kind == "review_1"
     # it waits for a test run or the checks of the pushed head; a subagent that does is no `writing` one any more
@@ -267,7 +270,7 @@ def test_a_head_has_one_deadline_for_its_checks_however_often_the_step_begins() 
     assert step(open_, waiting, hours).checks_since is None
     assert step(replace(runs, ci="success", wait=machine.NO_WHY), waiting, hours).checks_since is None
     assert step(replace(runs, head=OTHER, review1=None), waiting, hours).checks_since is None
-    # a fork's head waits without an end until its checks run
+    # a fork's head gets no job however long it waits, until its checks run
     fork = waits_for(wait=(machine.FORK_HEAD, None, ()), review2=clean(2))
     named = step(fork, State())
     assert (named.wait_reason, named.checks_since) == (machine.FORK_HEAD, None)
@@ -284,6 +287,13 @@ def test_a_red_check_the_change_did_not_cause_has_a_way_that_ends(repo: str) -> 
     for told in ("github.merge_base", "allow_empty: true", "make no second one", "the line of the log that proves it"):
         assert told in prompt
     assert "github.rerun" not in prompt
+    # red before: the text promised the reviews after every merge of the base, also after a conflict in code (ADR-2930)
+    assert "in nothing or in nothing but Markdown and CSV files and you edited no other file" in prompt
+    assert "After a conflict in any other file they are not: the reduced review of the resolution is due" in prompt
+    # red before: a cause written before a push that never came passed for the new head
+    assert "write the failed check, the full SHA of this failed head, its cause" in prompt
+    assert "read the commits with github.list_commits" in prompt
+    assert "When the named SHA is this head, an earlier job stopped before its push: make the new head now." in prompt
     other = texts.text(fix, "DFXswiss/app", 7)
     assert "make no second one" not in other
     assert "github.rerun" in other

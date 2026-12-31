@@ -1307,7 +1307,7 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             "work_running",
             at + machine.AUTHOR_WAIT,
         ),
-        "author's turn": (replace(led, turn_ended=False), State(), 0 * minute, "turn_open", at + machine.AUTHOR_WAIT),
+        "author's turn": (replace(led, turn_ended=False), State(), 0 * minute, "turn_open", at + machine.OWN_TURN_WAIT),
         "unknown merge state": (
             replace(conflict, mergeable="unknown"),
             State(),
