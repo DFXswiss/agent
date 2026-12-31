@@ -7,8 +7,8 @@ A ticket is `<payload>.<signature>`, each part base64url without padding, at mos
   A read has exactly the keys `v` (1), `use` (`git.fetch`), `repo` (`owner/name` in lower case), `device` and `op`
   (lower-case UUIDs) and `exp` (Unix seconds, an integer). The hub's signal that a repository changed has exactly
   `v` (1), `use` (`git.sync`), `repo` and `exp`.
-- **Signature**: Ed25519 (64 bytes) with the hub's signing key over `CONTEXT` followed by the ASCII bytes of the first
-  segment exactly as sent, so the bytes signed are the base64url text and not the JSON.
+- **Signature**: Ed25519 (64 bytes) with the hub's signing key over `LABEL`, a zero byte and the bytes of the JSON (the
+  decoded first segment, not its base64url text). It is verified before anything of the payload is read.
 - **Life**: `exp` lies at most `LIFE_SECONDS` ahead and not in the past; both ends allow `SKEW_SECONDS` of difference
   between the clocks of the hub and the mirror.
 
@@ -28,7 +28,7 @@ from typing import Any
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-CONTEXT = b"agent-git-mirror-ticket-v1\n"
+LABEL = b"agent-git-mirror-ticket-v1"
 LENGTH = 2048
 LIFE_SECONDS = 15 * 60
 SKEW_SECONDS = 30
@@ -42,7 +42,7 @@ TICKET_RE = re.compile(r"([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]+)")
 UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 REPO_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
 
-Signer = Callable[[bytes], bytes]
+Signer = Callable[[bytes], str]
 
 
 class TicketError(Exception):
@@ -54,10 +54,14 @@ class TicketError(Exception):
 
 
 def sign(key: bytes | Signer, payload: Mapping[str, Any]) -> str:
-    """The ticket of `payload`; `key` is the raw private key (32 bytes) or a function that signs the bytes it gets."""
-    signer = Ed25519PrivateKey.from_private_bytes(key).sign if isinstance(key, bytes) else key
-    segment = _encoded(_canonical(payload))
-    return f"{segment}.{_encoded(signer(CONTEXT + segment.encode('ascii')))}"
+    """The ticket of `payload`; `key` is the raw private key (32 bytes) or a function that signs the bytes it gets and
+    returns the signature as base64url without padding, like the hub's signer."""
+    raw = _canonical(payload)
+    message = _message(raw)
+    signature = (
+        _encoded(Ed25519PrivateKey.from_private_bytes(key).sign(message)) if isinstance(key, bytes) else key(message)
+    )
+    return f"{_encoded(raw)}.{signature}"
 
 
 def verify(key: bytes, text: str, *, use: str, repo: str | None, now: float) -> dict[str, Any]:
@@ -68,8 +72,8 @@ def verify(key: bytes, text: str, *, use: str, repo: str | None, now: float) -> 
         raise TicketError("ticket_invalid")
     segment, signature = match.groups()
     try:
-        Ed25519PublicKey.from_public_bytes(key).verify(_decoded(signature), CONTEXT + segment.encode("ascii"))
         raw = _decoded(segment)
+        Ed25519PublicKey.from_public_bytes(key).verify(_decoded(signature), _message(raw))
         payload = json.loads(raw)
         canonical = _canonical(payload) == raw
     except (InvalidSignature, ValueError, RecursionError):
@@ -81,6 +85,11 @@ def verify(key: bytes, text: str, *, use: str, repo: str | None, now: float) -> 
     if payload["use"] != use or (repo is not None and payload["repo"] != repo):
         raise TicketError("ticket_repo")
     return dict(payload)
+
+
+def _message(raw: bytes) -> bytes:
+    """The bytes the hub signs for the payload `raw`."""
+    return LABEL + b"\x00" + raw
 
 
 def _canonical(payload: object) -> bytes:

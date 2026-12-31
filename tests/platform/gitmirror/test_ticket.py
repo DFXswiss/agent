@@ -9,10 +9,12 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agent_core.signing import HubSigner
 from agent_gitmirror import ticket
 from agent_gitmirror.ticket import FETCH, SYNC, TicketError
 from tests.platform.gitmirror.kit import HUB_KEY, REPO, SIGNING_KEY, payload
 
+LABEL = b"agent-git-mirror-ticket-v1"
 NOW = 1_800_000_000.0
 UUID = "01a2cb43-fdf6-7719-b1cd-30bbc559c537"
 
@@ -22,10 +24,9 @@ def encoded(raw: bytes) -> str:
 
 
 def signed(raw: bytes, segment: str | None = None) -> str:
-    """A ticket whose signature is right for the text of its first segment, whatever that holds."""
-    text = encoded(raw) if segment is None else segment
-    signature = Ed25519PrivateKey.from_private_bytes(SIGNING_KEY).sign(ticket.CONTEXT + text.encode())
-    return f"{text}.{encoded(signature)}"
+    """A ticket whose signature is right for the bytes `raw`, whatever they hold; `segment` replaces their text."""
+    signature = HubSigner("k1", Ed25519PrivateKey.from_private_bytes(SIGNING_KEY)).sign(LABEL + b"\x00" + raw)
+    return f"{encoded(raw) if segment is None else segment}.{signature}"
 
 
 def fetch(**changes: Any) -> dict[str, Any]:
@@ -39,10 +40,20 @@ def code(text: str, use: str = FETCH, repo: str | None = REPO) -> str:
 
 
 def test_the_form_is_the_documented_one() -> None:
-    """The bytes another implementation has to make: compact sorted JSON, the context and the first segment signed."""
+    """The bytes another implementation has to make: compact sorted JSON, signed behind the label and a zero byte."""
     raw = f'{{"device":"{UUID}","exp":1800000060,"op":"{UUID}","repo":"{REPO}","use":"git.fetch","v":1}}'.encode()
     assert ticket.sign(SIGNING_KEY, fetch()) == signed(raw)
-    assert ticket.sign(Ed25519PrivateKey.from_private_bytes(SIGNING_KEY).sign, fetch()) == signed(raw)
+    hub = HubSigner("k1", Ed25519PrivateKey.from_private_bytes(SIGNING_KEY))
+    assert ticket.sign(hub.sign, fetch()) == signed(raw)
+
+
+def test_a_signature_over_other_bytes() -> None:
+    """Neither the text of the first segment nor the payload without the label is what the hub signs."""
+    key = Ed25519PrivateKey.from_private_bytes(SIGNING_KEY)
+    segment = ticket.sign(SIGNING_KEY, fetch()).split(".")[0]
+    raw = base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4))
+    for message in (LABEL + b"\n" + segment.encode(), LABEL + b"\x00" + segment.encode(), LABEL + raw, raw):
+        assert code(f"{segment}.{encoded(key.sign(message))}") == "ticket_invalid"
 
 
 @pytest.mark.parametrize("exp", [int(NOW) - 30, int(NOW), int(NOW) + 930])
@@ -104,8 +115,12 @@ def test_a_signed_payload_that_is_not_the_one_encoding(raw: bytes) -> None:
 
 def test_a_segment_with_loose_bits() -> None:
     """Two texts of one byte sequence: only the one the encoder writes is a ticket."""
-    assert encoded(b"[]") == "W10"
-    assert code(signed(b"", "W11")) == "ticket_invalid"
+    raw = f'{{"exp":{int(NOW) + 60},"repo":"acme/widget","use":"git.sync","v":1}}'.encode()
+    text = encoded(raw)
+    loose = text[:-1] + chr(ord(text[-1]) + 1)
+    assert base64.urlsafe_b64decode(loose + "=") == raw
+    assert ticket.verify(HUB_KEY, signed(raw), use=SYNC, repo=None, now=NOW)["repo"] == "acme/widget"
+    assert code(signed(raw, loose), SYNC, None) == "ticket_invalid"
 
 
 @pytest.mark.parametrize("text", ["", "a", "a.b.c", "a b.c", "a=.b", "a.b", ".b", "a." + "b" * 2048])
