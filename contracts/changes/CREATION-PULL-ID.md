@@ -16,7 +16,7 @@ No body, code or field of an existing answer changes.
 
 ## Hub
 
-- Migration `20261231002000_core_pull_task_pull_id` adds the nullable column `hub.core_pull_task.pull_id` with a check: at least 1 and only for a creation or adoption.
+- Migration `20261231054500_core_pull_task_pull_id` adds the nullable column `hub.core_pull_task.pull_id` with a check: at least 1 and only for a creation or adoption.
   No row changes.
 - `agent_hub.pulls.tasks.link_operation` keeps the ID with the row of a creation or adoption.
 - `agent_hub.automerge.admins.creation_counts` decides at each decision whether such a row counts for the present pull request of its number.

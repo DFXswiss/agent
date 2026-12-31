@@ -1,4 +1,4 @@
--- 20261231002000_core_pull_task_pull_id: a registered creation or adoption of a core pull request keeps GitHub's ID of the pull request it names, so a later incarnation of the repository under the same name never inherits it (ADR-695, addendum of 2026-12-31)
+-- 20261231054500_core_pull_task_pull_id: a registered creation or adoption of a core pull request keeps GitHub's ID of the pull request it names, so a later incarnation of the repository under the same name never inherits it (ADR-695, addendum of 2026-12-31)
 -- requires: 20261226091500_auto_merge_not_admin
 --
 -- A device names a core pull request by the name of its repository and its number (`POST /v1/device/pr-involvement`,

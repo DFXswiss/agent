@@ -36,7 +36,7 @@
   "notes": {
     "columns": [
       "`pull_id`: GitHub's ID of the pull request a creation or adoption named, so a later incarnation of the repository",
-      "under the same name never inherits it (ADR-695, addendum of 2026-12-31, migration 20261231002000_core_pull_task_pull_id)"
+      "under the same name never inherits it (ADR-695, addendum of 2026-12-31, migration 20261231054500_core_pull_task_pull_id)"
     ],
     "append_only_sample": [
       "every change of a core pull request and every task link of one (ADR-1137 section 4, migration",

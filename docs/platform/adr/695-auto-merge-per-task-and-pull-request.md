@@ -1181,7 +1181,7 @@ The new pull request then counted as created by the old task, and the exemption 
 - Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and a replacement inherits nothing because the ID stays with the row.
 - What is left open: if the repository is replaced and the new pull request is opened within 60 seconds after the old creation ended, a row without an ID still counts by the times; a row with an ID is exact once the mirror holds the pull request.
 
-Data: hub migration `20261231002000_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
+Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
 Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
 There is no new feature switch; the owner asked for none.
 
