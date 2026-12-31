@@ -88,8 +88,9 @@ PAGE_MAX = 200
 """The largest `limit` of a page of the queue (`q_limit_list` of `contracts/common.json`)."""
 UNDELIVERED_AFTER = timedelta(seconds=watchdog.PROMPT_SECONDS)
 """A prompt still in the queue this long after the hub received it is shown as not delivered, with its reason: the
-period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt (reused, so
-the person learns of a stuck instruction when the platform acts on it)."""
+period after which the watchdog takes an idle or suspended session's undelivered prompt to a next attempt at the
+earliest (reused, so the person learns of a stuck instruction no later than the platform acts on it; module
+docstring)."""
 RECONCILE_HINT = "reconcile"
 CONFLICT = "version_conflict"
 
