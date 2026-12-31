@@ -171,7 +171,7 @@ def test_a_delivery_makes_the_answers_asked_again(
     key = (f"one:{RULES}", ())
     stands.keep(key, "", ([], ""), asked=parity.NOW, begun=stands.begin())
     raw = b"{" if body is None else json.dumps(body).encode()
-    sent: Any = SimpleNamespace(event=event, body=raw)
+    sent: Any = SimpleNamespace(event=event, body=raw, kind=relay.store.APP)
     monkeypatch.setattr(deliveries, "EVENTS", frozenset())
     assert relay._hand_on(None, sent, parity.NOW) == (False, [], None)
     assert (stands.get(key, "", parity.NOW) is not None) is left
