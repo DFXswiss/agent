@@ -131,7 +131,11 @@ export function PlatformOpsSourcesScreen() {
     [sources, now, columns],
   );
   if (admin === null)
-    return <p className="p-4" data-testid="platform-ops-sources.waiting">{t('platform-ops-sources.loading')}</p>;
+    return (
+      <p className="p-4" data-testid="platform-ops-sources.waiting">
+        {t('platform-ops-sources.loading')}
+      </p>
+    );
   if (!admin) return <NotAvailable testId="platform-ops-sources.forbidden" />;
   const state = (
     <ReadState
@@ -163,7 +167,9 @@ export function PlatformOpsSourcesScreen() {
         sources === null ? (
           state
         ) : (
-          <p className="text-gray-600" data-testid="platform-ops-sources.empty">{t('platform-ops-sources.empty')}</p>
+          <p className="text-gray-600" data-testid="platform-ops-sources.empty">
+            {t('platform-ops-sources.empty')}
+          </p>
         )
       }
       testId="platform-ops-sources.list"
