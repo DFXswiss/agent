@@ -285,6 +285,20 @@ def test_after_a_restart_a_decertified_device_loses_its_stream_before_it_renewed
     assert _next(sockets[renewing])["reason"] == "not_found"
 
 
+@pytest.mark.parametrize("opening", ["source", "target"])
+def test_after_a_restart_an_end_that_opens_again_names_the_device_that_waits_at_the_relay(
+    live: LiveHub, scene: Moves, relay: server.Relay, opening: str
+) -> None:
+    devices, sockets = _both_open(live, scene)
+    assert live.service.relay is not None
+    [(placement, phase)] = live.service.relay.choices
+    live.service.relay.choices.clear()  # a hub that restarted remembers none
+    _send(sockets[opening], "run.open", str(placement), opening, phase=phase)
+    assert _next(sockets[opening])["type"] == "run.relay"
+    hint(UUID(devices[stream.PEER[opening]].id), "decertified")
+    assert _next(sockets[opening])["reason"] == "not_found"
+
+
 def test_a_device_that_only_connects_again_keeps_its_stream(live: LiveHub, scene: Moves, relay: server.Relay) -> None:
     devices, sockets = _both_open(live, scene)
     _device(live, scene, devices["source"])

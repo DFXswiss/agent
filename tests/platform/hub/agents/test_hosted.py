@@ -1220,6 +1220,21 @@ def test_the_status_follows_the_session_through_the_real_transitions(world: Worl
     assert after["orchestrator"]["status"]["resumable"] is True
 
 
+def test_a_pause_after_a_turn_the_model_provider_refused_names_no_reason_of_the_pause(
+    world: World, fleet: Fleet
+) -> None:
+    """The row of a suspended session keeps the stop of its last turn (ADR-4581): the status names it as no reason of
+    the pause, and a prompt still continues the session."""
+    scene = hosted_scene(world, fleet)
+    assert orchestrator_of(scene) is not None
+    transition(scene, "idle", "model_rate_limit")
+    transition(scene, "suspended")
+    stored = rows(world.hub, "SELECT state, state_reason FROM hub.session WHERE task_id = %s", scene.task)
+    assert stored == [("suspended", "model_rate_limit")]
+    paused = status_of(scene)
+    assert (paused["phase"], paused["reason"], paused["until"], paused["resumable"]) == ("paused", None, None, True)
+
+
 def user_closes(scene: Scene) -> dict[str, Any]:
     assert scene.user.browser.post(f"/v1/tasks/{scene.task}/close", json={}).status_code == 200
     return me(scene.user)
