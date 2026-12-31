@@ -189,7 +189,7 @@ def test_an_item_across_the_end_of_the_minimum_is_charged_only_after_it(bill: Bi
 @pytest.mark.parametrize(
     ("after_minimum", "expected"),
     [
-        (90, [(0, 60_000, 1), (2, 30_000, 2)]),  # the minimum ended 90 s before the item, the price rose 30 s before
+        (90, [(0, 60_000, 1), (2, 30_000, 2)]),  # the minimum ended 90 s before the item's end, the price rose at 30 s
         (10, [(2, 10_000, 2)]),  # it ended after the price rose
         (-60, []),  # it goes on
     ],

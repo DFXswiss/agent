@@ -41,7 +41,6 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import vm_size
-from agent_hub.consumption import prices as market
 from agent_hub.db.kept import Read, rows
 
 Connection = psycopg.Connection[Any]
@@ -397,6 +396,8 @@ def priced(connection: Connection, start: datetime, end: datetime, now: datetime
     of each part, as the market prices split it (`agent_hub.consumption.prices.shares`). A part without a version in
     force is left out, it is free, and so is one too short for a millisecond. The device's clock may run ahead of the
     hub's: a version that begins after `now` prices nothing yet."""
+    from agent_hub.consumption import prices as market  # noqa: PLC0415 - its imports lead back to this module
+
     until = min(end, now)
     found = connection.execute(_SPAN, {"start": min(start, until), "end": until}).fetchall()
     known = {"runtime": [(number, row[1]) for number, row in enumerate(found, 1)]}
