@@ -38,10 +38,10 @@ Null is named only to a hub that takes it (`RESETS`), and never in answer to a t
 So one transition is followed by at most two reports, the second without a null, and the answers end.
 
 An item of `NEWER` is followed up in one case (`as_before`): it names what only a newer hub takes - `usage` the requests
-it adds up (`parts`), `run_usage` the record that served them (`subscription_id`), `runtime` the measurements it combines
-(`ticks`) -, and a hub that was rolled back to one from before that field refuses the whole body. The refusal counted
-nothing, so the same item goes once more, as a new one and without the field; a `runtime` item goes as one item per
-measurement (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is
+it adds up (`parts`), `run_usage` the record that served them (`subscription_id`), `runtime` the measurements it
+combines (`ticks`) -, and a hub that was rolled back to one from before that field refuses the whole body. The refusal
+counted nothing, so the same item goes once more, as a new one and without the field; a `runtime` item goes as one item
+per measurement (`per_tick`), because such a hub could not charge the sums exactly. An item whose refusal was lost is
 answered `replayed` and not repeated: the hub that took it answers the same, and a repeat would count twice.
 """
 
