@@ -138,8 +138,8 @@ def settle(
     row: tuple[Any, Any],
     outcome: str | None,
     hold: str,
-    now: datetime,
     *,
+    now: datetime,
     owner: tuple[Any, ...],
 ) -> None:
     """Keep `outcome` of the write of `row` (the row's `id` and the key of the write) with `statement` (`OUTCOME`, here
@@ -287,7 +287,7 @@ def _one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters) -> str
             key = (pending[0], pending[1])
             with outside_hold.announced(pool) as connection:  # `DEFERRED` has no outcome: a later pass takes it again
                 kept = None if outcome == DEFERRED else outcome
-                settle(connection, OUTCOME, key, kept, records.READY_REFUSED, now, owner=owner)
+                settle(connection, OUTCOME, key, kept, records.READY_REFUSED, now=now, owner=owner)
     except Exception:  # one Ready's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_write row=%s failed", pending[0])
         outcome = "error"
@@ -346,7 +346,7 @@ def _compare_one(pool: Any, pending: Any, now: datetime, writer: live.OrgWriters
             outcome = _reverted(write, write.head_sha, writer)
             key = (pending[0], pending[1])
             with outside_hold.announced(pool) as connection:
-                settle(connection, OUTCOME, key, outcome, records.READY_REFUSED, now, owner=owner)
+                settle(connection, OUTCOME, key, outcome, records.READY_REFUSED, now=now, owner=owner)
     except Exception:  # one comparison's failure is logged and never stops the others
         LOG.exception("records.outside_write compare row=%s failed", pending[0])
         outcome = "error"

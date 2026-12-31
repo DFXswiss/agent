@@ -223,7 +223,7 @@ def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
             key = (row[0], row[8])
             with outside_hold.announced(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
                 kept = None if outcome == WAIT else outcome
-                outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now, owner=owner)
+                outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now=now, owner=owner)
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"

@@ -217,23 +217,23 @@ def seen(base: str = "develop") -> Jsonb:
 
 
 @pytest.mark.parametrize(
-    ("failure", "by", "hold"),
+    ("build", "hold"),
     [
-        ("held:not_admin", "person", ("not_admin", "person")),
-        ("held:review2", "hub", ("review2", "hub")),
-        ("held:release_base", None, ("release_base", "person")),  # held by the hub code before the column
-        ("moved", "person", None),  # a build that failed is no hold
-        (None, None, None),
+        (("held:not_admin", "person"), ("not_admin", "person")),
+        (("held:review2", "hub"), ("review2", "hub")),
+        (("held:release_base", None), ("release_base", "person")),  # held by the hub code before the column
+        (("moved", "person"), None),  # a build that failed is no hold
+        ((None, None), None),
     ],
 )
 def test_the_first_page_names_why_the_hub_does_not_merge_and_who_can(
     desk: Desk,
     seed: Seed,
     owner: psycopg.Connection[Any],
-    failure: str | None,
-    by: str | None,
+    build: tuple[str | None, str | None],
     hold: tuple[str, str] | None,
 ) -> None:
+    failure, by = build
     Outside(desk, seed)
     owner.execute(HOLD_SHOWN, (SHA_A, failure, seed.now, seen(), "open", by))
     named = None

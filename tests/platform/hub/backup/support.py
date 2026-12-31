@@ -722,7 +722,8 @@ class Estate:
                 " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
                 " head_observed_at, registered_at, left_read_at, merge_by, refused_by)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
-                " jsonb_build_object('draft', false, 'base_ref', 'develop', 'head_sha', repeat('d', 40)), %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
+                " jsonb_build_object('draft', false, 'base_ref', 'develop', 'head_sha', repeat('d', 40)),"
+                " %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
                 " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
                 " 'hub', 'person')",
                 (

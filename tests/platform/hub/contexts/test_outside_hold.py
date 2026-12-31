@@ -192,10 +192,15 @@ def test_a_writer_cannot_set_the_shown_hold_itself(ops: Ops) -> None:
 def test_a_change_that_is_rolled_back_is_told_to_nobody(ops: Ops, told: Any) -> None:
     refused(ops)
     told()
-    with pytest.raises(RuntimeError), outside_hold.announced(ops.hub.pool) as connection:
-        connection.execute("UPDATE hub.pull_record_pull SET state = 'closed'")
-        assert outside_hold.moved(connection)
-        raise RuntimeError("invented")
+
+    def closed_and_broken() -> None:
+        with outside_hold.announced(ops.hub.pool) as connection:
+            connection.execute("UPDATE hub.pull_record_pull SET state = 'closed'")
+            assert outside_hold.moved(connection)
+            raise RuntimeError("invented")
+
+    with pytest.raises(RuntimeError):
+        closed_and_broken()
     assert (shown(ops), told()) == (REFUSED, 0)
 
 
@@ -208,7 +213,8 @@ class Meanwhile(Lifecycle):
 
     def write(self, write: live.Write) -> str | None:
         self.ops.desk.execute(
-            "UPDATE hub.pull_record_pull SET ready_operation = gen_random_uuid(), ready_outcome = NULL WHERE number = %s",
+            "UPDATE hub.pull_record_pull SET ready_operation = gen_random_uuid(), ready_outcome = NULL"
+            " WHERE number = %s",
             NUMBER,
         )
         raise REFUSING

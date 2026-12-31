@@ -19,9 +19,7 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import frames
 
-MOVED: LiteralString = (
-    "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
-)
+MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
 """The organizations of the rows whose hold this transaction changed (one range of `pull_record_pull_hold_moved`)."""
 
 

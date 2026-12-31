@@ -43,21 +43,22 @@ BEGIN
   NEW.hold_at := NULL;
   NEW.hold_by := NULL;
   IF NEW.state = 'open' THEN
-    -- a refused way back to draft (`refused:revert_...`) is no refused Ready
+    -- a refused way back to draft (`refused:revert_...`) is no refused Ready; each CASE stands in brackets, because the
+    -- condition of an IF ends at its first THEN outside of them
     IF NEW.ready_head = NEW.head_sha AND starts_with(NEW.ready_outcome, 'refused:')
       AND NOT starts_with(NEW.ready_outcome, 'refused:revert_')
-      AND CASE WHEN known THEN NEW.facts ->> 'draft' = 'true' ELSE before = 'held:ready_refused' END THEN
+      AND (CASE WHEN known THEN NEW.facts ->> 'draft' = 'true' ELSE before = 'held:ready_refused' END) THEN
       NEW.hold := 'held:ready_refused';
       NEW.hold_at := NEW.ready_at;
       NEW.hold_by := COALESCE(NEW.refused_by, 'person');
     ELSIF NEW.light_head = NEW.head_sha AND starts_with(NEW.light_outcome, 'refused:')
-      AND CASE WHEN known THEN NEW.facts ->> 'checks' IS DISTINCT FROM 'success'
-        ELSE before = 'held:light_refused' END THEN
+      AND (CASE WHEN known THEN NEW.facts ->> 'checks' IS DISTINCT FROM 'success'
+        ELSE before = 'held:light_refused' END) THEN
       NEW.hold := 'held:light_refused';
       NEW.hold_at := NEW.light_at;
       NEW.hold_by := COALESCE(NEW.refused_by, 'person');
     ELSIF NEW.merge_head = NEW.head_sha AND starts_with(NEW.merge_failure, 'held:')
-      AND CASE WHEN known THEN NEW.merge_base = NEW.facts ->> 'base_ref' ELSE before = NEW.merge_failure END THEN
+      AND (CASE WHEN known THEN NEW.merge_base = NEW.facts ->> 'base_ref' ELSE before = NEW.merge_failure END) THEN
       NEW.hold := NEW.merge_failure;
       NEW.hold_at := NEW.merge_built_at;
       NEW.hold_by := COALESCE(NEW.merge_by, 'person');
