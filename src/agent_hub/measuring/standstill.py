@@ -124,12 +124,16 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
     if there:
         return VM_SILENT
     owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
-    if owner is None:
+    if setting is None or owner is None:
         return NO_TASK
     found = load.candidates(connection, owner["wg_id"], now, online, reserved_now=False)
     hosting = place.serving(connection, found, (place.FEATURE,))
-    if not hosting or hosting <= precedence.held(connection, place.FEATURE, now):
-        return CHECKS_FIRST if hosting else NO_DEVICE
+    if not hosting:
+        return NO_DEVICE
+    # a VM of the guaranteed share is placed whatever waits, so waiting checks hold back only the ones beyond it
+    waits = hosting <= precedence.held(connection, place.FEATURE, now)
+    if waits and place.share_used(connection, run.org_id, setting.bounds, now):
+        return CHECKS_FIRST
     if there is not None:  # placed or claimed, and the device has no VM
         return NOT_STARTED
     given_back = connection.execute(

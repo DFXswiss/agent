@@ -127,19 +127,24 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
     }
 
 
-def _own(job: store.Job, hosted: Mapping[str, Hosted]) -> list[int]:
-    """The cores of each measuring VM the organization of the job has on all devices."""
+def _own(org_id: UUID, hosted: Mapping[str, Hosted]) -> list[int]:
+    """The cores of each measuring VM the organization has on all devices."""
     return [
         cores
         for there in hosted.values()
         for org, cores in zip(there.orgs, there.cores, strict=True)
-        if org == job.org_id
+        if org == org_id
     ]
+
+
+def share_used(connection: store.Connection, org_id: UUID, bounds: settings.Bounds, now: datetime) -> bool:
+    """Whether the organization has its guaranteed share, so that its next VM waits for the CI checks and test runs."""
+    return len(_own(org_id, _hosted(connection, now))) >= bounds.guaranteed
 
 
 def _reached(job: store.Job, bounds: settings.Bounds, hosted: Mapping[str, Hosted]) -> bool:
     """Whether the organization of the job uses in all what its bounds allow, so that the job has to wait."""
-    own = _own(job, hosted)
+    own = _own(job.org_id, hosted)
     return len(own) >= bounds.total_vms or sum(own) + job.cores > bounds.total_cores
 
 
@@ -273,7 +278,7 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
     if _reached(job, setting.bounds, hosted):
         return None
     awaited = precedence.held(connection, FEATURE, now)
-    guaranteed = len(_own(job, hosted)) < setting.bounds.guaranteed
+    guaranteed = len(_own(job.org_id, hosted)) < setting.bounds.guaranteed
     classes, left_out = _classes(connection, job.cores)
     found: list[Any] | None = None
     stay: frozenset[str] = frozenset()

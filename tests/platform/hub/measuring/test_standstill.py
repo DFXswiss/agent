@@ -671,6 +671,13 @@ def _checks(scene: Moves) -> None:
         scene.desk.execute(kept, device.id, scene.desk.wg, scene.now())
 
 
+def _checks_beyond_the_share(scene: Moves) -> None:
+    """The guaranteed share is one VM here, and it is placed."""
+    bound(scene, total_vms=2)
+    assert placed(scene) == 1
+    _checks(scene)
+
+
 def _given_back(scene: Moves) -> None:
     assert placed(scene) == 1
     device, job = host(scene)
@@ -685,7 +692,8 @@ def _given_back(scene: Moves) -> None:
         (_no_plan, "not_planned", True),
         (_offline, "no_device", True),
         (_not_hosting, "no_device", True),
-        (_checks, "checks_first", True),
+        (_checks, "not_placed", True),  # they hold back no VM of the guaranteed share
+        (_checks_beyond_the_share, "checks_first", True),
         (_given_back, "not_started", True),
     ],
 )
