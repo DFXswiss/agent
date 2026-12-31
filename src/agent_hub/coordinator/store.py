@@ -2908,7 +2908,8 @@ def delivered(
     delivered before). `Order.mid`, and `mid` in the audit row, keep whether the prompt went into a turn with its own
     work: one that ran before the job was ordered, or one a person began, also when that turn is over by the report
     (`_into_turn`; never for a job that waited for its end, `Order.waited`). Else the job began the turn
-    (`machine.State.taken`)."""
+    (`machine.State.taken`), and `begun` in the audit row says that the hub knew that turn before the report: no turn of
+    the job is still to come (`agent_hub.earlystop.store.handed_job`)."""
     from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - only a delivery needs the prompts
 
     row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
@@ -2941,10 +2942,13 @@ def delivered(
         # a turn a person began is on that instruction, also when the job was ordered before it
         before = since is not None and (in_ms(since) <= order.at or cast(Any, turn)[2] != PLATFORM_TURN)
         mid = before or over(order)
-        details.append({"step": str(value["step"]), **({"mid": True} if mid else {})})
         # the turn of the job may have begun, and even ended, before its report: then it counts from its beginning, by
         # the device's clock as the rest it is compared with (`Facts.rested`): the hub may receive both late, together
-        began = now if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else min(now, turn[3])
+        opened = None if turn is None or turn[1] is None or in_ms(turn[1]) <= order.at else turn
+        began = now if opened is None else min(now, opened[3])
+        begun = not mid and opened is not None and opened[2] == PLATFORM_TURN
+        turned: dict[str, str | int] = {"mid": True} if mid else {"begun": True} if begun else {}
+        details.append({"step": str(value["step"]), **turned})
         taken = {} if mid else {"taken": [str(session_id), format_time(in_ms(began))]}
         job = replace(order, delivered_at=in_ms(now), session_id=session_id, mid=mid)
         return {**value, **taken, "order": job.json()}

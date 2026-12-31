@@ -1,0 +1,46 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["question", "text"],
+    ["tasks", "ARRAY"],
+    ["since", "timestamp with time zone"],
+    ["until", "timestamp with time zone"],
+    ["asked_by", "uuid"],
+    ["asked_at", "timestamp with time zone"],
+    ["state", "text"],
+    ["attempts", "smallint"],
+    ["computed_at", "timestamp with time zone"],
+    ["figures", "jsonb"]
+  ],
+  "unique": [
+    "wg_id, question"
+  ],
+  "indexes": [
+    "(wg_id, question) WHERE (state = 'asked'::text)",
+    "(wg_id, question, asked_at DESC)",
+    "(asked_at, id) WHERE (state = 'asked'::text)"
+  ],
+  "closed": [
+    ["state", ["asked", "computed", "failed"]]
+  ],
+  "defaults": [
+    ["attempts", "0"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "a question for the figures of the pull request process of named tasks and its answer (docs/platform/coordinator-figures.md, 20261231080000_coordinator_figures)"
+    ],
+    "unique": [
+      "the same question waits once per workgroup"
+    ],
+    "indexes": [
+      "the newest answer to a question, and the job's next question"
+    ],
+    "writer": [
+      "asked by the route, answered by the job coordinator.figures, never deleted (E-66)"
+    ]
+  }
+}

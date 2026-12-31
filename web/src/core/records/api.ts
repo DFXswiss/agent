@@ -13,7 +13,8 @@
 //   page says nothing of them. `404 not_found`: the hub keeps no row of the pull
 //   request (outside the core repositories).
 // - `readRecords`: `GET …/records?before=` - the records newest first, 50 a page, `before` the `next` of the page
-//   before (`{records, next, total}`); with `heads=earlier` only those of the earlier heads, with `limit` fewer a page.
+//   before (`{records, next, total}`); with `heads=earlier` only those of the earlier heads, with `limit` fewer a page,
+//   with `sort=oldest` the oldest first.
 // - `readOutside`: while the hub's switches `pull_records` and `pull_records_all_repositories` are on, a pull request
 //   outside the core repositories (`404` of `readPull`) through `GET …/records?limit=1`, which then names the
 //   hub's row of it (`pull`: its head, task and counts) and the records of that head (`head_records`, at most
@@ -37,6 +38,7 @@
 // - `dropTodo`: `POST …/todos/{todo}/drop {}` - a person only.
 // - `reopenTodo`: `POST …/todos/{todo}/reopen {}` - a done or dropped to-do open again, a person only.
 import { uuid7 } from '../encoding/ids';
+import { type HubView, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { countedTotal } from '../org/pages';
 import type { PullRef } from '../pulls/address';
@@ -241,19 +243,39 @@ export interface RecordPage {
   readonly total: number | null;
 }
 
+interface RecordsAsked {
+  readonly limit?: number;
+  readonly earlier?: boolean;
+}
+
 /** One page of the records of the pull request, newest first (module comment); `earlier`: only those of the other heads
- *  than its current one; `limit`: at most so many (the hub's page when not given). */
+ *  than its current one; `limit`: at most so many (the hub's page when not given); `view`: in its order, where the hub
+ *  takes one (`core/lists/view.ts`). */
 export async function readRecords(
   context: Client,
   org: string,
   ref: PullRef,
   cursor: string | null,
-  { limit, earlier = false }: { readonly limit?: number; readonly earlier?: boolean } = {},
+  { view, ...asked }: RecordsAsked & { readonly view?: HubView } = {},
+): Promise<RecordPage & { readonly viewed?: boolean }> {
+  return readViewed(context.client, `${pullPath(org, ref)}/records`, view, cursor, (taken) =>
+    recordsPage(context, org, ref, cursor, asked, taken),
+  );
+}
+
+async function recordsPage(
+  context: Client,
+  org: string,
+  ref: PullRef,
+  cursor: string | null,
+  { limit, earlier = false }: RecordsAsked,
+  view: HubView | null,
 ): Promise<RecordPage> {
   const params = new URLSearchParams();
   if (cursor !== null) params.set('before', cursor);
   if (limit !== undefined) params.set('limit', String(limit));
   if (earlier) params.set('heads', 'earlier');
+  if (view !== null) params.set('sort', view.sort);
   const query = params.toString();
   const answer = await context.client.request('GET', `${pullPath(org, ref)}/records${query === '' ? '' : `?${query}`}`);
   if (!isRecord(answer) || !Array.isArray(answer.records) || answer.records.length > PAGE) return invalid();

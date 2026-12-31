@@ -1,6 +1,7 @@
 """CI checks and test runs go before the measuring runs (ADR-2852): while one of them waits for a device, no measuring
 VM is placed on a device that could run it (`held`, read by `agent_hub.measuring.place` at every placement). The VMs of
-the guaranteed share of an organization are the exception (`agent_hub.measuring.place`, "A run always gets its turn").
+the guaranteed share of an organization are the exception, one at a time and with a pause after each on such a device
+(`agent_hub.measuring.place`, "A run always gets its turn").
 
 What waits, and which devices it holds:
 

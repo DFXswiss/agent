@@ -51,9 +51,10 @@ the condition's reason.
   documented skips and the verdicts on the pull request), skipped, neutral, cancelled, missing or pending checks do not
   (owner decision of 2026-12-15: the only check of DFXswiss/app#1983 was a skipped one). The hub leaves out only the
   documented skips: the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows` (by check suite,
-  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, and the
-  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`); workflow runs that do not read
-  are `failure`.
+  whatever their conclusion), for a run without a check suite the cancellers' skipped `nothing to run` job, the
+  unexpanded matrix placeholder (`agent_hub.automerge.rules.checks.documented_skip`), and the skipped runs of a
+  workflow the base no longer has (`agent_hub.automerge.hubfacts._left_out`); workflow runs that do not read are
+  `failure`.
 - `migrations`: `success` and `undeclared` (a repository without `.agent/migrations.json`) pass. The hub judges the
   migrations of the head against the base's tip itself (`rules.migrations.state`), so `success` needs no status of a
   device; `missing` - no status and no judgement - passes only when the head changes no file of a migration series

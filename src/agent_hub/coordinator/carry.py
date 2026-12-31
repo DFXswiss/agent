@@ -72,6 +72,7 @@ from agent_hub.agents import review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.automerge.rules.review import models_named
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.db.pool import transaction
 from agent_hub.features import COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE
 from agent_hub.modes import store as modes
@@ -477,6 +478,14 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     `others` (module docstring, "Counted")."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
     return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:
+    """`carried_runs` with the time of each judgement (`agent_hub.coordinator.figures`: only one until the merge
+    counts)."""
+    rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
+    kept = [found for (carry,) in rows for found in carry or () if _runs([found])]
+    return tuple((int(found["run"]), parse_time(found["at"])) for found in kept)
 
 
 def _runs(carry: Any) -> list[int]:

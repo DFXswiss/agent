@@ -2633,6 +2633,10 @@ A pass starts the runs first and records the nights afterwards, so a record that
    What waits for an organization without credit holds no device.
    The guaranteed share is the exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
+   The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
+   So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
+   The first loss of a job's VM, whoever reports it, leaves no such pause while rows of the job are open.
+   When the hub gives up a VM that may still run, by a stop or a second loss, the pause counts from then, not from the end of the VM.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    A measuring VM that runs already is never ended for a check.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
@@ -2898,7 +2902,9 @@ names exactly this repository and number, and is not sealed as adopted (04-crypt
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
 A session that asks again for a pull request it created itself (`existing` with a
-succeeded creation of the same session, repository and number) adopts nothing: its runner settles that operation
+succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
+differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
+taken for the old one) adopts nothing: its runner settles that operation
 without a registration (`contexts.store.settle_own_adoptions`), and the link stays sealed as created.
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same

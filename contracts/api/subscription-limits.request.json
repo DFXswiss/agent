@@ -13,6 +13,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the time of the limit: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); cursor then belongs to this order (any other 400 request_invalid, pointer /cursor)"
     }
   },
   "required": [],
