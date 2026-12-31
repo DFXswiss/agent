@@ -10,7 +10,7 @@
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
-// - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
+// - "Check again" (reads the state once more; not for a link of an unknown state) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and when it was opened
@@ -39,7 +39,8 @@
 // with the reader, the migration check and the verdict; what happens next, the auto-merge line; when it was opened; and
 // every action – "Fix conflicts", "Check again", "Unlink" in the danger tone – in the row's menu (`RowMenu`). The
 // auto-fix line stands in "Details". A link whose state the hub does not know says so with the reason
-// (contracts/changes/PULLS-LINK-STATES.md).
+// (contracts/changes/PULLS-LINK-STATES.md). A link whose address does not open shows the state and the reason the hub
+// stored as well, beside why its details are missing.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
@@ -342,8 +343,9 @@ export function PullRow({
         testId: 'pulls.fix',
       }
     : undefined;
+  // not for an unknown state: the hub has no row to answer with, and its stored state stays whatever a read says
   const more: RowAction[] =
-    pull !== null && display.kind !== 'checking'
+    pull !== null && display.kind !== 'checking' && display.kind !== 'unknown'
       ? [{ id: 'recheck', label: t('pulls.recheck'), onSelect: recheck, testId: 'pulls.recheck' }]
       : [];
   const destructive: RowAction[] =
@@ -382,7 +384,10 @@ export function PullRow({
   };
   const stateWords = (
     <>
-      {pull !== null && <StateWord display={display} hideOpen={showTask && conflict !== null} />}
+      {/* a link whose address does not open has a state only where the hub stored one */}
+      {(pull !== null || display.kind !== 'unchecked') && (
+        <StateWord display={display} hideOpen={showTask && conflict !== null} />
+      )}
       {conflict !== null && (
         <span className="inline-flex min-w-0 max-w-full" data-testid="pulls.conflict" data-conflict={conflict}>
           <StateLabel
