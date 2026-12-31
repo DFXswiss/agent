@@ -1366,6 +1366,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
             " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "3c",
+            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
+            " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"

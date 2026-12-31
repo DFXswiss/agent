@@ -427,6 +427,8 @@ subscription_step_fill: metrics | id:number record_id:uuid record_bucket:time re
 subscription_newest: metrics | credential_id:uuid owner_id:uuid at:time starts:times general:numbers fable:numbers
 operator_newest: metrics | device_id:uuid label:operator read:flag at:time starts:times general:numbers
   fable:numbers
+subscription_overview: metrics | user_id:uuid org_ids:uuids releases:json tenths:numbers paused:codes
+  lowest_free_percent:number low_runs_again_at:time zone:code day:time tokens:json tokens_prepared:flag computed_at:time
 subscription_course: metrics | credential_id:uuid step:number owner_id:uuid since:time at:times general:numbers
   fable:numbers
 operator_course: metrics | device_id:uuid label:operator step:number since:time at:times read:flags general:numbers
