@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by ADR-4767 (contracts/changes/ADR-4767.md): an admin of a repository releases one pull request that changes rules documents alone.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.5"
+    }
+  ]
+}
