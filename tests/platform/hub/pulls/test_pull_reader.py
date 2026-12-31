@@ -481,13 +481,13 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     older answer over it; after a repository was replaced under its name that answer can be the old pull request of
     the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
     older read writes nothing, is no read its reconciliation counts (`Reader.refused`) and is queued again for the same
-    reason (`store.Written.refused`). Red on develop at c523e917: the row took the older answer's title and author."""
+    reason (`store.Written.refused`). Red on develop at 12dfc55b: the row took the older answer's title and author."""
     scene.run()
     repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
     with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
         scene.writer.execute(
-            "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s, written_by = 'delivery'"
-            " WHERE repo_id = %s AND number = 11",
+            "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s, written_by = 'delivery',"
+            " delivery_seq = 7 WHERE repo_id = %s AND number = 11",
             (delivered, repo.id),
         )
     older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
@@ -505,7 +505,7 @@ def test_a_reconciliation_that_began_before_a_delivered_push_never_sets_the_bran
     """Follow-up of #4731 and #4777 (MEDIUM): a reconciliation that asked GitHub before the hand-off of a push to
     `develop` stored the pushed head wrote the older head it was answered over it, and marked itself complete. Reads
     are ordered by when they began (`hub.core_branch.read_at`): the older read keeps the pushed head, queues the branch
-    again and marks no reconciliation (`store.BranchWritten.older`). Red on develop at c523e917: the head went back."""
+    again and marks no reconciliation (`store.BranchWritten.older`). Red on develop at 12dfc55b: the head went back."""
     scene.run()
     repo, delivered, pushed = scene.repo(), scene.clock() + timedelta(seconds=30), "9" * 40
     with scene.writer.transaction():  # the hand-off of the push, after the read below began

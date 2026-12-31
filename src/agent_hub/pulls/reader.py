@@ -66,8 +66,8 @@ A read is ordered by when it asked GitHub, not by when GitHub answered (follow-u
 whose first page finds the repository's row held by a read that began later writes nothing more and is no
 reconciliation (`store.RepoWritten.older`), and a read of a pull request whose row a `pull_request` delivery wrote after
 the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`); so does
-a listed branch whose row holds a push or read that began later (`store.BranchWritten.older`): the branch is queued
-again and the reconciliation is not marked.
+a listed branch whose row holds a push or read that began later and another head (`store.BranchWritten.older`): the
+branch is queued again and the reconciliation is not marked.
 
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
@@ -514,19 +514,26 @@ class Reader:
             if page.cursor is None:
                 break
             cursor = page.cursor
+        self._unseen(repo, stored, seen, queued)
+        # every page is answered: complete now, or once every pull request queued here is written (`_settle`); a
+        # branch whose row holds a later push or read was queued again, and its read completes the reconciliation
+        if not refused:
+            self._settle(context, repo, now, queued)
+        return changed
+
+    def _unseen(self, repo: store.Repo, stored: dict[int, store.Stored], seen: set[int], queued: set[Key]) -> None:
+        """Queue the stored open pull requests no page of the reconciliation listed (closed or merged since)."""
         for number, row in stored.items():
             if row.state == "open" and number not in seen:
                 queued.add(Key.pull(repo.id, number))
                 self.queue.enqueue(Key.pull(repo.id, number), "reconcile", delay=self.found_wait)
-        # every page is answered: complete now, or once every pull request queued here is written (`_written`); a
-        # branch whose row holds a later push or read was queued again, and its read completes the reconciliation
-        if refused:
-            return changed
+
+    def _settle(self, context: Any, repo: store.Repo, now: datetime, queued: set[Key]) -> None:
+        """Complete an answered reconciliation now, or once every pull request queued in it is written (`_written`)."""
         if queued:
             self.reconciling[repo.id] = Reconciling(now, queued)
         else:
             self._complete(context, repo, now)
-        return changed
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse

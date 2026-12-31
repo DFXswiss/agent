@@ -544,7 +544,7 @@ def test_an_older_pull_request_of_the_number_opened_in_the_same_second_counts_on
     present pull request of the number in the same second as the old one, which the mirror still holds under the old
     GitHub ID with the owner's confirmed account as its author. GitHub's creation times have whole seconds, so the old
     row passes the comparison of the times; the reader's row names the present author (`hub.core_pull.author`), so the
-    old row counts only where it names the same login, compared without case (red on develop at c523e917 for another
+    old row counts only where it names the same login, compared without case (red on develop at 12dfc55b for another
     login: the old author made the present pull request the owner's and the hub merged it)."""
     switched(checkpoints, facts(**PROTECTED), repo=OTHER)
     authored(checkpoints, owner_role, "confirmed", login=login)

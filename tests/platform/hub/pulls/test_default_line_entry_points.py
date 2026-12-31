@@ -846,7 +846,7 @@ def test_follow_up_of_4731_a_read_that_began_before_the_stored_one_never_writes_
     answers after it wrote its `develop` over the newer row, its older start too, and marked its reconciliation, so the
     older answer counted. Reads are ordered by when they began (`hub.core_repo.read_at`): this one writes nothing and
     marks no reconciliation (`store.RepoWritten.older`), whether GitHub answered the tip or failed on it (a name that
-    parses beside a failed tip). Red on develop at c523e917: `develop` was written over `trunk`."""
+    parses beside a failed tip). Red on develop at 12dfc55b: `develop` was written over `trunk`."""
     scene = Scene(writer, pool, key, github(B, A))
     known(scene)
     repo = scene.repo()

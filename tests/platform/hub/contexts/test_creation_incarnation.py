@@ -292,7 +292,7 @@ def test_an_old_pull_request_opened_in_the_same_second_proves_no_creation_of_ano
     delivery stores new #544, which GitHub created in the same second as the old one, before the next read moves the
     repository's GitHub ID. The old mirror row passes the comparison of the times; it names the old author (`someone`),
     so it proves no creation of new #544 by another login, neither by the ID nor by the times (red on develop at
-    c523e917: all three exemptions held). Opened by the same login, compared without case, it is the gap ADR-695 still
+    12dfc55b: all three exemptions held). Opened by the same login, compared without case, it is the gap ADR-695 still
     names (addendum of 2026-12-31), pinned here so that it never grows unnoticed."""
     owner, session, repo_id = owner_task(checkpoints, ops)
     opened = ops.hub.clock() - timedelta(seconds=10)
