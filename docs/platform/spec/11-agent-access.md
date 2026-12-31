@@ -1184,7 +1184,8 @@ commands and options as `agent-platform <group> --help` lists them):
     a wait or hold the task's attention record names with the reason `quota_wait`, `quota_choice`, `urgency_hold` or `credit_empty` and the session as `ref_id` - the hub's `wait_until`, which the session rows do not carry -,
     or the task's `urgency_hold` naming the session,
     which the hub marks `session_held` after five minutes and never hands to a next attempt) and the other reasons are no finding -,
-    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26), else `task_running`;
+    and `session_resume_stuck` while one of its sessions has been `resuming` for more than ten minutes, also when no prompt waits (ADR-1495 section 7, addendum of 2026-12-26);
+    then the task's attention record decides (ADR-4685): `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, each with the record's `since`, the last two not healthy; else `task_running`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
     a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
     `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)

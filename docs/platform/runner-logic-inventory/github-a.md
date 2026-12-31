@@ -12,6 +12,7 @@
 - `src/agent_runner/github/app_form.py` | GA-22
 - `src/agent_runner/github/archives.py` | GA-06
 - `src/agent_runner/github/artefacts.py` | GA-07
+- `src/agent_runner/github/branch_home.py` | GA-29
 - `src/agent_runner/github/branches.py` | GA-08
 - `src/agent_runner/github/bundle.py` | GA-09
 - `src/agent_runner/github/checkout.py` | GA-09, GA-11
@@ -421,10 +422,13 @@
 - risk: medium
 
 ### GA-29  Writing through the identity's fork, creating it, and opening the pull request from it
-- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52)
-- names: `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`, `agent_runner.github.fork:app_writes_itself`, `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
+- where: `src/agent_runner/github/fork.py` `route` (230), `pull_route` (253), `find` (171), `ensure` (291), `_ready` (277), `sync` (310), `may_push` (107), `READY_DELAYS` (52); `src/agent_runner/github/branch_home.py` `writes_here` (54), `_stays` (77), `changes_here` (104)
+- names: `agent_runner.github.branch_home:writes_here`, `agent_runner.github.branch_home:changes_here`, `agent_runner.github.fork:route`, `agent_runner.github.fork:pull_route`, `agent_runner.github.fork:find`, `agent_runner.github.fork:ensure`, `agent_runner.github.fork:sync`, `agent_runner.github.fork:may_push`.
+  Also `agent_runner.github.fork:app_writes_itself`.
+  Constants: `agent_runner.github.fork:READY_DELAYS`, `agent_runner.github.fork:KEEP`, `agent_runner.github.fork:REFUSED`
 - kind: choose, fallback, retry-policy, threshold
-- decides: whether a write goes to the repository or to a fork, which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+- decides: whether a write goes to the repository or to a fork (`branch_home.writes_here`: the repository while any record of the task writes it, except for a branch already in the task's fork), which fork (by relation, whatever its name), whether a fork is created, how long its creation is waited for (1+2+4+8 s), that a diverged fork branch is left alone, and that `repo_read_only` is final.
+  A pull request that record opened is changed with it (`branch_home.changes_here`).
 - inputs: `permissions` of GitHub's repository answer, the token's login, the fork list, `allow_forking`.
 - hub knows today: the outcome (results name `fork`); the conflict watch knows the link.
 - two devices differ: a version skew changes where a task's branch lives (repository versus fork), which splits a task's commits across two places.

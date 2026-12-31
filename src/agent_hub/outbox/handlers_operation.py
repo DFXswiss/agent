@@ -8,8 +8,11 @@ routed to a central executor (`executor_id`, rule E-62, ADR-538 section 4, step 
 every other step). Allowed steps: `accepted` →
 `executing`; `accepted`/`executing` → `succeeded` or `failed`; `received`/`accepted`/`executing` → `expired`. The
 current state again changes nothing (a retry with another `origin_seq`); every other step - in particular from a
-final state - is `400 request_invalid`. A `result_event_id` must name the device's `operation.result` event of this
-operation (`ref` = operation), which the runner sends earlier in the outbox.
+final state - is `400 request_invalid`, with one exception (`_expired_by_hub`, ADR-4685): the hub itself ended the
+operation `expired` with `timeout` because nobody reported its end in time, and the executor reports the real end after
+all. `succeeded` or `failed` then replaces the assumption, with the reported error code, and the task is told once more.
+Not for `mac.request`, whose booking the hub voided with the expiry. A `result_event_id` must name the device's
+`operation.result` event of this operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
@@ -18,7 +21,9 @@ Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id
 `agent_hub.automerge.heads`; auto-merge decides that repository's pull requests again after the commit), the audit
 row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the operation's
 stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
-ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
+ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), on a
+final state the durable wake of the task that waits for it (`agent_hub.notifications.steps.operation_ended`, ADR-4685;
+before the attention record is refreshed, so the record shows the wake and never a finished task in between), the
 task's state, which follows its running operations (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: the task row is
 taken after the operation row, under the audit lock this handler takes), with the refresh of the
 task's attention record (`agent_hub.attention.store`, ADR-076) - once for all steps of a part, after its last item
@@ -48,6 +53,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.automerge import heads
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.notifications import steps
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import identity_detail, on_behalf_of
 from agent_hub.outbox.base import Connection, ItemContext, moment
@@ -61,6 +67,10 @@ ALLOWED_FROM = {
 }
 RESULT_KIND = "operation.result"
 RELEASES_SLOT = frozenset({"failed", "expired"})
+RESULTS = frozenset({"succeeded", "failed"})
+"""The states an executor reports with a result."""
+UNDONE_WITH_EXPIRY = frozenset({"mac.request"})
+"""Types whose expiry the hub acted on itself (`agent_hub.operations.jobs.void_bookings`): no late result."""
 ROW_COLUMNS = (
     "id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, error_code, retryable, duplicate_of,"
     " attempt, params_event_id, result_event_id, created_at, decided_at, started_at, finished_at, github_identity,"
@@ -139,6 +149,20 @@ def _check_reporter(reporter: UUID, device: UUID, executor: UUID | None, state: 
     raise HubError("forbidden")
 
 
+def _expired_by_hub(connection: Connection, operation: UUID, kind: str) -> bool:
+    """The hub ended the operation `expired` for want of a report (`agent_hub.operations.jobs`), no device did: its
+    newest transition is the hub's own (`by_id` NULL) with `timeout`. One that expired `hub_unreachable` was never
+    decided, so nothing of it can have run."""
+    if kind in UNDONE_WITH_EXPIRY:
+        return False
+    newest = connection.execute(
+        "SELECT state, error_code, by_id FROM hub.operation_transition WHERE operation_id = %s"
+        " ORDER BY seq DESC LIMIT 1",
+        (operation,),
+    ).fetchone()
+    return newest is not None and tuple(newest) == ("expired", "timeout", None)
+
+
 def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     """Apply the reported operation step (module docstring)."""
     connection = item.connection
@@ -172,7 +196,8 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     _check_reporter(item.device, device, executor, body.state)
     if state == body.state:
         return
-    if state not in ALLOWED_FROM[body.state]:
+    late = state == "expired" and body.state in RESULTS and _expired_by_hub(connection, operation, kind)
+    if state not in ALLOWED_FROM[body.state] and not late:
         raise HubError("request_invalid")
     if body.result_event_id is not None:
         _check_result_event(item, body.result_event_id, operation)
@@ -182,13 +207,15 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     # behind the audit lock the hub waits once for the head of the chain and once for the rest (ADR-1191)
     with connection.pipeline():
         connection.execute(
-            "UPDATE hub.operation SET state = %s, error_code = COALESCE(%s, error_code),"
+            # the `timeout` of an expiry that a late result replaces does not stay beside it
+            "UPDATE hub.operation SET state = %s, error_code = COALESCE(%s, CASE WHEN NOT %s THEN error_code END),"
             " retryable = COALESCE(%s, retryable), result_event_id = COALESCE(%s, result_event_id),"
             " started_at = CASE WHEN %s THEN COALESCE(started_at, %s) ELSE started_at END,"
             " finished_at = CASE WHEN %s THEN %s ELSE finished_at END WHERE id = %s",
             (
                 body.state,
                 body.error_code,
+                late,
                 body.retryable,
                 body.result_event_id,
                 not final,
@@ -240,6 +267,9 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
         )
         if repo is not None:  # after the commit: a pull request that waited for the proof of its head
             item.after.append(partial(heads.decide_again, repo))
+    if final:
+        # the durable wake of the task that waits for it (ADR-4685), before its record is refreshed with its state
+        steps.operation_ended(connection, operation, item.now, item.effects, told=not late, at=at, late=late)
     # the task works while an operation of a live session of it runs (ADR-4581): its state follows, then its record,
     # once for all steps of the part
     item.settles.append(task)
