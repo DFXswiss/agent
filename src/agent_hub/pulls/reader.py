@@ -634,6 +634,7 @@ class Reader:
             self.guard_read[repo.id] = now.timestamp()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
+            store.lock_branches(connection, repo, page.branches)
             changed = store.write_repo(
                 connection,
                 repo,

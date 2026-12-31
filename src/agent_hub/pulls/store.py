@@ -25,7 +25,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
-CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
+CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses (`_write_checks`), the class,
+`counted`,
 `merge_ready`, `release` and `on_head` are `derive.derive`, which waives no Review 2 (ADR-1153). Where the
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
@@ -52,7 +53,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
-from agent_hub.pulls.sync import new_id
+from agent_hub.pulls.sync import head_ci, lock_head, new_id
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
 
@@ -210,17 +211,23 @@ def write_repo(
     return tuple(before) != (github_id, private, default_branch, open_issues, None, authors)
 
 
-def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
-    """The checks of a head (one row per kind, workflow and name); True when one is new or changed. The column `heavy`
-    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false. A check run stands
-    in one row: one a delivery kept apart (`derive.apart`) stays there, since this read does not see its App, and a row
-    without its workflow gives way to the one that names it."""
+def _write_checks(
+    connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime
+) -> tuple[bool, str, dict[str, int]]:
+    """The checks of a head (one row per kind, workflow and name): whether one is new or changed, and the head's CI with
+    its counts. The column `heavy` is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its
+    default, false. A check run stands in one row: one a delivery kept apart (`derive.apart`) stays there, since this
+    read does not see its App, and a row without its workflow gives way to the one that names it. The time of its newest
+    state goes with it (`updated_at`, as a delivery names it), so an older delivery that comes late still loses.
+
+    The CI is that of `checks` (`_ci`). Beside a run that stands apart it is that of the rows (`head_ci`), as the
+    webhook hand-off counts it: GitHub's list holds one run of a name, so it may leave out a failure."""
     rows = connection.execute(
-        "SELECT id, kind, workflow, name, status, conclusion, github_id FROM hub.core_check"
+        "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s",
         (repo.id, head_sha),
     ).fetchall()
-    stored = {(kind, workflow, name): (status, conclusion) for _, kind, workflow, name, status, conclusion, _ in rows}
+    stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
     apart = {row[6] for row in rows if row[1] == "check_run" and row[2].startswith(derive.APART)}
     checks = [
         replace(check, workflow=derive.apart(check.github_id))
@@ -238,12 +245,16 @@ def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[C
         )
     changed = bool(gone)
     for check in checks:
+        known = [check.completed_at or check.started_at]
+        known += [row[7] for row in rows if (row[1], row[6]) == ("check_run", check.github_id)]
+        updated_at = max((at for at in known if at is not None), default=None) if check.kind == "check_run" else None
         connection.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-            " %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
-            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
-            " completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at",
+            "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+            " github_id, started_at, completed_at, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+            " %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET"
+            " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
+            " started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at,"
+            " updated_at = CASE WHEN k.kind = 'check_run' THEN EXCLUDED.updated_at ELSE k.updated_at END",
             (
                 new_id(now),
                 repo.org_id,
@@ -257,11 +268,13 @@ def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[C
                 check.github_id,
                 check.started_at,
                 check.completed_at,
+                updated_at,
                 now,
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
-    return changed
+    ci, counts = head_ci(connection, repo.id, head_sha) if apart else _ci(checks)
+    return changed, ci, counts
 
 
 def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
@@ -270,23 +283,28 @@ def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
     return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
 
 
+def lock_branches(connection: Any, repo: Repo, branches: Sequence[Branch]) -> None:
+    """The locks of the heads' checks (`lock_head`) of all `branches`, before the row of the first one is written."""
+    for sha in sorted({branch.head_sha for branch in branches if branch.head_sha is not None}):
+        lock_head(connection, repo.id, sha)
+
+
 def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
-    """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
-    does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
-    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
+    """A listed branch's head and CI with its checks, under the locks of `lock_branches`; True when its head, CI or a
+    check changed. A branch GitHub does not have keeps its last head. `lists_sha` is this head as well: the caller keeps
+    the blob IDs of the lists GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
     if branch.head_sha is None:
         return False
     before = connection.execute(
         "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
-    ci, counts = _ci(branch.checks)
+    checks, ci, counts = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     connection.execute(
         "UPDATE hub.core_branch SET head_sha = %s, lists_sha = %s, ci = %s, ci_counts = %s, read_at = %s"
         " WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
     return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
 
 
@@ -730,8 +748,9 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
-    taken before the row's (`tasks.lock_claims`)."""
+    taken before the row's (`tasks.lock_claims`), and after it the lock of the head's checks (`lock_head`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
+    lock_head(connection, repo.id, pull.head_sha)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
@@ -744,7 +763,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         ]
         reviewed = [(comment, review) for comment, review in found if review is not None]
         first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
-    ci, counts = _ci(pull.checks)
+    checks, ci, counts = _write_checks(connection, repo, pull.head_sha, pull.checks, now=now)
     facts = derive.Facts(
         state=pull.state,
         draft=pull.draft,
@@ -833,7 +852,6 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
             " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (new_id(now), repo.org_id, repo.id, pull.number, now, kind, _value(old), _value(new), cause),
         )
-    checks = _write_checks(connection, repo, pull.head_sha, pull.checks, now=now)
     reviews = False
     if not context.records_decide:
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)

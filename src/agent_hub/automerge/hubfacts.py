@@ -3457,7 +3457,7 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
     decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
     before or the other way round, or where a run with a row of its own is listed no more: nothing would ever end it.
-    One written after this build began (`now`) stays, since GitHub's list may be older than it."""
+    One written after this build began (`now`) stays as it is, since GitHub's list may be older than it."""
     sha, runs, statuses = merged
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
     held = connection.execute(
@@ -3487,7 +3487,7 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
-            " WHERE (k.status, k.conclusion, k.github_id)"
+            " WHERE k.read_at <= EXCLUDED.read_at AND (k.status, k.conclusion, k.github_id)"
             " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
             (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
         )

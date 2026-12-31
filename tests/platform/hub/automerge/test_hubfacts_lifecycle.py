@@ -240,6 +240,20 @@ def test_a_build_takes_back_no_row_written_after_it_began(scene: Scene, seconds:
     assert _kept_runs(scene) == [(40, "", "success"), *([(41, "apart", None)] if stays else [])]
 
 
+def test_a_build_writes_no_older_run_over_a_row_written_after_it_began(scene: Scene) -> None:
+    """Review 2 of #4628: GitHub's list named the pass of 40, and the failure of 41 came while the build ran."""
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', 'build', 'completed', 'failure', 41, %s"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        FIXED_NOW + timedelta(seconds=1),
+        str(scene.repo.id),
+    )
+    scene.run(built(merge=(MERGE, [_run(40, "success")], [])))
+    assert _kept_runs(scene) == [(41, "", "failure")]
+
+
 @pytest.mark.parametrize("doubted", [False, True])
 def test_a_build_ends_the_two_rows_an_earlier_version_left_of_one_run(scene: Scene, doubted: bool) -> None:
     """The rows as #4560 left them: the unfinished one is taken back, with a copy in the history, and no other run's."""

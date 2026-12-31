@@ -42,7 +42,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   workflow) share one row, the newest suite wins; suites do not count in the rollup, and the reader writes the workflow
   names on its reads (a gap of ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the
   page of the pull request (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head: it writes nothing and queues
-  no read, and neither does the App's own check suite, which ends with every such run; the App's verdicts
+  no read, but it ends the rows it got while its App contradicted itself (`retire_check`); neither does the App's own
+  check suite, which ends with every such run; the App's verdicts
   (`agent/approval`, `agent/<name>`) each come as a check run of their own.
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
@@ -103,7 +104,7 @@ from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
-from agent_hub.pulls.sync import new_id
+from agent_hub.pulls.sync import head_ci, lock_head, new_id
 from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
@@ -396,18 +397,6 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
     return [dict(zip(PULL_COLUMNS, row, strict=True)) for row in rows]
 
 
-def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
-    found = connection.execute(
-        "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
-        " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
-        (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
-    ).fetchall()
-    rows = [derive.CheckRow(*row) for row in found]
-    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
-
-
 def _state_change(old: str | None, new: str) -> str | None:
     if old == new:
         return None
@@ -586,73 +575,109 @@ def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
     return "" if row is None else str(row[0])
 
 
-HIDDEN_MAX = 100
-"""The most runs of one name on a commit `_uncover` reads."""
 HIDDEN = (
-    "SELECT g.id, g.app_id, g.app_slug, g.status, g.conclusion, g.suite_id, g.as_of, c.workflow"
+    "SELECT g.id, g.status, g.conclusion, g.suite_id, g.as_of, c.workflow IS NOT NULL"
     " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id AND g.head_sha = %(sha)s"
     " AND g.owner = split_part(r.full_name, '/', 1)"
     " LEFT JOIN LATERAL (SELECT k.workflow FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = g.head_sha"
     " AND k.kind = 'check_run' AND k.github_id = g.id ORDER BY k.id LIMIT 1) c ON true"
-    " WHERE r.id = %(repo)s AND g.name = %(name)s AND g.id <> %(run)s ORDER BY g.id DESC LIMIT %(limit)s"
+    " LEFT JOIN LATERAL (SELECT k.workflow FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = g.head_sha"
+    " AND k.kind = 'check_suite' AND k.github_id = g.suite_id ORDER BY k.id LIMIT 1) s ON c.workflow IS NULL"
+    " WHERE r.id = %(repo)s AND g.name = %(name)s AND g.id <> %(run)s"
+    " AND ((g.app_id <> %(app)s AND g.app_slug IS DISTINCT FROM %(slug)s)"
+    " OR (%(verdict)s AND g.app_id = %(app)s AND COALESCE(g.app_slug, %(slug)s) = %(slug)s))"
+    " AND CASE WHEN c.workflow IS NULL THEN COALESCE(s.workflow, '') IN ('', %(workflow)s)"
+    " ELSE c.workflow = %(workflow)s END ORDER BY g.id DESC LIMIT 1"
 )
-"""The other runs of a name on a commit as the mirror holds them, the newest first, each with the `workflow` of its row
-of `hub.core_check` (NULL without one): by the index `gh_check_run_head` and the unique key of `hub.core_check`."""
+"""The newest other run of a name on a commit that belongs into the row of a workflow, as the mirror holds it, and
+whether it has a row. Only a run counts that proves its App (`display.unproven`) and is no display (`display.shown`:
+`verdict` says whether the hub's own App posts a check under the name). By the index `gh_check_run_head` and the unique
+key of `hub.core_check`."""
 
 
 def _uncover(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> None:
     """Bring back the run that `check` replaced in the row of `workflow` before its App proved nothing: the newest
-    proven one of its name the mirror holds (`hub.gh_check_run`), unless it has a row. While the mirror holds none, the
-    reader's next read brings it."""
-    asked = {"sha": check.head_sha, "repo": repo.id, "name": check.name, "run": check.github_id, "limit": HIDDEN_MAX}
-    for run, app_id, slug, status, conclusion, suite, at, held in connection.execute(HIDDEN, asked).fetchall():
-        if display.unproven(app_id, slug) or display.shown(app_id, slug, check.name):
-            continue
-        ended = at if status == "completed" else None
-        found = Check("check_run", check.head_sha, check.name, status, conclusion, run, None, ended, at, suite)
-        if held is not None:
-            if held == workflow:
-                return
-            continue
-        if _suite_workflow(connection, repo, found) in ("", workflow):
-            _store(connection, repo, found, workflow, now)
-            return
+    proven one of its name the mirror holds (`hub.gh_check_run`), unless it has a row. Where the mirror holds none, it
+    stays away: the reader too keeps only the newest run of a name in a workflow."""
+    app_id, slug = display.app()
+    asked = {
+        "sha": check.head_sha,
+        "repo": repo.id,
+        "name": check.name,
+        "run": check.github_id,
+        "app": app_id,
+        "slug": slug,
+        "verdict": not display.shown(app_id, slug, check.name),
+        "workflow": workflow,
+    }
+    found = connection.execute(HIDDEN, asked).fetchone()
+    if found is None or found[5]:
+        return
+    run, status, conclusion, suite, at, _ = found
+    ended = at if status == "completed" else None
+    hidden = Check("check_run", check.head_sha, check.name, status, conclusion, run, None, ended, at, suite)
+    _store(connection, repo, hidden, workflow, now)
 
 
-def _release(connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str]], now: datetime) -> None:
-    """Take `check` out of the rows (`id`, `workflow`) it no longer belongs to, with a copy in the history. The kept
-    facts of its head are from before it, whatever row stands afterwards, so `changed_at` moves (`CHANGED`)."""
+def _held(connection: Any, repo: Repo, check: Check) -> list[tuple[UUID, str]] | None:
+    """The locked rows (`id`, `workflow`) of the run or suite `check`; None where one of them is newer."""
+    rows = connection.execute(
+        "SELECT id, workflow, updated_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = %s"
+        " AND github_id = %s ORDER BY id FOR UPDATE",
+        (repo.id, check.head_sha, check.kind, check.github_id),
+    ).fetchall()
+    if check.updated_at is not None and any(at is not None and at > check.updated_at for _, _, at in rows):
+        return None
+    return [(ident, workflow) for ident, workflow, _ in rows]
+
+
+def retire_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
+    """End the rows of a run that proves now that it is a display of the hub and so no check of the head: nothing else
+    would ever end them. False where it has none, or a newer one."""
+    lock_head(connection, repo.id, check.head_sha)
+    rows = _held(connection, repo, check)
+    if not rows:
+        return False
+    _release(connection, repo, check, rows, now, back=True)
+    return True
+
+
+def _release(
+    connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str]], now: datetime, *, back: bool
+) -> None:
+    """Take `check` out of the rows (`id`, `workflow`) it no longer belongs to, with a copy in the history; `back`
+    brings the run back it had replaced in one of them (`_uncover`). The kept facts of its head are from before it,
+    whatever row stands afterwards, so `changed_at` moves (`CHANGED`)."""
     connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
     connection.execute(
         "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND (changed_at IS NULL OR changed_at < %s)",
         (now, repo.id, check.head_sha, now),
     )
-    if check.apart:
-        for workflow in sorted({workflow for _, workflow in rows if workflow}) or [""]:
+    taken = {workflow for _, workflow in rows if not workflow.startswith(derive.APART)}
+    if back and taken:
+        for workflow in sorted(taken - {""}) or [""]:
             _uncover(connection, repo, check, workflow, now)
 
 
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
     """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one. A run whose
     proof of its App changed leaves its row and is stored like a new one, so it takes or loses the row of its name by
-    the same rule; of two rows of one run the one with its workflow stays."""
+    the same rule; of two rows of one run the one with its workflow stays. The lock of the head comes before every row
+    (`lock_head`)."""
+    lock_head(connection, repo.id, check.head_sha)
     moved = False
     if check.kind != "status":
-        held = connection.execute(
-            "SELECT id, updated_at, workflow FROM hub.core_check WHERE repo_id = %s AND head_sha = %s AND kind = %s"
-            " AND github_id = %s ORDER BY id FOR UPDATE",
-            (repo.id, check.head_sha, check.kind, check.github_id),
-        ).fetchall()
-        if check.updated_at is not None and any(at is not None and at > check.updated_at for _, at, _ in held):
+        held = _held(connection, repo, check)
+        if held is None:
             return False
-        stay = [ident for ident, _, workflow in held if workflow.startswith(derive.APART) is check.apart]
+        stay = [ident for ident, workflow in held if workflow.startswith(derive.APART) is check.apart]
         if check.kind == "check_run":
-            named = [ident for ident, _, workflow in held if ident in stay and workflow]
+            named = [ident for ident, workflow in held if ident in stay and workflow]
             stay = (named or stay)[:1]
-            gone = [(ident, workflow) for ident, _, workflow in held if ident not in stay]
+            gone = [(ident, workflow) for ident, workflow in held if ident not in stay]
             if gone:
-                _release(connection, repo, check, gone, now)
+                _release(connection, repo, check, gone, now, back=check.apart)
                 moved = True
         if stay:
             connection.execute(
@@ -814,9 +839,12 @@ def _own(event: str, item: Mapping[str, Any]) -> bool:
 def _check(hand: Hand) -> list[Read]:
     connection, repo, event = hand.connection, hand.repo, hand.event
     item = _obj(hand.payload.get(event))
-    if _own(event, item):
-        return []
     check = check_of(event, hand.payload)
+    if _own(event, item):
+        if event != "check_run" or check is None or not retire_check(connection, repo, check, hand.now):
+            return []
+        moved, _ = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        return [Read(Key.pull(repo.id, number), "check", throttled=True) for number in moved]
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)
     changed: list[int] = []

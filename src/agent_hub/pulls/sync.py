@@ -51,7 +51,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos, overview
+from agent_hub.pulls import core_repos, derive, overview
 from agent_hub.pulls.core_repos import CoreRepo
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -76,6 +76,30 @@ class SyncResult:
 def new_id(now: datetime) -> str:
     """A UUIDv7 of the hub clock's time."""
     return uuid7(int(now.timestamp() * 1000))
+
+
+def lock_head(connection: Any, repo_id: UUID, head_sha: str) -> None:
+    """Take the transaction-level advisory lock of the checks of a commit, before any row of its pull requests,
+    branches or checks. A delivery writes a check and then the pull requests of its head (`handoff.write_check`); the
+    reader locks the pull request and then writes the checks (`store.write_pull`, `store.write_branch`). Without this
+    lock each could wait for a row the other one holds."""
+    connection.execute(
+        "SELECT pg_catalog.pg_advisory_xact_lock("
+        "pg_catalog.hashtextextended('core_check_head:' || %s::uuid || ':' || %s::text, 0))",
+        (repo_id, head_sha),
+    )
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
+    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
+    found = connection.execute(
+        "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
+        (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
+    ).fetchall()
+    rows = [derive.CheckRow(*row) for row in found]
+    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
 
 
 def _row_key(pair: Pair) -> str:
