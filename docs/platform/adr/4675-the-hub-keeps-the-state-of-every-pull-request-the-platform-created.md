@@ -84,7 +84,8 @@ Once the relay hands such deliveries on, `delivery.py` stores them for these pul
 - A renamed repository keeps its pull requests under GitHub's ID.
   Registrations under the old and the new name are one pull request, and where a delivery stored it under the new name first, that row is kept and becomes the platform's.
 
-**Opened again.** For the same lack of an event the reader asks GitHub for each closed pull request again, also in a `retired` repository.
+**Opened again.**
+For the same lack of an event the reader asks GitHub for each closed pull request again, also in a `retired` repository.
 It does so for 7 days after the close and every 1,800 seconds, the quiet lane.
 One that is open again brings its repository back.
 
@@ -114,7 +115,8 @@ A failed ask changes nothing that is stored.
   Any other unreadable repository stays named to admins only ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)).
 - Such a pull request counts by itself, and its repository makes no total incomplete.
 
-**Another organization.** One hub process reads GitHub for one organization, the one of `AGENT_HUB_CORE_REPOS_ORG`.
+**Another organization.**
+One hub process reads GitHub for one organization, the one of `AGENT_HUB_CORE_REPOS_ORG`.
 In any other one the repository is `not_installed`.
 Where that organization named an installation of its own on its company record, `read_failure` is `not_configured` beside it, and `pulls/states` answers the reader `not_configured` without a read error.
 So a missing reader is told from a missing installation; whether that installation reaches the repository is not known.

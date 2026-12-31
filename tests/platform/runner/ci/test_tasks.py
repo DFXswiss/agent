@@ -207,11 +207,10 @@ def test_the_task_serves_the_area_until_the_daemon_stops(home: Path, monkeypatch
         tasks, "workvms_for", lambda _context: SimpleNamespace(deps=SimpleNamespace(db=None, shell_for=None))
     )
     monkeypatch.setattr(tasks, "browsers_of", lambda _context, _workvms: None)
-    monkeypatch.setattr(tasks, "pulls_for", lambda _context, _env: None)
-    monkeypatch.setattr(tasks, "placer_for", lambda _context, _env: None)
-    monkeypatch.setattr(tasks, "starts_for", lambda _context: None)
-    monkeypatch.setattr(tasks, "reports_for", lambda _context: None)
-    monkeypatch.setattr(tasks, "releases_for", lambda _context: None)
+    for name in ("pulls_for", "placer_for"):
+        monkeypatch.setattr(tasks, name, lambda _context, _env: None)
+    for name in ("starts_for", "reports_for", "releases_for"):
+        monkeypatch.setattr(tasks, name, lambda _context: None)
     folder, steps = object(), list[str]()
     monkeypatch.setattr(tasks, "kept_files", lambda _context, _workvms: folder)
 

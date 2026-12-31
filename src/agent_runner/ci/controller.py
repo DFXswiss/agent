@@ -2307,6 +2307,11 @@ class Controller:
             if repository is not None and (head, base) in repository.releases and type(number) is int and number >= 0:
                 self.opened[repository.key, head, base] = number
 
+    def _opened_entry(self) -> dict[str, Any]:
+        """What the ledger keeps of `opened`; nothing while it is empty, as in a ledger of an older start."""
+        rows = [[*rule, number] for rule, number in sorted(self.opened.items())]
+        return {"opened": rows} if rows else {}
+
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
         asked again, except a refusal of a start of unknown origin (`start_intent_of`), and an admin's past the review
@@ -2778,8 +2783,7 @@ class Controller:
             data["past_review"] = [found.entry(key) for key, found in self.past_review.items()]
         if self.bearers:  # ADR-4463; absent while empty, as in a ledger of an older start
             data["bearers"] = [[*key, sha, [*map(list, named.items())]] for key, (sha, named) in self.bearers.items()]
-        if self.opened:  # step 6; absent while empty, as in a ledger of an older start
-            data["opened"] = [[*rule, number] for rule, number in sorted(self.opened.items())]
+        data |= self._opened_entry()
         if self.poll_only:  # ADR-4463; absent while empty, as in a ledger of an older start
             data["poll_only"] = [found.entry(key) for key, found in self.poll_only.items()]
         if self.start_intents:  # step 2b (`_starts`); absent while empty, as in a ledger of an older start
