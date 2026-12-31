@@ -1213,6 +1213,7 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
   It writes nothing while the reason stays, marks no notice as told and orders nothing.
   An error at one link leaves the others named; that pull request, one whose row is locked and one beyond the links read at once are named by a later sweep.
+  That holds after a build as well as in a sweep, and after twelve errors at a link (`hubdecide.NAME_TRIES`) the pull request waits for its next change.
 - A shown reason never changes a decision.
   The list of what waits for a person reads the stored reason as well (`agent_hub.attention.pulls`): `refused`, `stopped` and the reasons why the hub cannot hand a merge over (`conditions.HAND_OVER`) say there that a person merges, and `approvals`, `named_checks` and `quiet_time` say what the link waits for.
   It shows, and decides no merge.

@@ -409,7 +409,58 @@ def test_a_lasting_error_at_one_link_hides_no_other(
         with pytest.raises(psycopg.errors.QueryCanceled):
             look()
         assert reasons_of(checkpoints) == {1: "guard", 2: "heavy_rows"}
-        assert list(hubdecide._UNNAMED) == ([pull_of(checkpoints)] if way == "sweep" else [])
+        assert list(hubdecide._UNNAMED) == [pull_of(checkpoints)]
+
+
+@pytest.mark.parametrize("where", ["the link", "the links' read"])
+def test_a_name_that_failed_after_a_build_is_tried_again_by_the_sweep(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """A failure that passes: the next sweep names the hold without another build. Red before: the pull request was
+    forgotten, so its page kept the old reason until it changed again."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, review2="defects")
+    unreviewed(checkpoints, "defects")  # no pass takes it: only the sweep's names reach it
+
+    def fails(*_args: Any, **_named: Any) -> hubdecide.Told | None:
+        raise psycopg.errors.QueryCanceled("invented")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(hubdecide, "_name_one" if where == "the link" else "_name_links", fails)
+        with pytest.raises(psycopg.errors.QueryCanceled):
+            name(checkpoints)
+    assert state_of(checkpoints)[1] == "guard"
+    hub = checkpoints.outbox.desk.hub
+    hubdecide.sweep(SimpleNamespace(pool=hub.pool, clock=hub.clock))
+    assert state_of(checkpoints)[1] == "review2"
+    assert hubdecide._UNNAMED == {}
+
+
+def test_the_sweeps_leave_a_name_that_always_fails(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """At most `NAME_TRIES` errors of a link, then nothing is tried or logged until the pull request changes; a pool
+    without a free connection uses no try up."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    draft(checkpoints, **ROWS_OPEN)
+    hub = checkpoints.outbox.desk.hub
+    errors: list[Exception] = [PoolTimeout("invented")] * 2
+    errors += [psycopg.errors.QueryCanceled("invented")] * hubdecide.NAME_TRIES
+
+    def fails(*_args: Any, **_named: Any) -> hubdecide.Told | None:
+        raise errors.pop(0)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(hubdecide, "_name_one", fails)
+        with pytest.raises(PoolTimeout):
+            name(checkpoints)
+        while errors:
+            assert list(hubdecide._UNNAMED) == [pull_of(checkpoints)]
+            with pytest.raises((PoolTimeout, psycopg.errors.QueryCanceled)):
+                hubdecide._name_left(hub.pool, hub.clock)
+        assert hubdecide._UNNAMED == {}
+        assert hubdecide._name_left(hub.pool, hub.clock) == 0
+    assert name(checkpoints) == 1  # the next changed build names it
 
 
 def test_without_a_free_connection_no_further_link_is_tried(
