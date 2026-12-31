@@ -50,6 +50,9 @@ class Choice:
     source: str | None = None
     """What the hub heard of the source's own stream: `open`, then `paired`; None when it did not open here (the hub
     restarted, and a renewal named it)."""
+    waited: bool = False
+    """The target still waited at the relay when the source opened again: a further opening of the target may be the
+    next stream's, also while the hub has not heard yet that the present one was paired."""
 
 
 @dataclass(frozen=True)
@@ -91,9 +94,12 @@ class Paths:
         if renewing is not None:
             choice.devices[PEER[role]] = renewing
         else:
-            if role in choice.opened or (role == "target" and choice.source == "paired"):
+            if role in choice.opened or (role == "target" and (choice.source == "paired" or choice.waited)):
                 # a target that opens after the pairing opens the next stream, also when it waited through a second
                 # opening of the source and so is not named for the present one
+                choice.waited = (
+                    role == "source" and choice.source == "open" and ("target" in choice.opened or choice.waited)
+                )
                 choice.opened.clear()
             choice.opened.add(role)
             if role == "source":

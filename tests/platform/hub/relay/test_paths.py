@@ -104,13 +104,17 @@ def test_a_source_that_opens_again_meets_the_target_that_still_waits_at_the_rela
     assert _ended(way) == paths.Ended(unrecorded=not heard)
 
 
-def test_a_target_that_waited_for_a_source_that_opened_again_keeps_its_next_stream() -> None:
+@pytest.mark.parametrize("late", [False, True], ids=["began in time", "began late"])
+@pytest.mark.parametrize("again", [1, 2])
+def test_a_target_that_waited_for_a_source_that_opened_again_keeps_its_next_stream(late: bool, again: int) -> None:
     way, _ = made()
     _open(way, "source")
     _open(way, "target")
-    _open(way, "source")
-    assert _began(way)
+    for _ in range(again):
+        _open(way, "source")
+    assert late or _began(way)
     _open(way, "target")  # the next stream, before the hub hears that the present one ended
+    assert not late or _began(way)
     assert _ended(way) == paths.Ended(unrecorded=False)
     _open(way, "source")
     assert way.peers(TARGET) == [(SOURCE, PLACEMENT, "calls", "source")]

@@ -52,6 +52,7 @@ from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager, suppress
 from typing import Any, Protocol
+from weakref import WeakValueDictionary
 
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_runner.runplace import relay, seal
@@ -330,6 +331,9 @@ class Channel:
         """The hub itself is reached without TLS, so its relay may be as well (`agent_runner.runplace.relay.usable`)."""
         self._send: Callable[[str], Awaitable[None]] | None = None
         self.ends: dict[tuple[str, str, str], End] = {}
+        self._last: WeakValueDictionary[tuple[str, str, str], End] = WeakValueDictionary()
+        """The end whose `run.open` went out last, also after it left: only its reports still mean the phase's stream
+        at the hub. An entry goes with its end, which a waiting report holds."""
         self._posted: set[asyncio.Task[None]] = set()
         self._unsent: deque[tuple[End, dict[str, Any]]] = deque(maxlen=UNSENT)
         """The reports of relayed streams the hub has not got yet, each with its end."""
@@ -406,9 +410,9 @@ class Channel:
 
     async def report(self, end: End, frame: dict[str, Any]) -> None:
         """Tell the hub that a relayed stream began or how it ended; what cannot be sent now waits
-        for the next device socket. Once the source opened the phase again, a report of its earlier `end` is dropped:
-        behind the new `run.open` the hub would take it for the new stream."""
-        if self.ends.get((end.placement, end.phase, end.role), end) is not end:
+        for the next device socket. Once the source opened the phase again, a report of its earlier `end` is dropped,
+        also when the new end left already: behind the new `run.open` the hub would take it for the new stream."""
+        if self._last.get((end.placement, end.phase, end.role)) is not end:
             return
         try:
             await self.tell(frame)
@@ -455,6 +459,8 @@ class Channel:
         if key in self.ends:
             raise StreamBroken("busy")
         end = self.ends[key] = End(self, placement, phase, role)
+        if self._send is not None:  # else the hub gets no `run.open`, and the reports of the end before still hold
+            self._last[key] = end
         try:
             await self.emit(end._frame("run.open"))
             try:

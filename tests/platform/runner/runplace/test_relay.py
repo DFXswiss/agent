@@ -345,6 +345,32 @@ def test_reports_that_waited_are_dropped_when_two_phases_open_again_at_once() ->
     run(body)
 
 
+async def _swallow(_text: str) -> None:
+    """A device socket whose hub does not answer in time."""
+
+
+@pytest.mark.parametrize("offline", [False, True])
+def test_a_report_that_waited_is_dropped_when_the_end_that_opened_again_left_already(offline: bool) -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        async with hub.pair("workspace"):
+            channel._older_hub = True
+        assert [end.phase for end, _ in channel._unsent] == ["workspace"]
+        send, channel._send = channel._send, None if offline else _swallow
+        with pytest.raises((stream.StreamBroken, TimeoutError)):  # the end leaves before the hub answers it
+            async with asyncio.timeout(0.05), hub.end("source", "workspace"):
+                pass
+        hub.frames.clear()
+        channel._send = send
+        async with hub.pair("result"):  # `run.relay` for another phase lets the waiting reports go
+            pass
+        ended = [frame["phase"] for frame in hub.frames if frame["type"] == "run.ended"]
+        # an opening that never went out leaves the hub with the stream the report is about
+        assert sorted(ended) == (["result", "workspace"] if offline else ["result"])
+
+    run(body)
+
+
 def test_a_frame_that_was_not_sent_counts_as_none_the_hub_could_refuse() -> None:
     async def body(hub: Hub) -> None:
         channel = hub.channels["source"]
