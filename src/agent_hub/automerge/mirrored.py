@@ -38,11 +38,14 @@ Beyond that each fact has its own condition:
   reader stored, and GitHub lists no delivery of checks that was lost (`_lost`). After a loss GitHub is asked for the
   head's lists, and the build judges the rows of the check runs and statuses beside them (`Mirrored.beside`,
   `hubfacts.check_lists`), so there neither a lost failure nor a row that holds the head is left out. Every other read
-  of the head is GitHub's alone then: its workflow runs, and the check runs a rule asks for by name (`filter=all`). A
-  loss the ledger has not looked for yet does not count: it proves a commit only `PROVEN_S` after its newest delivery,
-  so every build of a head whose checks just ended would ask GitHub. Until then a failed run that was lost and that a
-  newer pass of its name hides is not seen on a head that carries the hub's own entry; without one GitHub is asked for
-  the runs (`Mirrored._entered`), but only until the ledger proves the head's workflow runs (`heldchecks.Head.flows`).
+  of the head is GitHub's alone then: its workflow runs, and the check runs a rule asks for by name (`filter=all`). The
+  same holds where a run whose App contradicts itself makes the two differ, which the reader cannot see
+  (`display.unproven`): GitHub's own list may read that run as a display of the hub.
+  A loss the ledger has not looked for yet does not count: it proves a commit only `PROVEN_S` after its newest
+  delivery, so every build of a head whose checks just ended would ask GitHub. Until then a failed run that was lost and
+  that a newer pass of its name hides is not seen on a head that carries the hub's own entry; without one GitHub is
+  asked for the runs (`Mirrored._entered`), but only until the ledger proves the head's workflow runs
+  (`heldchecks.Head.flows`).
 - **What the head does not have** (`heldchecks.Head.flows`): its workflow runs, which the reader's state and counts
   leave out - a run that ends `startup_failure` has no check run at all -, an empty list, also of statuses beside
   the hub's own, a head without any check, and the hub's own displays, the entry of the light checks among them, which
@@ -301,8 +304,9 @@ class Mirrored:
     """The ledger proves everything from the opening up to the newest change, so also the draft events."""
     head: heldchecks.Head | None = None
     doubted: heldchecks.Head | None = None
-    """The rows of the head in place of `head` where a delivery of checks was lost (`_lost`): no answer in place of
-    GitHub's, but judged beside it (`beside`)."""
+    """The rows of the head in place of `head` where a delivery of checks was lost (`_lost`), or where a run that does
+    not prove who posted it (`display.unproven`) makes them differ from the reader's: no answer in place of GitHub's,
+    but judged beside it (`beside`)."""
     now: datetime = datetime.min
     proven_at: datetime = NEVER
     """Until when the ledger proves these rows: a delivery lost before shows as a gap (module docstring)."""
@@ -668,7 +672,6 @@ def load(
     if comments is not None and comments.total < count:
         comments = None
     checks = ci.head_checks(connection, github_id, key[2], sha, now, enabled=True)
-    proven_at = _reached(listed)
     newest = _commit(connection, github_id, key[2], sha)
     changed = max(arrived, updated_at)
     proven, doubt = _doubts(connection, listed, repository, opened_at, changed=changed, newest=newest)
@@ -676,7 +679,9 @@ def load(
     head, lost = None, False
     none_yet = flows and _bare(checks, newest) and checks_state == derive.rollup([])[0]
     same = checks.state != ci.UNKNOWN and (checks.state, checks.counts) == (checks_state, counts)
-    if none_yet or same:
+    # the reader cannot see that a run's App contradicts itself: GitHub is asked, and the rows stay beside its lists
+    torn = not same and any(display.unproven(run.app_id, run.app_slug) for run in checks.runs)
+    if none_yet or same or torn:
         head = heldchecks.Head(repo, number, sha, checks, whole=bool(opened), flows=flows)
         lost = same and _lost(connection, github_id, checks, opened_at)
     rows = (
@@ -694,8 +699,8 @@ def load(
     found = Mirrored(
         pool, repo_id, github_id, repo, number, pull_id, sha, draft, int(named or 0),
         hashlib.sha256(repr((sha, base, draft, *rows)).encode()).hexdigest(), as_of,
-        mergeable=row[10] if row[11] else None, head=None if lost else head, doubted=head if lost else None, now=now,
-        proven_at=proven_at,
+        mergeable=row[10] if row[11] else None, head=None if lost or torn else head,
+        doubted=head if lost or torn else None, now=now, proven_at=_reached(listed),
     )  # fmt: skip
     if proven:
         found = replace(found, comments=comments, reviews=reviews, timeline=True)

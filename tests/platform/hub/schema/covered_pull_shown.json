@@ -1,0 +1,40 @@
+{
+  "columns": [
+    ["pull_id", "uuid"],
+    ["org_id", "uuid"],
+    ["repo_id", "uuid"],
+    ["number", "integer"],
+    ["counted", "boolean"],
+    ["state", "text"],
+    ["rank", "smallint"],
+    ["blockers", "ARRAY"],
+    ["next", "text"],
+    ["age_hours", "smallint"],
+    ["release", "boolean"],
+    ["task_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["person_id", "uuid"],
+    ["created_at", "timestamp with time zone"],
+    ["changed_at", "timestamp with time zone"],
+    ["wgs", "ARRAY"],
+    ["work", "jsonb"],
+    ["outside", "jsonb"],
+    ["stored_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["pull_id"],
+  "indexes": [
+    "(org_id, created_at DESC, pull_id DESC) WHERE counted"
+  ],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what a list shows of an open pull request of a covered repository, as hub.core_pull_shown (ADR-4518, migration 20261230120622_covered_pulls)"
+    ],
+    "plaintext_allowed": [
+      "the repository's row ID, never a name"
+    ]
+  }
+}

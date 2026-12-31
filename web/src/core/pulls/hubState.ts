@@ -3,6 +3,14 @@
 // The summary names per repository the state of the hub's reader: a row read while the reader is `throttled` (until
 // `reset_at`) or `not_configured` carries it (`PullState.reader`), and a missing row then names the reader as its cause
 // (`no_row_throttled`, `no_row_not_configured`), as the tool's `pullstate.state_line` does (REVIEW.md E-88).
+//
+// The summary names the core repositories only. A pull request of another repository of a GitHub owner with an active
+// webhook into the hub gets its state from `GET /v1/orgs/{org}/pulls/states`, which is read only for such a pull
+// request: its first page names the repositories, every page the open pull requests, and the read ends with the last
+// one that is looked for. The route holds open pull requests alone, so one it does not list is `not_open`. The platform
+// starts no action on such a pull request (`display_only`): its state names no head repository (`head_repo` null), so
+// the view offers no "Fix conflicts" (`view.canFix`). Only a repository the route does not name is `not_kept`; one of
+// such an owner that the hub cannot read is named to an admin of the organization alone.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
@@ -14,6 +22,8 @@ import type { StatusTarget } from './status';
 /** The failure codes of one pull request's read (module comment). */
 export const NOT_KEPT = 'not_kept';
 export const NO_ROW = 'no_row';
+/** A repository outside the core repositories is read, and the hub lists no open pull request of the number in it. */
+export const NOT_OPEN = 'not_open';
 export const RESPONSE_INVALID = 'response_invalid';
 /** The prefix of a repository's `read_error` as the failure of its pull requests (`read_not_installed`,
  * `read_forbidden`, `read_alias_unmapped`): GitHub's refusal of the hub's App, never a refusal of the hub itself. */
@@ -21,6 +31,7 @@ export const READ_ERROR = 'read_';
 /** The failures of the hub's state that have words of their own (`pulls.hub.<code>`). */
 export const HUB_CODES: readonly string[] = [
   NOT_KEPT,
+  NOT_OPEN,
   NO_ROW,
   `${NO_ROW}_throttled`,
   `${NO_ROW}_not_configured`,
@@ -79,6 +90,99 @@ async function readOne(context: TasksContext, org: string, ref: PullRef): Promis
     : RESPONSE_INVALID;
 }
 
+/** The most pages of the states a read asks for (10,000 pull requests): what it did not find by then is `unavailable`. */
+export const STATES_PAGES_MAX = 100;
+
+interface StatesPage {
+  readonly pulls: readonly unknown[];
+  readonly repos: readonly unknown[];
+  /** The `after` of the next page, null on the last. */
+  readonly next: string | null;
+}
+
+/** One page of the hub's states, after the pull request `after` (null: the first page). */
+async function statesPage(context: TasksContext, org: string, after: string | null): Promise<StatesPage> {
+  const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/states`;
+  const answer = await context.client.request(
+    'GET',
+    after === null ? route : `${route}?after=${encodeURIComponent(after)}`,
+  );
+  if (
+    !isRecord(answer) ||
+    !Array.isArray(answer.pulls) ||
+    !Array.isArray(answer.repos) ||
+    typeof answer.more !== 'boolean' ||
+    !(answer.next === null || typeof answer.next === 'string')
+  ) {
+    throw new HubError(RESPONSE_INVALID, 200);
+  }
+  return { pulls: answer.pulls, repos: answer.repos, next: answer.more ? answer.next : null };
+}
+
+/** The code of a pull request the states do not list, by what the first page says of its repository (null: nothing). */
+function unlisted(repo: Record<string, unknown> | null): string {
+  if (repo === null) return NOT_KEPT;
+  if (typeof repo.read_error === 'string') return `${READ_ERROR}${repo.read_error}`;
+  const reader = readerOf({ state: repo.reader });
+  if (reader !== null) return `${NO_ROW}_${reader.state}`;
+  // one the hub never read, or whose newest read failed, may lack the row; in one it read, the pull request is not open
+  return repo.read_at === null || repo.reader === 'failing' ? NO_ROW : NOT_OPEN;
+}
+
+/** A row of the states in the view's form; one of a pull request the platform only shows names no head repository
+ *  (module comment). The states hold no time of the last change: `updated_at` is when the hub read the row. */
+function fromStates(ref: PullRef, row: Record<string, unknown>, reader: HubReader | null): PullState | string {
+  const known = { ...row, author: row.author ?? '', updated_at: row.read_at ?? 'never' };
+  if (!isHubPull(known) || typeof row.display_only !== 'boolean') return RESPONSE_INVALID;
+  const state = fromHub(ref, known);
+  return withReader(row.display_only ? { ...state, head_repo: null } : state, reader);
+}
+
+/** The states of `refs`, none of a core repository, by `pullKey` (module comment). A failed read is the failure of
+ *  these pull requests alone; a hub without the route keeps no repository but the core ones. */
+async function readOthers(
+  context: TasksContext,
+  org: string,
+  refs: readonly PullRef[],
+): Promise<Map<string, PullState | string>> {
+  const states = new Map<string, PullState | string>();
+  const wanted = new Map(refs.map((ref) => [pullKey(ref), ref]));
+  const settle = (code: (ref: PullRef) => string) => {
+    for (const [key, ref] of wanted) states.set(key, code(ref));
+    return states;
+  };
+  const repos = new Map<string, Record<string, unknown>>();
+  const repoOf = (ref: PullRef) => repos.get(ref.repo.toLowerCase()) ?? null;
+  try {
+    let page = await statesPage(context, org, null);
+    for (const item of page.repos) {
+      if (isRecord(item) && typeof item.repo === 'string') repos.set(item.repo.toLowerCase(), item);
+    }
+    // only a pull request of a repository the hub reads is looked for on the pages
+    for (const [key, ref] of wanted) {
+      const repo = repoOf(ref);
+      if (repo !== null && typeof repo.read_error !== 'string') continue;
+      states.set(key, unlisted(repo));
+      wanted.delete(key);
+    }
+    for (let pages = 1; ; pages += 1) {
+      for (const row of page.pulls) {
+        if (!isRecord(row) || typeof row.repo !== 'string' || typeof row.number !== 'number') continue;
+        const key = pullKey({ repo: row.repo, number: row.number });
+        const ref = wanted.get(key);
+        if (ref === undefined) continue;
+        states.set(key, fromStates(ref, row, readerOf({ state: repoOf(ref)!.reader })));
+        wanted.delete(key);
+      }
+      if (wanted.size === 0 || page.next === null) return settle((ref) => unlisted(repoOf(ref)));
+      if (pages === STATES_PAGES_MAX) return settle(() => 'unavailable');
+      page = await statesPage(context, org, page.next);
+    }
+  } catch (error) {
+    return settle(() => (error instanceof HubError && error.code === 'not_found' ? NOT_KEPT : requestErrorCode(error)));
+  }
+}
+
 /** The state of `refs` in the organization of `target` from the hub alone, by `pullKey`: a state or a failure code
  * (module comment); a refusal of the summary rejects. */
 export async function readStatuses(
@@ -87,12 +191,13 @@ export async function readStatuses(
   refs: readonly PullRef[],
 ): Promise<Map<string, PullState | string>> {
   const kept = await keptRepos(context, target.org);
-  const states = new Map<string, PullState | string>();
+  const others = refs.filter((ref) => !kept.has(ref.repo.toLowerCase()));
+  const states =
+    others.length === 0 ? new Map<string, PullState | string>() : await readOthers(context, target.org, others);
   for (const ref of refs) {
-    const repo = ref.repo.toLowerCase();
-    const found = kept.get(repo);
-    if (found === undefined) states.set(pullKey(ref), NOT_KEPT);
-    else if (found.readError !== null) states.set(pullKey(ref), `${READ_ERROR}${found.readError}`);
+    const found = kept.get(ref.repo.toLowerCase());
+    if (found === undefined) continue;
+    if (found.readError !== null) states.set(pullKey(ref), `${READ_ERROR}${found.readError}`);
     else states.set(pullKey(ref), withReader(await readOne(context, target.org, ref), found.reader));
   }
   return states;

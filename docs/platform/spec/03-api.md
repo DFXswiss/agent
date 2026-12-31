@@ -879,9 +879,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
 - Endpoint: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=&limit=` / `POST /v1/workgroups/{wg}/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; only while the switch `ci_start_action` is on)**
   - Right: wg:read / wg:write, or org:admin in a workgroup that is not archived ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md))
   - Request → Response: → `{starts:[ci_start], cut, total}` (a page of the pull request, newest first, `limit` 1 to 50, 20 without it; `before` a start of the page before, the next page ends before it; another value of either `400 request_invalid`; `total` the starts of every page, at most 10,001: more than 10,000) / `{repo, number, head_sha, checks, rerun?, past_review?}` → `ci_start`.
-    `ci_start` is `{id, repo, number, head_sha, checks, rerun, past_review, unserved, waiting, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
+    `ci_start` is `{id, repo, number, head_sha, checks, rerun, past_review, unserved, waiting, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, the names of light checks of `.agent/ci.json`.
+    A request names 1-20 of them; none is `400 request_invalid`, and a heavy check among them ends the start `refused` with `unknown_check`, since none runs in the CI ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
+    Only a start from before that decision may carry no name, which meant every heavy check.
     `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
-    It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
+    It starts them as the comment `/agent-ci run <head sha> <check> ...` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
     Refusals: `403 forbidden` reason `wg_write` (neither write rights there nor org:admin), `org_admin` (`past_review` by anybody else) or `wg_archived` (org:admin, or a member whose write rights only the archive blocks); a session `403 mode_needs_instruction`.
     `404 not_found` answers an unknown workgroup and a pull request the hub does not keep; one it keeps is refused `409 conflict` with what is wrong.
     `not_coordinated`: the hub reads the repository for its overview only; `no_task`: no task is linked; `other_workgroup`: another workgroup bears the checks, and `detail.wg_id` names it to an admin or a member who may read it.
@@ -2212,7 +2214,8 @@ A VM without such a session takes any program, and one with two programs takes n
 The VM must have the size of the workgroup's session VM and real room by the runner's own formula (`agent_hub.scheduler.sessionroom.takes`, `05-runner.md` §3.3.1), judged from the newest samples of the VM and its sessions, at most 60 s old; no number of sessions decides.
 A VM younger than 60 s without a sample is judged by its size, any other VM without one takes nothing, and a VM whose device refused a session the hub named it for takes none for 120 s.
 A session that joins a VM is charged no CPU, RAM and disk of the device.
-Without such a VM a session waits for the one a session of its workgroup and program placed there within the last 30 s gets, while that VM holds one more; it is charged nothing either.
+Without such a VM a session waits for the one on its way to the sessions of its workgroup and program there, while the oldest of them waits for less than 30 s and that VM holds one more; it is charged nothing either.
+A session that joins such a VM does not prolong that wait (ADR-4588).
 Else it needs a stopped VM or a new one, and only then the device is asked for the room of a whole VM.
 A VM its device reports outdated (`vm.upgrade`) takes a session only where no new VM can be had.
 The devices are compared in this order: a VM to join, a VM on its way, a stopped VM, a new VM; the devices that offer less than the best are left out (`running_vm_elsewhere`), before the strain of point (7).
@@ -2713,6 +2716,16 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   `stopped` with `stalled`.
   **A start without a VM goes on elsewhere (ADR-2928):** a session 2 min in `requested` or 5 min in `vm_assigning` (`watchdog.PLACE_SECONDS`) on a device that announced `start.confirmed` is ended `stalled` as soon as another device has room for it, and its next attempt starts at once with the same prompt, never as the end of the task, however often.
   Without such a device the start goes on until its maximum; then its attempt is created as well.
+  **A late report ends no start (2026-12-30):** the watchdog counts these times from two more facts than the hub's clock.
+  An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
+  The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
+  So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
+  The same delay moves the 5 min a prompt may wait undelivered for an `idle` or `suspended` main session (`watchdog.lost_prompt`), because the report of `working` that shows the delivery is a transition of the device as well.
+  **The heartbeat counts before late reports (2026-12-31):** the state the device's newest heartbeat names for the session (`device_presence.reported_states`, `watchdog.judged`) does not pass the device's outbox.
+  A session it names `working` is not ended, except in `stopping`; one it names in another state than the hub reads has moved on, and its time runs out 30 min later at the earliest; one it names in the state the hub reads is judged as above.
+  The watchdog waits at most 80 ms for the audit lock and leaves the rest to its next pass.
+  **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
+  A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).
   A subagent that never worked gets its next attempt after `stalled` in any state of the start chain, as after a refusal for capacity (`agent_hub.sessions.child_retry`), and leaves the device out while another one has room.
   A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
@@ -6109,17 +6122,29 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `person` needs `form=2`, here, in `open-list`, `open-all` and `open-history`: without it a client from before, which means that person's pull requests of every workgroup, gets `409 client_outdated`.
   - Query `limit` (optional, 1 to 50; contracts/changes/LISTS-OPEN-PULLS.md): `repos` holds only the first repositories of the setting, and the answer adds `repos_total`, the number of repositories of the setting; `total` and `uncounted` stay those of the whole setting.
     Any other value is `400 request_invalid` at `/limit`; without it the answer has no `repos_total`.
+  - The repositories of this answer are more than the setting's ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md), contracts/changes/PULLS-EVERY-REPOSITORY.md).
+    After those of the setting, in its order, follow the coordinated core repositories it does not name, then every covered repository: any other one of a GitHub owner with an active webhook into the hub.
+    Each of these two kinds is by name and holds only repositories the hub read completely at least once; at most 500 repositories in all.
+    They count in `total`, `uncounted`, `figures` and `repos_total` like those of the setting, and an organization without a setting has them alone.
+    Where this section says "the setting" of `open-counts`, `open-list`, `open-all` and `open-history`, it means all of these repositories.
+  - A covered repository's count stays current for 600 seconds after its newest read, or for twice its own reading interval where that is longer (ADR-4518 section 5).
+  - Also in the answer since ADR-4518: `unreadable_total`, the number of repositories the page would show and the hub does not read, and `unreadable`, `[{name, reason}]` by name.
+    `reason` is `archived`, `not_installed` or `forbidden`; none of these repositories is in `repos`, in a total or in `uncounted`.
+    A core repository GitHub refuses is one of them only while the setting does not name it; one it names keeps its place in `repos` with `open` null.
+    Only an admin of the organization gets the names (ADR-3765): `unreadable` is null for every other member, who still gets the number.
+  - `pending_total` and `pending` say the same way which covered repositories the hub has not read completely yet, so none of their pull requests is in this answer, in a list or in a point of the chart.
+    `reason` is `not_read_yet`, `read_failing` (the newest try failed) or `budget_pause` (the hub waits for GitHub's rate limit).
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
-  - Query: `repo` (`owner/name` of an entry of the organization's overview setting, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
+  - Query: `repo` (`owner/name` of a repository of `open-counts`, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
   - Answer: `{repo, open, pulls:[{number, title, author, draft, base, release, created_at, updated_at, ignored}], more, next, counted_at}` (read resource `org.pull_open_list`; histogram label `open_list`)
   - `pulls` is one page of at most 50 of exactly the pull requests `open-counts` counts for that entry, newest number first; `next` is the `after` of the next page while `more`.
   - `open` is that count, null while it is null in `open-counts`, and then `pulls` is empty.
-  - A repository the setting does not name is `404 not_found`; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
+  - A repository `open-counts` does not list is `404 not_found`, also one it counts as unreadable; a malformed `repo` or `after` is `400 request_invalid` with its pointer.
   - The answer holds GitHub's facts and the caller's own `ignored` only: no task, workgroup or review.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-all` **(ADR-1516 section 10, feature `pulls_one_page`)**
   - Auth, right: browser, `org:member`; a route only while the feature `pulls_one_page` is on (contracts/changes/PULLS-EVERY-OPEN.md), off it does not exist.
-  - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` an entry of the setting (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`.
+  - Query, every one optional: `kind` `feature` (default), `release` or `all`; `repo` a repository of `open-counts` (`owner/name`, any case); `state` and `next` one of the words below; `wg` a workgroup; `person` a user ID or `none`, the latter not with `wg` (`400 request_invalid` at `/person`); `age` `day`, `week` or `month`.
   - Its order and pages: `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
   - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
@@ -6128,6 +6153,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.
       A pull request without a first answer is in no list and in no figure yet; `work` is null only from a hub before #4386.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
+    - Of a pull request of a covered repository (ADR-4518) it is always the step `not_core`: the platform shows it and starts nothing on it.
+      The same job works such a row out when the pull request changed or its answer is older than a minute, at most 500 rows in a pass.
   - `pulls` is one page of at most `limit` of the open pull requests `open-counts` counts, the feature or the release ones (`kind`, the stored fact `release`), filtered and ordered as asked; `next` is the `after` of the next page while `more`.
     A page starts behind the place its `after` has at that moment: with `sort` `changed` or `state` a pull request whose place changes between two pages can be on both or on none of them, and one that enters or leaves the filter on none; a client keeps one row per pull request.
   - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
@@ -6149,7 +6176,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Where `work` is `hidden` it still names this one word, and no session, task or person (ADR-3368).
   - `wg` and `person` keep the pull requests of that scope (the filters of `open-counts`), `person=none` those without a responsible task; `age` those open for longer than 24 hours, 7 days or 30 days.
   - While the feature `pulls_age_filter` is on, `age` takes `24h`, `3d` or `7d` instead (the age filter of the one page below, ADR-1516 section 11).
-  - A repository the setting does not name is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
+  - A repository `open-counts` does not list is `404 not_found`; a malformed value is `400 request_invalid` with its pointer, as is an `after` that is no pull request of the organization.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-history?days=&wg=&person=&form=` **(ADR-1516 sections 8 and 13)**
   - Auth, right: browser, `org:member`
   - Query: `days` 1, 7 or 30 (default 30), else `400 request_invalid` at `/days`; `person` a person's ID or `mine` for the caller (the answer then names the caller's ID), absent for everyone, else `400 request_invalid` at `/person`; either needs `form=2` as in `open-counts`.
@@ -6159,9 +6186,34 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `counts` (`{wg, person, age}`) names what the points count; `slots`, `complete`, `gaps` (the slots without a count) and `absent` (those of the gaps older than the figures by age) count the points; `stale` is true while the newest snapshot is older than two slots, as the job `pulls.open_history` last wrote it.
   - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the stored point of the setting, the workgroup or the person in it (0 on a complete slot without one).
   - A snapshot counts the open pull requests, their persons and ages itself at its moment, never the stored figures, and is complete only while every read of the setting is current then; else the slot is `partial`.
+    A covered repository (ADR-4518) without a current read at the end of the slot does not make it `partial`: that slot counts the others, and `coverage` says how many.
+    Only while no repository at all has a current read is the slot `partial` for it.
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
   - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
   - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.
+  - Also in the answer since ADR-4518: `coverage`, `[{slot, repos}]`, how many repositories the points count.
+    The first entry holds for the start of the window, each later one for the slot from which another number of repositories counts; it is empty while the hub settled no window with it.
+    So a step of the line at such a slot comes from the repositories; a repository counts from its first complete read on, and no earlier slot is counted again.
+- Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
+  - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
+  - Query: `after` (optional), the `next` of the page before, which is the `id` of its last pull request.
+    That pull request may have ended meanwhile, its place stays; an `after` that is malformed or no pull request the hub keeps of the organization is `400 request_invalid` at `/after`.
+  - Answer: `{pulls:[{id, repo, number, title, author, state, draft, base, head, head_sha, mergeable, mergeable_current, ci, review1, review2, read_at, task, task_hidden, display_only}], repos:[{repo, display_only, reader, read_error, read_at}], unreadable_total, unreadable, pending_total, pending, next, more}` (read resource `org.pull_states`; histogram label `states`).
+  - `pulls` is one page of at most 100 open pull requests of the listed core repositories and the covered ones, as the hub's readers stored them, in the order of the repository's ID and the number.
+    The request reads nothing from GitHub and works nothing out (KONZEPT E-93, E-101).
+    `mergeable` is null while GitHub has not computed it, and `mergeable_current` is false while it is not of the present head and base; `review1` and `review2` are `{result, on_head}`.
+  - `state` is always `open`: a merged or closed pull request has no row, also while a link to it has no `outcome`.
+    The hub keeps such rows, but links without an outcome only grow in number, so a page that reads them would have no bound (ADR-1191).
+    A caller that misses the row of a repository `repos` names with a `read_at`, without a `read_error` and with a reader that is not `failing` knows that the hub has no open pull request of that number, and not whether it was merged or closed.
+  - `display_only` is true for a pull request of no coordinated core repository: the platform shows it and starts nothing on it, and no caller may take its repository for a core one.
+    The core repositories are those of `GET /v1/orgs/{org}/pulls/summary` alone, which this route does not widen.
+  - `task` (`{id, number}`) is the responsible task, only one in a workgroup the caller reads; `task_hidden` is true for one of another workgroup.
+  - `repos` stands on the first page alone and is empty on every later one: each of these repositories with `display_only`, the reader's state (`ok`, `throttled`, `not_configured`, `failing`), its `read_error` and the time of its newest read.
+    `failing` is a covered repository whose newest read failed for another reason than GitHub's rate limit: its rows are those of the read before.
+    A covered repository the hub cannot read (`not_installed`, `forbidden`) is in `repos` for an admin of the organization only (ADR-3765), and its pull requests are in no page.
+  - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.
+    Every member gets the two numbers, only an admin the names, an archived repository among them.
+    A covered repository the hub has not read completely yet is in `pending` and not in `repos`, and its pull requests are in no page, since the ones stored so far would look like all of them.
 - The age filter of the one page **(ADR-1516 section 11)**: while the feature `pulls_age_filter` is on, `open-counts`, `open-list`, `open-history` and the workgroup's `GET /v1/workgroups/{wg}/pr-links` (`state=open` or `state=obligation`, without `task`) take the query `age` (`24h`, `3d`, `7d`, else `400 request_invalid` at `/age`).
   - It keeps only the pull requests GitHub opened before the hub's time minus the bound, alone or with `person`; one opened exactly at the bound is not older.
   - The age of a sealed link is the one of the pull request its involvement rows name in the clear (`hub.core_pull_task`), else the link's own time.
@@ -6171,6 +6223,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
+  - The list, at most 50 entries, orders the page and no longer bounds it: `open-counts` lists further repositories after it (ADR-4518), so one an admin removes from it stays on the page while the hub reads it.
   - Also in the answer since ADR-1191 V51: `list_pending`, true while the reader's list lags the committed setting until a pass of the job `pulls.sync_overview` writes it, false once it follows, null for an organization whose setting feeds no reader's list (every one but `AGENT_HUB_CORE_REPOS_ORG`).
 - Method and path: `PUT /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:admin`
@@ -7226,6 +7279,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/cancel` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{id, reason}` (`superseded`, `closed`, `stopped`) → the placement: a `requested` or `placed` check ends at once (`ended`, reason `cancelled`), a `running` one is cancelled by its target, which reads the cancel in its order.
+    With `{ticket, session_id, cpus, reason}` the source settles a request whose answer was lost (`agent_hub.ciplace.store.withdraw`): a `requested` or `placed` check ends the same way, a `running`, `ended` or `gone` one is answered as it stands and gets no cancel.
+    A ticket without a row gets one that ended, so its request never places a check any more; `ended` without `result_sealed` proves that nothing ran and nothing will.
     `404 not_found` for a placement that is not the caller's; served whatever the feature `ci_check_anywhere`.
 - Endpoint: `POST /v1/device/ci-placements/report` **(ML-20, ADR-2020)**
   - Right: device
@@ -7368,7 +7423,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], reruns:[{id,wg_id,repo,number,head_sha,checks,created_at}], session_reruns, past_review, poll_only, cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
     `starts` are those a member asked for and then those the hub ordered itself; `automatic` names the hub's own again by their `id`, each for every light check of the base's definition and no heavy one ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     In `starts` the hub's own carry the names the hub knows those checks by, for a controller from before the list `automatic`; one that reads `automatic` ignores them.
-    `reruns` are the members' starts with `rerun`, in no other list, so a controller from before the list takes none; the controller runs a check again only for the `wg_id` that bears the head's run, and a heavy one only when it ran on the head before.
+    `reruns` are the members' starts with `rerun`, in no other list, so a controller from before the list takes none; the controller runs a check again only for the `wg_id` that bears the head's run, and never a heavy one ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
     `session_reruns` are the reruns a session asked for (`ci.rerun`), in the form of `reruns` and in no other list, so a controller from before the rule for heavy checks takes none.
     `past_review` are the starts of an admin past a missing Review 1, in the form of `reruns` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)).
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
@@ -7401,6 +7456,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The orchestrator's prompt also carries the owner's open dead-man messages (ADR-1495 §2, `hub.monitor_message` channel `orchestrator`: the dead-man alert and the test message) with the notices, in the order of their time, one line each: `Pass this message to the user word for word, nothing else: «<text>»`; their IDs are in `covers`, and the newest listed item, notice or message, is `id`.
     A message is never superseded: a notice of its task never takes its place, nor it a notice's.
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each open pull request of a task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered.
+    A job `fix_checks` for the rows of the heavy runs is listed only while, besides, the facts the hub keeps of its head are fresh and say that the head waits for these rows alone (ADR-3478 point 9).
+    The hub checks that with every request: stale facts only hide the job until they are fresh again, and a head that waits for something else loses it with the next pass of the coordinator.
     While the hub leads, a session whose turn runs (`working`) gets them too, except a job that writes the head its turn is on ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
     All jobs of one session are one prompt with the hub's text: `id` the oldest job's ID, `covers` the IDs of all, `prompt_id` derived from the oldest and the session (as an auto-fix order's); what exceeds the longest `text` is a further prompt.
     The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
@@ -7954,6 +8011,7 @@ re-opened an order to fix a merge conflict for a session of the device: read `GE
 placement's calls stream; join the target's end of the phase `calls` now).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
+The hub keeps the newest list of sessions for its watchdog alone (`device_presence.reported_states`, §4.6.3); the states it shows come from the transitions.
 A hint carries no content; the runner always fetches the data by signed HTTP.
 Frames of a placed run's stream (ADR-1776 section 4, `agent_hub.runplace.stream`; no hints): from the device `run.open`, `run.data`, `run.credit`, `run.close`, from the hub `run.paired`, `run.data`, `run.credit`, `run.closed`, each `{placement,phase,role}` with `data,more` (a fragment of at most 40 KiB of a record sealed between the two devices, base64url), `n` (credit, at most 16) or `reason`.
 The hub checks an end when it opens, against the attempt's recorded device, state and lease, and hands every `run.data` and `run.credit` to the other end's socket, behind that socket's hints; a fragment beyond the receiver's credit, or a grant beyond the window of 16, ends the transfer (`flow`).
@@ -9742,9 +9800,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: VM idle → stop
-  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
     (beside them `…_MAX_TASK_LIVE` per task: 20, 1 to 1000, no 0, the sessions not ended while a first child waits for a device, and `…_MAX_DEVICE_WAITING` per parent's device: 100, 1 to 1000, no 0, the first children waiting without a device, rule E-92, #2046; published there as the optional `subagent_max_task_live` and `subagent_max_device_waiting`)

@@ -148,6 +148,42 @@ def test_the_last_heartbeat_survives_a_disconnect(hub: HubHarness, scene: Scene)
     assert offline_since == (ended,)
 
 
+def test_the_newest_heartbeat_names_the_states_of_the_sessions(hub: HubHarness, scene: Scene) -> None:
+    """ADR-371, addendum of 2026-12-31: the row keeps the session states of the newest heartbeat for the watchdog; a
+    heartbeat writes no history row for them, and a connect clears them."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000004")
+
+    def named() -> Any:
+        with hub.pool.connection() as connection:
+            row = connection.execute("SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (device,))
+            return row.fetchone()[0]  # type: ignore[index]
+
+    def kept() -> int:
+        with hub.pool.connection() as connection:
+            row = connection.execute("SELECT count(*) FROM hub.row_history WHERE table_name = 'device_presence'")
+            return int(row.fetchone()[0])  # type: ignore[index]
+
+    connected, _ = _connect(hub, device, ONE)
+    assert named() is None
+    before = kept()
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    for state in ("agent_starting", "working"):
+        now = hub.clock.advance(1)
+        assert _do(hub, presence.heartbeat, device, now=now, states={str(session): state}, **beat).current
+        assert named() == {str(session): state}
+        with hub.pool.connection() as connection:
+            assert watchdog.named_state(connection, device, session) == state
+    assert _do(hub, presence.heartbeat, device, now=hub.clock.advance(1), states={}, **beat).current
+    assert named() == {}
+    assert kept() == before
+    assert _do(hub, presence.heartbeat, device, now=hub.clock(), states={str(session): "idle"}, **beat).current
+    assert _do(hub, presence.disconnect, device, ONE, connected, hub.clock.advance(1)) is True
+    with hub.pool.connection() as connection:
+        assert watchdog.named_state(connection, device, session) is None  # of an ended connection nothing counts
+    _connect(hub, device, TWO)
+    assert named() is None
+
+
 def test_a_changed_capacity_is_kept(hub: HubHarness, scene: Scene) -> None:
     """Rule E-66: a heartbeat with another capacity overwrites `device.capacity` (`presence.heartbeat`); the old
     capacity stays in `hub.row_history` (scope: the device) and the device list serves the new one."""

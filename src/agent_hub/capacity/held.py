@@ -48,7 +48,7 @@ TEXTS = {
 ANYWHERE = {
     "busy": (
         "each device of the workgroup that may take it and holds its disk now is offline, on an old runner, unpaid,"
-        " without a fresh load score, failing its starts or held back by its open grants, its CPU or its memory"
+        " without a fresh load score or held back by its open grants, its CPU or its memory"
     ),
     "disk": "no device of the workgroup that may take it has reported room for its disk now",
     "refused": (
@@ -60,7 +60,7 @@ ANYWHERE = {
 """What a reason means for a work VM placed on any device (`agent_hub.workplace.store.admit`), true to how it judges:
 `busy` - a device that may take it holds the disk (`disk.judge` FITS), but each such device is left out by the order of
 a decision (`store.ranked`: offline or paused, below the minimum runner version, an unpaid platform device, no fresh
-load score, repeated start failures beside a device without) or by `starts._offering`, `cpu_short` or `room.has_room`;
+load score) or by `starts._offering`, `cpu_short` or `room.has_room`;
 `disk` - no device that may take it holds the disk now by its reported figures, missing or incomplete ones included;
 `refused` - only a device left out within `store.REFUSAL_HOLD` after it refused the ticket's placement or the
 placement's lease expired before the VM started (`store.settle` ends it `lost` and gives the open ticket's grant back;

@@ -114,8 +114,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/person-acts": "capped:10",
     "/v1/orgs/{org}/person-acts/{act}": ONE,
     "/v1/orgs/{org}/records/{record}/findings": "paged",
-    # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
-    # per repository of that setting
+    # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories
     "/v1/orgs/{org}/pull-overview": "capped:50",
     # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.STORED_MAX` rules (`RULES_MAX` an admin saves and
     # `SEEDED_MAX` the migrations seeded, ADR-3826) and `REPOS_MAX` repositories
@@ -127,7 +126,11 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/merge-release": ONE,
     # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names
     "/v1/orgs/{org}/release-branches": "capped:10",
-    "/v1/orgs/{org}/pulls/open-counts": "capped:50",
+    # ADR-4518: one count per repository of the page, those of the setting and the others the hub reads (the contract)
+    "/v1/orgs/{org}/pulls/open-counts": "capped:500",
+    # ADR-4518: a page of `pulls.states.STATES_MAX` (100) open pull requests with its `next`, and on the first page the
+    # repositories (the contract)
+    "/v1/orgs/{org}/pulls/states": "capped:500",
     # the owner's decision of 2026-12-19: a page of one repository's open pull requests (`overview.OPEN_LIST_MAX`)
     "/v1/orgs/{org}/pulls/open-list": "capped:50",
     # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most

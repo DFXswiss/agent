@@ -77,7 +77,9 @@ that fails one point is no candidate, whatever its score:
 8. **no repeated start failures while another device has fewer** (rule E-78 point 6; `agent_hub.scheduler.health`): a
    device with at least `health.FAILING_THRESHOLD` start failures in the window (`Candidate.start_failures`) is no
    candidate while at least one device that passed the points above has fewer; when every such device fails, all stay
-   eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`.
+   eligible, so a workgroup with one device is never stopped by it. Judged with and without `strain`. A placed test run
+   and a placed work VM are tested for their room only after the order, so there such a device comes after every other
+   one instead (`failing_last`, ADR-4588): it still takes the work when no other device has the room for it.
 9. **no delayed runner while another device delivers** (`agent_hub.scheduler.delivery`): a device on which at least
    `delivery.DELAYED_THRESHOLD` prompts wait longer than `delivery.SLOW_SECONDS` for their delivery
    (`Candidate.prompts_waiting`, measured by the hub, never reported) is no candidate of a new session (`choose`) while
@@ -926,6 +928,23 @@ def order(
         )
 
     return sorted(rows, key=key)
+
+
+def failing_last(candidates: Iterable[Candidate]) -> list[Candidate]:
+    """`candidates` in the order of a decision that tests their room only afterwards (a placed test run, a placed work
+    VM; `order` without `strain`): the devices without repeated start failures, then the ones with them (point 8,
+    ADR-4588). Each group is weighed and ordered by itself, so a failing device decides neither the weights nor whose
+    turn it is among the others. One without a load score is left out."""
+    rows = [(item.load.score, item, item.fit()) for item in candidates if item.load is not None]
+    steady = [row for row in rows if row[1].start_failures < FAILING_THRESHOLD]
+    failing = [row for row in rows if row[1].start_failures >= FAILING_THRESHOLD]
+    return [
+        item
+        for group in (steady, failing)
+        for _score, item, _fit in order(
+            group, occupancy.weights({row[1].device_id: row[1].cores for row in group}), strain=False
+        )
+    ]
 
 
 def free_ordered(items: Iterable[Candidate]) -> bool:

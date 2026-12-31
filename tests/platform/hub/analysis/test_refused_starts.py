@@ -494,12 +494,14 @@ def test_the_devices_that_take_a_test_vm_now(scene: Moves) -> None:
     assert [row["takes_test_vms"] for row in _read(scene, "devices")["devices"]] == [False, False]
 
 
-def test_a_device_that_may_take_no_run_pushes_out_none_that_may(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The devices are weighed after the ineligible ones are gone, as a placement does: `short` had start failures and
-    is the only one that takes placed runs, so it is the target, although `room` had none."""
+def test_a_device_with_start_failures_is_a_target_beside_one_without(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A placement asks it after every other one and never leaves it out (ADR-4588), so it is a target beside `room`,
+    which had no failures, and alone once `room` takes no placed runs."""
     _full(scene)
     monkeypatch.setattr(health, "failures", lambda *_args, **_more: {scene.short.id: health.FAILING_THRESHOLD})
-    assert _takes(scene) == {scene.short.id: False, scene.room.id: True}
+    assert _takes(scene) == {scene.short.id: True, scene.room.id: True}
     scene.desk.execute(
         "UPDATE hub.device SET features = array_remove(features, 'run.placed') WHERE id = %s", scene.room.id
     )
@@ -507,12 +509,12 @@ def test_a_device_that_may_take_no_run_pushes_out_none_that_may(scene: Moves, mo
 
 
 def test_a_cut_list_never_calls_a_failing_device_a_target(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
-    """With start failures a device takes a run only where no sound one may: a cut list does not know whether one
-    follows, so it answers null; the whole list knows."""
+    """With start failures a device takes a run only while no other one can: a cut list does not know what the devices
+    behind the cut can take, so it answers null; the whole list knows them."""
     _full(scene)
     first, last = sorted((scene.short.id, scene.room.id))
     monkeypatch.setattr(health, "failures", lambda *_args, **_more: {first: health.FAILING_THRESHOLD})
-    assert _takes(scene) == {first: False, last: True}
+    assert _takes(scene) == {first: True, last: True}
     monkeypatch.setattr(views, "DEVICES_MAX", 1)
     assert _takes(scene) == {first: None}
     monkeypatch.setattr(health, "failures", lambda *_args, **_more: {})

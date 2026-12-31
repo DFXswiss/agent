@@ -183,7 +183,7 @@ def _run_a(replay: Replay, *, finish: bool = True) -> None:
     assert replay.statuses(A, "agent/format")[-1] == ("pending", HELD)
     replay.review_1(A, runner=True)
     replay.tick()
-    assert replay.started(A) == ["format", "checks"]  # the heavy `test` only by a person's command
+    assert replay.started(A) == ["format", "checks"]  # never the heavy `test` (ADR-4552)
     if finish:
         replay.finish_all()
         replay.tick()
@@ -205,7 +205,7 @@ def _assert_b_held(replay: Replay, ticks: int = TICKS) -> None:
     for context in ("agent/format", "agent/checks", "agent/ci"):
         assert replay.statuses(B, context)[-1] == ("pending", HELD), context
         assert {state for state, _description in replay.statuses(B, context)} == {"pending"}, context
-    assert replay.statuses(B, "agent/test") == []  # a heavy check gets no run without a command
+    assert replay.statuses(B, "agent/test") == []  # a heavy check gets no run and no status
 
 
 def _release_b(replay: Replay, *, runner: bool) -> None:
