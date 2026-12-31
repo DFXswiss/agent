@@ -216,7 +216,9 @@ Since the amendment of 2026-12-16 (section 6) "the most free quota" is the selec
   - When: the provider refused its credential (`401`/`403`), until a new login or a new file content
   - Amendment 2026-12-14: for a record of the organization also until its current version is shown to work after the block (a readable reading or an answered request, section 6), unless the block is confirmed.
 - Reason: `deferred`
-  - When: the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
+  - When: the provider answered `429`, until the time it named, at least 60 s and at most 300 s (300 s without one), for new placements only: every other session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
+- Reason: `rate_limited`
+  - When: the provider answered a request of this very session with `429`, until the time it named (amendments of 2026-12-22 and 2026-12-31); it holds for this session alone
 - Reason: `refuses_model`
   - When: the provider refused the session's model on it ("not in the plan")
 - Reason: `token`
@@ -250,6 +252,7 @@ A `429` of a subscription of the organization defers it for new placements only 
 Now a subscription that refused a request of the session itself with a `429` within `limits.DEFER` is excluded for that session alone (reason `rate_limited`, `limits.rate_limited`); the periodic review (`occasions.review`, every 60 s) decides again for it, so the push of the `429` does no more work than before (ADR-1191).
 The session takes the next eligible candidate by the same figure; with none it waits until the mark ends, staggered by its own offset (`spread`), and is placed again by the periodic job without a person.
 The mark costs only the refused session, so it needs no limit of the untrusted guest; the ranking itself is unchanged.
+*Changed on 2026-12-31 (section 6, "a refused session leaves at once"): the mark holds until the time the provider named, and the hub decides again for the session right after the push.*
 
 Why this figure:
 
@@ -418,6 +421,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-28: so does a `model_not_in_plan` of such a session (amendment entry below).
+  Amended 2026-12-31: so does a `429` of such a session, a deferral ends at the time the provider named, and a reading ends a provider's wait only when it is settled and shows no full window (amendment entry "a refused session leaves at once" below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -524,12 +528,32 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   Under the advisory lock each decision reads both counts afresh, so in a pass over many sessions each one sees the placements made before it.
   `free_percent` stays the undivided figure in the log and in the views; `placements` is `n`, `rank` is the divided figure, and `in_flight` is true where `n` lowers it.
   The rest of the amendment of 2026-12-16 stays: no preference for owner, parent or source, the crossing rules, the cost classes, and a session that runs on a subscription keeps it while it stays eligible.
+- **Amendment 2026-12-31: a refused session leaves at once, and a deferral only keeps new placements away.**
+  In the waves of 2026-12-31 (amendment above) sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
+  Four rules caused it: a `429` within the grace counted for nobody, also on a first placement; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
+  **What a deferral is for.**
+  A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
+  It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before, and that is either past the grace of its order or ran on no other access before.
+  It ends at the time the provider named, at least 60 s after the refusal (`limits.SHORTEST_WAIT`) and at most 300 s, which it lasts without a named time.
+  A wait longer than 300 s marks the subscription used up until its end besides, and then every session leaves it.
+  **The refused session.**
+  Whatever its `429` means for everybody, the subscription is none for that session until the time the provider named, at least 60 s and at most 8 days, or for 300 s without one (`limits.rate_limited`).
+  The hub decides again for it right after the push, through its row in `hub.access_pending`, also after a short `429`.
+  A short refusal of its own moves no session to paid access: with no other free subscription it waits (`Step.brief`).
+  **An ambiguous long wait.**
+  A long wait within the grace of a session that moved, or of a session that acted elsewhere within 600 s, marks nothing by itself, so one session cannot take many subscriptions away.
+  A long wait of a session of another task on the same subscription within 600 s confirms it, and it holds for everybody (`limits.CONFIRMS`).
+  When the wait of a `429` within the grace ends with the used-up mark of an access the session ran on before, it answers a request to that access: it is `late`, marks and confirms nothing, and keeps only this session away from the new subscription, for 300 s.
+  **The end of a provider's wait.**
+  A reading ends such a mark only when it was taken at least 300 s after the refusal (`limits.SETTLED`: the figures lag behind the refusals) and shows no full window.
+  The full week of one model does not count when it resets at the end of the wait, because then the refusal was about that model alone.
+  So a forged wait still ends at the next settled reading that shows quota.
 - **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**
   On 2026-12-16 eight review children of one task started between 16:41 and 16:58 UTC on the owner's own subscription, which had expired at 16:31; the ones the report names exited about 20 s after their start with 0 tokens.
   All of them started after the measuring device reported the expired token at 16:39, and the last two after a session's `401` blocked the record at 16:55:49, so the amendment of 2026-12-16 above (a refused or login-required own subscription is no access for any session) stops each of these placements.
   One gap is left: a token that dies before any measuring device reports it and before a session older than the grace is refused.
   Then only new sessions hit it, each fails within seconds, and every refusal fell within the grace of 60 s after the session's first order, which exists because a request may still carry the access a session ran on before - but a first placement ran on none, so no refusal blocked the record and the next session was placed on it again.
-  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429`.
+  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429` (until 2026-12-31, amendment entry above).
   The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
@@ -572,7 +596,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   keeps the access it runs on while the owner's preference names it, the crossing rules allow it and it is free -
   it is never moved back because an access before it in the order is free again (ADR-081 §4: no flapping); a
   session that waits takes any free access.
-  A deferral holds for new placements only and moves nobody: whatever
+  A deferral holds for new placements only and moves nobody but the session that was refused: whatever
   decides again for a session on a deferred subscription - also the periodic job, which looks at it every 60 s -
   keeps it there, with or without another candidate.
   A live session whose order names no access and no wait is
@@ -623,6 +647,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
 - **Not part of this decision:** the continuation of a turn a rate limit ended (`model.retry`).
   It continues on the
   same access and ranks nothing.
+  Amended 2026-12-31: when a newer order names a usable access without a wait, the runner drops the time the provider named for the former one, also for a suspended session (`agent_runner.model.fallback`), so the turn goes on at once on the new access.
 
 ### 7. Roll-out: the hub first, never more than released
 
