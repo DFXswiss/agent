@@ -926,7 +926,7 @@ A newer head or a closed pull request drops the waiting decision and cancels not
 head posts `error` "superseded by a newer head" on the old head's statuses.
 A draft without `ci` leaves it to the schedule: a retry it queues waits paused, and the label alone starts nothing.
 Where the controller started again and only starts of ADR-4463 had ordered the check, such a draft is not followed: once the schedule is known, or after the 300 s, the check ends with its own error under the same log line and does not run again; a new start runs it.
-Where another open pull request has the same commit, that end waits until the poll follows or refuses that one or leaves it alone; look for `ci.github_failed` or `ci.attribution_failed` when it does not come.
+Where another pull request reported the same name on that commit, or the ledger of an older controller cannot tell, the decision ends without a report and the status stays as it is, at worst `pending`; a new start, the label `ci` or a new head ends it.
 A restart of the controller keeps the waiting decision in the ledger (`ended` with `pending`) and judges it for the
 rest of its 300 s - it never starts the check afresh.
 It follows the pull request for that also when it is a draft without `ci` now, but only for a decision of the base's

@@ -178,10 +178,16 @@ However the results reach GitHub, nothing is read there for that end, nor for th
   The check run then follows with the same text, and nothing is posted twice.
 - Where `statuses` changed meanwhile, the statuses the earlier setting left `pending` get the end too, the aggregate as well as the one of the check.
   A head that takes the decision over, because the label `ci` came back, goes on with them until the check ended.
-- Where another open pull request has the same commit and the poll has not decided on it yet, the end waits in the ledger.
-  The check of that one may still run, and GitHub never reopens a check run.
-  Once it is followed, its results stand on the names both share, and the decision ends without a report there.
-  Where it closed, got another head, was refused or is a draft nobody follows, the end is reported.
+- The end is posted on a name only where the ledger proves that no other pull request has anything for that name on the commit (`Controller._sole`).
+  The rule is the same for the status of a check and for `agent/ci`, and for commit statuses and check runs.
+  For that the ledger keeps, per commit, every pull request that reported there and the names of its checks (`parties`), written before the first report beside another one.
+  A check that runs, a head nobody follows yet, a result of any kind and age, a waiting decision and a status still owed all count, under the old and the new `statuses`.
+  So does a pull request that closed or got another head meanwhile.
+  For `agent/ci` every other pull request that reported on the commit counts, whatever its checks are.
+  In every other case, and where the ledger cannot tell, the decision ends without a report on that name, and what stands there stays.
+  Where left decisions share a name and nobody else does, the last one decided posts the end, so there is exactly one.
+  A waiting decision whose head was superseded or refused, or whose definition changed, posts no last word on another one's name either.
+- A pull request whose check runs on after a restart goes on with `agent/ci` as well where `statuses` no longer names it.
 
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
@@ -344,7 +350,9 @@ The tests are in `tests/platform/runner/ci/`, in `test_starts_controller.py`, `t
   `test_the_noted_clock_goes_on_while_the_host_is_suspended` (`test_view.py`)
 - The retry decision of a draft nobody follows: `test_a_retry_decision_of_a_draft_not_followed_ends_its_check`,
   `test_a_retry_decision_github_did_not_hear_of_outlives_a_restart`, and with every request to GitHub counted
-  `test_a_left_decision_reads_nothing_at_github` and the tests after it (`test_left_reports.py`)
+  `test_a_left_decision_reads_nothing_at_github` and the tests after it (`test_left_reports.py`);
+  beside another pull request at the commit
+  `test_a_left_decision_ends_a_name_only_where_nobody_else_has_anything_for_it`
 - R1: `test_a_spent_release_starts_one_check_whatever_the_runner_forgot`, against the runner's real area
 - R2: `test_a_start_that_never_left_keeps_its_release`
 - R3: `test_a_restart_ends_the_release_that_waits_and_follows_the_check_that_runs`,
@@ -397,6 +405,7 @@ So the hub is deployed first, and the runner with this controller or before it.
 A hub of #4562 counts the age by its wall clock alone, so with it a step of that clock back still makes a start younger, whatever controller asks.
 The field itself is the same for every hub, runner and controller that knows it.
 A controller of #4562 leaves the retry decision of a draft it does not follow open; the next one decides it from the same ledger.
+That ledger does not say who else reported on the commit, so such a decision ends without a report.
 The previous controller goes on judging by `created_at` and the clock of its device, whatever hub and runner it has.
 `pull_request_left` stands for a revocation after a restart as well: a reason of its own needs a migration, and an older hub refuses it.
 An older hub refuses the field `past_review` and the new reasons with `400 request_invalid`.
@@ -436,8 +445,10 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   - The clocks of the hub and of the device run apart by more than the 0.2 % of `CLOCK_DRIFT`.
 - Where the hub's record cannot tell for 10 minutes what became of a check run asked for, the end goes to the check run before it.
   One GitHub made all the same stays `queued` until the record names it, and is ended then (ADR-4550, amendment, point 1).
-- The end of a left retry decision waits without a limit of its own while the poll cannot decide on another pull request at the commit.
-  That lasts as long as GitHub does not give the definition or the archive, or the hub not the owner.
+- A status or check run that pull requests share at one commit may stay `pending` after a left retry decision, as before this rule: the decision ended without a report, and nobody else reports there any more.
+  That is so where the other one closed or got another head, where its result came before the pending status of the decision, and where the ledger is one of a controller from before `parties`.
+  A new start, the label `ci` or a new head ends it.
+  A check run is ended with the text of a head no longer checked once the pull request of the decision leaves the commit.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.
 - A released check whose answer was lost runs to its end unobserved when the pull request closes meanwhile, as on `develop`.
 - A head pushed past the platform is `not_the_head` until the hub's next read, also for an admin; the step is to ask again some minutes later.

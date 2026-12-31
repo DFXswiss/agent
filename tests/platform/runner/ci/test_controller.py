@@ -1510,6 +1510,7 @@ def test_a_restart_supersedes_the_running_checks_of_a_head_that_is_no_longer_the
             "ordered": [],
             "attempts": {},
             "queued_at": "1970-01-12T13:46:40.000Z",
+            "whole": True,
         }
     ]
     assert os.stat(before.ledger).st_mode & 0o777 == 0o600

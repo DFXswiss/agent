@@ -26,6 +26,7 @@ from .test_starts_controller import (
     KEY,
     OTHER,
     START,
+    THIRD,
     Hub,
     StartsLink,
     _end_lint,
@@ -49,8 +50,10 @@ class Left:
     named no retry schedule. GitHub made the check run that says so, its answer was lost, and the hub's record does not
     name it yet (`Place.asked`). Then the label went."""
 
-    def __init__(self, tmp_path: Path, reports: str, definition: bytes = DEFINITION) -> None:
+    def __init__(self, tmp_path: Path, reports: str, definition: bytes = DEFINITION, *, statuses: str = "both") -> None:
+        self.definition = definition
         self.scene = scene = Scene(tmp_path, reports)
+        scene.start(reports, statuses=statuses)
         scene.github.files["develop"] = definition
         self.link = link = StartsLink(Hub())
         link.first[SHA] = link.first[NEW] = False
@@ -69,7 +72,7 @@ class Left:
         self.ticks(1)
         scene.lost = []
         asked = {key[2] for key, place in scene.app.runs.places.items() if place.asked}
-        assert (LINT in asked) == (reports != "statuses")
+        assert (LINT in asked) == (reports != "statuses" and statuses != "aggregate")
         assert self.waiting() == ["lint"]
         scene.open = [DRAFT]
 
@@ -79,6 +82,7 @@ class Left:
 
     def restart(self, reports: str, **entry: Any) -> None:
         self.scene.start(reports, **entry)
+        self.scene.github.files["develop"] = self.definition
         counted = Counted(self.scene.github)
         counted.reads = self.reads
         self.scene.control.github = counted
@@ -293,11 +297,11 @@ EIGHTH = Pull(8, SHA, "develop", draft=True)
 """Another draft on the commit of pull request 7."""
 
 
-def _shared(tmp_path: Path, mode: str, *, first: bool) -> Left:
+def _shared(tmp_path: Path, mode: str, *, first: bool, definition: bytes = DEFINITION) -> Left:
     """Pull request 8 has the commit of 7, and a member's start runs the same check for it; 7 is handled `first` or
     last. The controller starts again, and the runner names the schedule, but GitHub does not give the definition, so
     nobody follows 8 yet."""
-    left = Left(tmp_path, mode)
+    left = Left(tmp_path, mode, definition)
     scene, link = left.scene, left.link
     scene.record.delay = 0.0
     left.ticks(1)  # the poll sees that the label `ci` of 7 is gone, so its other check stays paused
@@ -324,14 +328,14 @@ def _shown(left: Left, mode: str) -> tuple[list[str], list[tuple[str, str]]]:
 @pytest.mark.parametrize("mode", MODES)
 def test_a_left_decision_never_ends_the_check_of_another_pull_request(tmp_path: Path, mode: str, first: bool) -> None:
     """Review 2 of #4658 at `4c9fbbb2`: the controller posted the end of 7 while 8, whose check ran on, was not followed
-    yet, and completed the check run both share. The end waits until 8 is followed, which reports from then on, and 7
-    needs no report of its own."""
+    yet, and completed the check run both share. The decision ends without a report, and 8 reports once it is
+    followed."""
     left = _shared(tmp_path, mode, first=first)
     scene = left.scene
     before, runs, posted = _shown(left, mode), len(scene.double.check_runs), len(scene.double.statuses)
-    for _ in range(3):
+    for waits in (["lint"], [], []):  # the schedule is read after the first poll
         left.ticks(1)
-        assert ((KEY[0], 8) in scene.control.heads, left.waiting(), _shown(left, mode)) == (False, ["lint"], before)
+        assert ((KEY[0], 8) in scene.control.heads, left.waiting(), _shown(left, mode)) == (False, waits, before)
     assert len(scene.double.statuses) == posted
     left.ticks(3)
     assert ((KEY[0], 8) in scene.control.heads, KEY in scene.control.heads, left.waiting()) == (True, False, [])
@@ -352,15 +356,16 @@ def test_a_left_decision_never_ends_the_check_of_another_pull_request(tmp_path: 
 @pytest.mark.parametrize("first", [True, False], ids=["handled first", "handled last"])
 @pytest.mark.parametrize("how", ["closed", "superseded", "refused"])
 @pytest.mark.parametrize("mode", MODES)
-def test_a_left_decision_ends_once_the_other_pull_request_is_gone(
+def test_a_left_decision_says_nothing_once_the_other_pull_request_is_gone(
     tmp_path: Path, mode: str, how: str, first: bool
 ) -> None:
-    """Nobody takes the check of 8 back: its pull request closed, got another head, or is refused. The end of 7 is the
-    last word on the commit then."""
+    """Nobody takes the check of 8 back: its pull request closed, got another head, or is refused. Its own end is the
+    last word on the commit then; a closed one has none, and what it reported last stays."""
     left = _shared(tmp_path, mode, first=first)
     scene = left.scene
+    before = _shown(left, mode)
     left.ticks(2)
-    assert left.waiting() == ["lint"]
+    assert left.waiting() == []
     if how == "refused":
         left.link.pulls[8] = None
         scene.github.fail["definition"] = []
@@ -368,11 +373,196 @@ def test_a_left_decision_ends_once_the_other_pull_request_is_gone(
         moved = [replace(EIGHTH, head_sha=NEW)] if how == "superseded" else []
         scene.open = [DRAFT, *moved] if first else [*moved, DRAFT]
     left.ticks(3)
-    _said(left, mode)
-    if mode != "check_runs":
-        texts = {body["context"]: body["description"] for _repo, _sha, body in scene.double.statuses}
-        assert "vm_lost" in texts[LINT]
-    if mode != "statuses":
-        assert "vm_lost" in scene.runs(LINT)[-1][1]
-        assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == []
+    if how == "closed":
+        assert _shown(left, mode) == before
+    else:
+        _said(left, mode)
+    assert (_ends(left), left.waiting()) == ([], [])
     assert [path for method, path in scene.double.journal if method == "GET"] == []
+
+
+def _ends(left: Left) -> list[str]:
+    """The names on which the end of a left decision was posted, by the texts only such an end has."""
+    scene = left.scene
+    said = [(body["context"], body["state"], body["description"]) for _repo, _sha, body in scene.double.statuses]
+    said += [(name, how, text) for name in (LINT, ALL) for how, text in scene.runs(name)]
+    words = {LINT: "vm_lost", ALL: "not passed: lint (error)"}
+    return [name for name, how, text in said if how in ("error", "cancelled") and words.get(name, "\n") in text]
+
+
+def _all(left: Left) -> list[Any]:
+    """Everything GitHub was told on the two names."""
+    return [(left.scene.statuses(name), left.scene.runs(name)) for name in (LINT, ALL)]
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["handled first", "handled last"])
+@pytest.mark.parametrize("mode", MODES)
+def test_a_left_decision_leaves_the_later_success_of_another_pull_request(
+    tmp_path: Path, mode: str, first: bool
+) -> None:
+    """Review 2 of #4658 at `dc804b8c`: the check a member ordered for 8 passed before the restart, the hub does not
+    answer for the review records afterwards, so nobody follows 8, and the end of 7 stood over the success."""
+    left = _shared(tmp_path, mode, first=first)
+    scene = left.scene
+    left.link.fail["retry"] = [LinkDown("x")] * 5
+    scene.github.fail["definition"] = []
+    left.ticks(1)
+    scene.finish()
+    left.ticks(1)
+    stood = _all(left)
+    assert (_ends(left), left.waiting()) == ([], ["lint"])
+    left.restart(mode)
+    left.link.fail["review"] = [LinkDown("x")] * 500
+    left.decide()
+    left.ticks(3)
+    assert (scene.control.heads, left.waiting(), _all(left)) == ({}, [], stood)
+    if mode != "check_runs":
+        assert scene.statuses(LINT)[-1] == "success"
+    if mode != "statuses":
+        assert scene.runs(LINT)[-1][0] == "success"
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["handled first", "handled last"])
+@pytest.mark.parametrize("mode", MODES)
+def test_an_aggregate_no_longer_named_goes_on_with_the_pull_request_that_runs(
+    tmp_path: Path, mode: str, first: bool
+) -> None:
+    """Review 2 of #4658 at `dc804b8c`: `statuses` changed from `both` to `checks` while the check of 8 ran. 8 went on
+    without `agent/ci`, so the end of 7 stood there and cancelled the check run, also after 8 had passed."""
+    left = _shared(tmp_path, mode, first=first, definition=ALONE)
+    scene = left.scene
+    left.restart(mode, statuses="checks")
+    left.ticks(3)
+    assert (list(scene.control.heads), left.waiting(), _ends(left)) == ([(KEY[0], 8)], [], [])
+    left.restart(mode, statuses="checks")
+    left.ticks(1)
+    scene.finish()
+    left.ticks(2)
+    assert _ends(left) == []
+    states, shown = _shown(left, mode)
+    assert {*states, *(how for how, _text in shown)} == {"success"}
+
+
+@pytest.mark.parametrize("mode", ["check_runs", "both"])
+def test_a_check_run_a_left_decision_did_not_end_is_ended_once_the_commit_is_left(tmp_path: Path, mode: str) -> None:
+    """The check of 8 ran when its pull request closed, and nothing else of the commit is in the ledger. The check run
+    may be another's as long as 7 has the commit, so nobody ends it, also after a restart; then it is ended."""
+    left = _shared(tmp_path, mode, first=True, definition=ALONE)
+    scene, stood = left.scene, _all(left)
+    scene.open = [DRAFT]
+    left.ticks(4)
+    assert (left.waiting(), _all(left)) == ([], stood)
+    left.restart(mode)
+    left.ticks(3)
+    assert _all(left) == stood
+    assert sorted(name for sha, name, _phase in scene.unfinished() if sha == SHA) == [ALL, LINT]
+    scene.open = [replace(DRAFT, head_sha=NEW)]
+    left.ticks(4)
+    assert ([sha for sha, _name, _phase in scene.unfinished() if sha == SHA], _ends(left)) == ([], [])
+
+
+KINDS = ("none", "running", "success", "failure", "live", "dead", "waiting", "closed", "new head")
+"""What pull request 8 is on the commit: not there; its check runs and it is followed again; its check ended; its check
+runs and the definition does not come, so nobody follows it; it has checks that never started; a left decision of its
+own; its check ran when it closed, or when it got another head."""
+CHANGES = (("both", "both"), ("both", "checks"), ("both", "aggregate"), ("checks", "both"), ("aggregate", "both"))
+LABELLED = replace(EIGHTH, labels=("ci",))
+
+
+def _join(left: Left, kind: str) -> None:
+    """Pull request 8 comes to the commit and gets to what `kind` says, before the restart."""
+    scene, link = left.scene, left.link
+    left.ticks(1)  # as in `_shared`
+    if kind == "none":
+        return
+    if kind in ("dead", "waiting"):
+        scene.open = [DRAFT, LABELLED]
+        left.ticks(2)
+        if kind == "waiting":
+            link.hub.starts[THIRD] = {**past_start(THIRD), "number": 8}
+            link.past = {OTHER, THIRD}
+            left.ticks(3)
+    else:
+        link.first[SHA] = True
+        link.hub.starts[START] = start(number=8, checks=("lint",))
+        scene.open = [DRAFT, EIGHTH]
+        left.ticks(4)
+    assert _started(link) == [(7, SHA, "lint")] + [(8, SHA, "lint")] * (kind != "dead")
+    ends = {"success": ("passed", None), "failure": ("failed", None), "waiting": ("error", "vm_lost")}
+    if kind in ends:
+        [check_id] = [ident for ident, result in link.results.items() if result["state"] == "running"]
+        link.finish(check_id, ends[kind][0], reason=ends[kind][1])
+        left.ticks(1)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["handled first", "handled last"])
+@pytest.mark.parametrize(("before", "after"), CHANGES, ids=[f"{before} to {after}" for before, after in CHANGES])
+@pytest.mark.parametrize("mode", MODES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_left_decision_ends_a_name_only_where_nobody_else_has_anything_for_it(
+    tmp_path: Path, *, kind: str, mode: str, before: str, after: str, first: bool
+) -> None:
+    """The one rule of `Controller._sole`, over what else is on the commit, the settings and the order of the poll, also
+    across one more restart after the decision."""
+    left = Left(tmp_path, mode, statuses=before)
+    scene, link = left.scene, left.link
+    scene.record.delay = 0.0
+    _join(left, kind)
+    assert left.waiting() == ["lint"] * (2 if kind == "waiting" else 1)
+    others = {"none": [], "closed": [], "new head": [replace(EIGHTH, head_sha=NEW)]}.get(kind, [EIGHTH])
+    scene.open = [DRAFT, *others] if first else [*others, DRAFT]
+    stood, asked = _all(left), len(link.ops("cancel"))
+    scene.double.journal.clear()
+    for _ in range(2):
+        left.restart(mode, statuses=after)
+        scene.github.fail["definition"] = ["server_error"] * 500 if kind == "live" else []
+        left.decide()
+        left.ticks(3)
+        assert left.waiting() == []
+        if kind in ("none", "waiting"):
+            assert Counter(_ends(left)) == dict.fromkeys((LINT, ALL), 2 if mode == "both" else 1)
+            _said(left, mode)
+            assert [name for _sha, name, _phase in scene.unfinished() if name in (LINT, ALL)] == []
+            continue
+        assert _ends(left) == []
+        if kind == "running":
+            assert list(scene.control.heads) == [(KEY[0], 8)]
+            for name in (LINT, ALL):
+                assert scene.statuses(name)[-1:] in ([], ["pending"])
+                assert [how for how, _text in scene.runs(name)[-1:]] in ([], ["queued"], ["in_progress"])
+        elif kind != "new head":
+            assert _all(left) == stood
+    assert [path for method, path in scene.double.journal if method == "GET"] == []
+    if kind not in ("running", "live"):
+        assert left.read() == []
+    assert len(link.ops("cancel")) - asked == (1 if kind in ("closed", "new head") else 0)
+    if kind == "running":
+        scene.finish()
+        left.ticks(2)
+        assert {*scene.statuses(LINT)[-1:], *(how for how, _text in scene.runs(LINT)[-1:])} == {"success"}
+
+
+@pytest.mark.parametrize(
+    "parties", [None, "x", [["x"]], [[KEY[0], SHA, [[7, ["Lint!"]]]]], [[KEY[0], SHA, [[True, []]]]]]
+)
+def test_a_ledger_that_does_not_say_who_reported_lets_the_statuses_stand(tmp_path: Path, parties: Any) -> None:
+    """The ledger of an older controller, or one that does not fit: nobody can tell whether 7 was alone, also after
+    another restart, so the status stays `pending`, as before the rule. The next head is told apart again."""
+    left = Left(tmp_path, "both")
+    scene = left.scene
+    scene.record.delay = 0.0
+    left.ticks(1)
+    path = tmp_path / "spool" / LEDGER
+    ledger = json.loads(path.read_text(encoding="utf-8"))
+    assert ledger.pop("parties") == [[KEY[0], SHA, [[7, ["lint", "unit"]]]]]
+    path.write_text(json.dumps(ledger if parties is None else {**ledger, "parties": parties}), encoding="utf-8")
+    stood = _all(left)
+    left.restart("both")
+    left.ticks(1)
+    left.restart("both")
+    left.decide()
+    left.ticks(3)
+    assert (left.waiting(), _all(left)) == ([], stood)
+    scene.open = [replace(DRAFT, head_sha=NEW)]
+    left.ticks(2)
+    assert json.loads(path.read_text(encoding="utf-8"))["parties"] == []
