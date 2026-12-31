@@ -29,6 +29,9 @@ RESTART_EVERY = 5 * MINUTE
 DIES_AFTER_WRITE = 4
 """The hub ends after every so manieth write GitHub took and before the hub learns of it."""
 HANGS = 180 * MINUTE
+MOVED_AFTER = 10.0
+"""The minutes after the loss of a device by which the hub must have moved its tasks: twice what it waits itself, so
+that a restart or a pass that found a row locked has room."""
 STRANGER = "dev-two"
 """The person who acts on GitHub beside the sessions."""
 NO_ORDER = "- Merge order: none - it can merge at any time"
@@ -240,8 +243,8 @@ def _suspended(crew: Crew, _alone: bool) -> None:
 
 def _lost_device(crew: Crew, alone: bool) -> None:
     """The first device loses its connection for half an hour. The hub takes a device away for five minutes as failed
-    (`agent_hub.config.DEFAULT_DEVICE_FAILOVER_SECONDS`), so by its return it must have moved every main session with
-    open pull requests that was on it (`Crew.moved`)."""
+    (`agent_hub.config.DEFAULT_DEVICE_FAILOVER_SECONDS`), so `MOVED_AFTER` minutes after the loss it must have moved
+    every main session with open pull requests that was on it (`Crew.moved`); a later move counts for nothing."""
     device = crew.devices[0]
     first, last = _window("lost_device", alone)
     held: list[tuple[Session, bool]] = []
@@ -254,13 +257,13 @@ def _lost_device(crew: Crew, alone: bool) -> None:
                 held.append((session, session.state == "working"))
         crew.effects["a device with open pull requests was away"] += len(held)
 
-    def back() -> None:
+    def judge() -> None:
         moved = [crew.moved(session, worked=worked) for session, worked in held]
         crew.effects["the hub moved every task of the lost device"] += bool(moved) and all(moved)
-        crew.returned(device)
 
     crew.driver.after(first * MINUTE, "device", lose)
-    crew.driver.after(last * MINUTE, "device", back)
+    crew.driver.after((first + MOVED_AFTER) * MINUTE, "device", judge)
+    crew.driver.after(last * MINUTE, "device", lambda: crew.returned(device))
 
 
 # --- the hub ---

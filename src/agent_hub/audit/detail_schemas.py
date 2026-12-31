@@ -2660,6 +2660,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops_source.create": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
+    "ops_source.retire": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
     "orchestration.claim": {
         "properties": {
             "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
@@ -3947,6 +3955,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
+    "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},
@@ -4937,6 +4946,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
         },
         "required": ["reason", "model_access", "model_id"],
+    },
+    "session.wake": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["ended", "carried", "missed", "again"]}],
+            "attempt": [{"type": "integer", "minimum": 0}],
+            "attempts": [{"type": "integer", "minimum": 1}],
+        },
+        "required": ["step", "step_id", "cause", "attempt", "attempts"],
+    },
+    "session.wake_undelivered": {
+        "properties": {
+            "step": [{"type": "string", "enum": ["operation", "subagent"]}],
+            "step_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "reason": [{"type": "string", "enum": ["undelivered", "device_offline"]}],
+            "attempts": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["step", "step_id", "reason", "attempts"],
     },
     "session.working": {
         "properties": {

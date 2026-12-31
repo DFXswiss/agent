@@ -1420,6 +1420,10 @@
   "src/agent_hub/notifications/routes.py": {
    "LIST_MAX": "page"
   },
+  "src/agent_hub/notifications/steps.py": {
+   "MAX_ATTEMPTS": "retry",
+   "OFFLINE_LIMIT": "time"
+  },
   "src/agent_hub/notifications/view.py": {
    "SEQ_MAX": "integer"
   },
@@ -1437,7 +1441,10 @@
   },
   "src/agent_hub/operations/jobs.py": {
    "ACCEPTED_LIMIT": "page",
-   "RECEIVED_LIMIT": "page"
+   "EXECUTING_LIMIT": "time",
+   "LONG_LIMIT": "time",
+   "RECEIVED_LIMIT": "page",
+   "TEST_LIMIT": "time"
   },
   "src/agent_hub/operations/read.py": {
    "LIST_MAX": "page",
@@ -1461,6 +1468,22 @@
   },
   "src/agent_hub/operations/waiting.py": {
    "WAITING_LIMIT": "time"
+  },
+  "src/agent_hub/opssources/probe.py": {
+   "MAX_BODY": "size"
+  },
+  "src/agent_hub/opssources/reports.py": {
+   "MAX_AHEAD": "time",
+   "MAX_BYTES": "integer",
+   "MAX_TESTS": "integer"
+  },
+  "src/agent_hub/opssources/routes.py": {
+   "MAX_BODY": "size"
+  },
+  "src/agent_hub/opssources/store.py": {
+   "MAX_LISTED": "page",
+   "MAX_LIVE": "rate",
+   "MAX_TOKEN_CHARS": "size"
   },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
@@ -4995,6 +5018,13 @@
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
   },
+  "contracts/api/ops-reports.request.json": {
+   "/$defs/bytes/maximum": "integer",
+   "/$defs/tests/maximum": "integer",
+   "/$defs/total/maximum": "integer",
+   "/oneOf/0/properties/cpu_ratio/maximum": "integer",
+   "/oneOf/2/properties/exit_code/maximum": "integer"
+  },
   "contracts/api/org-access-entries.response.json": {
    "/properties/entries/maxItems": "page",
    "/properties/restricted/maxItems": "answer"
@@ -5654,6 +5684,13 @@
   },
   "contracts/api/platform-log-get.response.json": {
    "/properties/entries/maxItems": "answer"
+  },
+  "contracts/api/platform-ops-sources.response.json": {
+   "/$defs/item/properties/value/properties/exit_code/maximum": "integer",
+   "/$defs/percent/maximum": "integer",
+   "/$defs/tests/maximum": "integer",
+   "/properties/sources/items/properties/items/maxItems": "answer",
+   "/properties/sources/maxItems": "page"
   },
   "contracts/api/platform-ui-health.response.json": {
    "/properties/rows/items/properties/max_bucket/maximum": "integer",

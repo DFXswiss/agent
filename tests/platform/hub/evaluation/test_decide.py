@@ -769,6 +769,25 @@ def test_the_decision_keeps_the_release_it_was_taken_with(
     assert (found.rules or {}).get("release") == (named if fresh else None)
 
 
+@pytest.mark.parametrize(("classes", "records"), SWITCHED)
+def test_the_release_at_the_end_of_the_row_moves_no_column_of_the_generation(classes: bool, records: bool) -> None:
+    """#4721 and ADR-1153: the decision names the generation of the facts it read (`engine.generation_of`, by position)
+    in each state of the switches, whether the last column holds a release or none."""
+    columns = [column.strip() for column in parts()[0].replace(holds.FACTS, "facts").split(",")]
+    assert columns[7:9] == ["f.built_at", "f.source_read_at"]
+    built, source = NOW - timedelta(minutes=2), NOW - timedelta(minutes=3)
+    found = aged(stored(feature_facts(APP, change_class="tests")), built_at=built, source_at=source)
+    pool = FakePool([], {42: (*found, *((0,) if classes else ()), *(RECORDED if records else ()))})
+    on = (*((FINDING_CLASSES,) if classes else ()), *((RECORDS_DECIDE,) if records else ()))
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB, *on}))
+    for release in (None, STANDING):
+        pool.release = release
+        with pool.connection() as connection:
+            decision = decide.decided(connection, REPO_ID, 42, NOW, switches)
+        assert decision is not None
+        assert decision.generation == (built, source)
+
+
 def test_the_decision_keeps_the_condition_that_holds_the_head() -> None:
     """What a page names instead of "merge ready" is stored with the decision it follows (`tree.HOLD`): the first
     blocker as the merge conditions name it, and nothing where nothing holds the head."""
