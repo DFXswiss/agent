@@ -205,9 +205,7 @@ def test_a_lock_that_stays_held_costs_a_round_a_few_waits(
     assert open_count(keys) == SESSIONS
 
 
-def test_a_drain_gets_a_busy_lock_in_the_end(
-    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_drain_gets_a_busy_lock_in_the_end(keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch) -> None:
     """The lock of the audit chain is free only after longer than every brief wait together: the last round stands in
     its line until then, so the queue moves under a load where each wait takes a second."""
     _reported(keys, sessions)

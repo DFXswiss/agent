@@ -13,7 +13,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, pending
 from agent_hub.notifications import signals as worker
@@ -277,7 +277,7 @@ def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
     """The audit lock is granted in the order of the waits, so a net that only ever waits briefly starts nothing under
     load. A pass ends at the first refusal and names every child it leaves."""
     children = [_lost(keys, parent, monkeypatch, queued=True) for _ in range(2)]
-    real, waits = first_start.brief_audit_lock, list[int]()
+    real, waits = brief_audit_lock, list[int]()
 
     def noted(connection: Any, wait_ms: int) -> None:
         waits.append(wait_ms)

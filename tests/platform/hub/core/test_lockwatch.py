@@ -1,5 +1,5 @@
-"""The watch of what the hub's own work waits for (`agent_hub.db.lockwatch`, #4724) on a real PostgreSQL: the holder of a
-lock, the queue that closes nothing, the ring and the loss of its connection."""
+"""The watch of what the hub's own work waits for (`agent_hub.db.lockwatch`, #4724) on a real PostgreSQL: the holder of
+a lock, the queue that closes nothing, the ring and the loss of its connection."""
 
 from __future__ import annotations
 
@@ -130,10 +130,13 @@ def test_a_holder_that_stops_only_brief_waits_is_kept(
 
     def brief() -> None:
         while not ended.is_set():
-            with contextlib.suppress(psycopg.errors.LockNotAvailable), pool.connection() as connection:
-                with connection.transaction():
-                    connection.execute("SET LOCAL lock_timeout = '300ms'")
-                    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+            with (
+                contextlib.suppress(psycopg.errors.LockNotAvailable),
+                pool.connection() as connection,
+                connection.transaction(),
+            ):
+                connection.execute("SET LOCAL lock_timeout = '300ms'")
+                connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
 
     with _convoy(pool, 0):
         waiter = threading.Thread(target=brief)
@@ -160,12 +163,13 @@ def test_a_row_holds_nothing_but_names_counts_and_times(pool: Pool, watch: lockw
             patch.setattr(lockwatch, "WAIT_SECONDS", 0.0)
 
             def wait() -> None:
-                with contextlib.suppress(psycopg.errors.LockNotAvailable), pool.connection() as connection:
-                    with connection.transaction():
-                        connection.execute("SET LOCAL lock_timeout = '10s'")
-                        connection.execute(
-                            "SELECT pg_catalog.pg_advisory_xact_lock(%s), %s::text", (AUDIT_LOCK, secret)
-                        )
+                with (
+                    contextlib.suppress(psycopg.errors.LockNotAvailable),
+                    pool.connection() as connection,
+                    connection.transaction(),
+                ):
+                    connection.execute("SET LOCAL lock_timeout = '10s'")
+                    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s), %s::text", (AUDIT_LOCK, secret))
 
             waiter = threading.Thread(target=wait)
             waiter.start()
