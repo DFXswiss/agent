@@ -460,6 +460,19 @@ def test_the_figure_of_every_program_decides_alike(keys: Keys, low: str) -> None
     assert (found["paused"], found["lowest_free_percent"]) == (["low", "normal"], pytest.approx(5.0))
 
 
+@pytest.mark.parametrize(("free", "paused"), [(10.0, []), (6.0, ["low"]), (3.0, ["low", "normal"])])
+def test_an_urgency_is_paused_only_below_its_threshold(keys: Keys, free: float, paused: list[str]) -> None:
+    """At exactly its threshold an urgency runs, as `rule.judge` has it, and then no time says when it runs again."""
+    later = _in(keys, 2)
+    _spent(keys, 95.0, later)
+    _kept(keys, keys.org, free)
+    assert _urgency(keys) == {
+        "paused": paused,
+        "lowest_free_percent": pytest.approx(free),
+        "low_runs_again_at": later if paused else None,
+    }
+
+
 def test_low_runs_again_with_the_quota_of_the_other_program(keys: Keys) -> None:
     _low(keys, program=OPENAI)
     again = _in(keys, 3)
