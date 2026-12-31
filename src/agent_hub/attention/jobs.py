@@ -85,11 +85,13 @@ _RECHECK = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
     f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     " ORDER BY 1"
 )
 """Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
-moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed."""
+moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
+record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them."""
 
 
 _PULLED = (
