@@ -27,6 +27,7 @@ struct SubscriptionsPage: View {
     }
 
     private func people(fill: Bool) -> some View {
-        PeopleCard(model: model.people, period: $state.usagePeriod, fill: fill) { state.showPeople() }
+        // Reads the page again, so also the chart, which has no button of its own.
+        PeopleCard(model: model.people, period: $state.usagePeriod, fill: fill) { state.load() }
     }
 }

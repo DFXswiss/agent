@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import summaryFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/basic.json';
 import previewFixture from '../../../../contracts/fixtures/api/pulls-summary.response/valid/preview.json';
 import pullsFixture from '../../../../contracts/fixtures/api/pulls.response/valid/basic.json';
+import heldFixture from '../../../../contracts/fixtures/api/pulls.response/valid/merge-hold.json';
 import aboveFixture from '../../../../contracts/fixtures/api/pulls.response/valid/total-above-the-bound.json';
 import {
   ignorePull,
@@ -169,6 +170,7 @@ describe('the pull requests of a repository', () => {
       updatedAt: AT,
       url: 'https://github.com/dfxswiss/backend/pull/1',
       cls: 'merge_ready',
+      mergeHold: null,
       draft: false,
       ci: 'success',
       mergeable: 'clean',
@@ -210,6 +212,16 @@ describe('the pull requests of a repository', () => {
     expect(pullParams({ repo: 'a/b', limit: 10, total: true }).toString()).toBe('repo=a%2Fb&limit=10&total=true');
   });
 
+  it('reads the condition that holds a pull request as the hub names it', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => heldFixture);
+    const [held] = (await loadPulls(t.context, t.org, { repo: 'a/b' })).pulls;
+    expect(held).toMatchObject({
+      cls: 'waiting',
+      mergeHold: { kind: 'all_checks', found: { code: 'aggregate_earlier', values: {} } },
+    });
+  });
+
   it('takes the contract fixture and a pull request without a task field, and refuses other answers', async () => {
     const t = await taskWorld();
     const { task: _task, ...older } = pullRow(1);
@@ -236,6 +248,7 @@ describe('the pull requests of a repository', () => {
       { pulls: [pullRow(1, { ci: 'blue' })], more: false, next: null },
       { pulls: [pullRow(1, { title: null })], more: false, next: null },
       { pulls: [pullRow(1, { task: { id: TASK } })], more: false, next: null },
+      { pulls: [pullRow(1, { merge_hold: { kind: 'all_checks' } })], more: false, next: null },
     ]) {
       answer = bad;
       await expect(loadPulls(t.context, t.org, { repo: 'a/b' })).rejects.toBeInstanceOf(OverviewError);

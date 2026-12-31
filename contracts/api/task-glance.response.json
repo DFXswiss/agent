@@ -564,7 +564,11 @@
           "description": "GitHub's merge state for the current head and base; unknown while GitHub never computed one or computes a new one (mergeable_current false)"
         },
         "merge_ready": {
-          "type": "boolean"
+          "type": "boolean",
+          "description": "the stored merge_ready while the hub's merge decision of this head holds nothing (contracts/changes/PULL-MERGE-HOLD.md)"
+        },
+        "merge_hold": {
+          "$ref": "../common.json#/$defs/merge_hold"
         },
         "read_at": {
           "$ref": "../common.json#/$defs/time",

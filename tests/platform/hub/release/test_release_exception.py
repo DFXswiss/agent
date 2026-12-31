@@ -1041,6 +1041,51 @@ def test_the_suite_of_an_ignored_workflow_names_no_failure() -> None:
     assert [item.name for item in exception.listed(rows, ignored={"runs": {21}})] == ["a", "b"]
 
 
+DELETED: dict[str, Any] = {"runs": [], "suites": [], "red_checks": False, "skipped": [21]}
+"""What the build keeps of a skipped run of a workflow the base deleted: its check run alone."""
+
+
+@pytest.mark.parametrize(
+    ("status", "run", "suite", "found"),
+    [
+        ("completed", "skipped", "skipped", []),
+        ("completed", "skipped", "failure", [("canceller", "failed")]),
+        ("completed", "failure", "failure", [("canceller / cancel", "failed")]),
+        ("completed", "failure", "skipped", [("canceller / cancel", "failed")]),
+        ("in_progress", None, None, [("canceller / cancel", "running")]),
+    ],
+    ids=["both skipped", "a failed suite", "both failed", "a failed run", "it runs again"],
+)
+def test_a_run_of_a_deleted_workflow_is_left_out_only_while_its_own_row_says_skipped(
+    status: str, run: str | None, suite: str | None, found: list[tuple[str, str]]
+) -> None:
+    """The rows are synchronized apart from the facts, so the two may disagree. Before, the facts named the run and its
+    suite like those of an ignored workflow, so all of these cases listed nothing."""
+    rows = [
+        _row("cancel", run, workflow="canceller", id=21, status=status),
+        _row("canceller", suite, kind="check_suite", workflow="canceller", id=31, status=status),
+    ]
+    left = exception._ignored({"ignored_checks": DELETED})
+    assert [(item.name, item.state) for item in exception.listed(rows, ignored=left)] == found
+
+
+def test_a_skipped_run_of_a_deleted_workflow_github_requires_is_listed() -> None:
+    rows = [_row("cancel", "skipped", workflow="canceller", id=21)]
+    left = exception._ignored({"ignored_checks": DELETED})
+    assert [item.state for item in exception.listed(rows, ("cancel",), left)] == ["skipped"]
+
+
+@pytest.mark.parametrize(("suite", "state"), [("skipped", "green"), ("failure", "red")])
+def test_a_failed_suite_of_a_deleted_workflow_holds_the_release(
+    checkpoints: Checkpoints, suite: str, state: str
+) -> None:
+    scene_release(checkpoints)
+    check(checkpoints, "cancel", "skipped", workflow="canceller", id=21)
+    check(checkpoints, "canceller", suite, workflow="canceller", kind="check_suite", id=31)
+    pull_facts(checkpoints, ignored=DELETED)
+    assert _page(checkpoints)["checks_state"] == state
+
+
 def test_many_checks_are_listed() -> None:
     """20,000 runs of 100 names on 200 commits. Before the change every run was compared with every other one, 400
     million steps, minutes instead of a fraction of a second; the time is printed and judged by no test (ADR-3753)."""

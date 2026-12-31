@@ -16,6 +16,7 @@
 // The pages read again on the live frame `pulls` of the org (`store/slices/repos.ts`).
 import { isUuid7 } from '../encoding/ids';
 import { PULL_STATES } from '../github/owner';
+import { holdOf, type MergeHold } from '../merges/tree';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 import { type Light, lightOf } from './light';
@@ -122,6 +123,8 @@ export interface RepoPull {
   readonly updatedAt: string;
   readonly url: string;
   readonly cls: PullClass;
+  /** What the hub's merge waits for although the reviews, the checks and the merge state are clean, else null. */
+  readonly mergeHold: MergeHold | null;
   readonly draft: boolean;
   readonly ci: CiState;
   readonly mergeable: 'clean' | 'conflict' | null;
@@ -292,6 +295,8 @@ function pull(value: unknown): RepoPull {
   ) {
     invalid();
   }
+  const mergeHold = holdOf(value.merge_hold);
+  if (mergeHold === undefined) invalid();
   return {
     id: value.id as string,
     repo: value.repo,
@@ -303,6 +308,7 @@ function pull(value: unknown): RepoPull {
     updatedAt: value.updated_at,
     url: `https://github.com/${value.repo}/pull/${value.number}`,
     cls: value.class as PullClass,
+    mergeHold,
     draft: value.draft === true,
     ci: value.ci as CiState,
     mergeable: value.mergeable === 'clean' || value.mergeable === 'conflict' ? value.mergeable : null,
