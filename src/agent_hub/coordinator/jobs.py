@@ -51,6 +51,9 @@ HELD_S = 0.2
 """When `coordinator.step` tries a task again whose mode another transaction held (it may have read before the event),
 and the notes of a pass that could not read its tasks; each further failed read in a row doubles that wait, at most to
 `SWEEP_INTERVAL_SECONDS`."""
+EARLY_S = 0.001
+"""How long before its time a wait of `coordinator.step` counts as over: the wake asked for it may come a rounding step
+early, and a pass that took nothing then would leave the task without a wake (`_due`, `_arm`)."""
 _unread = [0]
 """How many passes of `coordinator.step` in a row could not read their tasks; only its one running pass uses it."""
 _stepped: dict[UUID, float] = {}
@@ -160,14 +163,14 @@ def _arm() -> None:
         wake(noted.JOB, after=max(0.0, at - _monotonic()))
 
 
-def _due(began: float) -> tuple[list[noted.Key], list[UUID]]:
-    """What a pass that `began` then takes: every note, and of the waiting tasks those that are due, as older than the
-    notes. The others stay in `_waiting` until their time, whatever woke the pass."""
-    if _alarm[0] <= began:
+def _due(until: float) -> tuple[list[noted.Key], list[UUID]]:
+    """What a pass takes: every note, and of the waiting tasks those that are due `until` then (its beginning and
+    `EARLY_S`), as older than the notes. The others stay in `_waiting` until their time, whatever woke the pass."""
+    if _alarm[0] <= until:
         _alarm[0] = math.inf  # its wake has come
     pulls, tasks = noted.NOTED.take()
     fresh = dict.fromkeys(tasks)
-    ripe = [task_id for task_id, at in _waiting.items() if at <= began]
+    ripe = [task_id for task_id, at in _waiting.items() if at <= until]
     for task_id in ripe:
         del _waiting[task_id]
     return pulls, [*(task_id for task_id in ripe if task_id not in fresh), *tasks]
@@ -179,11 +182,12 @@ def step_noted(context: Any) -> int:
     `SWEEP_LIMIT` tasks (`_after`), and when the tasks cannot be read every note is put back and the job woken again
     (`HELD_S`)."""
     began = _monotonic()
-    pulls, tasks = _due(began)
+    until = began + EARLY_S
+    pulls, tasks = _due(until)
     if not pulls and not tasks:
         _arm()
         return 0
-    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= began]:
+    for task_id in [task_id for task_id, at in _stepped.items() if at + REST_S <= until]:
         del _stepped[task_id]
     keys = sorted(pulls)
     named: dict[str, Any] = {"mode": store.MODE, "tasks": sorted(tasks)}

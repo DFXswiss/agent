@@ -127,7 +127,7 @@ def test_every_build_of_a_push_reaches_a_step_within_a_second(
             _built(repo, number)
             continue
         due.remove(earliest := min(due))
-        clock[0] = max(clock[0], earliest + 1e-6)  # a timer never ends early
+        clock[0] = max(clock[0], earliest)
         before = len(steps)
         jobs.step_noted(_context(ops, now))
         if len(steps) > before:
@@ -227,6 +227,32 @@ def test_a_task_another_transaction_holds_is_tried_again_only_when_it_is_due(
     clock[0] = due[2]
     assert jobs.step_noted(_context(ops, now)) == 1
     assert [at for found, at in tried if found == task] == due
+
+
+def test_a_wake_one_float_step_early_leaves_no_task_without_its_step(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The wake for a held task and the one for a task just decided each come one float step before their time. Red
+    before: the pass took nothing and asked for no further wake, so the task waited for another event or the interval
+    of the job."""
+    now = base._now(ops)
+    task, _session, _repo = _task(ops)
+    steps, clock, woken = _steps(monkeypatch), [100.0], cast(list[float], [])
+    monkeypatch.setattr(jobs, "_monotonic", lambda: clock[0])
+    monkeypatch.setattr(jobs, "wake", lambda _name, after=0.0: woken.append(after))
+    noted.note_task(UUID(task))
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s FOR UPDATE", (task,))
+        jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (0, 1)
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)], 0.0)
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (1, 1)
+    noted.note_task(UUID(task))
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (1, 2)  # it rests after its decision
+    clock[0] = math.nextafter(jobs._waiting[UUID(task)], 0.0)
+    jobs.step_noted(_context(ops, now))
+    assert (len(steps), len(woken)) == (2, 2)
+    assert (jobs._waiting, jobs._alarm) == ({}, [math.inf])
 
 
 def test_only_completed_decisions_of_a_task_are_counted(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
