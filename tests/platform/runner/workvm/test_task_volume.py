@@ -173,8 +173,11 @@ def test_a_resumed_vm_opens_its_volume_again_before_any_tool_reads_it(world: Wor
         with pytest.raises(WorkVmError) as closed:
             await vms.pack_into(session(), "deploy/build", tmp_path / "dir.tar")
         assert closed.value.code == "workvm_volume_failed"
-        status = await vms.call(None, session(), "workvm_status", {})
-        assert status["jobs"] == []  # nothing read from the image's directories
+        listed = len([call for call in world.shell_calls if call[1] == "list"])
+        with pytest.raises(CallFailed) as unread:  # as for every other tool, never an empty list
+            await vms.call(None, session(), "workvm_status", {})
+        assert (unread.value.error, unread.value.message) == ("unavailable", VOLUME_FAILED.format(where=here(row.id)))
+        assert len([call for call in world.shell_calls if call[1] == "list"]) == listed
 
     world.run(body)
 

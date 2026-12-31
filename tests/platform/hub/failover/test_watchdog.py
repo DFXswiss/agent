@@ -23,6 +23,7 @@ from agent_hub.scheduler import health
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -71,15 +72,16 @@ def placed_on(desk: Desk, session: str) -> Any:
     return desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
 
 
-def waiting_with_a_prompt(desk: Desk, state: str) -> tuple[str, str, str]:
+def waiting_with_a_prompt(desk: Desk, state: str, *, waited: float = 1) -> tuple[str, str, str]:
     """A task whose main session waits (`idle`, or `suspended` by the idle timer) and holds a follow-up prompt the
-    device never delivered; `(task, session, prompt)`."""
+    device never delivered, which came after `waited` seconds; `(task, session, prompt)`."""
     task, first = desk.started()
     device = placed_on(desk, first)
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
     if state == "suspended":
         desk.transition(first, "suspended", device=device)
-    desk.hub.clock.advance(1)
+    desk.hub.clock.advance(waited)
+    keep_online(desk)
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
     return task, first, str(follow["header"]["id"])
@@ -508,9 +510,11 @@ def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> 
 def heartbeat_names(desk: Desk, session: str, state: str) -> None:
     """The newest heartbeat of the session's device names it in `state`; it does not pass the device's outbox."""
     desk.execute(
-        "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, %s::text) WHERE device_id = %s",
+        "UPDATE hub.device_presence SET reported_states ="
+        " jsonb_build_object(%s::text, jsonb_build_array(%s::text, %s::float8)) WHERE device_id = %s",
         session,
         state,
+        desk.hub.clock().timestamp(),
         desk.session(session)["device_id"],
     )
 
@@ -646,9 +650,12 @@ def test_prompt_behind() -> None:
         return watchdog.Judged(since, behind=lag, worked=worked).prompt_behind(prompt)
 
     assert behind(None, waited) == lag  # no heartbeat named it at work
-    assert behind(waited + margin + second, None) == lag  # it holds no prompt
-    assert behind(waited + margin, waited) == lag
-    assert behind(waited + margin + second, waited) == held
+    assert behind(waited + second, None) == lag  # it holds no prompt
+    assert behind(waited, waited) == lag
+    assert behind(waited + second, waited) == held  # long after the last turn: no margin (Review 2 of #4613)
+    # the prompt came right after the last turn ended: a heartbeat may still cross the report of that end
+    assert behind(since + margin, since + second) == lag
+    assert behind(since + margin + second, since + second) == held
     # the prompt came during the last turn the hub knows, and a heartbeat crossed the report of its end
     assert behind(since + margin, since - margin) == lag
     assert behind(since + margin + second, since - margin) == held
@@ -694,6 +701,85 @@ def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_
         now, device = desk.hub.clock(), UUID(str(desk.session(first)["device_id"]))
         judgment = watchdog.judged(connection, UUID(first), device, "requested", now - timedelta(seconds=2280), now=now)
     assert not watchdog.unplaced("requested", judgment.since, now)
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+
+
+def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
+    """One frame of a heartbeat of the session's device, as its live channel stores it."""
+    device = UUID(str(desk.session(session)["device_id"]))
+    # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, device)
+    [(instance, connected_at, capacity)] = desk.rows(
+        "SELECT p.hub_instance, p.connected_at, d.capacity FROM hub.device_presence p"
+        " JOIN hub.device d ON d.id = p.device_id WHERE p.device_id = %s",
+        device,
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        beat = presence.heartbeat(
+            connection,
+            device,
+            instance=instance,
+            connected_at=connected_at,
+            now=desk.hub.clock(),
+            capacity=capacity,
+            states=states,
+        )
+    assert beat.current
+
+
+def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> None:
+    """Review 2 of #4613: the frame with the sessions names a start past its first turn, the last frame names VMs only,
+    and the reports are 38 minutes late. The start is not placed again, and its prompt is not carried out twice."""
+    task, first = desk.started()
+    desk.hub.clock.advance(2280)
+    keep_online(desk)
+    beats(desk, first, {first: "idle"})
+    beats(desk, first, {})
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert [row[0] for row in mains(desk, task)] == [first]
+    # its device names it no more: judged by the other rules again
+    desk.hub.clock.advance(presence.NAMED_KEPT_SECONDS)
+    keep_online(desk)
+    beats(desk, first, {})
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: Desk) -> None:
+    """Review 2 of #4613: a device came back after a gap, and its first frame named only a part of its sessions. A pass
+    before the next frame ended a session at work that this one would have named."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
+    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    beats(desk, first, {new_id(): "working"})
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    beats(desk, first, {first: "working"})
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+    # no frame ever names it: the connection holds it back `HEARD_SECONDS` only
+    desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
+    desk.hub.clock.advance(watchdog.HEARD_SECONDS)
+    keep_online(desk)
+    beats(desk, first, {})
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_turn_right_after_its_prompt_is_seen(desk: Desk) -> None:
+    """Review 2 of #4613: a session idle for long took a prompt, a heartbeat named it at work 5 s later, and the turn
+    ended before the next heartbeat. The margin for the end of the last turn hid it, and the prompt ran again."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle", waited=3600)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    named_at_work(desk, first, watchdog.PROMPT_SECONDS - 5)
     assert run(desk) == 0
     assert [row[0] for row in mains(desk, task)] == [first]
 

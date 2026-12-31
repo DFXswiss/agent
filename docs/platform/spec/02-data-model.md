@@ -139,7 +139,7 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     the trigger `device_presence_kept` clears it on every write that changes `connected_at`, skips a heartbeat of an ended connection and never lets the row of an ended connection be deleted and writes a deleted row back as ended, also against the previous hub code, whose reads count an ended row as online during a rollout until its heartbeat leaves the online window;
     migration 0095_device_presence_kept),
     `runner_reported` boolean NOT NULL DEFAULT false (the live channel of a hub with KONZEPT E-89 judged this connection's runner version; false for a connection made before migration `20261215141500_device_runner_version`, whose device the failover sweep does not take for its version, ADR-1299),
-    `reported_states` jsonb NULL (session ID → state, as the newest heartbeat frame names the device's open sessions; NULL after a connect until the first heartbeat; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`),
+    `reported_states` jsonb NULL (session ID → `[state, at]`, the state the last heartbeat frame that named it gave and the hub's time of that frame, for 45 s and at most the 2,000 named last; an older hub wrote the state alone; NULL after a connect until the first heartbeat; read by the watchdog alone, ADR-371; migration `20261230235500_device_reported_states`),
     `worked_at` jsonb NULL (session ID → the hub's time, in seconds since 1970, of the last heartbeat that named the session `working`, for 2 h and at most the 2,000 named last; a connect keeps it; read by the watchdog alone, ADR-371; migration `20261231005000_device_worked_at`)
   - Notes: online ⇔ `disconnected_at` NULL and heartbeat < 30 s ago; the row is never deleted: `last_heartbeat_at` is the device's last contact time (`last_seen_at` of the device lists, also while offline;
     for a device offline when migration 0095_device_presence_kept ran, the migration carries over the last contact the hub recorded in its audit as an ended row: the time the hub saw the connection end, which for an expiry lies at most the online window plus the expiry interval after the last heartbeat; only a device without an audited contact has no row);
@@ -2849,6 +2849,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE (`org_id`, `full_name`) (`covered_repo_name`)
   - Notes: one row per repository of a GitHub owner with an active owner webhook that is no listed core repository (hub migration `20261230120622_covered_pulls`, as the next three tables), written by the jobs `pulls.covered_repos` and `pulls.covered_read` (`agent_hub.pulls.covered`).
     `reconciled_at` is the start of the newest complete reading of its open pull requests, `interval_seconds` and `due_at` its lane and next reading.
+    Since migration `20261231013000_covered_follow_up`: `incomplete_since` timestamptz NULL, the start of a reading whose list GitHub answered and that still lacks the first full read of a pull request the hub did not hold; null once a reading is complete.
+    While it is set the repository has no current count.
     None of the four tables references a table of the core repositories, and only a display reads them.
     Never deleted: a repository that became core, was deleted or renamed, or lost its webhook is `retired`.
     Every change is kept in `row_history` (trigger `covered_repo_history`, E-66), except one of `read_at`, `reconciled_at`, `interval_seconds` or `due_at` alone.
@@ -2874,6 +2876,10 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `covered_cursor` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Columns: `org_id` PK, `seq` bigint (>= 0); writer grants SELECT, INSERT, UPDATE
   - Notes: up to which `github_delivery_raw.seq` the job `pulls.covered_repos` took over the names of repositories (§2.10, class `cursor`); in no export, so a restored hub begins at its first delivery.
+    Since migration `20261231013000_covered_follow_up` the row also holds what that job worked out of the repositories outside the figures of the page.
+    `unreadable_total` and `pending_total` (integer, >= 0, default 0) are the numbers of all of them.
+    `unreadable` and `pending` (jsonb arrays of `{name, reason}`, default empty) are the first ones by name, at most as many as the contracts of `open-counts` and `states` allow.
+    A request only reads these four values (ADR-1191); a restored hub works them out again with the job's next pass.
 - Table: `core_pull_overview` **(new, ADR-1516)**
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).

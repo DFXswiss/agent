@@ -14,7 +14,6 @@ import {
   accessPage,
   askedAccess,
   automaticModels,
-  CLAUDE_CODE,
   combinationBody,
   combinationKey,
   combinationOf,
@@ -268,7 +267,7 @@ describe('the pinned combination of a task', () => {
   });
 
   it('takes a task without a combination as one of the first program', () => {
-    expect(programOf(row(undefined))).toBe(CLAUDE_CODE);
+    expect(programOf(row(undefined))).toBe('claude-code');
     expect(terminalTab(row(undefined))).toBe(true);
   });
 

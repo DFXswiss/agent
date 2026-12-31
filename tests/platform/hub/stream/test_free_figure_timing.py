@@ -11,9 +11,11 @@ device count as the hub's reservations. Measured (the slowest of `TRIES` calls e
 device with a load measurement and `NAMED_SESSIONS` sessions (`presence.heartbeat`, which writes the changed capacity,
 what the frame names of the sessions, the history row with the free figure and its copy in one transaction), its
 `record_load` alone and the read of the reservations it adds
-(`diskroom.reservations` of one device), and the five device lists that serve the figure at the hub: `GET
-/v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and `GET /v1/workgroups/{wg}/device-candidates`
-(`agent_hub.workgroups.read`), `GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
+(`diskroom.reservations` of one device), what the watchdog reads of a waiting session beside the heartbeats
+(`_watchdog`), the first heartbeat on columns a hub without their bound filled (`_first_trim`), and the five
+device lists that serve the figure at the hub: `GET /v1/orgs/{org}/devices`, `GET /v1/workgroups/{wg}` and
+`GET /v1/workgroups/{wg}/device-candidates` (`agent_hub.workgroups.read`),
+`GET /v1/platform/fleet` (`agent_hub.platform.fleet`) and
 `GET /v1/monitoring/overview`. Every one is held to the bound, the overview too, which stays over it until its
 violation V57 is repaired.
 
@@ -23,7 +25,9 @@ request): the history then has no free columns, and `record_load` takes no disk 
 from __future__ import annotations
 
 import os
+import time
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -31,6 +35,7 @@ import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub.failover import watchdog
 from agent_hub.http import maximum
 from agent_hub.scheduler import diskroom
 from agent_hub.stream import presence
@@ -45,6 +50,7 @@ from tests.platform.hub.scheduler.test_runner_version_timing import (
     TRIES,
     HubTime,
     _at_hub,
+    _checkpoint,
     _estate,
     _ok,
     _slowest,
@@ -61,10 +67,31 @@ WAITING_STARTS = 1_000
 """Granted work starts within the reservations' window, spread over the devices."""
 NAMED_SESSIONS = 1_000
 """The sessions the measured heartbeat names, all at work: the most one frame may name (03-api.md section 6.2)."""
+UNBOUNDED = 10_000
+"""The sessions each column of the first trim holds before it: ten full frames, five times what the hub keeps."""
+TRANSITIONS = 3
+"""The transitions of each of the 500,000 ended sessions: 1,500,000 rows of `hub.session_transition`."""
+TURNS = 2_000
+"""The transitions of the waiting session the watchdog judges: a long session, two per turn."""
+_ENDED_TRANSITIONS = """
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)
+SELECT s.id, %(seq)s, (ARRAY['requested', 'working', 'stopped'])[%(seq)s], %(now)s - interval '1 hour',
+  %(now)s - interval '1 hour'
+FROM hub.session s WHERE s.state = 'stopped'
+"""
+_OWN_TRANSITIONS = """
+INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)
+SELECT %(session)s, n.seq + i, CASE WHEN i %% 2 = 1 THEN 'working' ELSE 'idle' END, %(now)s, %(now)s, %(device)s
+FROM (SELECT max(seq) AS seq FROM hub.session_transition WHERE session_id = %(session)s) n,
+  generate_series(1, %(count)s) i
+"""
 BOUNDED = frozenset(
     {
         "presence.heartbeat (measured)",
+        "presence.heartbeat (first trim)",
         "presence.record_load",
+        "watchdog.ENDED_SQL",
+        "watchdog.judged (waiting session)",
         "diskroom.reservations (one device)",
         "GET /v1/orgs/{org}/devices",
         "GET /v1/workgroups/{wg}",
@@ -168,7 +195,7 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
         return found if BASE else {**found, "disk_container_size_mib": SIZE}
 
     def named() -> dict[str, Any]:
-        # other sessions each time, so the kept times reach their bound (`presence.WORKED_KEPT_SESSIONS`) as well
+        # other sessions each time, so both columns reach their bound (`presence.KEPT_SESSIONS`) as well
         return {} if BASE else {"states": {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}}
 
     frames = iter([named() for _ in range(TRIES)])
@@ -197,6 +224,71 @@ def _heartbeats(connection: Any, device: UUID, figures: dict[str, list[float]], 
     )
 
 
+def _watchdog(desk: Desk, owner: psycopg.Connection[Any], session: str, figures: dict[str, list[float]]) -> None:
+    """What the watchdog reads of a waiting session a heartbeat named at work (Review 2 of #4633): the end of its last
+    turn (`ENDED_SQL`) and its whole judgment (`watchdog.judged`), over `TRANSITIONS` rows of every ended session and
+    `TURNS` of its own."""
+    device, own, now = UUID(desk.scene.device.id), UUID(session), desk.hub.clock()
+    # the trigger that keeps each session's order has its own test; run for every row it would write all sessions again
+    owner.execute("ALTER TABLE hub.session_transition DISABLE TRIGGER session_transition_active_at")
+    for seq in range(1, TRANSITIONS + 1):
+        owner.execute(_ENDED_TRANSITIONS, {"seq": seq, "now": now})
+        _checkpoint()
+    owner.execute(_OWN_TRANSITIONS, {"session": own, "device": device, "now": now, "count": TURNS})
+    owner.execute("ALTER TABLE hub.session_transition ENABLE ALWAYS TRIGGER session_transition_active_at")
+    owner.execute("ANALYZE hub.session_transition")
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        for state in ("working", "idle"):
+            _beat(connection, device, desk.hub.clock.advance(1), {session: state})
+        now = desk.hub.clock()
+        assert watchdog.judged(connection, own, device, "idle", now, now=now).ended is not None
+        figures["watchdog.ENDED_SQL"] = _slowest(lambda: connection.execute(watchdog.ENDED_SQL, (own,)).fetchone())
+        figures["watchdog.judged (waiting session)"] = _slowest(
+            lambda: watchdog.judged(connection, own, device, "idle", now, now=now)
+        )
+
+
+def _beat(connection: Any, device: UUID, now: datetime, states: dict[str, str]) -> None:
+    """One heartbeat frame of the device's connection, a transaction of its own."""
+    ((instance, connected_at),) = connection.execute(
+        "SELECT hub_instance, connected_at FROM hub.device_presence WHERE device_id = %s", (device,)
+    ).fetchall()
+    capacity = {**CAPACITY, "disk_container_size_mib": SIZE}
+    with connection.transaction():
+        beat = presence.heartbeat(
+            connection, device, instance=instance, connected_at=connected_at, now=now, capacity=capacity, states=states
+        )
+    assert beat.current
+
+
+def _first_trim(desk: Desk, owner: psycopg.Connection[Any], figures: dict[str, list[float]]) -> None:
+    """The first heartbeat on a row whose two columns a hub without the bound filled with `UNBOUNDED` sessions each
+    (Review 2 of #4633): it reads them all once and leaves `presence.KEPT_SESSIONS`."""
+    device, found = UUID(desk.scene.device.id), []
+    with desk.hub.pool.connection() as connection:
+        connection.autocommit = True
+        for _ in range(TRIES):
+            now = desk.hub.clock.advance(1)
+            names = [str(new_id()) for _ in range(UNBOUNDED)]
+            owner.execute(
+                "UPDATE hub.device_presence SET worked_at = %s, reported_states = %s WHERE device_id = %s",
+                (Jsonb(dict.fromkeys(names, now.timestamp())), Jsonb(dict.fromkeys(names, "working")), device),
+            )
+            states = {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}
+            started = time.perf_counter()
+            _beat(connection, device, now, states)
+            found.append(time.perf_counter() - started)
+            kept = connection.execute(
+                "SELECT (SELECT count(*) FROM jsonb_object_keys(worked_at)),"
+                " (SELECT count(*) FROM jsonb_object_keys(reported_states))"
+                " FROM hub.device_presence WHERE device_id = %s",
+                (device,),
+            ).fetchone()
+            assert kept == (presence.KEPT_SESSIONS, NAMED_SESSIONS)
+    figures["presence.heartbeat (first trim)"] = found
+
+
 @pytest.fixture
 def fleet(world: World) -> Fleet:
     """The fleet of the device suites (`tests/platform/hub/device/conftest.py`), which this directory's conftest does
@@ -215,7 +307,7 @@ def test_the_free_figure_answers_within_the_maximum_at_production_volume(
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
-    _estate(desk, owner)
+    _task, session = _estate(desk, owner)
     _volume(desk, owner)
     grant_operator(desk, fleet, scene.writer)
     quiet(migrated_db, *SEEDED, "hub.device_load", "hub.work_start", "hub.vm")
@@ -232,6 +324,8 @@ def test_the_free_figure_answers_within_the_maximum_at_production_volume(
             assert 0 <= free < 20 * GIB * 1000 // SIZE
     browser = scene.writer.browser
     if not BASE:
+        _watchdog(desk, owner, session, figures)
+        _first_trim(desk, owner, figures)
         built(browser)  # the stored answer of the fleet (`agent_hub.platform.fleet_store`)
     stack = hub.app.middleware_stack
     assert stack is not None
