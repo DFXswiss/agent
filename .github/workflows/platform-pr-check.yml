@@ -524,8 +524,8 @@ jobs:
   # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
   # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both
   # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the heavy run `web/build lint and types`, of
-  # which the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and
-  # refuses a failing build (web/scripts/build.mjs).
+  # which the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself
+  # and refuses a failing build (web/scripts/build.mjs).
   #
   # `unchanged` compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked
   # with the pull request that brought it, and the merge result has develop's bytes at every path the branch did not

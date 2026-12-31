@@ -115,11 +115,11 @@ def is_display(run: Mapping[str, Any]) -> bool:
     return shown(found.get("id"), found.get("slug"), run.get("name")) and not foreign(suite.get("app"))
 
 
-def posted_by_own(run: Mapping[str, Any]) -> bool:
-    """Whether the hub's App is proven to have posted a check run as GitHub's REST API and its deliveries give it: the
-    run names the App's ID, and neither its slug nor its suite names another App. One without an ID proves nothing."""
+def is_verdict(run: Mapping[str, Any]) -> bool:
+    """Whether a check run in the form of `is_display` is one of the App's own verdicts: a check run that names another
+    App, itself or by its suite, and one that names no App, is none, whatever its name."""
     found, suite = (item if isinstance(item, Mapping) else {} for item in (run.get("app"), run.get("check_suite")))
-    return found.get("id") is not None and own(found.get("id"), found.get("slug")) and not foreign(suite.get("app"))
+    return own(found.get("id"), found.get("slug")) and not foreign(suite.get("app")) and not is_display(run)
 
 
 def _belongs(text: str, names: Iterable[str]) -> bool:
@@ -164,7 +164,15 @@ def _texts_hold(body: Mapping[str, Any]) -> bool:
     texts += output.values()
     if not all(isinstance(text, str) and 0 < len(text) <= TEXT_MAX for text in texts):
         return False
-    return str(body["details_url"]).startswith("https://")
+    return "details_url" not in body or str(body["details_url"]).startswith("https://")
+
+
+def form_holds(created: bool, body: Mapping[str, Any]) -> bool:
+    """Whether the state, the texts and the commit of a check run the hub writes hold: a creation (`created`) names a
+    commit, a change none. The caller checked which keys `body` has."""
+    if created != ("head_sha" in body) or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
+        return False
+    return _state_holds(body) and _texts_hold(body)
 
 
 def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None:
@@ -180,8 +188,4 @@ def refusal(method: str, body: Any, approval_names: Iterable[str]) -> str | None
         return "approval_forgery"
     if reserved(name):
         return "display_forgery"
-    created = method == "POST"
-    on_commit = "head_sha" in body
-    if created != on_commit or (created and _SHA_RE.fullmatch(str(body["head_sha"])) is None):
-        return "body_refused"
-    return None if _state_holds(body) and _texts_hold(body) else "body_refused"
+    return None if form_holds(method == "POST", body) else "body_refused"

@@ -69,7 +69,7 @@ from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import GATE_ASKED, GATE_STATUS, KEY
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
-from agent_hub.pulls.derive import FAILURE
+from agent_hub.pulls.derive import APART, FAILURE
 from agent_hub.release import gate as release_gate
 from agent_hub.release import merge_word
 from agent_hub.release import rules as github
@@ -233,10 +233,11 @@ _Newest = dict[tuple[str, str], dict[str | None, int]]
 
 
 def _newest(rows: Iterable[Sequence[Any]]) -> _Newest:
-    """The highest ID of the check runs by commit and name: of each workflow, and of all under None."""
+    """The highest ID of the check runs by commit and name: of each workflow, and of all under None. A run that does not
+    prove who posted it (`pulls.derive.apart`) is in neither, so it replaces no other one."""
     found: _Newest = {}
     for sha, kind, workflow, name, _status, _conclusion, ident in rows:
-        if kind == "check_run":
+        if kind == "check_run" and not workflow.startswith(APART):
             by_workflow = found.setdefault((sha, name), {})
             for key in (workflow, None):
                 by_workflow[key] = max(ident, by_workflow.get(key, ident))
@@ -246,13 +247,16 @@ def _newest(rows: Iterable[Sequence[Any]]) -> _Newest:
 def _counts(row: Sequence[Any], newest: _Newest, required: Collection[str]) -> bool:
     """A check run or status that is a result of its commit: not the hub's own status unless GitHub requires it
     (`required`), no placeholder, no canceller's skipped job and no run a newer one of its name on the same commit
-    replaced (`pulls.derive`): of its workflow, or where one of the two names none."""
+    replaced (`pulls.derive`): of its workflow, or where one of the two names none. No run replaces one that does not
+    prove who posted it (`pulls.derive.apart`)."""
     sha, kind, workflow, name, status, conclusion, ident = row
     if kind == "status":
         return name not in rules.HUB_STATUSES or name in required
     run = {"name": name, "status": status, "conclusion": conclusion}
     if kind != "check_run" or rules.documented_skip(run, frozenset()):
         return False
+    if workflow.startswith(APART):
+        return True
     known = newest[(sha, name)]
     others = (known[workflow], known.get("", ident)) if workflow else (known[None],)
     return bool(ident >= max(others))

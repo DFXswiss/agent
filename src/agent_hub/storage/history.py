@@ -536,6 +536,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_controller": (Kept(HUB, ("id",), bumped=("heard_at", "seen_at")),),
         "ci_head": (Kept(ORG, ("id",), bumped=("post_after",)),),
         "ci_check": (Kept(ORG, ("id",), excluded=("url",), bumped=("url", "url_at")),),
+        # the check runs of those heads (20261230184500_hub_ci_report): a creation only sent again is no new version
+        "ci_report": (Kept(ORG, ("id",), bumped=("asked_at", "failure")),),
         # an update fires only for a change of what is watched (`changed`): a transition that leaves the reason of the
         # state as it is changes none of these columns; a delete keeps the whole row, as before
         "session": (
