@@ -1476,3 +1476,63 @@ The slowest single request of any range took 44 ms with 20 people and 62 ms with
   errors (Grafana HTTP API), queries return series for device, VM and session of a running E2E task; the web
   shows the same values as the hub API (the device on its card on the page Devices with its VMs and sessions below it,
   ADR-760).
+
+## 8. The operations page
+
+The page `/platform/operations` shows a platform admin the state of every item the hub knows at a glance (ADR-4753).
+It adds no measurement of its own: each state is the one this document or an existing rule defines already.
+
+### 8.1 The row contract
+
+Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), written only through `agent_hub.ops.store.write`.
+
+- `key`: `<kind>` where the kind has exactly one item, otherwise `<kind>:<ref>`
+- `kind`: what the item is; each writer owns its kinds and no two writers share one
+- `ref`: the ID of the item within its kind; null where the kind has one item
+- `name`: the item's own name; null where the kind names it
+- `state`: a code of the kind
+- `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
+- `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
+- `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
+- `changed_at`: since when the item has this state and colour; `write` keeps it
+
+A writer hands over all items of its kinds in every pass: an owned row that is not among them is removed.
+Which items exist lives only in the database.
+A migration, a configuration file or a test of the repository never names a real one.
+
+### 8.2 The kinds the hub writes itself
+
+| Kind | State and colour | `value` | Holds |
+|---|---|---|---|
+| `device` | `online` green; `paused`, `restricted` yellow; `offline` red (§1.2) | `reasons`, `number` for one of several equal names, `last_seen_at` while offline | 60 s |
+| `hub` | `ok` green | `version`, `commit` | 60 s |
+| `database` | `ok` green | - | 60 s |
+| `volume` | `ok` green; `warning` above 0.8 yellow; `critical` above 0.9 red; `unknown`, `not_measured` grey | `used_percent` | 60 s |
+| `backup` | `ok` green; `degraded` yellow; `stale`, `failed` red; `unknown`, `not_measured` grey | `last_success_at` | 60 s |
+| `subscriptions` | `ok` green; `waiting` yellow; `unknown`, `not_measured` grey | `waiting`, the number alone | 300 s after the count |
+| `log_access` | `ok` green; `failed` red; `not_measured` grey | - | 660 s |
+
+`not_measured` is a source the hub is not configured for.
+A database that does not answer stores nothing, so every item turns grey when its time ends.
+The job `ops.collect` writes all of them but `log_access` every 15 seconds; the job `ops.log_access` asks the log store every 300 seconds with one query that reads no log line.
+The row `summary` holds the number of items, in total and per colour; `write` renews it in the same transaction.
+
+A further writer (another environment, a tunnel, a live test, an alert) adds its own kind and states.
+The page shows a kind or a state it has no word for with a neutral word, never the code.
+
+### 8.3 Old data is never green
+
+- Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
+- The route serves a row whose `stale_at` has passed grey and leaves the summary out once it is old, so also a stopped job leaves no green behind.
+- The page and the agent tool turn a row grey at its `stale_at` on the hub's clock.
+
+Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
+
+### 8.4 The event
+
+An item that appears, leaves or changes its name, state, colour or figures sends the frame `platform_operations` without content to every person with a live platform role, after the commit.
+A renewed measurement of the same state sends nothing.
+A change the hub learns of wakes the collection after its own commit: a device that comes or goes, an operator's change of a device, an enrolment, a new state of the backup or of the waiting subscriptions.
+So it reaches an open page in under a second (KONZEPT E-105).
+The interval of 15 seconds renews the measurements and samples what announces nothing, the data volume and the capacity of a device.
+The pause of a device by a production release comes from a command outside the hub's process; the interval takes it, and the restart of the runner that follows is an event again.

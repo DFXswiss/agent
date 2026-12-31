@@ -1,0 +1,24 @@
+# The operations page - contract changes
+
+ADR-027 section 3 (additive), ADR-4753.
+
+## API
+
+- New endpoint: `GET /v1/platform/operations` (`platform-operations`), right `platform:admin`: the items of the operations page as their writers stored them, `order=state` (the worst first) or `order=kind`, at most `limit` (1 to 500) of them, with the kept number of items per colour (`summary`), the hub's clock (`as_of`) and `truncated`.
+  A colour holds until the item's `stale_at`; a reader shows the item grey from then on.
+  `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
+
+## Live channel
+
+New frame `platform_operations` of `GET /v1/stream`, `{}`: an item changed, the client reads the endpoint again.
+Only people with a live platform role get it.
+
+## Audit
+
+New action `read.platform.operations` with an empty detail.
+
+## Data
+
+Migration `20261231113500_ops_item`: the table `hub.ops_item`, structure only.
+
+Rollout: the hub with its migration, then the web client and the agent tool, which need the endpoint.

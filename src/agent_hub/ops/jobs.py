@@ -1,0 +1,52 @@
+"""Jobs of the operations page (ADR-4753; ADR-027 section 4).
+
+- `ops.collect` (every `COLLECT_SECONDS`, and at once when it is woken): collects what the hub knows
+  (`agent_hub.ops.collect.items`), stores it in one transaction and tells the platform's people when an item changed.
+  A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went
+  (`agent_hub.ops.signals`), an operator's change of a device, an enrolment, a new state of the backup or of the
+  waiting subscriptions - so it reaches an open page in under a second (KONZEPT E-105). The interval renews the
+  measurements and samples the data volume, which announces nothing. When a row of any writer expires before the next
+  pass, the pass is due at that moment, so the row turns grey in time.
+- `ops.log_access` (every `collect.LOG_ACCESS_SECONDS`): asks the log store once whether it answers the hub's login. A
+  job of its own, so a slow log store never holds up the collection. The query runs before the transaction.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from agent_hub.jobs import Job, wake
+from agent_hub.ops import COLLECT_JOB, collect, store
+
+COLLECT_SECONDS = 15.0
+EXPIRY_MARGIN_SECONDS = 0.05
+"""Added to the moment a row expires, so the pass finds it expired."""
+
+
+def collect_items(context: Any) -> int:
+    """One pass of `ops.collect`; how many items it stored."""
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        found = collect.items(connection, context.config, now)
+        written = store.write(connection, found, now, owns=collect.KINDS)
+    store.announce(written)
+    if written.expires_at is not None:
+        left = (written.expires_at - now).total_seconds() + EXPIRY_MARGIN_SECONDS
+        if left < COLLECT_SECONDS:
+            wake(COLLECT_JOB, after=left)
+    return len(found)
+
+
+def check_log_access(context: Any) -> str:
+    """One pass of `ops.log_access`; the state it stored."""
+    found = collect.log_access_item(context.config.loki, context.clock())
+    with context.pool.connection() as connection, connection.transaction():
+        written = store.write(connection, [found], context.clock(), owns={collect.LOG_ACCESS})
+    store.announce(written)
+    return found.state
+
+
+JOBS = (
+    Job(COLLECT_JOB, COLLECT_SECONDS, collect_items, wakeable=True),
+    Job("ops.log_access", collect.LOG_ACCESS_SECONDS, check_log_access),
+)

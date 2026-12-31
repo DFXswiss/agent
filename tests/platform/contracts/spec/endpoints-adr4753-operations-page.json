@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of ADR-4753: the operations page of the platform's admins (03-api.md section 4.17).",
+  "rights": [
+    "platform:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/operations",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.17"
+    }
+  ]
+}

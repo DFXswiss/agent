@@ -426,6 +426,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.operations",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
