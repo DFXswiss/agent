@@ -224,7 +224,7 @@ final class MenuBarStore: ObservableObject {
     }
 
     /// Reads the summary and the counts beside the check of the pairing (`answer`), and the open pages after it.
-    private func read(beside check: Task<String?, Never>, of known: String?) async {
+    private func read(beside check: Task<Checked?, Never>, of known: String?) async {
         async let summary: Void = updateSummary(beside: check, of: known)
         async let counts: Void = updateCounts(beside: check, of: known)
         guard await check.value != nil, !Task.isCancelled else { return }
@@ -237,18 +237,24 @@ final class MenuBarStore: ObservableObject {
         notify()
     }
 
+    /// The agent a check of the pairing named, and which of the pairings counted here it is.
+    private struct Checked {
+        let agent: String
+        let pairing: Int
+    }
+
     /// Every refresh asks whose pairing it reads with: the tool can have been paired anew since the last read, without
     /// any error. Without that answer nothing is shown.
-    private func checkPairing() async -> String? {
+    private func checkPairing() async -> Checked? {
         let result = await result(client.fetchPairing)
+        if case .failure(let error) = result { note(error) }
         guard !Task.isCancelled else { return nil }
         switch result {
         case .success(let agent):
             if let known = self.agent, known != agent { forgetPairing() }
             self.agent = agent
-            return agent
+            return Checked(agent: agent, pairing: pairing)
         case .failure(let error):
-            note(error)
             summary.update(.failure(error), now: now())
             counts.update(.failure(error), now: now())
             return nil
@@ -292,28 +298,29 @@ final class MenuBarStore: ObservableObject {
     /// | fails | does not count |
     /// | ends with a stopped refresh | does not count, and nothing is read again |
     ///
-    /// That the pairing of the last read here ended counts always, whoever found it, also after a stop.
-    private func answer<Value>(_ read: () async throws -> Value, beside check: Task<String?, Never>,
+    /// That the pairing the check named, or without one the known pairing, ended counts always, whoever found it, also
+    /// after a stop. Then nothing is read again.
+    private func answer<Value>(_ read: () async throws -> Value, beside check: Task<Checked?, Never>,
                                of known: String?) async -> Result<Value, Error>? {
         var asked = pairing
         // Without a known pairing there is nothing to compare the check with, so nothing is read before it.
         var last = known == nil ? nil : await result(read)
-        let agent = await check.value
-        if let agent, agent != known {
+        let checked = await check.value
+        if let checked, checked.agent != known {
             guard !Task.isCancelled else { return nil }
-            asked = pairing
-            last = await result(read)
+            asked = checked.pairing
+            if asked == pairing { last = await result(read) }
         }
         if asked != pairing { return .failure(ReadError.unpaired) }
         if case .failure(let error)? = last, case ReadError.unpaired = error { return last }
-        return agent == nil || Task.isCancelled ? nil : last
+        return checked == nil || Task.isCancelled ? nil : last
     }
 
     private func note(_ error: Error) {
         if case ReadError.unpaired = error { endPairing() }
     }
 
-    private func updateSummary(beside check: Task<String?, Never>, of known: String?) async {
+    private func updateSummary(beside check: Task<Checked?, Never>, of known: String?) async {
         guard let result = await answer(client.fetchSummary, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         summary.update(result, now: now())
@@ -321,7 +328,7 @@ final class MenuBarStore: ObservableObject {
         if visiblePeople != nil, !unpaired { requestTokenUse() }
     }
 
-    private func updateCounts(beside check: Task<String?, Never>, of known: String?) async {
+    private func updateCounts(beside check: Task<Checked?, Never>, of known: String?) async {
         guard let result = await answer(client.fetchCounts, beside: check, of: known) else { return }
         if case .failure(let error) = result { note(error) }
         counts.update(result, now: now())
