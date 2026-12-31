@@ -12,7 +12,7 @@ LONGEST = 100
 
 
 def pages(client: Any, path: str, name: str, *, cursor: str, following: str, **params: str) -> tuple[list[Any], str]:
-    """Every row of the list `name` in the order of its pages, and the cursor of the first page."""
+    """Every row of the list `name` in the order of its pages, and the cursor of the first page ("" for one page)."""
     rows: list[Any] = []
     cursors: list[str] = []
     for _ in range(LONGEST):
@@ -22,8 +22,7 @@ def pages(client: Any, path: str, name: str, *, cursor: str, following: str, **p
         body = response.json()
         rows += body[name]
         if body[following] is None:
-            assert cursors, "the list of the test needs more than one page"
-            return rows, cursors[0]
+            return rows, cursors[0] if cursors else ""
         cursors.append(body[following])
     raise AssertionError("the pages never end")
 
@@ -45,6 +44,7 @@ def both_orders(
     asked = {**params, "limit": "1"}
     named = {"cursor": cursor, "following": following}
     newest, own = pages(client, path, name, **named, **asked)
+    assert own, "the list of the test needs more than one row"
     assert pages(client, path, name, **named, **asked, sort="newest") == (newest, own)
     oldest, other = pages(client, path, name, **named, **asked, sort="oldest")
     assert oldest == (newest[::-1] if turned is None else turned)
