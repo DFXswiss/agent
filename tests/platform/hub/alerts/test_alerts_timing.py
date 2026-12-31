@@ -19,12 +19,14 @@ from agent_hub.alerts.evaluate import SERIES_MAX
 from agent_hub.alerts.routes import ALERTS_MAX
 from agent_hub.http import timing
 from tests.platform.hub import statement_budget
-from tests.platform.hub.alerts.test_alerts import ROUTE, USED, context, figures
+from tests.platform.hub.alerts.test_alerts import USED, context, figures
 from tests.platform.hub.measured import measured
 from tests.platform.hub.models.test_program_limits_timing import _slowest
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 
+ROUTE = "/v1/platform/alerts"
+"""Written here, so `scripts/measure_response_time.py` measures the route with this test and its longest list."""
 JOB = "alerts.evaluate"
 SERIES = 100
 SINGLE = (rules.DATABASE, rules.DELIVERY_BYTES)
