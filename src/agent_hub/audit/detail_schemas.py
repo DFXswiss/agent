@@ -4945,7 +4945,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "reason": [{"type": "string", "enum": ["undelivered", "device_offline"]}],
-            "attempts": [{"type": "integer", "minimum": 1}],
+            "attempts": [{"type": "integer", "minimum": 0}],
         },
         "required": ["step", "step_id", "reason", "attempts"],
     },

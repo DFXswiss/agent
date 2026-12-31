@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/session.wake_undelivered.json",
   "title": "audit detail session.wake_undelivered",
-  "description": "detail of audit rows with action session.wake_undelivered: the hub gave up telling the main session (the row's session) the end of a step its task waits for (ADR-4685). step names the kind of the step and step_id the operation or the subagent; reason is why: the hub's attempts are used up (undelivered) or the session's device stayed offline (device_offline); attempts is the number of attempts made. The task then shows blocked/wake_undelivered until it works again. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action session.wake_undelivered: the hub gave up telling the main session (the row's session) the end of a step its task waits for (ADR-4685). step names the kind of the step and step_id the operation or the subagent; reason is why: the hub's attempts are used up (undelivered) or the session's device stayed offline (device_offline); attempts is the number of attempts made, 0 when the device went away before the first one. The task then shows blocked/wake_undelivered until it works again. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "step": {
@@ -24,7 +24,7 @@
     },
     "attempts": {
       "type": "integer",
-      "minimum": 1
+      "minimum": 0
     }
   },
   "required": [
