@@ -7288,7 +7288,7 @@
    "/properties/tags/maxItems": "answer"
   },
   "contracts/ws/device/objects.json": {
-   "/$defs/heartbeat/properties/sessions/maxItems": "answer",
+   "/$defs/heartbeat/properties/sessions/anyOf/0/maxItems": "answer",
    "/$defs/heartbeat/properties/vms/maxItems": "answer",
    "/$defs/run_credit/properties/n/maximum": "answer",
    "/$defs/run_ended/properties/bytes/maximum": "integer",
