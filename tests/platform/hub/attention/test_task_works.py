@@ -17,8 +17,8 @@ from agent_hub.attention.derive import STOP_REPORT_WAIT, agent_state
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
-from agent_hub.stream import presence
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
+from agent_hub.stream import presence
 from tests.platform.hub.attention.support import Situation
 
 
@@ -181,7 +181,8 @@ def test_the_comparison_logs_and_corrects_a_task_the_event_path_lost(
     context = situation.hub.app.state.hub
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.settle_lagging(context) == 1
-    assert operation_jobs.LAGGING_METRIC in caplog.text and str(task) in caplog.text
+    assert operation_jobs.LAGGING_METRIC in caplog.text
+    assert str(task) in caplog.text
     assert situation.ops.state(operation) == "executing"
     assert _state(situation, task) == ("idle", None)
     assert situation.kind(task) == ("done", "idle")
