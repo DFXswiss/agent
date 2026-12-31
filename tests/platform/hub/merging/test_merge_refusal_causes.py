@@ -278,6 +278,7 @@ def test_a_refusal_that_may_hide_a_merge_waits_as_before_and_its_row_names_why(c
     run(checkpoints, engine, writer_)
     assert "github_cause" not in details(checkpoints, ident)[-1]  # no answer of GitHub: nothing kept
     writer_.written = Written("refused", code="http_409", status=409, cause="head_moved")
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
     run(checkpoints, engine, writer_)
     assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
     last = details(checkpoints, ident)[-1]

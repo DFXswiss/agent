@@ -1200,7 +1200,7 @@ def build_dedupe() -> Json:
         "github.rerun": {"repo": "Example-Org/Example-Repo", "run_id": 9001, "run_attempt": 2, "failed_only": False},
         "github.workflow_dispatch": {
             "repo": "Example-Org/Example-Repo",
-            "workflow": "visual-update.yml",
+            "workflow": "golden-regenerate.yaml",
             "ref": "refs/heads/feature/x",
             "head_sha": "E" * 40,
             "inputs": {"update": "alle Bilder, auch ä", "mode": "full"},

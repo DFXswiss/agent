@@ -544,15 +544,33 @@ TODOS_OF_OUTSIDE_BEFORE: LiteralString = (
     " AND id < %(id)s ORDER BY id DESC LIMIT %(limit)s"
 )
 """`TODOS_OF_PULL` of a pull request outside the core repositories (`task_todo_item_outside`, read backwards)."""
+READY_REFUSED, LIGHT_REFUSED = "ready_refused", "light_refused"
+"""Why the hub cannot finish a pull request outside the core repositories although nothing else is open: GitHub or the
+hub's own writer refused to mark it ready (`agent_hub.records.outside_write`), or to start its light checks
+(`agent_hub.records.outside_light`), for example because the App may not write there. The hub does not try it again at
+that head, so a person does it."""
+WRITE_REFUSED = frozenset({f"held:{READY_REFUSED}", f"held:{LIGHT_REFUSED}"})
+"""The holds `OUTSIDE_PULL` names for a refused write; none is ever kept as `merge_failure`."""
+_READY_REFUSED: LiteralString = (
+    "state = 'open' AND ready_head = head_sha AND starts_with(ready_outcome, 'refused:') AND facts ->> 'draft' = 'true'"
+)
+_LIGHT_REFUSED: LiteralString = (
+    "state = 'open' AND light_head = head_sha AND starts_with(light_outcome, 'refused:')"
+    " AND facts ->> 'checks' IS DISTINCT FROM 'success'"
+)
 OUTSIDE_PULL: LiteralString = (
     "SELECT id, repo, number, head_sha, task_id, open_blockers, todos_left, created_at, updated_at,"
-    " CASE WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
-    " AND starts_with(merge_failure, 'held:') THEN merge_failure END, merge_built_at"
+    " CASE WHEN " + _READY_REFUSED + " THEN 'held:ready_refused' WHEN " + _LIGHT_REFUSED + " THEN 'held:light_refused'"
+    " WHEN state = 'open' AND merge_head = head_sha AND merge_base = facts ->> 'base_ref'"
+    " AND starts_with(merge_failure, 'held:') THEN merge_failure END,"
+    " CASE WHEN " + _READY_REFUSED + " THEN ready_at WHEN " + _LIGHT_REFUSED + " THEN light_at ELSE merge_built_at END"
     " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
 """The row of a pull request outside the core repositories of the organization by `owner/name` in lower case and number
 (one row by the key `pull_record_pull_key`), with why the hub does not merge it and the time of the build that says so:
-only while it is open, for exactly its head and the base GitHub names now (`agent_hub.records.outside_merge`)."""
+only while it is open, for exactly its head and the base GitHub names now (`agent_hub.records.outside_merge`). A refused
+write of exactly its head comes first (`WRITE_REFUSED`), with the time the hub was asked for it: a refused Ready while
+it is a draft, a refused start of the light checks while its checks are not green."""
 OUTSIDE_NAMES: LiteralString = "SELECT id, repo FROM hub.pull_record_pull WHERE id = ANY(%s)"
 """`owner/name` of the rows of pull requests outside the core repositories a page of to-dos names (primary key)."""
 REVIEW_RECORDED_OUTSIDE: LiteralString = (
