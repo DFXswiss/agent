@@ -89,6 +89,12 @@
 # With 3 such prompts still waiting the hub gives no new work there while
 # another device can take it; one delivered late counts for this alert alone.
 #
+# agent-hub-device-operations-waiting (warning, 5m). A device has operations the
+# hub accepted more than 2 minutes ago whose start it has not reported
+# (agent_hub_device_operations_waiting of agent_hub.prom, read by the hub from
+# its own rows; agent_hub.operations.waiting). On 2026-12-31 340 to 400
+# operations waited that way for up to 10 minutes and nothing said so.
+#
 # agent-hub-restarts-unclean (warning, 0m). More than one start of the hub
 # process within 24 hours followed a process that ended without its orderly
 # stop (agent_hub_unclean_starts{window="24h"} of agent_hub.prom, counted by
@@ -3204,6 +3210,63 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-device-operations-waiting
+        title: Operations of a device wait for their start
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Operations of a device wait more than 2 minutes for their start
+          description: >-
+            agent_hub_device_operations_waiting of a device is above 0 for 5
+            minutes: the hub accepted operations there more than 2 minutes ago
+            and the device has not reported their start.
+            agent_hub_device_operation_wait_seconds is the age of the oldest.
+            The device registers an operation directly and reports it through
+            its outbox, so first compare agent_runner_device_outbox_backlog:
+            when it grows too, the hub stores the reports too slowly (its slow
+            requests and the waits for the audit lock name why); when it does
+            not, the device does not run them, for example because its runner
+            drains before a restart. The hub ends an operation after 30 minutes.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, device) (agent_hub_device_operations_waiting)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
                   operator: { type: and }
                   query: { params: [C] }
 

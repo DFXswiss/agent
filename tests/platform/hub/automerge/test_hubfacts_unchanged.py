@@ -133,6 +133,40 @@ def test_a_build_whose_inputs_did_not_change_asks_nothing(lane: Lane) -> None:
     assert len(lane.decided) == decided + 3  # its links are decided as after a build
 
 
+def test_the_facts_keep_how_far_no_run_of_the_head_is_missing(lane: Lane) -> None:
+    """The recovery of a lost start asks `proven_at` (`prflow.facts`): the time of the build where GitHub answered the
+    workflow runs, and where the mirror did, only what the ledger had compared, however far a walk over several passes
+    is behind; a renewal moves it as far as the ledger is by then. Red before: nothing kept it, and the reader took a
+    fixed time before the build for it."""
+
+    def proven() -> datetime:
+        [row] = lane.stored.desk.rows("SELECT proven_at FROM hub.core_pull_facts")
+        found: datetime = row[0]
+        return found
+
+    lane.due()
+    young = lane.scene.held().head
+    assert young is None or not young.flows  # the ledger has not reached the newest delivery of the head
+    lane.build()
+    assert proven() == lane.kept()[1] == lane.scene.clock()
+    lane.due()
+    lane.build()
+    behind = 600
+    lane.scene.clock.advance(behind + 300)
+    lane.scene.healthy(ahead=-behind)  # compared just now, but only through a delivery of ten minutes ago
+    lane.stored.reconciled(lane.scene.clock())
+    lane.changed()
+    held = lane.scene.held().head
+    assert held is not None
+    assert held.flows
+    assert lane.build() > 0
+    assert lane.kept()[1] == lane.scene.clock()
+    assert proven() == lane.scene.clock() - timedelta(seconds=behind + mirrored.PROVEN_S)
+    lane.due()
+    assert lane.build() == 0
+    assert proven() == lane.scene.clock() - timedelta(seconds=mirrored.PROVEN_S)
+
+
 def test_the_job_of_the_events_renews_the_same_way(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
     lane.scene.reader(review1_on_head=True, review1_result="no_defect")
     lane.ready(told=True)

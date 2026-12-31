@@ -980,7 +980,7 @@ class DfxAppProvider:
         self._fresh()
         operation, canonical = self._scope("writer", name, repo, tenant)
         key = self._grant(operation, canonical, tenant)
-        return self._token(key, canonical, operation.permissions), key
+        return self._token(key), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
@@ -1024,11 +1024,12 @@ class DfxAppProvider:
             tuple(sorted(operation.permissions.items())),
         )
         if _kept(key):  # a token that is never kept is minted at its use, not here as well (`UNKEPT`)
-            self._token(key, canonical, operation.permissions)
+            self._token(key)
         return key
 
-    def _token(self, key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
-        """The token of `key`, kept or minted. Every use passes here, also of a client made before: while the binding is
+    def _token(self, key: TokenKey) -> str:
+        """The token of `key`, kept or minted for its repository and permissions alone, whatever a client says by then.
+        Every use passes here, also of a client made before: while the binding is
         refused nothing is answered, a stale binding is verified again before a kept token is handed out or a new one
         is minted, and a token whose permissions the installation's present verification no longer grants is dropped
         and refused `permission_missing` (module docstring, "Withdrawn permissions"). A token of `UNKEPT` is minted at
@@ -1047,12 +1048,12 @@ class DfxAppProvider:
                 return kept.value
             self._tokens.pop(key, None)
             self._fresh()
-            name = _repo_parts(repo)[1]
+            name, permissions = _repo_parts(key.repo)[1], dict(key.permissions)
             status, _headers, body = self._send(
                 "POST",
                 f"/app/installations/{key.installation_id}/access_tokens",
                 f"Bearer {app_jwt(self._app, self._clock())}",
-                json={"repositories": [name], "permissions": dict(permissions)},
+                json={"repositories": [name], "permissions": permissions},
                 app=True,
                 installation=key.installation_id,
             )
@@ -1071,9 +1072,9 @@ class DfxAppProvider:
             if not isinstance(token, str) or _TOKEN_RE.fullmatch(token) is None:
                 raise DfxAppError("token_refused", status)
             if (
-                found.get("permissions") != dict(permissions)
+                found.get("permissions") != permissions
                 or found.get("repository_selection") != "selected"
-                or not _only(found.get("repositories"), repo)
+                or not _only(found.get("repositories"), key.repo)
             ):
                 raise DfxAppError("scope_mismatch", status)
             until = _expires(expires)
@@ -1728,7 +1729,7 @@ class DfxAppProvider:
             canonical.lower(),
             tuple(sorted(operation.permissions.items())),
         )
-        self._token(key, canonical, operation.permissions)
+        self._token(key)
         return ScopedClient(self, operation, canonical, key, None)
 
     def _drop(self, key: TokenKey) -> None:
@@ -1854,7 +1855,8 @@ class RoleView:
 
 class ScopedClient:
     """The requests of one operation on one repository (module docstring). It holds the key of its token, never the
-    token."""
+    token. The key alone says which repository that is, for every path and every renewal of the token; `repo` only names
+    it for a reader, and changing it reaches no other one."""
 
     def __init__(
         self,
@@ -1886,8 +1888,8 @@ class ScopedClient:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request
         the hub's own record names as pending for the organization and the repository of this client's token
         (`pending`). The caller's word is never enough, and without a record to ask nothing is pending. It authorizes
-        the two writes of that refresh once (`results.Recovery`); a refusal ends an earlier authorization as well, also
-        that for the text of a pull request this client read."""
+        the two writes of that refresh once (`results.Recovery`). Refused or not, it ends an earlier authorization and
+        every write this client could send for what it read or made before (`results.Seen.begins`)."""
         self._results.begins()
         recovery = results.Recovery(commit, number)
         self._check_pending(recovery)
@@ -1914,7 +1916,7 @@ class ScopedClient:
         ):
             # a segment `.` or `..` is refused; `base...head` of a comparison is a name, not a step
             raise DfxAppError("path_refused")
-        prefix = f"/repos/{self.repo}".lower()
+        prefix = f"/repos/{self._key.repo}"
         lowered = path.lower()
         if lowered == prefix:
             return ""
@@ -2041,7 +2043,7 @@ class ScopedClient:
         provider = self._provider
         for last in (check is not None, True):
             try:
-                token = provider._token(self._key, self.repo, self.operation.permissions)
+                token = provider._token(self._key)
             except DfxAppError as error:  # whatever happened to the mint, nothing of this request was carried out
                 error.unsent = True
                 raise
