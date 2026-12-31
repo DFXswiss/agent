@@ -87,7 +87,7 @@ def test_a_price_divides_an_item_by_its_ticks_and_not_by_its_mean(bill: Bill) ->
     begin = bill.hub.clock() - _length(UNEVEN)
     bill.add_prices(_priced(per_package_hour=0.144), begin + _length(UNEVEN[:12]), version=2)
     bill.meter.outbox.ok(combined(1, session, begin, UNEVEN))
-    found = bill.rows("SELECT price_version, (quantity->>'runtime_ms')::int, amount_micro_usd FROM hub.charge ORDER BY 1")
+    found = [(version, quantity["runtime_ms"], amount) for _k, amount, version, quantity in bill.charges()]
     # 2,501 ms at 0.072 are 50.02 micro-USD, 2,500 ms at 0.144 are 100
     assert found == [(1, 30_012, 600), (2, 30_000, 1200)]
 

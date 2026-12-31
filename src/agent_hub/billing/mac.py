@@ -17,8 +17,8 @@ items of the Mac (`vm_kind` `mac`, the runner's meter) inside the minimum period
 item has after the minimum period (`_Booking.uncovered`) `charged_as_booking` charges at the Mac hour on the booking's
 organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`), before its own pricing, so a Mac of a
 booking is priced here and every other VM there, both by the list in force while it ran, also when one comes into force
-within an item (`agent_hub.billing.prices.priced`), and both tick by tick (`agent_hub.billing.ticks`). The part inside is
-still recorded for the USD equivalent (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was
+within an item (`agent_hub.billing.prices.priced`), and both tick by tick (`agent_hub.billing.ticks`). The part inside
+is still recorded for the USD equivalent (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was
 held.
 
 Which booking an item belongs to (`booking_of`), decided per item: an item the runner metered towards a hub of

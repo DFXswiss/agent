@@ -55,9 +55,9 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
 - The item keeps every tick it combines (`ticks`: its length and the share, in milliseconds; none on an item of one
   tick). The hub charges tick by tick (`agent_hub.billing.ticks`): it splits a tick, never the item, where a price
   begins or a Mac's minimum ends, and rounds each tick's amount, so an item costs exactly what an item per tick cost.
-- Only a hub of `billing.api >= 5` takes `ticks` (`state.ticks`). Towards an older one nothing is combined: every tick is
-  written at once as items of its own, without the limit of `MAX_ITEMS`, and what was combined before is written tick by
-  tick (`_sent`).
+- Only a hub of `billing.api >= 5` takes `ticks` (`state.ticks`). Towards an older one nothing is combined: every tick
+  is written at once as items of its own, without the limit of `MAX_ITEMS`, and what was combined before is written tick
+  by tick (`_sent`).
 - An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity,
   booking or number of sharers, a session that holds the VM no longer, a VM that stopped, metering switched off.
 - An item of several ticks lies within one UTC hour. The tick that reaches the next hour is an item of its own, as

@@ -407,7 +407,12 @@ def _assignments(item: ItemContext, task: UUID, measured: Sequence[ticks.Tick]) 
 
 
 def mac_minimum(
-    item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], body: RuntimeBody, parts: Sequence[prices.Priced], *, part: int
+    item: ItemContext,
+    ids: tuple[UUID, UUID, UUID, UUID],
+    body: RuntimeBody,
+    parts: Sequence[prices.Priced],
+    *,
+    part: int,
 ) -> list[list[int]]:
     """Per part of a Mac's item the milliseconds of its ticks the minimum of the Mac's assignment does not cover
     (12-billing.md section 2), without the ticks it covers wholly. The first tick of a succeeded `mac.request` of the
