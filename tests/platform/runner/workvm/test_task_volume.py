@@ -7,20 +7,23 @@ from __future__ import annotations
 import asyncio
 import time
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_runner import taskkeys
 from agent_runner.github import snapshot
+from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.operations.pipeline import RETRY_AFTER_MAX_S
 from agent_runner.store.migrate import migrate
 from agent_runner.taskwipe import folders
 from agent_runner.vm.lima import EXIT_TIMEOUT
-from agent_runner.workvm import jobs, records, remote
+from agent_runner.workvm import jobs, journal, records, remote
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
+from agent_runner.workvm.journal import SLOW
 from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, VOLUME_UNANSWERED, CallFailed, WorkVms
 from agent_runner.workvm.shell import EXIT_REFUSED
 
@@ -235,28 +238,145 @@ def test_a_volume_failure_the_guest_no_longer_waited_for_is_told_to_the_next_cal
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The guest of a call with `wait_seconds` 0 waits 5 s, less than the volume gets. It hears nothing of the call, and
-    its next one says why, once and without a word to the VM."""
-    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.2)
+    its next one says why, once and without a word to the VM. The journal answers both, because only it knows what
+    arrived; the first call fails in the second the journal keeps for the answer's way (Review 1 of #4660)."""
+    monkeypatch.setattr(manager_module, "VOLUME_LEAST", 0.5)
     monkeypatch.setattr(manager_module, "VOLUME_GRACE", 0.1)
-    monkeypatch.setattr(manager_module, "GUEST_MARGIN", 0.1)
-    monkeypatch.setattr(manager_module, "ANSWER_RESERVE", 0.05)
+    monkeypatch.setattr(journal, "GUEST_MARGIN", 0.8)
+    monkeypatch.setattr(journal, "DELIVERY_S", 0.5)
     run = {"cpus": 4, "command": "make test", "wait_seconds": 0}
 
     async def body(vms: WorkVms) -> None:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db)
-        given = hanging(vms, monkeypatch)
-        for asked in (1, 1, 2):
-            with pytest.raises(CallFailed) as refused:
-                await vms.call(None, session(), "workvm_exec", run)
-            assert refused.value.message == VOLUME_UNANSWERED.format(where=here(vm.id))
-            assert len(given) == asked
-        assert vm.id in vms.volumes.unheard
+        monkeypatch.setattr(manager_module, "GUEST_MARGIN", manager_module.ANSWER_RESERVE)  # the volume gets 0.5 s
+        given, said = hanging(vms, monkeypatch), VOLUME_UNANSWERED.format(where=here(vm.id))
+        assert await answered(vms, "workvm_exec", run) == ("timeout", SLOW)
+        assert (vms.volumes.unheard[vm.id][0], len(given)) == (said, 1)
+        assert await answered(vms, "workvm_exec", run) == ("unavailable", said)  # it arrived, so it is told once
+        assert (vms.volumes.unheard, len(given)) == ({}, 1)
+        assert await answered(vms, "workvm_exec", run) == ("timeout", SLOW)
+        assert (vm.id in vms.volumes.unheard, len(given)) == (True, 2)
         assert await vms.delete(vm, reason="released")
-        assert vms.volumes.unheard == {}
+        assert (vms.volumes.unheard, vms.volumes.since) == ({}, {})
 
     world.run(body)
     assert world.started == []
+
+
+async def answered(vms: WorkVms, tool: str, arguments: dict[str, Any], *errors: BaseException) -> tuple[str, str]:
+    """The tool error the journal gives the guest of one call, once its work ended too; the guest answers the attempts
+    to deliver it with `errors` first."""
+    sent, left = list[dict[str, Any]](), list(errors)
+
+    class Guest:
+        async def __aenter__(self) -> Guest:
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            return None
+
+        async def answer_pending(self, _pending_id: str, answer: dict[str, Any]) -> None:
+            sent.append(answer)
+            if left:
+                raise left.pop(0)
+
+    async def client(_vm: object) -> Guest:
+        return Guest()
+
+    env = SimpleNamespace(context=SimpleNamespace(), client=client, log=lambda _line: None)
+    calls = journal.Calls(vms)
+    calls.spawn(env, cast(Any, None), session(), pending_id="p", tool=tool, arguments=arguments)
+    while calls.tasks:
+        await asyncio.gather(*calls.tasks)
+    return sent[-1]["error"]["error"], sent[-1]["error"]["message"]
+
+
+def test_a_status_whose_answer_arrived_leaves_nothing_for_the_next_call(world: World) -> None:
+    """Review 2 of #4660: after a slow lookup the failure arrived and was kept as well, because the time for the job list
+    counted as if the guest had gone."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        vms.volumes.opened.clear()
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        said = VOLUME_FAILED.format(where=here(vm.id))
+        assert await answered(vms, "workvm_status", {}) == ("unavailable", said)
+        assert vms.volumes.unheard == {}
+        late = GuestRefused("pending", 404, "not_found")
+        assert await answered(vms, "workvm_status", {}, late) == ("unavailable", said)
+        assert vms.volumes.unheard[vm.id][0] == said
+        world.helper_fail.clear()
+        kept_at = vms.volumes.unheard[vm.id][1]
+        assert await answered(vms, "workvm_status", {}, late) == ("unavailable", said)
+        assert vms.volumes.unheard[vm.id][1] == kept_at  # told again, but not for longer
+        vms.volumes.unheard[vm.id] = (said, kept_at - manager_module.UNCLAIMED_SECONDS)
+        assert (await vms.call(None, session(), "workvm_status", {}))["workvm"] is not None  # too old
+        assert vms.volumes.unheard == {}
+
+    world.run(body)
+
+
+def test_a_failure_of_an_opening_from_before_a_successful_one_changes_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4660: a hanging opening gave up after a later one succeeded, and the next call was refused although
+    the volume was open."""
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        kit, first = vms.deps.shell_for, asyncio.Event()
+        asked, given_up = list[str](), asyncio.Event()
+
+        def shell_for(row: records.WorkVm) -> Any:
+            async def call(argv: Any, **options: Any) -> Any:
+                if list(argv[3:4]) == ["crypt"]:
+                    asked.append("crypt")
+                    if len(asked) == 1:
+                        first.set()
+                        await given_up.wait()
+                        return ShellResult(EXIT_TIMEOUT, b"", False)
+                return await kit(row)(argv, **options)
+
+            return call
+
+        monkeypatch.setattr(vms.deps, "shell_for", shell_for)
+        run = {"cpus": 4, "command": "make test"}
+        hangs = asyncio.create_task(answered(vms, "workvm_exec", run, GuestRefused("pending", 404, "not_found")))
+        await first.wait()
+        await vms.call(None, session(), "workvm_exec", run)
+        given_up.set()
+        assert (await hangs)[0] == "unavailable"
+        assert (vm.id in vms.volumes.opened, vms.volumes.unheard) == (True, {})
+        await vms.call(None, session(), "workvm_status", {})
+        assert len(asked) == 2
+
+    world.run(body)
+
+
+def test_a_name_of_the_device_that_never_comes_costs_no_failure_its_code(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4660: the store that names the device did not answer, and the call lost its answer and its code."""
+    assert manager_module.DEVICE_SECONDS < manager_module.VOLUME_GRACE
+    monkeypatch.setattr(manager_module, "DEVICE_SECONDS", 0.05)
+
+    async def never(_org_id: str) -> str | None:
+        await asyncio.Event().wait()
+        return None
+
+    async def body(vms: WorkVms) -> None:
+        await vms.request(session(), {"cpus": 4})
+        [vm] = await records.live(vms.deps.db)
+        monkeypatch.setattr(vms.deps, "device_name", never)
+        world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+        with pytest.raises(CallFailed) as refused:
+            await vms.call(None, session(), "workvm_exec", {"cpus": 4, "command": "make test"})
+        assert refused.value.message == VOLUME_FAILED.format(where=here(vm.id))
+
+    world.run(body)
 
 
 @pytest.mark.parametrize("stopped", [True, False])
