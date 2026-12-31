@@ -74,7 +74,8 @@ that may only read the repository, the pre-checks of both raise `WriterNeeded` a
 `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` raise `WriterNeeded` as well
 when the resolved identity may only read the repository, another record writes it (`other_writer`) and the branch is
 not in the own fork already. An own account that signs is thus replaced where it may only read (step 6 asks only for
-its signature), and an explicitly chosen one is refused with the record to name.
+its signature), and an explicitly chosen one is refused with the record to name. The same holds for a change of a pull
+request that record opened (`branch_home.changes_here`), which GitHub refuses to an account that only reads.
 
 Nothing usable is `github_not_connected` (held; `KEY_MISSING` when H's own record exists but this device holds no `CK`
 to open it yet, ADR-470) - on a device that may receive H's credential key (`waiting_helps`, `receives`: the verified

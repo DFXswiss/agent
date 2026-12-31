@@ -98,3 +98,7 @@ The App was used only where a session named it as `github_identity`.
     The identity taken is one the session could have named itself: a company record an admin enabled for the workgroup, or an own one.
     Whether the hub merges, and who may change protected paths, follows from the task, its owner and the changed files, never from the account that wrote the branch.
     The commit names the task owner as before (ADR-681).
+15. **The pull request goes on with the identity that opened it.**
+    GitHub lets only the author of a pull request, or an account that may write the repository, change its title, text and draft state or close it.
+    So `github.update_pull_request` and the state change of `github.update_issue` act with the writing identity for a pull request it opened, by the rules of point 11 (`github.branch_home.changes_here`).
+    A pull request anybody else opened, every issue and the labels stay with the identity resolved before.

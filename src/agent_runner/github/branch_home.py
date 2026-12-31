@@ -26,19 +26,29 @@ account chosen for the task asks GitHub for it itself, as before; it is not refu
 
 `github.create_branch` always makes a new branch, so it goes to the repository. The merge commit of a preparation is
 decided by where the head is (`commit._merge_here`, `push._merge_here`), not here.
+
+**The pull request that record opened** (`changes_here`): GitHub lets only the author of a pull request or an account
+that may write the repository change its title, text and draft state or close it. So `github.update_pull_request` and
+the state change of `github.update_issue` need the same record for a pull request it opened; one anybody else opened,
+the account's own pull request from its fork among them, stays with the resolved account, and so do the labels
+(`labeller`) and every issue.
 """
 
 from __future__ import annotations
 
 from typing import Any, cast
 
-from agent_runner.github import fork, gitdata, identity
+from agent_runner.github import fork, gitdata, identity, ops
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import results
 from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sync.runtime import SyncRuntime, runtime
 
 PULL_TYPE = "github.create_pull_request"
+UPDATE_TYPE = "github.update_pull_request"
+ISSUE_TYPE = "github.update_issue"
+CHANGE_TYPES = frozenset({UPDATE_TYPE, ISSUE_TYPE})
+"""The types that change a pull request that exists (`changes_here`)."""
 
 
 async def writes_here(
@@ -88,6 +98,41 @@ async def _stays(request: PrecheckRequest, client: GitHubClient, repo: str, bran
         return True
     made = await _made(request, there)
     return made is not None and made.get("fork") is not None
+
+
+async def changes_here(request: PrecheckRequest, client: GitHubClient, repo: str, answer: dict[str, Any]) -> None:
+    """`identity.WriterNeeded` when the resolved identity may only read `repo` and the operation changes a pull request
+    the task's writing record opened (module docstring). A pull request that cannot be read is left to the executor,
+    which names GitHub's answer; a failure of the moment is raised (HOT-52)."""
+    if fork.app_writes_itself(client) or fork.may_push(answer) or not _changes(request, answer):
+        return
+    number = str(request.params["number"])
+    kind = "pulls" if request.operation.type == UPDATE_TYPE else "issues"
+    try:
+        found = ops.obj((await client.request("GET", f"/repos/{repo}/{kind}/{number}")).data)
+    except GitHubError as error:
+        if fork.passes_on(error):
+            raise
+        return
+    account = found.get("user")
+    author = account.get("login") if isinstance(account, dict) else None
+    if not isinstance(author, str) or (kind == "issues" and "pull_request" not in found):
+        return
+    writer = await identity.other_writer(request, repo)
+    if writer is None or writer.login.lower() != author.lower():
+        return
+    values = {"login": await fork.login(client), "rights": fork.rights(answer), "author": author, "number": number}
+    raise identity.WriterNeeded(fork.read_only(client, repo, "author_here", **values))
+
+
+def _changes(request: PrecheckRequest, answer: dict[str, Any]) -> bool:
+    """The operation changes what GitHub leaves to the author and to writers: title, text and the way back to a draft
+    (`draft` false writes nothing on the device), or the state, which the role triage may change as well."""
+    params = request.params
+    if request.operation.type == ISSUE_TYPE:
+        permissions = answer.get("permissions")
+        return "state" in params and not (isinstance(permissions, dict) and permissions.get("triage") is True)
+    return "title" in params or "body" in params or params.get("draft") is True
 
 
 async def _made(request: PrecheckRequest, sha: str) -> dict[str, Any] | None:

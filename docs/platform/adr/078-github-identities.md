@@ -367,6 +367,7 @@ For `github.create_branch`, `github.commit`, `github.push` and `github.create_pu
 2. An explicit choice or a default is never replaced: where such an identity exists, the operation is refused `repo_read_only`, and the message names it as the `github_identity` to pass.
 3. Where none exists, the way through the fork stays, and the result says what will not run for the branch.
 4. A branch the task already has in its fork stays there ([decisions/HOT-33.md](../decisions/HOT-33.md), point 12).
+5. Points 1 and 2 also hold when `github.update_pull_request` or the state change of `github.update_issue` changes a pull request that identity opened ([decisions/HOT-33.md](../decisions/HOT-33.md), point 15).
 
 Who instructs the task plays no part: H is the task owner (ADR-636).
 No identity acts here that H could not have named.

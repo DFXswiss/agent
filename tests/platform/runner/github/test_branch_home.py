@@ -216,6 +216,134 @@ def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_as_be
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
+def test_the_app_changes_and_only_it_the_pull_request_it_opened(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub refuses the text of a pull request to an account that neither opened it nor writes the repository: the
+    task goes on with the App that opened it, and an account chosen for the task is told so. The own pull request from
+    the fork stays with the own account."""
+    github = start_github(world=forked_world())
+    advance(github, REPO, "topic", {"later.txt": "later\n"})
+    advance(github, FORK, "mine", {"mine.txt": "mine\n"})
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        opened = ok(await r.run(sid, "github.create_pull_request", {**PULL, "head": "topic"}), PULL_TYPE)["number"]
+        change = {"repo": REPO, "number": opened, "title": "Another title"}
+        op = await r.run(sid, "github.update_pull_request", change)
+        assert ok(op, "github.update_pull_request")["title"] == "Another title"
+        assert acted(op) == company
+
+        own = await r.run(sid, "github.create_pull_request", {**PULL, "head": "mine"})
+        made = ok(own, PULL_TYPE)
+        assert made["fork"] == FORK
+        op = await r.run(sid, "github.update_pull_request", {**change, "number": made["number"]})
+        assert ok(op, "github.update_pull_request")["title"] == "Another title"
+        assert acted(op) == acted(own) != company
+
+        reader = kit.hub.add(identity_body(token=TOKEN, signing_key=user_signing_key()), owner=ALICE)
+        await choose(kit.env.pool, enabled=[(company, WG)], task_choice=reader, session_id=sid, task_id=TASK)
+        op = await r.run(sid, "github.update_pull_request", {**change, "title": "A third title"})
+        assert refused(op) == "repo_read_only"
+        assert f"{BOT} opened pull request #{opened}" in message(op)
+        assert message(op).endswith(identity.USE_WRITER.format(identity=company, login=BOT))
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+READS: dict[str, Any] = {"permissions": {"pull": True, "triage": False, "push": False}}
+TRIAGES: dict[str, Any] = {"permissions": {"pull": True, "triage": True, "push": False}}
+WRITES: dict[str, Any] = {"permissions": {"pull": True, "triage": True, "push": True}}
+OF_APP = {"user": {"login": BOT}, "pull_request": {}}
+
+
+@pytest.mark.parametrize(
+    ("op_type", "params", "rights", "found", "writer", "needed"),
+    [
+        ("github.update_pull_request", {"body": "Text."}, READS, OF_APP, BOT, True),
+        ("github.update_pull_request", {"title": "Title"}, TRIAGES, OF_APP, BOT, True),
+        ("github.update_pull_request", {"draft": True}, READS, OF_APP, BOT, True),
+        ("github.update_pull_request", {"draft": False}, READS, OF_APP, BOT, False),
+        ("github.update_pull_request", {"labels": []}, READS, OF_APP, BOT, False),
+        ("github.update_pull_request", {"body": "Text."}, WRITES, OF_APP, BOT, False),
+        ("github.update_pull_request", {"body": "Text."}, READS, {"user": {"login": "other"}}, BOT, False),
+        ("github.update_pull_request", {"body": "Text."}, READS, {"user": None}, BOT, False),
+        ("github.update_pull_request", {"body": "Text."}, READS, OF_APP, None, False),
+        ("github.update_pull_request", {"body": "Text."}, READS, GitHubError("not_found", status=404), BOT, False),
+        ("github.update_issue", {"state": "closed"}, READS, OF_APP, BOT, True),
+        ("github.update_issue", {"state": "closed"}, TRIAGES, OF_APP, BOT, False),
+        ("github.update_issue", {"state": "closed"}, READS, {"user": {"login": BOT}}, BOT, False),
+        ("github.update_issue", {"title": "Title"}, READS, OF_APP, BOT, False),
+    ],
+    ids=[
+        "text",
+        "title with triage",
+        "back to a draft",
+        "ready is the hub's",
+        "labels",
+        "the account writes itself",
+        "of another account",
+        "without an author",
+        "no writer",
+        "unreadable",
+        "closing",
+        "closing with triage",
+        "an issue",
+        "no state",
+    ],
+)
+def test_which_change_of_a_pull_request_needs_the_writer(
+    monkeypatch: pytest.MonkeyPatch,
+    op_type: str,
+    params: dict[str, Any],
+    rights: dict[str, Any],
+    found: Any,
+    writer: str | None,
+    needed: bool,
+) -> None:
+    if needed:
+        with pytest.raises(identity.WriterNeeded) as raised:
+            change(monkeypatch, op_type, params, rights, found, writer)
+        assert f"{BOT} opened pull request #7" in raised.value.cause
+    else:
+        change(monkeypatch, op_type, params, rights, found, writer)
+
+
+def test_a_failure_of_the_moment_while_the_pull_request_is_read_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(GitHubError) as raised:
+        change(monkeypatch, "github.update_pull_request", {"body": "Text."}, READS, BROKEN, BOT)
+    assert raised.value is BROKEN
+
+
+def change(
+    monkeypatch: pytest.MonkeyPatch,
+    op_type: str,
+    params: dict[str, Any],
+    rights: dict[str, Any],
+    found: Any,
+    writer: str | None,
+) -> None:
+    """`branch_home.changes_here` with GitHub's answer to the read of number 7 (or its failure) and the writer given."""
+
+    async def answered(_method: str, path: str) -> Any:
+        assert path == f"/repos/{REPO}/{'pulls' if op_type == 'github.update_pull_request' else 'issues'}/7"
+        if isinstance(found, Exception):
+            raise found
+        return SimpleNamespace(data=found)
+
+    async def login(_client: Any) -> str:
+        return "octo-user"
+
+    async def other_writer(*_args: Any) -> Any:
+        return None if writer is None else SimpleNamespace(login=writer)
+
+    monkeypatch.setattr(fork, "login", login)
+    monkeypatch.setattr(identity, "other_writer", other_writer)
+    request: Any = SimpleNamespace(operation=SimpleNamespace(type=op_type), params={"number": 7, **params})
+    client: Any = SimpleNamespace(company_app=None, web_url="https://github.example", request=answered)
+    asyncio.run(branch_home.changes_here(request, client, REPO, rights))
+
+
 BROKEN = GitHubError("server_error", status=502, retryable=True)
 REFUSED = GitHubError("not_found", status=404)
 IN_FORK = {"commit_sha": "f" * 40, "fork": FORK}

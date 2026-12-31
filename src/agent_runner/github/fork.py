@@ -100,6 +100,10 @@ MESSAGES = {
         " of {login}, and the platform starts no light checks for a pull request from a fork, so it could never be"
         " finished."
     ),
+    "author_here": (
+        "The GitHub account {login} may only read {repo} (its rights there: {rights}), and {author} opened pull"
+        " request #{number}: GitHub lets only its author or an account that may write {repo} change it."
+    ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"
