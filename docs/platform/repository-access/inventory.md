@@ -731,6 +731,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   It keeps the role of each named account in `hub.github_right`, keyed by `hub.core_repo` and account (`M/20261228123000_person_acts.sql:79-86`).
   The role decides only which own acts the platform offers and takes from a person.
   It is a right derived from GitHub, so it never gives reach and never replaces an assignment.
+- **A reader of every repository the installation reaches.**
+  The job `pulls.covered_read` takes its client from `covered_client_for` (`H/github_access.py`), with a token of exactly the read permissions ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)).
+  It works for the organization and no workgroup, and what it reads is only shown, so it never gives reach either.
 - **Target.**
   Stays at the organization, in four steps:
   - RA-05: the runner asks the hub before its first request to GitHub, and mints only for the repository ID of the decision.
@@ -808,6 +811,9 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
+- `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.
+  Every member of the organization sees their names and titles until the filter of Part 3 applies to them as to the core repositories.
+- `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
 - `hub.moved_target_event`: a report of one session about its own task, with the IDs of pull requests.
 - `hub.person_act`, `hub.github_right`: per organization and repository, not per workgroup; items 18 and 26 say what changes.
 - `hub.github_account`: per person, without a repository (item 25).
@@ -961,6 +967,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/pulls/open-list` | `pulls/routes.py:431` | number, title, author, base | Row, Count |
 | `GET /orgs/{org}/pulls/open-all` | `pulls/routes.py:462` | every open pull request with task and workgroup ID | Row, Task |
 | `GET /orgs/{org}/pulls/open-history` | `pulls/routes.py:510` | daily counts of the organization | Count |
+| `GET /orgs/{org}/pulls/states` | `pulls/routes.py:561` | titles, authors, branches, checks, reviews, task of a readable workgroup | Row, Task |
 | `GET /orgs/{org}/pull-overview` | `pulls/routes.py:543` | list of repositories in the setting | Row |
 | `GET /orgs/{org}/github/{owner}` | `pulls/routes.py:579` | repositories of an owner, counts, lists of tests | Row, Count |
 | `GET /orgs/{org}/github/{owner}/entries` | `pulls/routes.py:599` | rows per repository and branch, number of the task | Row, Task |

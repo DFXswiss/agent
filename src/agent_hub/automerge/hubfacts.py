@@ -103,7 +103,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   platform's App instead of a status, or as both (ADR-871 section 10): its newest check run of that name counts under
   the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts. Of the
   check of the migrations a green status counts beside an unfinished check run only where it is clearly the newer one
-  (`_migration_statuses`).
+  (`_migration_statuses`). The statuses of the checks the base's definition names `heavy` are left
+  out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover (`_heavy`,
+  ADR-4552).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -1575,13 +1577,20 @@ def _without_hub_status(
     return checks.judged(lists[0]), [status for status in lists[1] if status.get("context") not in checks.HUB_STATUSES]
 
 
-def _mergeable(pull: Mapping[str, Any], lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None) -> bool:
+def _mergeable(
+    pull: Mapping[str, Any],
+    lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    heavy: frozenset[str] = frozenset(),
+) -> bool:
     """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses and displays, which are
-    no checks (ADR-2915, ADR-3794); `lists` are the head's check runs and statuses, None unread."""
+    no checks (ADR-2915, ADR-3794), and the statuses of the `heavy` checks, which never run (`_heavy`); `lists` are the
+    head's check runs and statuses, None unread."""
     if pull.get("mergeable") is not True:
         return False
     state = pull.get("mergeable_state")
-    return state == "clean" or (state == "unstable" and lists is not None and checks.only_hub_statuses_open(*lists))
+    if state != "unstable" or lists is None:
+        return bool(state == "clean")
+    return checks.only_hub_statuses_open(*lists, heavy)
 
 
 def _required(
@@ -1696,9 +1705,9 @@ async def _tip(read: Any, repo: str, base_ref: str) -> str | None:
     return sha if isinstance(sha, str) and _SHA_IN.fullmatch(sha) is not None else None
 
 
-async def _definition(read: Any, repo: str, sha: object) -> str | None:
-    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`,
-    the tip of the base branch (`_tip`), None where `sha` is no SHA or the file does not read.
+async def _definition_file(read: Any, repo: str, sha: object) -> bytes | None:
+    """The base's `.agent/ci.json` at the commit `sha`, empty where the base has none, None where `sha` is no
+    SHA or the file does not read.
     Read at that SHA, never by the base's name: an answer about a branch's files is shared by the builds of a pass for
     up to `MEMO_S`, so after a push to the base a build could judge the previous definition (finding 2 of Review 2 of
     #3884). A file at a SHA never changes, so the read is kept in `SETTLED` and costs one request per base SHA."""
@@ -1709,7 +1718,24 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     except GitHubAppError as error:
         _swallow(error)
         return None
-    return gate.version_of(None if text is None else text.encode("utf-8"))
+    return (text or "").encode("utf-8")
+
+
+async def _definition(read: Any, repo: str, sha: object) -> str | None:
+    """The digest of the base's `.agent/ci.json` (`gate.version_of`, as the controller stamps it) at the commit `sha`,
+    the tip of the base branch (`_tip`), None where it does not read (`_definition_file`)."""
+    raw = await _definition_file(read, repo, sha)
+    return None if raw is None else gate.version_of(raw)
+
+
+async def _heavy(read: Any, repo: str, pull: Mapping[str, Any]) -> frozenset[str]:
+    """The contexts of the heavy checks the base of `pull` defines, where the platform runs the repository's light
+    checks: none of them runs in the CI (ADR-4552), so a status an earlier controller left there, green, red, pending
+    or stopped, is no check of the head. Empty where the definition does not read: then every status counts."""
+    if not platform_light.platform_runs(repo):
+        return frozenset()
+    raw = await _definition_file(read, repo, _obj(pull.get("base")).get("sha"))
+    return frozenset() if raw is None else gate.required_checks_of(raw)[1]
 
 
 async def _at_tip(read: Any, repo: str, base_ref: str) -> tuple[str | None, str | None]:
@@ -2018,15 +2044,17 @@ async def _platform_lists(
     head: str,
     definition: str | None,
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    *,
+    heavy: frozenset[str],
 ) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
     """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
-    statuses (`_aggregate`, `definition` its digest at the base's tip) and without the check runs that aggregate was
-    judged from (`Aggregate.others`), and that aggregate, where the platform runs the repository's light checks; else
-    unchanged and none (module docstring)."""
+    statuses (`_aggregate`, `definition` its digest at the base's tip), without the check runs that aggregate was
+    judged from (`Aggregate.others`) and without the statuses of the `heavy` checks (`_heavy`), and that aggregate,
+    where the platform runs the repository's light checks; else unchanged and none (module docstring)."""
     if lists is None or not platform_light.platform_runs(repo):
         return lists, None
     aggregate = await _aggregate(read, repo, head, definition, lists[1], runs=lists[0])
-    return (aggregate.others(lists[0]), aggregate.statuses(lists[1])), aggregate
+    return (aggregate.others(lists[0]), checks.without_heavy(aggregate.statuses(lists[1]), heavy)), aggregate
 
 
 def _aggregate_missing(facts: dict[str, Any], reason: str | None) -> None:
@@ -2100,7 +2128,9 @@ async def _check_facts(
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
-    head_lists, aggregate = await _platform_lists(read, repo, head, definition, _without_hub_status(listed))
+    heavy = await _heavy(read, repo, pull)
+    own_lists = _without_hub_status(listed)
+    head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
     both = (
         None
@@ -2168,7 +2198,7 @@ async def _check_facts(
         check_details.KEY: details,
         "checks": checks_fact,
         "light_missing": light_missing,
-        "mergeable": _mergeable(pull, listed),
+        "mergeable": _mergeable(pull, listed, heavy),
         "red_checks": both is None or rows == "failure" or checks.red_checks(*both, verdicts),
         checks.ROWS: rows,
         "migrations": migrations or "failure",
@@ -4147,7 +4177,7 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
         return None
     unstable = pull.get("mergeable_state") == "unstable"
     lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha"))) if unstable else None
-    return _mergeable(pull, lists), merge
+    return _mergeable(pull, lists, await _heavy(read, repo, pull) if unstable else frozenset()), merge
 
 
 def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:

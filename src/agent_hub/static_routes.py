@@ -294,7 +294,7 @@ SPA_ROUTES = (
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
     "/github/{owner}/{repo}/pull/{number}/all",
-    # every start of checks of that pull request in one workgroup, the sub-page of its section "Heavy checks"
+    # every start of checks of that pull request in one workgroup, the sub-page of its section "Start checks"
     # (docs/platform/pull-request-records.md, "The comments end")
     "/github/{owner}/{repo}/pull/{number}/ci-starts/{wg}",
     # every note of tasks about that pull request in one organization, the list page of its notes card (ADR-2925)

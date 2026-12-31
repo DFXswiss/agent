@@ -26,6 +26,7 @@ from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 BACKEND = "dfxswiss/backend"
 NUMBER = 7
@@ -272,7 +273,7 @@ class Scene:
         return str(
             self.desk.rows(
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state,"
-                " created_at, rerun, past_review) VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
+                f" created_at, rerun, past_review) VALUES ({V7}, %s, %s, %s, %s, %s, %s, %s, 'open', %s,"
                 " %s, %s) RETURNING id",
                 str(scene.org),
                 str(scene.wg),

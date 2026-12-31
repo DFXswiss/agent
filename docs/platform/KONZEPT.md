@@ -2333,6 +2333,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
+- **Since 2026-12-30 [ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)** (the owner's decision of that day): the point above no longer applies.
+  The platform CI starts no heavy check in any repository, not on a release head and not on an order; the merge gate counts none, and the CI only checks the rows of the heavy runs.
+  Every sentence of this decision that has the platform command start a heavy check is replaced by this.
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
@@ -3439,6 +3442,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
   **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
   Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
+  Since 2026-12-30 that exception is gone with its start rule ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
   **Geschärft durch [E-96](#e-96)** (2026-12-22): Was nach ADR-820 §3 physisch auf dem Gerät bleibt, liegt im Starter von Lima-VMs oder in einer VM, nie in einem weiteren Programm auf macOS ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-77"></a>

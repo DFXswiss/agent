@@ -66,12 +66,22 @@ function work(kind: string, step: string | null, values: Record<string, unknown>
   return { kind, step, unknown: null, by: null, since: null, until: null, overdue: false, ...values };
 }
 
-/** The fake hub: the setting and the list of every open pull request with `pulls`; the queries it was asked. */
+/** The fake hub: the setting, the repositories the hub counts and the list of every open pull request with `pulls`; the
+ *  queries it was asked. */
 function serve(t: TaskWorld, pulls: readonly unknown[]): URLSearchParams[] {
   const asked: URLSearchParams[] = [];
   t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => ({
     repos: ['Example-Org/App', 'example-org/lib'],
     set_at: null,
+  }));
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+    repos: [
+      { repo: 'Example-Org/App', open: 1 },
+      { repo: 'example-org/lib', open: 1 },
+    ],
+    repos_total: 2,
+    total: 2,
+    uncounted: 0,
   }));
   t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
     const query = new URL(target, 'https://hub.example').searchParams;
@@ -283,6 +293,38 @@ describe('the filters of the list', () => {
     await act(() => router.navigate(`/o/${t.org}/pulls/open?person=${OTHER}&otask=none`));
     await waitFor(() => expect(last(asked).person).toBe(OTHER));
     expect(document.querySelector('select[data-key="otask"]')).toBeNull();
+  });
+
+  it('offer each of 150 counted repositories, also one outside the setting, in a searched field', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const asked = serve(t, [row(5, { repo: 'other-org/r149', state: 'conflict', blockers: ['conflict'] })]);
+    const repos = Array.from({ length: 150 }, (_, index) => ({ repo: `other-org/r${index}`, open: 1 }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+      repos,
+      repos_total: 150,
+      total: 150,
+      uncounted: 0,
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    await rowsOf(1);
+    // the bar shows its first filters, the others stand behind "More filters"
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    // so many choices are a searched field, which draws a part of them only
+    const field = await waitFor(() => {
+      const found = document.querySelector<HTMLInputElement>('input[data-key="orepo"]');
+      expect(found).not.toBeNull();
+      return found!;
+    });
+    fireEvent.change(field, { target: { value: 'r149' } });
+    const options = screen.getAllByRole('option', { name: 'other-org/r149' });
+    expect(options).toHaveLength(1);
+    fireEvent.click(options[0]!);
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get('orepo')).toBe('other-org/r149'));
+    await waitFor(() => expect(last(asked).repo).toBe('other-org/r149'));
+    const [line] = (await rowsOf(1)) as [HTMLElement];
+    expect(within(line).getByTestId('pulls.every.number')).toHaveTextContent('other-org/r149#5');
+    expect(within(line).getByTestId('pulls.every.task.none')).toHaveTextContent('No task');
   });
 
   it('keep both states of a review in one as a choice only while the address names it', async () => {

@@ -1,0 +1,34 @@
+{
+  "repos": [
+    {
+      "repo": "example-org/site",
+      "open": null
+    }
+  ],
+  "total": null,
+  "uncounted": 1,
+  "figures": null,
+  "counted_at": null,
+  "unreadable_total": 1,
+  "unreadable": [
+    {
+      "name": "example-org/old",
+      "reason": "archived"
+    }
+  ],
+  "pending_total": 3,
+  "pending": [
+    {
+      "name": "example-org/new-0",
+      "reason": "not_read_yet"
+    },
+    {
+      "name": "example-org/new-1",
+      "reason": "read_failing"
+    },
+    {
+      "name": "example-org/new-2",
+      "reason": "budget_pause"
+    }
+  ]
+}

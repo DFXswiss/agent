@@ -208,8 +208,7 @@ def run_phase(state: str, description: str) -> tuple[str, str | None]:
     `running`, the aggregate's with "1 of 2 running": `RUNNING`), else `queued` (held, waiting for capacity); `success`
     and `failure` (a check that failed or timed out)
     complete as such; every `error` completes `cancelled`: it is no result of the check - superseded, closed,
-    stopped, cancelled, the runner restarted - as in statuses mode, where the merge gate counts only a `failure` as one
-    (`merge.failed_earlier`, Review 1 pass 2 of #900)."""
+    stopped, cancelled, the runner restarted (Review 1 pass 2 of #900)."""
     text = STAMP.sub("", description, count=1)
     if state == "pending":
         return ("in_progress" if RUNNING.match(text) else "queued"), None
@@ -229,8 +228,8 @@ LIGHT_WORKFLOWS = ("platform-pr-check.yml", "platform-static.yml")
 ORDER_PAGE = 100
 """The newest comments of a repository `orders` reads per poll."""
 COMMAND = re.compile(r"^/agent-ci run ([0-9a-f]{40})((?:[ \t]+[a-z0-9][a-z0-9_-]{0,39})*)[ \t]*\r?$", re.MULTILINE)
-"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha>` starts every heavy check of
-the base's `.agent/ci.json` on that head, `/agent-ci run <head sha> <name> ...` the named checks."""
+"""The manual start of checks for exactly one head (ADR-889): `/agent-ci run <head sha> <name> ...` starts the named
+light checks of the base's `.agent/ci.json`; without a name it starts nothing (ADR-4552)."""
 WRITE = frozenset({"admin", "maintain", "write"})
 """The answers of GitHub's `permission` of a collaborator that may order checks: write access, as the A38 guard's
 `agent_cli.a38_guard.collaborator_has_write` counts it (`write`, `maintain`, `admin`; GitHub's legacy field answers
@@ -280,7 +279,7 @@ class Order:
     number: int
     sha: str
     names: tuple[str, ...]
-    """The named checks; empty: every heavy check of the definition."""
+    """The named checks; empty: none, the order starts nothing."""
     created_at: float
     """When the comment was posted (Unix seconds)."""
 

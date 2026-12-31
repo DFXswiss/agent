@@ -100,10 +100,21 @@ class Index:
     """The hub's rows of the core pull requests by `(org, owner/name in lower case, number)` (`core_pull`)."""
     core_ignored: set[tuple[str, str, int]] = field(default_factory=set)
     """Rows the caller ignores: the list leaves them out, the single read answers them (ADR-1035 amendment 1)."""
+    covered: dict[str, list[Json]] = field(default_factory=dict)
+    """The covered, non-core repositories per organization (`keep_covered`), as `repos` of the states route."""
+    outside: dict[str, Json] = field(default_factory=dict)
+    """What the states route says per organization of the repositories outside its rows (`unreadable_total`,
+    `unreadable`, `pending_total`, `pending`); absent: `NOTHING_OUTSIDE`."""
+    covered_pulls: dict[tuple[str, str, int], Json] = field(default_factory=dict)
+    """Their stored rows by `(org, owner/name in lower case, number)` (`covered_pull`)."""
+    older_covered: bool = False
+    """A hub before the covered repositories: `GET /v1/orgs/{org}/pulls/states` answers `404 not_found`."""
+    states_page: int = 100
+    """The page size of `GET /v1/orgs/{org}/pulls/states`."""
     core_page: int = 1000
     """The page size of `GET /v1/orgs/{org}/pulls` (`agent_hub.pulls.read.PULLS_MAX`)."""
     core_reads: list[str] = field(default_factory=list)
-    """`summary`, `list` or `pull` of every answered core read, in order."""
+    """`summary`, `list`, `pull` or `states` of every answered core read, in order."""
 
 
 def index(hub: HubFake) -> Index:
@@ -345,7 +356,8 @@ def install(hub: HubFake) -> None:
     hub.add_route("POST", links, create)
     hub.add_route("DELETE", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", delete)
     hub.add_route("GET", links + r"/(?P<epoch>[0-9]+)/(?P<tag>[A-Za-z0-9_-]+)", single)
-    for extra in (install_involvement, install_auto_merge, install_assignee, install_auto_fix, install_core):
+    extras = (install_involvement, install_auto_merge, install_assignee, install_auto_fix, install_core, install_states)
+    for extra in extras:
         extra(hub, place, find)
 
 
@@ -405,6 +417,107 @@ def core_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) ->
     } | changes
     index(hub).core_pulls[(org, repo.lower(), number)] = row
     return row
+
+
+STATE_KEYS = frozenset(
+    {
+        "id",
+        "repo",
+        "number",
+        "title",
+        "author",
+        "state",
+        "draft",
+        "base",
+        "head",
+        "head_sha",
+        "mergeable",
+        "mergeable_current",
+        "ci",
+        "review1",
+        "review2",
+        "read_at",
+        "task",
+        "task_hidden",
+        "display_only",
+    }
+)
+"""The keys of a pull request of the states route (contracts/api/pulls-states.response.json)."""
+
+
+NOTHING_OUTSIDE: Json = {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
+"""The answer to a member of an organization whose every repository the hub reads."""
+
+
+def keep_covered(hub: HubFake, org: str, repo: str, *, reader: str = "ok", read_error: str | None = None) -> Json:
+    """A covered repository of `org`: no core one, of a GitHub owner whose webhook reaches the hub."""
+    entry: Json = {
+        "repo": repo.lower(),
+        "display_only": True,
+        "reader": reader,
+        "read_error": read_error,
+        "read_at": READ_AT,
+    }
+    index(hub).covered.setdefault(org, []).append(entry)
+    return entry
+
+
+def covered_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) -> Json:
+    """The hub's stored row of a pull request of a covered repository, an open conflict without a task, changed by
+    `changes`."""
+    row = core_pull(hub, org, repo, number, **changes)
+    del index(hub).core_pulls[(org, repo.lower(), number)]
+    index(hub).covered_pulls[(org, repo.lower(), number)] = row
+    return row
+
+
+def install_states(
+    hub: HubFake,
+    _place: Callable[[Request, str, bool], tuple[int, Json] | None],
+    _find: Callable[[str, str, str], Json | None],
+) -> None:
+    """`GET /v1/orgs/{org}/pulls/states?after=` for a member of the organization (`404 not_found` otherwise, and with
+    `Index.older_covered`): `{pulls, repos, next, more}`, the open rows of the core and covered repositories,
+    `Index.states_page` per page, each with the keys of `STATE_KEYS`, `display_only` true for a covered one; `repos` on
+    the first page alone, as what `Index.outside` holds (null on every later one)
+    (contracts/api/pulls-states.response.json)."""
+    found = index(hub)
+    review = {"result": None, "on_head": False}
+
+    def states(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if found.older_covered or hub._member(request, org) is None:
+            return 404, {"error": "not_found"}
+        if not set(request.query) <= {"after"}:
+            return 400, {"error": "request_invalid"}
+        found.core_reads.append("states")
+        absent: Json = {"task": None, "task_hidden": False, "review1": review, "review2": review}
+        rows: list[Json] = [
+            {key: value for key, value in (absent | row | {"display_only": only}).items() if key in STATE_KEYS}
+            for stored, only in ((found.core_pulls, False), (found.covered_pulls, True))
+            for key, row in sorted(stored.items(), key=lambda item: item[0])
+            if key[0] == org and row["state"] == "open"
+        ]
+        after = request.query.get("after")
+        start = 0 if after is None else [row["id"] for row in rows].index(after) + 1
+        page = rows[start : start + found.states_page]
+        more = len(rows) > start + found.states_page
+        repos = [
+            {
+                "repo": r["repo"],
+                "display_only": False,
+                "reader": r["reader"]["state"],
+                "read_error": r["read_error"],
+                "read_at": r["read_at"],
+            }
+            for r in found.core.get(org, [])
+            if isinstance(r["reader"], dict)
+        ]
+        repos = [] if after is not None else [*repos, *found.covered.get(org, [])]
+        outside = found.outside.get(org, NOTHING_OUTSIDE) if after is None else dict.fromkeys(NOTHING_OUTSIDE)
+        following = page[-1]["id"] if more else None
+        return 200, {"pulls": page, "repos": repos, **outside, "more": more, "next": following}
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/pulls/states", states)
 
 
 def install_core(
