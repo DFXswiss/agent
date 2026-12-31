@@ -567,6 +567,10 @@
       "DEFAULT_TIMEOUT": "transport",
       "MAX_TIMEOUT": "bound"
     },
+    "agent_runner.vm.building": {
+      "NEXT_DAEMON_POLL_S": "transport",
+      "NEXT_DAEMON_S": "transport"
+    },
     "agent_runner.vm.device_class": {
       "INTERVAL_S": "transport"
     },

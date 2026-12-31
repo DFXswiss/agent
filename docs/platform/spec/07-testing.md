@@ -681,7 +681,7 @@ The rows below name the former repositories; the E2E orchestrator and web gates 
   - Gate: Vitest alone must reach 100 % for the screens too; in the merged gate below its branches count from these Vitest data alone (decision WEB-03 18d)
 - Repo / package: `agent-core` / `web/src/**`
   - Configuration: monocart merges Vitest V8 data and Playwright V8 data (component/E2E specs of `web/`) via source maps onto TS sources
-  - Gate: merged lines 100 %, branches 100 % (the branches of `src/ui/**` from Vitest alone, decision WEB-03 18d); global teardown exits non-zero below 100 (Spike D gate); `node e2e/shards/merge.ts shards` runs the same gate over the data of every shard of a run in parts
+  - Gate: merged lines 100 %, branches 100 % (the branches of `src/ui/**` from Vitest alone, decision WEB-03 18d); global teardown exits non-zero below 100 (Spike D gate)
 - Repo / package: `agent` / `web/local/**` (`npm run local`, the web client of a working copy against the production hub; never delivered)
   - Configuration: Vitest v8 over `web/tests/scripts/local-*.test.ts`, `coverage.include = local/**`, thresholds 100 % lines, branches, functions and statements (`npm run test:local`)
   - Gate: part of `npm run test:coverage`, so of `make platform-web` and the heavy run `web/unit test coverage`
@@ -700,12 +700,12 @@ Rules:
   `web/scripts/*.mjs` (`web/build/` has Vitest node tests; the gate measures `web/src`).
   New product code
   never goes there.
-- Linux-only guest code is covered by the Linux job; its data files are uploaded as artefacts (CI) or copied
-  from the `guest-ci` VM (`limactl copy`) and combined with path mapping before the report.
+- Linux-only guest code is covered by the Linux tests in the `guest-ci` VM; their data files are copied from it
+  (`limactl copy`) and combined with path mapping before the report.
 - E2E Python coverage (hub/runner processes under E2E) is collected for information only and is not part of
   the gate; the gate must be reached by unit/integration tests.
-- Enforcement: the CI jobs of §8 fail below 100 % (on a pull request over the platform modules it changed, on `develop`
-  over everything); `make platform-ci` fails locally; the A38 local CI report
+- Enforcement: `make platform-ci` fails below 100 %, outside the CI; no job of the CI measures the coverage, because
+  no heavy suite runs there ([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)); the A38 local CI report
   (`.github/a38.json` style) lists the platform jobs, so a report without them fails the A38 judgment (in this
   repository the approval gate's own assessment since ADR-871 phase 3, once the gate runs (see §8); in the other
   repositories of the rule the guard's).
@@ -779,8 +779,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   The Vitest node test
   `web/tests/scripts/volume-completeness.test.ts` fails for every registered id that no spec covers; the global
   teardown fails for every covered id that was not measured in both volume projects (checked when the data set was
-  seeded in the run); in CI the job `merge` checks the measurements of every shard together, and a volume shard
-  without its seed file fails.
+  seeded in the run).
+  That check belongs to a run of the whole suite outside the CI (`npm run test:e2e`); a heavy run holds only a part
+  of the specs, is marked with `WEB_E2E_SHARD` and leaves the check out, and no CI job runs the suite.
 - **Known gaps**: a view over budget today is listed in `web/e2e/volume/gaps.ts`; its test is marked
   `test.fail(true, 'KOR-35 gap: <reason>')`, so the gate stays green, the gap stays visible, and a fixed view fails
   as "expected to fail" until its entry is removed.

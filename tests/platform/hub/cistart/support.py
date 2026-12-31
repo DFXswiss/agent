@@ -7,6 +7,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.pulls import leftovers
 from tests.platform.hub.cistart.test_routes_timing import VOLUME
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
@@ -100,6 +101,20 @@ def release(
             repo,
             number,
         )
+
+
+def heavy_facts(checkpoints: Checkpoints, number: int, *, head: str = HEAD) -> None:
+    """The kept facts of pull request `number` built at `head`, which name `agent/coverage` heavy."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+        " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, %s, p.base,"
+        " jsonb_build_object(%s::text, ARRAY['agent/coverage']), true, now(), now() FROM hub.core_pull p"
+        " WHERE p.repo_id = %s AND p.number = %s",
+        head,
+        leftovers.KEY,
+        repo_id(checkpoints),
+        number,
+    )
 
 
 def unled(checkpoints: Checkpoints, number: int, *, like: int) -> None:

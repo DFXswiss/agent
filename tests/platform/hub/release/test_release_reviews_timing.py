@@ -4,9 +4,9 @@ is recorded").
 
 Volume: `REVIEWS` reviews, `EARLIER` of them ended ones of the measured pull request at earlier heads and the others
 finished ones of other release pull requests; `GRANTS` merge grants of other persons; the person has a grant in
-`PLACES` further workgroups, which share `TARGETS` deploy targets, all but one retired (`start_in`); the running review
-whose state the page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside `ELSEWHERE` operations of
-other tasks.
+`PLACES` further workgroups, which share `TARGETS` deploy targets, all but the bound one retired (`start_in`); the
+running review whose state the page reads has `SUBAGENTS` subagents and `OPERATIONS` operations, beside
+`ELSEWHERE` operations of other tasks.
 
 Measured, `CALLS` times each after `WARM`: `GET /v1/orgs/{org}/release-reviews` while both reviews run, and
 `POST /v1/tasks` with `release_review`, alternating a start after a replaced review and one that itself replaces a
@@ -27,7 +27,7 @@ import pytest
 
 from agent_hub.http import limits, timing
 from agent_hub.notifications import signals as worker
-from agent_hub.release import record_status, review_close
+from agent_hub.release import record_status, review_close, trust
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.contexts.support import Checkpoints
@@ -151,6 +151,8 @@ def test_every_request_of_the_review_buttons_stays_below_the_maximum(
     page.start(SECURITY)
     _task, session = page.start(RELEASE)
     _volume(page, owner, session)
+    [(bound,)] = owner.execute("SELECT id FROM hub.deploy_target WHERE retired_at IS NULL").fetchall()
+    trust.install(trust.Trust(bound, bytes(32), frozenset({"x"})))
     quiet(migrated_db, *SEEDED)
 
     timer = Timer(hub.app.middleware_stack)

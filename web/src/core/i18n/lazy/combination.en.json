@@ -2,6 +2,8 @@
   "program.claude-code": "Claude Code",
   "program.codex-app-server": "Codex",
   "program.antigravity-cli": "Antigravity CLI (Gemini 4 Neon)",
+  "program.unnamed": "Agent program",
+  "agent.unnamed": "the agent",
   "agent.claude-code": "Claude",
   "agent.codex-app-server": "Codex",
   "family.claude": "Claude",
