@@ -29,10 +29,12 @@ from functools import cache
 from typing import Any, Literal
 
 import httpx
+import pytest
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub.config import load_config
 from agent_hub.db.pool import open_pool
+from agent_hub.hostbridge import routes as hostbridge
 from agent_hub.release import gate, trust
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents import route_parity_table as table
@@ -287,8 +289,10 @@ class Stage:
 
 @contextmanager
 def fresh_hub() -> Iterator[tuple[HubDatabase, HubHarness]]:
-    """A running hub on a database of its own, built as the fixtures `hub_config`, `hub_pool` and `hub` build one."""
-    with clean_state(), own_database(empty=False) as database:
+    """A running hub on a database of its own, built as the fixtures `hub_config`, `hub_pool` and `hub` build one. A
+    long poll with nothing to tell is answered at once."""
+    with clean_state(), pytest.MonkeyPatch.context() as patched, own_database(empty=False) as database:
+        patched.setattr(hostbridge, "HOLD", 0.0)
         copy_template(database, migrated_template(database.admin_params))
         with database.connect(database.owner_role, autocommit=True) as connection:
             connection.execute(subscription_addresses.FIXTURES)

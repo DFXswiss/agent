@@ -198,14 +198,11 @@ def test_nobody_else_passes_a_writing_route_for_the_person(by: Role) -> None:
         session = _sent(stage, others.session, known)
         another = _sent(stage, others.another, known)
     assert {route: _code(answer) for route, answer in revoked.items() if _code(answer) != (401, "key_revoked")} == {}
-    assert {route: answer for route, answer in session.items() if answer[0] < 400 and _limited(route)} == {}
+    limited = {route: session[route] for route in table.NOT_FOR_SESSIONS}
+    assert {route: answer for route, answer in limited.items() if answer[0] < 400} == {}
     assert {route: _code(session[route]) for route in GATED if _code(session[route]) != (403, "forbidden")} == {}
     passed = {route: answer for route, answer in another.items() if answer[0] < 400}
     assert {route: answer for route, answer in passed.items() if route not in table.OWN_ACCOUNT} == {}
-
-
-def _limited(route: str) -> bool:
-    return route in table.NOT_FOR_SESSIONS
 
 
 # --- the parity cases -------------------------------------------------------------------------------------------------
@@ -222,7 +219,8 @@ class Played:
 
 @lru_cache(maxsize=2)
 def _played(name: str, side: Side) -> Played:
-    case, broken = cases.CASES[name], None
+    case = cases.CASES[name]
+    broken: Exception | None = None
     with staged(case.by, side) as stage:
         try:
             case.play(stage)
@@ -246,13 +244,15 @@ def _params() -> list[Any]:
 
 def test_every_case_of_the_table_is_played() -> None:
     assert set(cases.CASES) == set(table.CASES)
-    assert kept_cases.OwnSignature.__doc__  # the one place of the agent's own signature
 
 
 def test_the_expected_failures_are_the_list_of_kept_steps() -> None:
-    """A case is marked exactly when `KEPT` names it for that agent."""
+    """A case is marked exactly when `KEPT` names it for that agent, and a case of `route_parity_kept.py` whose step is
+    open moves to the other cases."""
     marked = {tuple(param.values) for param in _params() if param.marks}
     assert marked == {(row.case, agent) for row in table.KEPT for agent in row.agents}
+    module = {name for name, case in cases.CASES.items() if case.play.__module__ == kept_cases.__name__}
+    assert sorted(module - {row.case for row in table.KEPT}) == []
 
 
 @pytest.mark.parametrize(("name", "agent"), _params())
