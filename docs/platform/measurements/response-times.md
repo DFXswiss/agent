@@ -72,6 +72,8 @@ A row that left the list and came back holds no run, except when its line in the
 `GET /v1/device/workgroups/{wg}/operations` stays with 616.8 ms.
 Six more stay although their value itself is within 500 ms, because it holds the newest request alone and the log of the next section shows a slower one of production over 500 ms: `GET /v1/device/core-repos`, `POST /v1/device/github-budgets`, `GET /v1/device/github-events`, `POST /v1/device/notices/{id}`, `POST /v1/device/pr-involvement` and `PUT /v1/device/telegram/{owner}`.
 They were named to `--judge`, so a small test database does not hide them; each needs a fed log of production without a request over its maximum, or a repair.
+The same call on 2026-12-31 took out the three values the volume scenes had entered that day under the former bound of 100 ms, each within its maximum of 500 ms: `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` with 129.4 ms, `GET /v1/orgs/{org}/boards/{board}/view` with 170.7 ms and `POST /v1/tasks` with 131.5 ms.
+So [volume-values.csv](volume-values.csv) holds no value now.
 
 ## A single fast request of 2026-12-27 proves nothing
 
