@@ -1200,6 +1200,7 @@ def refresh(
     keys: Sequence[Key],
     now: datetime,
     online: int,
+    *,
     marked: list[Key] | None = None,
 ) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
@@ -1366,7 +1367,7 @@ class LinkStates:
         connection.commit()
         online = context.config.device_online_seconds
         marked: list[Key] = []
-        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, marked)
+        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, marked=marked)
         if marked:
             self._frames(context, {wg: marked}, now, fork=True)
         settled = settle(connection, wg, ends, now) if ends else []

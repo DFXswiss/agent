@@ -183,9 +183,13 @@ def test_a_failure_of_the_moment_holds_the_operation_and_never_sends_it_to_the_f
         held = await r.run(sid, "github.create_branch", CREATE)
         assert (held.state, held.held_reason, held.answer) == ("received", "github_unavailable", None)
         assert writes(github) == []
-        github.faults()
-        op = await r.ok.gave_up(held)
-        assert "fork" not in ok(op, "github.create_branch")
+        pipeline = r.ok.pipeline
+        reason, _next_check, _session = pipeline._quota_until[held.id]
+        pipeline._quota_until[held.id] = (reason, 0.0, sid)  # the time of the next check has come
+        await pipeline.process(held.id)
+        op = await r.ok.op(held.id)
+        assert op.state == "succeeded", op.answer
+        assert op.result == {"branch": "work", "sha": refs(github, REPO)["refs/heads/main"]}
         assert acted(op) == company
         assert WORK in refs(github, REPO)
         assert refs(github, FORK) == forks
@@ -224,6 +228,9 @@ def test_the_app_changes_and_only_it_the_pull_request_it_opened(
     the fork stays with the own account."""
     github = start_github(world=forked_world())
     advance(github, REPO, "topic", {"later.txt": "later\n"})
+    own_fork = github.double.world.repo("octo-user", FORK.partition("/")[2])
+    assert own_fork is not None
+    own_fork.refs["refs/heads/mine"] = own_fork.refs["refs/heads/main"]
     advance(github, FORK, "mine", {"mine.txt": "mine\n"})
 
     async def body(r: R10) -> None:
@@ -292,7 +299,7 @@ OF_APP = {"user": {"login": BOT}, "pull_request": {}}
         "no state",
     ],
 )
-def test_which_change_of_a_pull_request_needs_the_writer(
+def test_which_change_of_a_pull_request_needs_the_writer(  # noqa: PLR0917 - the cases
     monkeypatch: pytest.MonkeyPatch,
     op_type: str,
     params: dict[str, Any],
@@ -303,15 +310,15 @@ def test_which_change_of_a_pull_request_needs_the_writer(
 ) -> None:
     if needed:
         with pytest.raises(identity.WriterNeeded) as raised:
-            change(monkeypatch, op_type, params, rights, found, writer)
+            change(monkeypatch, op_type, params, rights, found=found, writer=writer)
         assert f"{BOT} opened pull request #7" in raised.value.cause
     else:
-        change(monkeypatch, op_type, params, rights, found, writer)
+        change(monkeypatch, op_type, params, rights, found=found, writer=writer)
 
 
 def test_a_failure_of_the_moment_while_the_pull_request_is_read_is_raised(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(GitHubError) as raised:
-        change(monkeypatch, "github.update_pull_request", {"body": "Text."}, READS, BROKEN, BOT)
+        change(monkeypatch, "github.update_pull_request", {"body": "Text."}, READS, found=BROKEN, writer=BOT)
     assert raised.value is BROKEN
 
 
@@ -320,6 +327,7 @@ def change(
     op_type: str,
     params: dict[str, Any],
     rights: dict[str, Any],
+    *,
     found: Any,
     writer: str | None,
 ) -> None:

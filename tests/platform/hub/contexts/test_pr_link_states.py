@@ -345,9 +345,10 @@ def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(
         read_as(checkpoints, listed, fork=fork)
     link_pass(checkpoints)
     wg = str(checkpoints.scene.wg)
-    assert frames() == [{"wg_id": wg, "epoch": 1, "tag": forked, "watch": None, "untold": None, "fork": True}]
     [row] = [row for row in page(checkpoints, state="open")["items"] if row["tag"] == forked]
     assert row["fork"] is True
+    shown = {"watch": row["watch"], "untold": row["untold"]}
+    assert frames() == [{"wg_id": wg, "epoch": 1, "tag": forked, **shown, "fork": True}]
     link_pass(checkpoints)
     assert frames() == []
 
@@ -1544,11 +1545,11 @@ def test_a_workgroup_that_fails_is_filled_again_and_fails_the_start_when_it_stay
     clock, real, calls = Slept(), linkstates.refresh, list[int]()
     monkeypatch.setattr(linkstates, "time", clock)
 
-    def refresh(connection: Any, *values: Any) -> Any:
+    def refresh(connection: Any, *values: Any, **named: Any) -> Any:
         calls.append(1)
         if len(calls) <= linkstates.FILL_ROUNDS + 1:
             connection.execute("SELECT 1 / 0")
-        return real(connection, *values)
+        return real(connection, *values, **named)
 
     monkeypatch.setattr(linkstates, "refresh", refresh)
     with caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
@@ -1592,7 +1593,7 @@ def test_a_failed_workgroup_is_logged_and_the_pass_goes_on(
     link = linked(checkpoints, task, 1)
     tied(checkpoints, link)
 
-    def refresh(connection: Any, *_: Any) -> Any:
+    def refresh(connection: Any, *_: Any, **_named: Any) -> Any:
         connection.execute("SELECT 1 / 0")
 
     with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.contexts"):
