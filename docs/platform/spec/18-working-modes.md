@@ -202,7 +202,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   link's reason (`hub.auto_merge_state`, 02-data-model.md §2.4) and, when none is missing, orders a merge (`attempt`)
   that the device carries out at exactly the head and facts the hub decided on.
   Three refusals of one head stop it
-  (`stopped`) until a person sets the link again.
+  (`stopped`) until a person sets the link again or a new head comes.
 
 ## 9. Open
 

@@ -125,6 +125,7 @@ What the reader writes in the clear lies only in the tables of section 4.
 - `check_suite`: its state is written the same way; on the action `completed` the pull requests with that head are read (the rollup's confirmation and the merge state).
 - A check event other than a completed check suite reads a pull request only when the rollup the hub recomputed changed (for example the first failure), and at most once per 30 seconds per pull request.
 - `push` to a listed branch: the branch's head and CI are read, and every open pull request into that branch gets `mergeable_current` false (its last known `mergeable` and `mergeable_for` stay) and is read in batches (GitHub computes the merge state again after a move of the base).
+  Since #4601 the open pull requests into a branch the hub does not list are marked and read likewise, and so are those into a listed branch the reconciliation finds at another head than the kept one.
 - `push` to another branch: the pull requests with that head branch are read.
 - `issues`: the repository's count of open issues is read.
 

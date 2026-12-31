@@ -143,10 +143,10 @@ def test_a_review_that_reads_nothing_holds_the_heads_for_fifteen_minutes_only(op
 def test_a_review_started_while_the_hub_orders_one_takes_the_place_of_the_job(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Hub and session act at the same moment: the review is created after `store.step` read the task's sessions for the
-    newest pull request and before it wrote that one's job; the older one is read after it and sees the review already.
-    The next pass withdraws the job no session got, so no second review starts; the pull request that review is not of
-    gets its job then. Red on the old state: both got a job at once."""
+    """Hub and session act at the same moment: the review is created after `store.step` read the task's sessions, once
+    for all of its pull requests (`store.Once`), and before it wrote their jobs. The next pass withdraws the jobs no
+    session got, so no second review starts; the pull request that review is not of gets its job then. Red on the old
+    state: both kept their job."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
     started: list[str] = []
@@ -159,7 +159,7 @@ def test_a_review_started_while_the_hub_orders_one_takes_the_place_of_the_job(
 
     monkeypatch.setattr(machine, "decide", deciding)
     _sweep(ops, now)
-    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: None}
+    assert _kinds(ops, task) == {NEWEST: "review_1", OLDER: "review_1"}
     _sweep(ops, now + MINUTE)
     assert _kinds(ops, task) == {NEWEST: None, OLDER: None}
     assert _jobs(ops) == []
