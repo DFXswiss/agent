@@ -35,7 +35,7 @@
 <!-- for end -->
 <!-- for: op:github.rerun -->
 - Fix what your change caused, and re-run a check with `github.rerun` only when your change is not the cause.
-  A run of a workflow that did heavy work is refused, on every branch: run those tests with `test.run` (topic `tests`).
+  A run of a workflow that did heavy work is refused, on every branch: run those tests with `test.run`.
   A check of the platform's own CI (`agent/<check>`) you read with `get_task` and `ci`, and run again with `ci.rerun`.
   Its event holds the last 8 KiB of a red check; the full output is kept nowhere.
   For the full output of a check that is no whole suite, check its commit out and run there, with

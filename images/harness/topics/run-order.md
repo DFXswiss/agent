@@ -52,7 +52,7 @@ for that act alone and is no order to you to leave this order.
   A baseline that is not committed yet is no defect of that Review 1, and a light check that is red only because of it
   does not hold the script.
   Where missing images are the whole change, no file stands for a review yet: there the script runs first.
-  The new images are more than CSV, so their head needs a new Review 1, unless a visual review approves them (above).
+  The new images are more than CSV, so their head needs a new Review 1, unless a visual review approves them.
 
 ## Heavy runs
 
