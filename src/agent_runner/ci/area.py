@@ -20,8 +20,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 | `build` | `owner`, `key`, `archive`, `build` (repo, branch, sha, cpus, timeout_seconds, max_bytes) | `check_id` |
 | `budgets` | `budgets`, `apps`, `owners` (ADR-1051) | the hub's shared view of the controller's GitHub budgets |
 | `retry` | `org`? | `retry`: the hub's schedule (`ci_retry` of the device state) or None; `org`: the named one |
-| `starts` | - | `starts`: the hub's open starts of heavy checks (`ci.starts`; none while its switch is off), `action` |
+| `starts` | - | `starts`: the hub's open starts of checks (`ci.starts`; none while its switch is off), `action` |
 | `start_end` | `start_id`, `outcome` (`taken`, `refused`), `reason` | `state`: the hub ended it once; `automatic` |
+| `reports` | `repo`, `sha` | what the hub holds of the controller's own check runs and statuses there (`ci.reports`) |
 
 - **cpus** (owner rule of 2026-12-14): the size of a CI VM is its number of CPU cores; the sizes and their RAM come only
   from `agent_runner.vm_size`, which reads the catalogue `contracts/vm/packages.json`: a size of the table of the
@@ -33,7 +34,7 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
 
 - **retry** (contracts/changes/CI-RETRY.md, KONZEPT E-76): the field `ci_retry` of the hub's latest device state,
   handed over unchanged once its shape fits (`schedule_of`: `attempts`, `backoff_s`, `reasons` and, when sent,
-  `uncounted` and `heavy` in their bounds), else None - also from an older hub; before the first device state after a
+  `uncounted` in its bounds), else None - also from an older hub; before the first device state after a
   start of the runner it refuses `not_ready` (not known yet). The area decides nothing about it: the hub chose the
   schedule, the controller carries it out, and without it repeats nothing. A controller whose links lead to an
   organization's page names that organization as its configuration writes it (`org`: the ID, the unique name or a former
@@ -185,6 +186,7 @@ from psycopg.rows import dict_row
 from agent_runner import bulkio, vm_size
 from agent_runner.admission import CI, REASONS
 from agent_runner.ci import keep as ci_keep
+from agent_runner.ci import reports as ci_reports
 from agent_runner.ci import starts as ci_starts
 from agent_runner.ci.build import COPY_SCRIPT, IMAGE_PATH, external_command
 from agent_runner.ci.build import SHA as BUILD_SHA
@@ -492,8 +494,8 @@ def schedule_of(value: object) -> dict[str, Any] | None:
     """The hub's field `ci_retry` (`contracts/api/device-state.response.json`) when its shape fits the contract - the
     bounds are the contract's, so a field the hub could not have sent is not handed on - else None (module docstring,
     **retry**). It is passed on as it came: which reasons, how many runs and how long between them is the hub's. The
-    reasons whose runs do not count (`uncounted`) and the schedule of a heavy check (`heavy`) are handed on only when
-    the hub sent them."""
+    reasons whose runs do not count (`uncounted`) are handed on only when the hub sent them; the schedule of a heavy
+    check an older hub sends (`heavy`) is read past, since none runs in the CI (ADR-4552)."""
     if not isinstance(value, Mapping):
         return None
     waits = value.get("backoff_s")
@@ -511,16 +513,11 @@ def schedule_of(value: object) -> dict[str, Any] | None:
         if not _reasons(value["uncounted"]):
             return None
         found["uncounted"] = list(value["uncounted"])
-    if "heavy" not in value:
-        return found
-    heavy = _runs_of(value["heavy"])
-    return None if heavy is None else {**found, "heavy": heavy}
+    return found
 
 
-def _runs_of(value: object) -> dict[str, Any] | None:
+def _runs_of(value: Mapping[str, Any]) -> dict[str, Any] | None:
     """`{attempts, reasons}` of a schedule (`schedule_of`) within the contract's bounds, else None."""
-    if not isinstance(value, Mapping):
-        return None
     runs, reasons = value.get("attempts"), value.get("reasons")
     if not _count(runs, 1, ATTEMPTS_MAX) or not isinstance(reasons, list) or not _reasons(reasons):
         return None
@@ -726,8 +723,11 @@ class Area:
     """The hub's placement of a check on another device with room (`agent_runner.ci.placed.Placer`, ML-20); None:
     every check runs on this device."""
     starts: Any = None
-    """The hub's starts of heavy checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
+    """The hub's starts of checks (`agent_runner.ci.starts.HubStarts`); None while the device is not enrolled
     (`starts` and `start_end` are `unknown_op`)."""
+    reports: Any = None
+    """The hub's record of the controller's own reports (`agent_runner.ci.reports.HubReports`); None while the device is
+    not enrolled (`reports` is `unknown_op`)."""
     keep: runkeep.Folder | None = None
     """Where the area keeps its checks over a restart of the runner (`ci.keep`, `take_up`); None: a restart ends them
     (the areas of the central builds and the measuring runs)."""
@@ -762,6 +762,7 @@ class Area:
             "retry": self.retry,
             "starts": self.hub_starts,
             "start_end": self.start_end,
+            "reports": self.hub_reports,
         }
         handler = handlers.get(op)
         if handler is None:
@@ -799,6 +800,18 @@ class Area:
             raise LinkRefused("request_invalid")
         state, automatic = await self.starts.end(ident, str(outcome), None if reason is None else str(reason))
         return {"state": state, "automatic": automatic}
+
+    async def hub_reports(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
+        """What the controller reported on the commit `sha` of `repo`, as the hub holds it (`ci.reports.HubReports`), so
+        the controller never reads GitHub for it (KONZEPT E-93); `unknown_op` while the device is not enrolled,
+        `hub_unavailable` when the hub did not answer, `request_invalid` for another body."""
+        if self.reports is None:
+            raise LinkRefused("unknown_op")
+        repo, sha = repo_name(body.get("repo")), body.get("sha")
+        if repo is None or not isinstance(sha, str) or ci_reports.SHA.fullmatch(sha) is None:
+            raise LinkRefused("request_invalid")
+        found: Mapping[str, Any] = await self.reports.read(repo.lower(), sha)
+        return found
 
     async def github_budgets(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
         """The controller's GitHub budgets, its App's webhook events and the open pull requests per owner to the hub

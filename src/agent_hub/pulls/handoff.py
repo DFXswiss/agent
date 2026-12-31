@@ -30,15 +30,18 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
   workflow name the reader wrote stays; a new run (a re-run has a new ID) takes the workflow of its check suite's row
   (`check_run.check_suite.id`) where the hub holds it, so it replaces the earlier run of its name in that workflow, else
-  it is stored with workflow `''`. The rollup counts only the newest run of a name (`derive.counted_results`), so an
-  earlier run whose row a re-run could not take counts no more. Then the CI rollup (`agent_hub.pulls.derive`) of every
-  pull request and listed branch with that head is computed again. A suite is named by its app and a new one is stored
-  with workflow `''`, so the suites of one app on one head (one per GitHub Actions workflow) share one row, the newest
-  suite wins; suites do not count in the rollup, and the reader writes the workflow names on its reads (a gap of
-  ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the page of the pull request
-  (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head: it writes nothing and queues no read, and neither
-  does the App's own check suite, which ends with every such run; the App's verdicts (`agent/approval`, `agent/<name>`)
-  each come as a check run of their own.
+  it is stored with workflow `''`. Of two runs of one name in one workflow the one with the higher ID keeps the row,
+  whatever their times: an earlier run that ends late takes it from no newer one that runs. The rollup counts only the
+  newest run of a name (`derive.counted_results`), so an earlier run whose row a re-run could not take counts no more.
+  A run that does not prove who posted it (`agent_hub.dfx_app.display.apart`) gets a row of its own and counts beside
+  the others of its name (`derive.apart`), so it neither takes nor hides another App's result. Then the CI rollup
+  (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named
+  by its app and a new one is stored with workflow `''`, so the suites of one app on one head (one per GitHub Actions
+  workflow) share one row, the newest suite wins; suites do not count in the rollup, and the reader writes the workflow
+  names on its reads (a gap of ADR-1137, kept on purpose). A check run of the hub's own App that only shows a run on the
+  page of the pull request (`agent_hub.dfx_app.display`, ADR-3794) is no check of the head: it writes nothing and queues
+  no read, and neither does the App's own check suite, which ends with every such run; the App's verdicts
+  (`agent/approval`, `agent/<name>`) each come as a check run of their own.
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was current is marked not current (`mergeable_current`
@@ -96,7 +99,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import derive, linked, tasks, told
+from agent_hub.pulls import derive, leftovers, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -240,6 +243,8 @@ class Check:
     completed_at: datetime | None
     updated_at: datetime | None
     suite_id: int | None = None
+    apart: bool = False
+    """A run that does not prove who posted it (`display.apart`): it gets a row of its own (`derive.apart`)."""
 
 
 # --- the payload's fields ----------------------------------------------------------------------------------------
@@ -355,7 +360,8 @@ def check_of(event: str, payload: Mapping[str, Any]) -> Check | None:
     if event == "check_run":
         started, completed = _time(item.get("started_at")), _time(item.get("completed_at"))
         suite = _int(_obj(item.get("check_suite")).get("id"), GITHUB_ID_MAX)
-        return Check(event, sha, name, status, conclusion, github_id, started, completed, completed or started, suite)
+        times = started, completed, completed or started
+        return Check(event, sha, name, status, conclusion, github_id, *times, suite, display.apart(item))
     return Check(event, sha, name, status, conclusion, github_id, None, None, _time(item.get("updated_at")))
 
 
@@ -388,16 +394,42 @@ def _pulls(connection: Any, repo: Repo, where: str, params: Sequence[object]) ->
     return [dict(zip(PULL_COLUMNS, row, strict=True)) for row in rows]
 
 
-def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
+def _rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.CheckRow]:
+    """The rows of `hub.core_check` the CI rollup of a head reads."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    rows = [derive.CheckRow(*row) for row in found]
-    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
+    return [derive.CheckRow(*row) for row in found]
+
+
+def _rollup(rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows`, only the newest run of a name counted (`derive.counted_results`), the hub's own statuses
+    and those of the contexts `heavy` left out (`derive.counts_as_check`)."""
+    counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
+    return derive.rollup(derive.counted_results(counted))
+
+
+def _pull_ci(
+    connection: Any, repo_id: UUID, head_sha: str, rows: Sequence[derive.CheckRow]
+) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its `rows`: what a heavy check left there does not count
+    (`leftovers.of_head`)."""
+    asked = leftovers.possible((row.kind, row.name) for row in rows)
+    return _rollup(rows, leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset())
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its rows of `hub.core_check` (`_pull_ci`)."""
+    return _pull_ci(connection, repo_id, head_sha, _rows(connection, repo_id, head_sha))
+
+
+def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of a listed branch at `head_sha`: a branch has no base that names a heavy check, so every status counts,
+    also at a commit that is the head of a pull request, as the reader's reconciliation counts it
+    (`agent_hub.pulls.store.write_branch`)."""
+    return _rollup(_rows(connection, repo_id, head_sha))
 
 
 def _state_change(old: str | None, new: str) -> str | None:
@@ -565,7 +597,9 @@ def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:
 def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
     """The workflow a new row of `check` is stored with: for a run, the workflow of its check suite's row where the
     hub holds that suite (`check_run.check_suite.id`, a name the reader wrote), so a re-run takes the row of the earlier
-    run of its name in that workflow; else `''`."""
+    run of its name in that workflow; else `''`. A run that stands apart takes no other run's row (`derive.apart`)."""
+    if check.apart:
+        return derive.apart(check.github_id)
     if check.kind != "check_run" or check.suite_id is None:
         return ""
     row = connection.execute(
@@ -601,8 +635,10 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
         " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
         " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
-        " WHERE hub.core_check.updated_at IS NULL OR EXCLUDED.updated_at IS NULL"
-        " OR hub.core_check.updated_at <= EXCLUDED.updated_at RETURNING id",
+        " WHERE CASE WHEN EXCLUDED.kind = 'check_run' AND hub.core_check.github_id IS NOT NULL"
+        " THEN hub.core_check.github_id <= EXCLUDED.github_id"
+        " ELSE hub.core_check.updated_at IS NULL OR EXCLUDED.updated_at IS NULL"
+        " OR hub.core_check.updated_at <= EXCLUDED.updated_at END RETURNING id",
         (
             new_id(now),
             repo.org_id,
@@ -628,13 +664,16 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
-    ADR-1191)."""
-    ci, counts = head_ci(connection, repo.id, head_sha)
+    ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
+    (`branch_ci`, `head_ci`)."""
+    rows = _rows(connection, repo.id, head_sha)
+    ci, counts = _rollup(rows)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    ci, counts = _pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
@@ -810,7 +849,7 @@ def _push(hand: Hand) -> list[Read]:
         if after is not None:
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
-            ci, counts = head_ci(connection, repo.id, after)
+            ci, counts = branch_ci(connection, repo.id, after)
             connection.execute(
                 "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s"
                 " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s"

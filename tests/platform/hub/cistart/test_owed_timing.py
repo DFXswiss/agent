@@ -5,7 +5,8 @@ The estate is that of the routes' timing test (`test_routes_timing.seed`: 50 rep
 and the starts of `VOLUME`), its measured repository made one whose light checks the platform runs, with `OPEN` open
 pull requests reviewed clean, `CHECKS` checks on every head and the status `agent/ci` pending on every second one and
 final from before the review on every fourth one, whose starts are then read too, so a pass finds more owed heads than
-it takes (`jobs.PASS_LIMIT`)."""
+it takes (`jobs.PASS_LIMIT`). Every head has `CHECKS` check runs in the mirror as well, half of them of the aggregate's
+name and the newest of those queued, so none of them says that the checks began, among 200,000 of other commits."""
 
 from __future__ import annotations
 
@@ -21,6 +22,7 @@ import pytest
 from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
 from agent_hub.db.pool import transaction
+from agent_hub.dfx_app import display
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
 from tests.platform.hub.cistart.test_routes_timing import REPO, SEEDED, seed
 from tests.platform.hub.conftest import HubDatabase
@@ -54,6 +56,15 @@ OWING = (
     " SELECT gen_random_uuid(), org_id, repo_id, head_sha, 'status', %(status)s, 'completed', 'success', 1,"
     f" %(now)s - interval '2 hours' FROM hub.core_pull WHERE repo_id = {MINE} AND number <= %(pulls)s"
     " AND number %% 4 = 1",
+    f"UPDATE hub.core_repo SET github_id = 7 WHERE id = {MINE}",
+    "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, status, fact_digest, seq,"
+    " as_of, written_at, source, owner) SELECT number * 1000 + k, 7, head_sha, CASE WHEN k %% 2 = 0 THEN %(status)s"
+    " ELSE 'check-' || k END, 3, %(app)s, CASE WHEN k = 2 THEN 'in_progress' ELSE 'queued' END, sha256('f'), 1,"
+    " %(now)s, %(now)s, 'delivery', lower(split_part(%(repo)s, '/', 1)) FROM hub.core_pull,"
+    f" generate_series(1, %(checks)s) AS k WHERE repo_id = {MINE} AND number <= %(pulls)s",
+    "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, status, fact_digest, seq, as_of,"
+    " written_at, source, owner) SELECT 10000000 + k, 8, md5(k::text) || '00000000', %(status)s, %(app)s, 'completed',"
+    " sha256('f'), 1, %(now)s, %(now)s, 'delivery', 'other' FROM generate_series(1, 200000) AS k",
 )
 
 
@@ -73,10 +84,11 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
 ) -> None:
     hub = checkpoints.outbox.hub
     values = seed(checkpoints, owner) | {"pulls": OPEN, "checks": CHECKS, "status": light.STATUS}
+    values |= {"app": display.app()[0]}
     for statement in OWING:
         owner.execute(statement, values)
     monkeypatch.setattr(light, "PLATFORM", {REPO: ("checks", "format")})
-    quiet(migrated_db, *SEEDED, "hub.core_check", "hub.core_review")
+    quiet(migrated_db, *SEEDED, "hub.core_check", "hub.core_review", "hub.gh_check_run")
     now = hub.clock()
 
     def planned(statement: str, asked: dict[str, Any]) -> None:
@@ -84,6 +96,7 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
         print(plan)
         assert "seq scan on ci_start" not in plan.lower(), plan
         assert "seq scan on core_check" not in plan.lower(), plan
+        assert "seq scan on gh_check_run" not in plan.lower(), plan
 
     planned(jobs.OWED[True], jobs.params(now))
 
@@ -111,6 +124,15 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
             assert light_begun.has_begun(connection, kept, 2, now, records=True)
 
     _each_call("whether the light checks of a head have begun", begun)
+    owner.execute(
+        "UPDATE hub.gh_check_run SET status = 'in_progress' WHERE repository_id = 7 AND id = %s", (3 * 1000 + CHECKS,)
+    )
+
+    def begun_by_run() -> None:
+        with transaction(hub.pool) as connection:
+            assert light_begun.has_begun(connection, kept, 3, now, records=True)
+
+    _each_call("the same by the head's newest check run", begun_by_run)
 
 
 @pytest.mark.timing

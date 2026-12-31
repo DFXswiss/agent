@@ -53,6 +53,8 @@ workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#
 organization of its owner serves it: that organization, as the last access decision of its main session found it
 (`agent_hub.models.access.POOL`). A login of one of its subscriptions continues the task, never the owner's own access
 (ADR-371 section 1).
+`agent_program` is the agent program the task runs, sent for every task (contracts/changes/TASK-AGENT-PROGRAM.md): a
+client reads it and assumes no program for a task without a `combination`.
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
 `model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
@@ -103,6 +105,7 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.models.names import label_sql
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
+from agent_hub.scheduler.sessionvms import program_sql
 from agent_hub.sessions.controls import INTERRUPTIBLE
 from agent_hub.sessions.derive import (
     CLOSED,
@@ -250,7 +253,8 @@ _TASK_COLUMNS_REST = (
     f" CASE WHEN t.state = 'failed' AND t.agent_profile->>'name' = '{ORCHESTRATOR}'"
     " AND t.state_reason IN ('model_access_unavailable', 'combination_unavailable') THEN"
     " (SELECT a.cause->>'pool_org' FROM hub.session_access a WHERE a.session_id = (SELECT s.id FROM hub.session s"
-    " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END"
+    " WHERE s.task_id = t.id AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1)) END,"
+    f" (SELECT {program_sql('p')} FROM (SELECT NULL::uuid AS id, t.id AS task_id) p)"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -271,7 +275,11 @@ the task's live work logs, `agent_hub.worklogs.store`, read from `task.spent_sec
 likewise only while the feature is on), and its start and due
 date (ADR-906 section 5; `start_date`, `due_date`: calendar days `YYYY-MM-DD`, null without one; likewise only while
 the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_id` and `points`, null without one,
-`agent_hub.workplan`; likewise only while the feature is on). The rank of a task
+`agent_hub.workplan`; likewise only while the feature is on), then the organization that serves a hosted orchestrator
+(`serving_org_id`, module docstring), and last the agent program the task runs (`agent_program`, always: the one of its
+combination, else what the hub runs a task without one with - `agent_hub.scheduler.sessionvms.program_sql` of a session
+without a combination of its own, the one derivation every placement uses, read in the row's own statement). The rank
+of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""
 SESSION_FIELDS = (
@@ -433,7 +441,8 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due, sprint, points, serving = row[base + 21 :]
+    start, due, sprint, points, serving, program = row[base + 21 :]
+    found["agent_program"] = program
     if combination is not None:
         found["combination"] = combination
     if serving is not None:

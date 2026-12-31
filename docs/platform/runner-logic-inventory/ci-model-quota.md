@@ -166,7 +166,7 @@
 - where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
 - names: `agent_runner.ci.area:Area.check`, `agent_runner.ci.area:KEEP_S`, `agent_runner.ci.area:Area.checks`, `agent_runner.ci.controller:Controller._follow`
 - kind: local-state, retry-policy
-- decides: a second request with the same key joins a check for 3600 s unless it was superseded; after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command (the hub sends no `heavy` part any more, ADR-1929).
+- decides: a second request with the same key joins a check for 3600 s unless it was superseded; after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a rerun or a person's new command, a heavy one never (ADR-4552).
 - inputs: memory of the area.
 - hub knows today: the outcome only.
 - two devices differ: not shared at all; a reboot of one device loses its running CI work, a restart of its runner does not.

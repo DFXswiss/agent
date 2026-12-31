@@ -32,6 +32,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import Job
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import policy as merging_policy
+from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import limits as operation_limits
 from agent_hub.registry import (
     DECISION_FIELDS,
@@ -243,6 +244,31 @@ def test_the_one_apps_tokens_are_in_place_before_merging_starts(
     assert [name for name, _ in seen] == ["merge_assessment", "job"]
     assert all(found is tokens for _, found in seen)
     assert isinstance(tokens, HubTokens) if configured else tokens is None
+
+
+def test_the_notification_worker_is_bound_before_the_live_service_takes_a_device(
+    hub_config: HubConfig, hub_pool: HubPool, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device signal right after the start finds its subscribers at work (ADR-4581): the context of the notification
+    worker is bound before the live service starts, not by the first run of the job `notifications.bind_context`."""
+    bound_at_start: list[object] = []
+    original = StreamService.start
+
+    async def start(self: StreamService) -> None:
+        # work queued now runs only with a bound context; an unbound worker drops it
+        notification_signals.queue(bound_at_start.append)
+        await original(self)
+
+    monkeypatch.setattr(StreamService, "start", start)
+    notification_signals.bind(None)
+    try:
+        app = create_app(hub_config, pool=hub_pool, clock=clock, jobs=[], run_jobs=True)
+        with TestClient(app, base_url=hub_config.public.origin):
+            notification_signals.wait()
+            assert bound_at_start == [app.state.hub]
+    finally:
+        notification_signals.wait()
+        notification_signals.bind(None)
 
 
 def test_the_build_discovers_the_registries_of_the_device_state(

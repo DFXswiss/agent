@@ -44,6 +44,7 @@ import { usePullsScope } from '../pulls/parts';
 import { AgeFilter } from './age';
 import { EVERY_KEYS, Head, KIND_KEY, OPEN_FILTER_KEYS, OpenRow, queryOf, useEveryFilters } from './EveryOpenPull';
 import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
+import { FormerLists } from './FormerLists';
 import { onePageAddress } from './onePage';
 import { useOrgRead, usePersonFilter, withPerson } from './OpenPullsScreen';
 import { PersonWorkgroup } from './PersonWorkgroup';
@@ -143,6 +144,7 @@ export function EveryOpenScreen() {
           {release && <Release org={org} wg={named.wg} />}
           {person !== null && <PersonWorkgroup wg={named.wg} />}
           <AgeFilter />
+          <FormerLists />
           {answer !== null && answer.total !== null && (
             <p className="text-sm text-gray-700" data-testid="pulls.open.total" data-total={answer.total}>
               {t(answer.total === 1 ? 'pulls.every.total.one' : 'pulls.every.total', {

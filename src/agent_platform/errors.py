@@ -1043,9 +1043,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "again once they are switched on."
     ),
     ("hub_refused", "ci_start_action_off"): (
-        "Starting heavy checks as a platform action is switched off on this hub, or the hub does not have it yet; "
+        "Starting light checks as a platform action is switched off on this hub, or the hub does not have it yet; "
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
-        "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
+        "write access starts them with the comment `/agent-ci run <head sha> <check> ...` on the pull request, and "
         "run the command again once it is switched on."
     ),
     ("invalid_argument", "run_unknown"): (
@@ -1141,6 +1141,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and its verdict recorded (`review.verdict` of a session), then run the command again. An admin of the "
         "organization starts the checks without it with `agent-platform pr ci-start <pull> --head <sha> "
         "--past-review`; the audit names that."
+    ),
+    ("hub_refused", "ci_start_unknown_check"): (
+        "A named check is heavy in `.agent/ci.json` on the base branch, and no heavy check runs in the CI; nothing was "
+        "started. Run the command again with `--check` for the checks of kind light only; the result of a heavy one "
+        "comes from a row of the recorded heavy runs. No repetition starts it while the base names it heavy."
     ),
     ("hub_refused", "ci_start_duplicate"): (
         "A start of this head waits for the CI controller already; nothing was started. It is taken on the "

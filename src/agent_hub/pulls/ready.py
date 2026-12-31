@@ -9,6 +9,8 @@ This job builds only what a merge waits for (`hubfacts.READY_RANK`: a live merge
 moved head, a head with a clean Review 1), the ones an event just named first (`agent_hub.pulls.told`), several at a
 time, and decides each of them right after its build (`hubfacts.build_told`).
 An event begins its pass at once (`agent_hub.jobs.wake`); its interval is only the net below.
+While nothing of these is due it builds a few overdue facts of any other open pull request, a draft included, so all of
+them stay within `hubfacts.BOUND_S` (`hubfacts.OVERDUE_PER_CALL`), but none while the budget is below `RESERVE`.
 
 - It reads GitHub with a client of its own on an event loop of its own, but with the reader's rate guard: both spend
   one budget, and while the guard holds the reader this job builds nothing, too.

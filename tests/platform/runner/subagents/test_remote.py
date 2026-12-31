@@ -1184,6 +1184,21 @@ def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acce
     run(rig, body)
 
 
+def test_a_daemon_that_ends_leaves_a_child_placed_here_to_the_next_one(rig: Rig) -> None:
+    """A start begun once the restart is decided would be cut off and fail `device_shutdown` (ADR-3021, Limits)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child = uuid7()
+        stopping = asyncio.Event()
+        stopping.set()
+        found.controller.env.context = SimpleNamespace(stopping=stopping)
+        assert found.controller._placed(placed_desired(child), {child: []}, set()) is True  # no orphan either
+        assert child not in found.controller.remote.placing
+
+    run(rig, body)
+
+
 def test_a_child_placed_here_waits_for_its_request_and_takes_only_its_parents(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

@@ -33,8 +33,8 @@ test('route:/o/:org/w/:wg/pulls', async ({ volume }, info) => {
     id: 'route:/o/:org/w/:wg/pulls',
     // every pull request: without the two filters the page starts with the reader's own older than 24 hours
     path: orgPath(volume.data, `/w/${volume.data.wg}/pulls?person=all&age=all`),
-    // the hub's figure of the workgroup's open ones, the way to their list
-    ready: (page) => page.getByTestId('pulls.summary.link.open'),
+    // the hub's figure of the workgroup's open ones, the way to their list, which stands before its number is read
+    ready: (page) => page.locator('[data-testid="pulls.summary.link.open"][data-count]'),
     primary: (page) => page.getByTestId('open-pulls.title'),
   });
   // the links of unknown state are a figure of their own, a part of it for each of the four reasons, and each figure

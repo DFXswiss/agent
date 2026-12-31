@@ -1924,7 +1924,7 @@
             ],
             "additionalProperties": false
           },
-          "description": "the first files with size and SHA-256; count and bytes are of all files"
+          "description": "the first files with size and SHA-256, at most 100 and at most 16 KiB of entries as JSON; count and bytes are of all files"
         },
         "missing": {
           "type": "array",
@@ -1934,7 +1934,7 @@
             "minLength": 1,
             "maxLength": 4096
           },
-          "description": "the first named paths no file was found at, and entries left out below a named folder (a link, a special file, a protected name); missing_count is of all"
+          "description": "the first named paths no file was found at, at most 100 and at most 16 KiB of names as JSON, and entries left out below a named folder (a link, a special file, a protected name); missing_count is of all"
         },
         "missing_count": {
           "$ref": "../common.json#/$defs/count"
@@ -9336,7 +9336,7 @@
       "minItems": 1,
       "maxItems": 20,
       "uniqueItems": true,
-      "description": "the names of the checks that run again, light or heavy"
+      "description": "the names of the light checks that run again; a heavy check never runs in the CI (ADR-4552)"
     },
     "params_ci_rerun": {
       "type": "object",

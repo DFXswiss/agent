@@ -52,6 +52,22 @@ describe('useFreshReload', () => {
     expect(later).toHaveBeenCalledTimes(1);
   });
 
+  it('reads on the interval what `timed` names, and everything when visible again and after a reconnect', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const store = createStore();
+    const reload = vi.fn();
+    const timed = vi.fn();
+    renderHook(() => useFreshReload(store, reload, 1000, { timed }));
+    act(() => vi.advanceTimersByTime(1000));
+    expect([reload.mock.calls.length, timed.mock.calls.length]).toEqual([0, 1]);
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    act(() => store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    expect([reload.mock.calls.length, timed.mock.calls.length]).toEqual([2, 1]);
+    visibility('hidden');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(timed).toHaveBeenCalledTimes(1);
+  });
+
   it('reads when the window gets the focus only when asked to, and never while hidden', () => {
     const store = createStore();
     const plain = vi.fn();

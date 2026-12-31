@@ -1252,14 +1252,16 @@ def ci_state(
                     and is_unexpanded_github_expression(c.get("name"))
                 )
             ]
-            latest_by_name: dict[str, Mapping] = {}
+            # Only a newer run of the same App replaces one, as below.
+            latest_by_name: dict[tuple, Mapping] = {}
             for candidate in matches:
                 check_name = candidate.get("name")
                 if not isinstance(check_name, str):
                     continue
-                previous = latest_by_name.get(check_name)
+                key = (_field(candidate, "app", "id"), check_name)
+                previous = latest_by_name.get(key)
                 if previous is None or candidate.get("id", 0) > previous.get("id", 0):
-                    latest_by_name[check_name] = candidate
+                    latest_by_name[key] = candidate
             accepted = (
                 {"success", "skipped", "neutral"}
                 if a38_accepts_skipped_or_neutral(

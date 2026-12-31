@@ -51,6 +51,7 @@ def test_the_process_histogram_has_every_route_and_the_bound_of_100_ms() -> None
         "overview",
         "open_history",
         "open_all",
+        "states",
         "records",
         "findings",
         "repairs",

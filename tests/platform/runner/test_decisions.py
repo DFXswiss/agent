@@ -15,8 +15,10 @@ import pytest
 
 from agent_hub.device import decisions as hub_decisions
 from agent_runner import decisions
+from agent_runner.config import Config
 from agent_runner.decisions import reconcile
 from agent_runner.selfcheck import check
+from agent_runner.vm.pool import DecidedVmSettings
 from tests.platform.runner import decided
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -223,10 +225,11 @@ def test_the_step_takes_each_device_state(tmp_path: Path) -> None:
     asyncio.run(reconcile.decisions_step(run, ask=ask))  # the same again
     assert (asked, len(run.context.log.lines)) == ([], 1)
 
-    changed = {**decided.PLATFORM, "idle.session_s": 900}
+    changed = {**decided.PLATFORM, "idle.workvm_s": 900}
     run.desired = {"state": "active", "decisions": section(changed)}
     asyncio.run(reconcile.decisions_step(run, ask=ask))
-    assert (decisions.require("idle.session_s"), decisions.read(tmp_path)) == (900, changed)
+    assert (decisions.require("idle.workvm_s"), decisions.read(tmp_path)) == (900, changed)
+    assert run.context.log.lines[-1] == f"runner.decisions changed leaves={len(changed)} names=idle.workvm_s\n"
     assert asked == [reconcile.REASON]
     assert reconcile.REASON in check.ASKED_REASONS
 
@@ -249,6 +252,63 @@ def test_the_step_takes_each_device_state(tmp_path: Path) -> None:
     run.desired = None  # a pending device: nothing to take
     asyncio.run(reconcile.decisions_step(run, ask=ask))
     assert decisions.current() is None
+
+
+def test_the_idle_times_that_give_way_to_waiting_sessions_restart_nothing(tmp_path: Path) -> None:
+    """2026-12-31: the hub shortens `idle.session_s` and `idle.vm_s` while sessions wait for room and names the stored
+    ones afterwards (ADR-4588); no decision changed, and yet every runner restarted itself up to three times an hour.
+    The values are held and kept at once, and only another changed leaf asks for the restart."""
+    asked: list[str] = []
+
+    async def ask(_context: object, reason: str, _failed: float) -> bool:
+        asked.append(reason)
+        return True
+
+    decided.install()
+    stored = dict(decided.PLATFORM)
+    pressed = {**stored, "idle.session_s": 300, "idle.vm_s": 300}
+    run = _run(tmp_path, None, [])
+    for values in (pressed, stored, pressed, stored):
+        run.desired = {"state": "active", "decisions": section(values)}
+        asyncio.run(reconcile.decisions_step(run, ask=ask))
+        assert decisions.current() == decisions.read(tmp_path) == values
+    assert asked == []
+    named = f"runner.decisions changed leaves={len(stored)} names=idle.session_s,idle.vm_s\n"
+    assert run.context.log.lines == [named] * 4
+
+    run.desired = {"state": "active", "decisions": section({**pressed, "pool.workvm": 0})}
+    asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert asked == [reconcile.REASON]
+
+
+def test_the_leaves_that_need_no_restart_are_read_at_each_use() -> None:
+    """`decisions.READ_AT_USE` is only right while the areas read these values anew: the configuration and the settings
+    of the daemon's VM manager, built once, follow a changed value. They are the leaves the hub shortens."""
+    config = object.__new__(Config)
+    settings = object.__new__(DecidedVmSettings)
+    object.__setattr__(settings, "_config", config)
+    for seconds in (300, 1800):
+        decided.install({"idle.session_s": seconds, "idle.vm_s": seconds})
+        assert (config.session_idle_seconds, settings.vm_idle_seconds) == (seconds, seconds)
+    assert {f"idle.{name}" for name in hub_decisions.GIVES_WAY} == decisions.READ_AT_USE
+
+
+def test_a_pending_restart_is_asked_for_when_only_the_idle_times_change(tmp_path: Path) -> None:
+    """A restart for a changed decision the bound held back stays pending over a change that needs none itself."""
+    answers = [False, True]
+    asked: list[str] = []
+
+    async def ask(_context: object, reason: str, _failed: float) -> bool:
+        asked.append(reason)
+        return answers.pop(0)
+
+    decided.install()
+    run = _run(tmp_path, None, [])
+    for changes in ({"pool.workvm": 0}, {"pool.workvm": 0, "idle.vm_s": 300}):
+        run.desired = {"state": "active", "decisions": section({**decided.PLATFORM, **changes})}
+        asyncio.run(reconcile.decisions_step(run, ask=ask))
+    assert asked == [reconcile.REASON] * 2
+    assert getattr(run.context, reconcile.PENDING) is False
 
 
 def test_a_new_daemon_beside_an_older_hub_reports_the_missing_decisions_once(tmp_path: Path) -> None:
@@ -277,7 +337,7 @@ def test_a_restart_the_bound_holds_back_is_asked_for_again_until_it_comes(tmp_pa
         return answers.pop(0)
 
     decided.install()
-    run = _run(tmp_path, {"state": "active", "decisions": section({**decided.PLATFORM, "idle.vm_s": 900})}, [])
+    run = _run(tmp_path, {"state": "active", "decisions": section({**decided.PLATFORM, "pool.workvm": 0})}, [])
     for _ in range(4):
         asyncio.run(reconcile.decisions_step(run, ask=ask))
     assert asked == [reconcile.REASON] * 3

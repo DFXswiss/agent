@@ -29,6 +29,7 @@ from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import OFF
+from agent_hub.pulls import leftovers
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import support
@@ -153,6 +154,20 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     assert (found["state"], found["reason"], found["attempt"]) == ("waiting", "executor_unavailable", None), found
     scene.run()
     assert len(scene.built) == 1  # fresh: nothing due
+
+
+@pytest.mark.parametrize("doubted", [40, 41])
+def test_a_merge_commit_s_run_whose_app_contradicts_itself_replaces_no_other(scene: Scene, doubted: int) -> None:
+    """Review 2 of #4535: of two runs of one name the build kept the newer alone, so the failure of 40 was in no row."""
+    runs: list[dict[str, Any]] = [
+        {"name": "build", "status": "completed", "conclusion": conclusion, "id": ident}
+        | ({checks.APART: True} if ident == doubted else {})
+        for ident, conclusion in ((40, "failure"), (41, "success"))
+    ]
+    scene.run(built(merge=(MERGE, runs, [])))
+    assert scene.desk.rows(
+        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s ORDER BY github_id", MERGE
+    ) == [(40, "failure"), (41, "success")]
 
 
 REVIEWED = (
@@ -569,6 +584,49 @@ def test_the_named_checks_over_the_kept_rows(checks: tuple[Any, ...], read: bool
     assert hubfacts.named_checks(("e2e",), kept) == expected
     assert hubfacts.named_checks((), kept) == "none"
     assert hubfacts.facts_of(kept, Conditions(0, ("e2e",), 0)).named_checks == expected
+
+
+@pytest.mark.parametrize(
+    ("names", "read", "expected"),
+    [
+        (("agent/coverage",), True, "success"),
+        (("e2e", "agent/coverage"), True, "success"),
+        (("agent/format", "agent/coverage"), True, "missing"),
+        (("agent/coverage",), False, "failure"),  # the checks did not read in the build
+    ],
+)
+def test_a_link_that_names_a_heavy_check_does_not_wait_for_it(
+    names: tuple[str, ...], read: bool, expected: str
+) -> None:
+    """ADR-4552: a heavy check of the base's definition never runs, so a link that names it waited for ever; its other
+    named checks hold as before, and the heavy names change no facts key."""
+    rows = (("check_run", "e2e", "completed", "success"),)
+    plain = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT}, read, rows)
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, read, rows)
+    assert hubfacts.named_checks(names, kept) == expected
+    assert hubfacts.named_checks(("agent/coverage",), plain) == ("missing" if read else "failure")
+    found = hubfacts.facts_of(kept, Conditions(0, names, 0))
+    assert found.named_checks == expected
+    unnamed = Conditions(0, (), 0)
+    assert hubfacts.facts_of(kept, unnamed).facts_key == hubfacts.facts_of(plain, unnamed).facts_key
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion", "expected"),
+    [("completed", "failure", "failure"), ("in_progress", None, "pending"), ("completed", "success", "success")],
+)
+def test_a_check_run_of_a_named_heavy_check_still_counts(status: str, conclusion: str | None, expected: str) -> None:
+    """Review 2 of #4599: another App may report under the name of a heavy check, and the stored checks do not say
+    which App did, so its run counts for the link; the status beside it is a leftover and does not. Red before: the
+    name was dropped with all that stood under it."""
+    rows = (
+        ("check_run", "agent/coverage", status, conclusion),
+        ("status", "agent/coverage", "completed", "error"),
+    )
+    kept = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, True, rows)
+    assert hubfacts.named_checks(("agent/coverage",), kept) == expected
+    alone = hubfacts.Kept(UUID(int=1), 7, HEAD, {**BUILT, leftovers.KEY: ["agent/coverage"]}, True, rows[1:])
+    assert hubfacts.named_checks(("agent/coverage",), alone) == "success"
 
 
 @pytest.mark.parametrize(
