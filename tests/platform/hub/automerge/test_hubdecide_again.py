@@ -47,6 +47,7 @@ from tests.platform.hub.automerge.test_decision import (
     full,
     ready,
     setting,
+    shown,
     switch,
 )
 from tests.platform.hub.automerge.test_executor_handover import core_repo, request_of
@@ -719,8 +720,13 @@ def test_a_new_head_starts_a_link_the_hub_stopped_again(checkpoints: Checkpoints
     assert hub_pass(checkpoints) == 0
     assert (requests(checkpoints), assignment(checkpoints) is not None) == (1, True)  # assigned for its notice alone
     assert open_links(checkpoints) == 0
+    view = {name: shown(checkpoints)[name] for name in ("effective", "state", "reason", "refusals")}
+    assert view == {"effective": False, "state": "stopped", "reason": "stopped", "refusals": 3}
     finished(checkpoints, facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS))
     assert open_links(checkpoints) == 1
+    # shown as the link the hub decides next, not as stopped (red before: effective and stopped at once)
+    view = {name: shown(checkpoints)[name] for name in view}
+    assert view == {"effective": True, "state": "waiting", "reason": "not_read_yet", "refusals": 0}
     hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 2

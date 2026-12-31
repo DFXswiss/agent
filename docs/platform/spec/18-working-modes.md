@@ -117,7 +117,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
   Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
   A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
-  It waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
+  The head of a fork waits in `checks` with `fork_head` for at most 15 minutes while the hub leads, then with `person_merge`: only a person may start its light checks (ADR-1417, addendum "A branch in a fork gets no light checks from the hub").
+  A finished pull request waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
   What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
   A merge request of the head that waits or runs holds that hour, and its end starts it again, both at most six hours; a link whose merge the hub stopped at the head is a job at once (`merge_stopped`).
   Of pull requests that name each other in a ring as earlier ones, the newest one the hub leads gets the job to correct its text (`merge_order_ring`); one that may never finish is passed over (ADR-3371 point 5).

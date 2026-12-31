@@ -28,7 +28,8 @@
 - `get_task(task)`: the task row, its sessions as a tree order (depth, creation), each with its usage and its newest
   100 transitions, the newest 100 task transitions and the task's attention record (`attention_row`, null while the
   backfill has not derived one; the state of its agent on the web client's tab "Details"), `model_switch`, the task's
-  newest model switch (`model_switch`, null without one), and `usage`, the task totals of the chat's usage strip
+  newest model switch (`model_switch`, null without one), `retry_at`, the time the runner continues a refused turn of
+  the task by itself (`retry_at`, null without one), and `usage`, the task totals of the chat's usage strip
   (`agent_hub.consumption.totals.usage_totals`, over every session of the task). `urgency_hold(task)` is the open hold
   of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds while the switch
   `urgency_quota_pause` is on.
@@ -76,6 +77,7 @@ from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
+from agent_hub.sessions.derive import retry_until_sql
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
 from agent_hub.tasks import kept, query, query_fields
@@ -750,10 +752,26 @@ def urgency_hold(connection: Connection, task: UUID, now: datetime) -> dict[str,
     return urgency.task_hold(connection, task, now)
 
 
-def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
+RETRY_AT_SQL = f"SELECT {retry_until_sql('%s')} FROM hub.session WHERE task_id = %s"
+"""The statement of `retry_at`: one aggregate over the sessions of the task (`session_task`), however many it has."""
+
+
+def retry_at(connection: Connection, task: UUID, now: datetime) -> str | None:
+    """`retry_at` of `GET /v1/tasks/{task}` (ADR-4581, contracts/changes/TASK-WORKS.md): the time the runner continues
+    by itself the turn of a live session of the task that a model error ended, the earliest that has not passed at
+    `now`; null without one. It is the time the attention record `working/model_retry` names
+    (`agent_hub.sessions.derive.retry_until_sql`), served whatever record wins: under a quota wait or a blocking
+    operation, which come first in the rules of the record, the continuation is still due, and a client reads here
+    that the task goes on by itself. One statement for the task, never one per session."""
+    found = connection.execute(RETRY_AT_SQL, (now, task)).fetchone()
+    return None if found is None else rows.as_json(found[0])
+
+
+def get_task(connection: Connection, task: UUID, now: datetime) -> dict[str, Any]:
     """A task with its sessions and transitions (module docstring); the caller checked `task:read`. The usage and the
     transitions of all its sessions are one statement each, so their number does not grow with the sessions (ADR-1191:
-    a task with 100 sessions took 200 statements for them)."""
+    a task with 100 sessions took 200 statements for them). `now`: the hub's time, at which a continuation of the
+    runner is still due (`retry_at`)."""
     sessions = rows.task_sessions(connection, task, SESSIONS_MAX)
     ids = [UUID(session["session_id"]) for session in sessions]
     usage = rows.usage_jsons(connection, ids) if ids else {}
@@ -767,6 +785,7 @@ def get_task(connection: Connection, task: UUID) -> dict[str, Any]:
         "transitions": rows.task_transitions(connection, task, TASK_TRANSITIONS),
         "attention": attention_row_json(connection, task),
         "model_switch": model_switch(connection, task),
+        "retry_at": retry_at(connection, task, now),
         "usage": usage_totals(connection, task),
     }
 
