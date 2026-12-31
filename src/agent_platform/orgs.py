@@ -805,21 +805,27 @@ def _admin_log(account: Account, org: str) -> VerifiedLog:
     return log
 
 
-def device_assign(account: Account, wg: str) -> dict[str, Any]:
+def device_candidate(account: Account, wg: str) -> tuple[str, tuple[str, int]]:
+    """The organization of `wg` and the first certified platform candidate not assigned to it, with its entry of the
+    platform log. It only reads; `no_device` or `platform_access_denied` when there is nothing to assign."""
     org = find_org(account, wg)
     log = _admin_log(account, org)
     platform = account.platform()
     if not platform.platform_access(org, log.state.private):
         raise PlatformError("hub_refused", reason="platform_access_denied")
-    chosen: tuple[str, int] | None = None
     for item in _candidates(account, wg):
         found = _certified(platform, item)
-        if found is None or log.state.assigned(found[0], wg):
-            continue
-        chosen = found
-        break
-    if chosen is None:
-        raise PlatformError("no_device")
+        if found is not None and not log.state.assigned(found[0], wg):
+            return org, found
+    raise PlatformError("no_device")
+
+
+def device_assign(account: Account, wg: str) -> dict[str, Any]:
+    return assign_candidate(account, wg, *device_candidate(account, wg))
+
+
+def assign_candidate(account: Account, wg: str, org: str, chosen: tuple[str, int]) -> dict[str, Any]:
+    """Assign what `device_candidate` found."""
     device, seq = chosen
     built = _append(account, org, [{"type": "device_assign", "device": device, "wg": wg, "platform_seq": seq}])
     cred = _cred_wrap(account, device, built.log.state.principals[device].kem)

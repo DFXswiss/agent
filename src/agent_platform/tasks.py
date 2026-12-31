@@ -141,7 +141,7 @@ from agent_platform.hub import segment
 from agent_platform.modelaccess import model_choice, model_of, model_refusal
 from agent_platform.modes import mode_names, refusal
 from agent_platform.modes import view as mode_view
-from agent_platform.orgs import VM_ID, device_assign, find_org
+from agent_platform.orgs import VM_ID, assign_candidate, device_candidate, find_org
 from agent_platform.reader import newest_events, scope_events, scope_pages, scope_seq
 from agent_platform.sessions import binding_of, runtime_seconds, search_text
 from agent_platform.taskkeys import Keys
@@ -283,7 +283,8 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
     certified platform candidate, as the web client does before sending (`ensureDevice`); the device, or None when one
     is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked).
     A device the hub marks retired (ADR-1006) counts as none: it never takes a session again. Why none can be assigned
-    stands in `not_read` of the answer: no write was refused, and the task waits for a device by design."""
+    stands in `not_read` of the answer: no write was refused, and the task waits for a device by design. A refused
+    assignment is a refused write and raises."""
     state = account.org_log(org).state
     if not state.is_admin(account.user_id):
         return None
@@ -291,7 +292,7 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
     if assigned and assigned - retired_devices(account, org):
         return None
     try:
-        return str(device_assign(account, wg)["device_id"])
+        found = device_candidate(account, wg)
     except PlatformError as error:
         # nothing to assign: no candidate, no platform access, or no platform log yet (the hub has none: `not_found`)
         denied = error.code == "no_device" or error.fields.get("reason") == "platform_access_denied"
@@ -299,6 +300,7 @@ def ensure_device(account: Account, org: str, wg: str) -> str | None:
             raise
         refusals.not_read("assigned_device", error, wg_id=wg)
         return None
+    return str(assign_candidate(account, wg, *found)["device_id"])
 
 
 def task_create(

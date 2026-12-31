@@ -183,7 +183,7 @@ def test_a_refused_read_is_no_refused_effect() -> None:
     assert closed(work) == {"ok": True}
 
 
-@pytest.mark.parametrize("name", ["refuse", "not_done", "not_read", "settled"])
+@pytest.mark.parametrize("name", ["refuse", "not_done", "settled"])
 def test_a_write_the_command_accounts_for_is_not_named_again(name: str) -> None:
     def work() -> dict[str, Any]:
         try:
@@ -193,10 +193,24 @@ def test_a_write_the_command_accounts_for_is_not_named_again(name: str) -> None:
         return {}
 
     found = closed(work)
-    assert [item["step"] for item in [*found.get("refused", []), *found.get("not_read", [])]] == (
-        [] if name == "settled" else ["step"]
-    )
-    assert found["ok"] is (name in ("not_read", "settled"))
+    assert [item["step"] for item in found.get("refused", [])] == ([] if name == "settled" else ["step"])
+    assert found["ok"] is (name == "settled")
+
+
+def test_a_refused_write_named_as_not_read_stays_refused() -> None:
+    """Red on the state before: `not_read` took the write out of the ledger, and the answer was a success."""
+
+    def work() -> dict[str, Any]:
+        try:
+            write(forbidden())
+        except PlatformError as error:
+            refusals.not_read("assigned_device", error)
+        return {}
+
+    found = closed(work)
+    assert (found["ok"], found["error"]) == (False, "partly_refused")
+    assert [item["step"] for item in found["refused"]] == ["PUT /v1/x"]
+    assert [item["step"] for item in found["not_read"]] == ["assigned_device"]
 
 
 def test_naming_a_failure_raised_from_the_refused_write_accounts_for_the_write() -> None:

@@ -9,8 +9,8 @@ its work stands, names the refusal here, and `cli.execute` closes its answer wit
 - `not_done(step, error)`: the act the caller asked for did not happen (a merge the hub blocked, a run it refused). As
   above with the error `not_done`.
 - `not_read(step, error)`: something the answer would show is missing, because its read failed or found nothing. The
-  answer stays `ok: true` and names it in
-  `not_read`; a command that only reads uses this one alone.
+  answer stays `ok: true` and names it in `not_read`; a command that only reads uses this one alone. It never stands
+  for a refused write, which stays in the ledger (below).
 
 An entry is `{step, error, next, ...fields of the failure (hub_error, status, reason, org_id)}`: `error` and `next` are
 the code and the next step of `agent_platform.errors`, `reason` also the hub's own reason word where it sent one. A
@@ -197,11 +197,11 @@ def not_done(step: str, error: PlatformError, **where: object) -> dict[str, Any]
 
 
 def not_read(step: str, error: PlatformError, **where: object) -> dict[str, Any]:
-    """Something the answer shows could not be read; returns the entry."""
+    """Something the answer shows could not be read; returns the entry. It accounts for no write: one that failed stays
+    in the ledger and ends in `refused`."""
     found = entry(step, error, **where)
     ledger = _current.get()
     if ledger is not None:
-        ledger.account_for(error)
         ledger.unreadable.append(found)
     return found
 
