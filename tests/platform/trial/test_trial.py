@@ -424,6 +424,8 @@ def test_a_question_may_come_again_after_the_growing_pause_of_the_hub() -> None:
     for order, minute in (("one", 0), ("two", 15), ("three", 45), ("four", 105)):
         work.give(_asked(order, minute))
     assert _verdict(work, repo) == []
+    [told] = figures.repeated([work])
+    assert told.endswith("ask (not_merged) for aaaaaaaa 4 times: nobody worked on it")
     work.give(_asked("five", 105 + 119))
     [line] = _verdict(work, repo)
     assert line.endswith("the job ask (not_merged) for aaaaaaaa was given again though no session lost it")

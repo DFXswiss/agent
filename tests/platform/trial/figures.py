@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from agent_hub.coordinator.machine import ASK
 from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
@@ -64,12 +65,13 @@ def waits(works: Sequence[Work]) -> dict[str, float]:
 
 def repeated(works: Sequence[Work]) -> list[str]:
     """The jobs sessions got more than once for one head, with why the earlier deliveries came to nothing; one without a
-    cause is a doubled step (`actors.Work.give`)."""
+    cause is a doubled step, and so is a question nobody worked on that came again too soon (`actors.Work.give`)."""
     found = []
     for work in works:
         jobs: dict[tuple[str, str | None, str], list[str | None]] = {}
         for one in work.given:
-            jobs.setdefault((one.kind, one.reason, one.head), []).append(one.lost)
+            left = "nobody worked on it" if one.kind == ASK and not one.worked else None
+            jobs.setdefault((one.kind, one.reason, one.head), []).append(one.lost or left)
         for (kind, reason, head), lost in jobs.items():
             if len(lost) > 1:
                 why = "; ".join(sorted({one or "no cause" for one in lost[:-1]}))
