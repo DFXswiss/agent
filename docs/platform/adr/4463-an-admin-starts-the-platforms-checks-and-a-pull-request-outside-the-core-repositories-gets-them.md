@@ -188,6 +188,8 @@ However the results reach GitHub, nothing is read there for that end, nor for th
   Where left decisions share a name and nobody else does, the last one decided posts the end, so there is exactly one.
   A waiting decision whose head was superseded or refused, or whose definition changed, posts no last word on another one's name either.
 - A pull request whose check runs on after a restart goes on with `agent/ci` as well where `statuses` no longer names it.
+  A head posts on a status `statuses` no longer names only while no other pull request has anything for it on the commit (`Controller._may_say`), also as its last word.
+  A left decision that ended there without a report does not count.
 
 `test_a_start_the_hub_refused_before_reads_no_fact_and_fetches_what_an_ordinary_one_does` counts the calls of the same polls.
 The facts read are those without the start, and the transfers those of an ordinary start of the same checks.
@@ -447,6 +449,7 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
   One GitHub made all the same stays `queued` until the record names it, and is ended then (ADR-4550, amendment, point 1).
 - A status or check run that pull requests share at one commit may stay `pending` after a left retry decision, as before this rule: the decision ended without a report, and nobody else reports there any more.
   That is so where the other one closed or got another head, where its result came before the pending status of the decision, and where the ledger is one of a controller from before `parties`.
+  The same holds for a status `statuses` no longer names on which another pull request has a result: a check that runs on says nothing there.
   A new start, the label `ci` or a new head ends it.
   A check run is ended with the text of a head no longer checked once the pull request of the decision leaves the commit.
 - The hub may refuse `taken` because its records do not show the head just then; the start is revoked, and the admin gives it again.

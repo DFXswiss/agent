@@ -259,9 +259,9 @@ checks whose start got no answer (`unsure` of a head) and, for `LEFT_KEEP_S`, th
 definition it left (`left`: key, attempt, end and when; `left_runs`), and which pull requests reported which checks on
 a commit (`parties`: a left retry decision posts its end only where nobody else did, `_sole`). A restarted controller
 reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands are never
-applied again, its pending ones wait for their head again, the end of its starts is asked again, its heads become orphans, and each poll decides on the
-orphans of a repository with the complete list of its open pull requests (`_settle`): a closed pull request cancels the
-orphan's checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by
+applied again, its pending ones wait for their head again, the end of its starts is asked again, its heads become
+orphans, and each poll decides on the orphans of a repository with the complete list of its open pull requests
+(`_settle`): a closed pull request cancels the orphan's checks; a newer head (or a base that changed the definition) cancels them and posts `error` "superseded by
 a newer head" (or by a changed definition) under the orphan's digest on the contexts of its open checks and the
 aggregate, again until GitHub takes it, like the last word of a superseded head; a head refused now cancels them and
 posts `error` "stopped: the head is no longer checked" the same way; a head this start follows again under the same
@@ -790,7 +790,8 @@ class Run:
     request there (`Controller._replaced`)."""
     own: bool = False
     """The check had a status of its own before a restart (`Orphan.own`, `Ended`): it goes on with it also where the
-    repository's `statuses` no longer names one, else that status would stay `pending` (`Head.says`)."""
+    repository's `statuses` no longer names one, else that status would stay `pending` (`Head.says`), but only while no
+    other pull request has anything for it on the commit (`Controller._may_say`)."""
 
     @property
     def suffix(self) -> str:
@@ -2709,8 +2710,9 @@ class Controller:
 
     def _gave_up(self, repository: Repository, number: int, sha: str, name: str | None) -> bool:
         """Whether all that pull request `number` has for the check `name` (None: for the aggregate) on the commit is a
-        left retry decision that ended without a report (`_withheld`). For the aggregate a paused check beside it, never
-        started, is no contribution; any other check the ledger names, or does not account for, is one."""
+        left retry decision that ended without a report there (`_withheld`); one that posted its end there has a result.
+        For the aggregate a paused check beside it, never started, is no contribution; any other check the ledger names,
+        or does not account for, is one."""
         key = (repository.key, number)
         head = self.heads.get(key)
         if head is not None and head.sha == sha:
@@ -2719,7 +2721,8 @@ class Controller:
         others: set[str] = set()
         for place, found in self.ended_runs.items():
             if place[:3] == (*key, sha):
-                (silent if self._withheld(place, found) else others).add(place[4])
+                unsaid = found[9] if name is None else found[8]
+                (silent if unsaid and self._withheld(place, found) else others).add(place[4])
         paused: set[str] = set()
         for orphan in self.orphans:
             if (orphan.repo.lower(), orphan.number, orphan.sha) == (*key, sha):
@@ -2747,6 +2750,14 @@ class Controller:
         if 0 in known or number not in known or (name is not None and name not in known[number]):
             return False
         return not self._beside(repository, number, sha, name)
+
+    def _may_say(self, head: Head, context: str) -> bool:
+        """Whether the head posts on `context`. A status the repository's `statuses` no longer names, which the head
+        only goes on with from before a restart (`Run.own`, `Head.whole`), stands as it is while another pull request
+        has anything for it on the commit (`_beside`): nobody would post that one's result there again."""
+        name = check_named(context)
+        named = head.repository.aggregated if name is None else head.repository.per_check
+        return named or not self._beside(head.repository, head.number, head.sha, name)
 
     def _end_waiting(
         self,
@@ -5171,7 +5182,8 @@ class Controller:
         page = self.target(head)
         for run in head.runs:
             self._order(head, run)
-            if head.says(run) and run.want is not None and run.want != run.posted:
+            owed = head.says(run) and run.want != run.posted
+            if owed and run.want is not None and self._may_say(head, run.check.context):
                 state, description = run.want
                 if await self._status(head, run.check.context, state, stamped(head.version, description), page):
                     run.posted, run.withheld = run.want, False
@@ -5179,7 +5191,7 @@ class Controller:
                     if state in ("success", "failure"):
                         self._replaced(place, state, run.order)
                     self._taken(place, state, run.order)
-        if head.sums:
+        if head.sums and self._may_say(head, aggregate.CONTEXT):
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
                 head, aggregate.CONTEXT, summary[0], stamped(head.version, summary[1]), page
@@ -5197,7 +5209,7 @@ class Controller:
     ) -> None:
         """Post the last status (`word`: state and description) of a superseded head on `context` (a check's own or
         the aggregate), and keep it for later ticks until GitHub takes it (`_leave`, `_flush`), unless it gives way to
-        another pull request on the commit (`_yields`)."""
+        another pull request on the commit (`_yields`, `_may_say`)."""
         state, description = word
         item = Leftover(
             head.repository,
@@ -5211,7 +5223,7 @@ class Controller:
             order,
             note,
         )
-        if not self._yields(item, head.number):
+        if self._may_say(head, context) and not self._yields(item, head.number):
             self._leave(item)
             await self._flush(item)
 

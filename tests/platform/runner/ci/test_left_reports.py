@@ -443,6 +443,46 @@ def test_an_aggregate_no_longer_named_goes_on_with_the_pull_request_that_runs(
     assert {*states, *(how for how, _text in shown)} == {"success"}
 
 
+@pytest.mark.parametrize("how", ["failed", "new head", "label"])
+@pytest.mark.parametrize("mode", MODES)
+def test_an_aggregate_no_longer_named_never_replaces_the_result_of_another_pull_request(
+    tmp_path: Path, mode: str, how: str
+) -> None:
+    """`statuses` changed from `both` to `checks` after pull request 9 passed on the commit, while the check of 8 ran on
+    and the decision of 7 waited. Neither the end of 8, nor its new head, nor 7 once followed again goes over the
+    success on `agent/ci`, which 9 would never post again."""
+    left = _shared(tmp_path, mode, first=True, definition=ALONE)
+    scene, link = left.scene, left.link
+    link.fail["retry"] = [LinkDown("x")] * 500  # until `decide`
+    scene.github.fail["definition"] = []
+    link.hub.starts[THIRD] = start(THIRD, number=9, checks=("lint",))
+    ninth = replace(EIGHTH, number=9)
+    scene.open = [DRAFT, EIGHTH, ninth]
+    left.ticks(4)
+    assert _started(link) == [(number, SHA, "lint") for number in (7, 8, 9)]
+    link.finish(f"ck-{3:012x}")
+    left.ticks(1)
+    states, shown = _shown(left, mode)
+    assert {*states[1:], *(end for end, _text in shown[1:])} == {"success"}
+    assert left.waiting() == ["lint"]
+    stood = _all(left)[1]
+    left.restart(mode, statuses="checks")
+    left.decide()
+    left.ticks(3)
+    assert (list(scene.control.heads), left.waiting(), _all(left)[1]) == ([(KEY[0], 8)], [], stood)
+    if how == "failed":
+        link.finish(f"ck-{2:012x}", "failed")
+    elif how == "new head":
+        scene.open = [DRAFT, replace(EIGHTH, head_sha=NEW), ninth]
+    else:
+        scene.open = [replace(DRAFT, labels=("ci",)), EIGHTH, ninth]
+    left.ticks(3)
+    assert (KEY in scene.control.heads, _all(left)[1]) == (how == "label", stood)
+    if how == "failed":
+        states, shown = _shown(left, mode)
+        assert {*states[:1], *(end for end, _text in shown[:1])} == {"failure"}
+
+
 @pytest.mark.parametrize("mode", ["check_runs", "both"])
 def test_a_check_run_a_left_decision_did_not_end_is_ended_once_the_commit_is_left(tmp_path: Path, mode: str) -> None:
     """The check of 8 ran when its pull request closed, and nothing else of the commit is in the ledger. The check run
@@ -465,7 +505,15 @@ KINDS = ("none", "running", "success", "failure", "live", "dead", "waiting", "cl
 """What pull request 8 is on the commit: not there; its check runs and it is followed again; its check ended; its check
 runs and the definition does not come, so nobody follows it; it has checks that never started; a left decision of its
 own; its check ran when it closed, or when it got another head."""
-CHANGES = (("both", "both"), ("both", "checks"), ("both", "aggregate"), ("checks", "both"), ("aggregate", "both"))
+CHANGES = (
+    ("both", "both"),
+    ("both", "checks"),
+    ("both", "aggregate"),
+    ("checks", "both"),
+    ("checks", "aggregate"),
+    ("aggregate", "both"),
+    ("aggregate", "checks"),
+)
 LABELLED = replace(EIGHTH, labels=("ci",))
 
 
