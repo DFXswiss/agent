@@ -275,7 +275,8 @@ def test_a_round_that_fails_once_is_answered_all_the_same() -> None:
             return [2 * question for question in questions]
 
         asked = Asked("live.ends", answer)
-        assert await asyncio.gather(asked.ask(1), asked.ask(2)) == [2, 4]
+        one, two = await asyncio.gather(asked.ask(1), asked.ask(2))
+        assert (one, two) == (2, 4)
 
     _run(body)
 
