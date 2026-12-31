@@ -18,13 +18,20 @@ and gives it to this module, which closes the gap:
   commit of a delivery, so the repository is the closest there is; a gap that names none leaves it to the regular
   reconciliation of every repository. The gap still counts as lost for good, as every one that closes without its
   delivery (`mirrored.LOST`, `ghmirror.losses`).
-- **No hook** (`no_hook`): the hub has no active `app` hook of the gap's App, so nobody may speak for the delivery yet;
-  the gap stays open and is read again.
+- **No hook** (`no_hook`): no walk of this process saw a hook of the hub prove itself for the App's webhook, or the
+  proven one is no longer active, so nobody may speak for the delivery yet; the gap stays open and is read again.
 
-**Which hook speaks for it.** The gap belongs to one webhook of the ledger, `app:<App ID>`, and the read comes from that
-App's own list, so the hub's active `app` hook of that App judges the delivery (`askstore.app_hook`). It is never
-derived from a stored delivery: a stored header such as `X-GitHub-Hook-ID` lies outside the signature, so the holder of
-another hook's secret could name the App's webhook there and have a lost delivery judged by the wrong hook.
+**Which hook speaks for it.** The hook GitHub signs the App's webhook with now, whatever its kind; the delivery is then
+judged as the route judges one posted with that hook's secret: an `owner` hook speaks for its own owner alone, an `app`
+hook for a bound installation. It is proven by GitHub's own list of that webhook (`ledger._accepted`,
+`redelivery.prove`): the hook whose signature verified the newest delivery the list names accepted (`2XX`) and the hub
+holds. The delivery ID comes from GitHub's answer to the App's JWT and from nothing posted to the hub, and the stored
+row names the hook whose secret verified its signature. Whoever holds only another hook's secret can store rows as they
+like, but none under an ID of that list: GitHub's IDs are random, so one would have to be known before GitHub delivers
+it, and GitHub's own try would then be answered `409` and not `2XX`. No header of a request is trusted: one such as
+`X-GitHub-Hook-ID` lies outside the signature. After a rotation of the secret the newest accepted delivery names the new
+hook. A later try of a delivery held since before the rotation, answered `409`, proves nothing, and neither does a row
+this module stored, which no signature verified (`store.stored_of`).
 
 **The order of the writes.** The insert of a stored delivery holds the lock of the order of arrival, for which every
 post to the webhook route waits. So the gap's own writes come first and the store last (`_keep`), and the commit ends
@@ -44,6 +51,7 @@ import json
 import logging
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.db.pool import transaction
 from agent_hub.deliveryledger import askstore, listing, store
@@ -85,18 +93,19 @@ def _another(gap: askstore.Due, content: listing.Content) -> bool:
     return delivery_id != gap.delivery_id or (gap.event is not None and event != gap.event)
 
 
-def _checked(run: Any, content: listing.Content) -> Any:
-    """The delivery the route's checks accept (`intake.Checked`), the reason they refuse it, or None when the hub has no
-    active hook of the gap's App."""
+def _checked(run: Any, content: listing.Content, hook_id: UUID | None) -> Any:
+    """The delivery the route's checks accept for the proven hook `hook_id` (`intake.Checked`), the reason they refuse
+    it, or None when no hook is proven or the proven one is no longer active."""
     from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
-    from agent_hub.webhooks.store import body_digest  # noqa: PLC0415
+    from agent_hub.webhooks.store import active_hook, body_digest  # noqa: PLC0415
 
     named = intake.named(content.headers.get)
     if named is None:
         return "headers"
-    app_id = int(run.source.hook.partition(":")[2])  # `app:<App ID>`: no other kind has a source (`sources`)
+    if hook_id is None:
+        return None
     with transaction(run.pool) as connection:
-        hook = askstore.app_hook(connection, app_id, run.now_of())
+        hook = active_hook(connection, hook_id, run.now_of())
     if hook is None:
         return None
     body = body_of(content.payload)
@@ -157,25 +166,26 @@ def _settle(run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now:
     return closed
 
 
-def _judged(run: Any, gap: askstore.Due, content: listing.Content | None) -> tuple[str, Any]:
+def _judged(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID | None) -> tuple[str, Any]:
     """What GitHub's answer comes to before anything is written: the outcome, with the refusal's reason for `REFUSED`
     and the delivery to store (`intake.Checked`) for `TAKEN`."""
     if content is None:
         return GONE, None
     if _another(gap, content):
         return MISMATCH, None
-    checked = _checked(run, content)
+    checked = _checked(run, content, hook_id)
     if checked is None:
         return NO_HOOK, None
     return (REFUSED if isinstance(checked, str) else TAKEN), checked
 
 
-def take_in(run: Any, gap: askstore.Due, content: listing.Content | None) -> str:
-    """Close `gap` by what GitHub answered of its content (module docstring), None when it has none; the outcome. The
-    delivery is stored and its gap closed in one lease-checked transaction, so neither is there without the other."""
+def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID | None) -> str:
+    """Close `gap` by what GitHub answered of its content (module docstring), None when it has none, judged for the
+    proven hook `hook_id` (None: none is proven); the outcome. The delivery is stored and its gap closed in one
+    lease-checked transaction, so neither is there without the other."""
     from agent_hub.webhooks.sizes import SIZES  # noqa: PLC0415 - as `_another`
 
-    outcome, found = _judged(run, gap, content)
+    outcome, found = _judged(run, gap, content, hook_id)
     refusal: str | None = found if outcome == REFUSED else None
     now = run.now_of()
     closed: list[str] = []

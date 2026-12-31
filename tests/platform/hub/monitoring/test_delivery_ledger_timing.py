@@ -54,6 +54,7 @@ from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, stor
 from agent_hub.ghmirror import figures as mirror_figures
 from agent_hub.ghmirror import totals
 from agent_hub.http import limits
+from agent_hub.webhooks import store as webhooks
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.ghmirror import test_timing as mirror_timing
@@ -491,6 +492,11 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
     assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
     # it enters the key at the hook's cursor, the value bound as `after` (a small one is shown with quotes and its type)
     assert re.fullmatch(rf"\(seq > '?{stored_params['after']}'?(::\w+)?\)", raw[0][2]), raw
+    # a listed page's IDs alone, as many of them as the share of the volume: of a small table many IDs read it whole
+    page = [f"raw-{n}" for n in range(1, listing.PER_PAGE // share + 1)]
+    held = _scans(connection, store.STORED_OF, (page,), "github_delivery_raw")
+    assert [found for _, found, _ in held] == ["github_delivery_raw_delivery_id_key"], held
+    assert all("Index" in kind and "delivery_id" in cond for kind, _, cond in held), held
     settled = _scans(connection, store.SETTLE_LISTED, plans["SETTLE_LISTED"][1], "github_delivery_raw")
     assert all("Index" in kind for kind, _, _ in settled), settled
     newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
@@ -548,7 +554,7 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         ),
         "take_content (TAKE_CONTENT, BUDGET_ROW, TAKE_BUDGET)": took_content,
         "close_content (CLOSE_CONTENT)": closed_content,
-        "app_hook (APP_HOOK)": lambda c: askstore.app_hook(c, 1, now),
+        "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),
         "repositories (REPOSITORIES)": lambda c: askstore.repositories(c, 7),
         "note_hold": lambda c: askstore.note_hold(c, HOOK, None, now),
     }

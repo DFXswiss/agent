@@ -62,7 +62,8 @@ counted `error` and never stops the comparison).
    after its last ask - by then a walk compared what that ask brought, a final refusal included (`ledger`, step 3) - is
    due once more, and the hub reads the delivery with its content from GitHub's record instead of asking for it (`GET
    /app/hook/deliveries/{id}` of the gap's attempt). `contents.take_in` stores it through the checks of the webhook
-   route or closes the gap for what GitHub answered; its docstring says what proves such a delivery. A read is due in
+   route or closes the gap for what GitHub answered; its docstring says what proves such a delivery and which hook
+   speaks for it (`PROVEN`, filled by the walk that precedes these steps in every pass). A read is due in
    the order of step 5 and bounded like an ask: the same address, deadline and budget floor, the same hook's hold
    (`HOOK_OUTCOMES` hold it, and the pass ends), and one of the identity's `PER_PASS` and `PER_HOUR`, counted before
    its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the gap's asks. A read
@@ -98,6 +99,7 @@ import threading
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.deliveryledger import askstore, contents, listing, store
 
@@ -138,6 +140,9 @@ SPENT_ROWS = 2000
 """The oldest open gaps of each reason a pass looks through for spent asks (`askstore.arm_spent`)."""
 ARMED: set[str] = set()
 """The hooks for which this process found no more gaps of the version before step 7 (module docstring, step 1)."""
+PROVEN: dict[str, tuple[datetime, UUID]] = {}
+"""Per hook of the ledger the hub's hook that speaks for its contents, with the time GitHub sent the delivery that
+proves it (`prove`); kept in the process, so a restart begins without it and the first walk fills it again."""
 OURS, FOREIGN = "ours", "foreign_address"
 
 
@@ -155,6 +160,15 @@ class Spent:
     def add(self, identity: str) -> None:
         with self.lock:
             self.asks[identity] = self.asks.get(identity, 0) + 1
+
+
+def prove(hook: str, at: datetime, verified: UUID) -> None:
+    """GitHub's list of `hook` names a delivery sent at `at` that the hub accepted with the signature of its hook
+    `verified`: that one speaks for the contents of `hook` until a newer delivery names another (`PROVEN`; `contents`
+    says why this is a proof)."""
+    known = PROVEN.get(hook)
+    if known is None or at > known[0]:
+        PROVEN[hook] = (at, verified)
 
 
 def hour_of(at: datetime) -> datetime:
@@ -372,7 +386,8 @@ def _read(run: Any, gap: askstore.Due, *, holds: int) -> int | None:
     None when the pass asks nothing more."""
     answer, outcome, content = _fetch(run, gap)
     if outcome == "answered":
-        run.count("contents", contents.take_in(run, gap, content))
+        proven = PROVEN.get(run.hook)
+        run.count("contents", contents.take_in(run, gap, content, None if proven is None else proven[1]))
         return 0  # an answer ends the holds in a row
     if outcome == "not_sent":
         _read_back(run, gap)

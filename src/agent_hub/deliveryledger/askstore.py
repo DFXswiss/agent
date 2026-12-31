@@ -25,10 +25,9 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   and the hook's hold set or cleared.
 - The read of a lost delivery's content (`contents`, ADR-2032, amendment of 2026-12-31): `arm_spent` makes the gaps due
   whose asks an earlier version of the hub spent and left due for nothing, `take_content` counts the read before its
-  request as `take` counts an ask, `content_back` makes the gap of a read that did not leave due again, `app_hook` names
-  the hub's `app` hook of the App whose webhook the gap belongs to, `close_content` closes the gap by what the read
-  brought, `note_hold` holds the hook after an answer that is the hook's, and `repositories` names the core repositories
-  to read again where GitHub has no content.
+  request as `take` counts an ask, `content_back` makes the gap of a read that did not leave due again, `close_content`
+  closes the gap by what the read brought, `note_hold` holds the hook after an answer that is the hook's, and
+  `repositories` names the core repositories to read again where GitHub has no content.
 - `note_address`: where the App's webhook posts, read at a time; None when that read failed.
 - `budgets`: what the operator's route shows of the asks per identity.
 """
@@ -41,7 +40,6 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.deliveryledger import store
-from agent_hub.webhooks import store as webhooks
 
 MAX_ASKS = 5
 """Asks of one gap at most (`redelivery.WAITS`); a due gap with all of them spent is due for the read of its content.
@@ -262,22 +260,6 @@ def close_content(
     refusal's `reason`; the reason it had while open (none when it is no longer open)."""
     params = {"hook": hook, "delivery": delivery_id, "by": by, "reason": reason, "now": now}
     return [str(row[0]) for row in connection.execute(CLOSE_CONTENT, params).fetchall()]
-
-
-APP_HOOK = (
-    "SELECT h.id, h.owner, h.kind, h.app_id FROM hub.github_hook h WHERE h.kind = 'app' AND h.app_id = %(app)s"
-    " AND (h.retired_at IS NULL OR h.retired_at > %(now)s) ORDER BY h.created_at DESC, h.id DESC LIMIT 1"
-)
-
-
-def app_hook(connection: Any, app_id: int, now: datetime) -> webhooks.Hook | None:
-    """The hub's newest active `app` hook of the App `app_id`, None without one. A content is read from that App's own
-    list, so this hook alone may speak for it; the hook is never derived from a stored delivery, whose headers lie
-    outside its signature. Without its secret, which no read of a content needs."""
-    row = connection.execute(APP_HOOK, {"app": app_id, "now": now}).fetchone()
-    if row is None:
-        return None
-    return webhooks.Hook(row[0], str(row[1]), b"", str(row[2]), None if row[3] is None else int(row[3]))
 
 
 REPOSITORIES = (

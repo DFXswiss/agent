@@ -438,7 +438,8 @@ What holds since:
 
    The checks are one piece of code for both ways (`agent_hub.webhooks.intake`): size, headers and event, body, owner or installation, replay guard.
 3. **Open gaps from before close the same way.**
-   A gap whose asks an earlier version spent is made due for the read (`askstore.arm_spent`), so the 71 gaps close by the read of their content, 4 a pass, once the hub has an active `app` hook of the App (below).
+   A gap whose asks an earlier version spent is made due for the read (`askstore.arm_spent`), so the 71 gaps close by the read of their content, 4 a pass, without anybody's work.
+   In production the App's webhook is signed with an `owner` hook's secret and these deliveries name other owners, so the check refuses them as the route did and the gaps close `settled` with the reason `owner`.
    A process looks for such gaps only until a pass found fewer than a full batch.
 4. **What proves such a delivery.**
    No signature is checked, since GitHub answers the payload as parsed JSON and not as the bytes it signed.
@@ -452,10 +453,19 @@ What holds since:
    GitHub's list names the repository of a delivery and neither its pull request nor its commit, so the repository is the closest there is.
    A gap that names none holds every repository, and so does a webhook with more than 2,000 open gaps, one not compared in time or one with an import due.
 
-The content is judged by the gap's own hook: the gap belongs to `app:<App ID>` and the read comes from that App's own list, so the hub's active `app` hook of that App speaks for it (`askstore.app_hook`).
-Without one the outcome is `no_hook` and the gap stays open.
-The hook is never derived from a stored delivery: its headers lie outside the signature, so the holder of another hook's secret could name the App's webhook in `X-GitHub-Hook-ID` and have a lost delivery refused for that hook's owner, which would hide the loss.
-While the App's webhook is signed with an `owner` hook's secret and no `app` hook exists, as the [runbook](../runbooks/hub-operation.md) describes production, the read therefore stores and settles nothing; a refusal GitHub lists still settles a gap (point 1).
+Which hook of the hub speaks for such a content is proven by GitHub's own list of the App's webhook:
+
+- It is the hook whose signature verified the newest delivery that list names accepted (`2XX`) and the hub holds, of either kind, while it is active (`redelivery.PROVEN`).
+  The content is then judged as a delivery posted with that hook's secret: an `owner` hook speaks for its own owner, an `app` hook for a bound installation.
+- The delivery ID comes from GitHub's answer to the App's JWT, not from anything posted, and the stored row names the hook whose secret verified it.
+  Without that secret nobody stores a row under an ID of the list: GitHub's IDs are random, and a row stored under one before GitHub delivers it would have GitHub's own try answered `409`, which proves nothing.
+- No header of a request is trusted.
+  `X-GitHub-Hook-ID` lies outside the signature, so the holder of another hook's secret could name the App's webhook there and have a lost delivery refused for that hook's owner, which would hide the loss.
+- After a rotation of the secret the newest accepted delivery names the new hook.
+  A row taken in by a read of its content proves no hook, since no signature verified it.
+- The proof is kept in the hub's process and comes from the comparison, which runs before the reads in every pass.
+  While none is known, or the proven hook is retired, the outcome is `no_hook` and the gap stays open.
+
 The migration `20261231101500_github_delivery_gap_reason` lets the hub's writer update the column `reason` too; without it no open gap could take the reason of a later refusal.
 The webhook of an organization has the same endpoint, `GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`, but the hub holds no credential for it (O-3), so it is left out, as its list and its redelivery are.
 O-10 stays open: a delivery above the size bound is still refused, also from GitHub's record.

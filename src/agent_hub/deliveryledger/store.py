@@ -12,7 +12,8 @@ them.
 - `claim`: the lease of one hook until `until` for the pass `holder`, its row made on first use; None while another
   pass holds it. `hold`, at the start of every later transaction of the pass, locks the row and answers whether the pass
   still holds it, so no write of a pass whose lease ran out lands (`ledger.LeaseLost`). `release` ends it.
-- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index).
+- `stored_of`: which of the listed delivery IDs `hub.github_delivery_raw` holds (its unique index), each with the hook
+  whose signature verified it.
 - `open_gaps`: append the listed deliveries the hub does not hold, a settled refusal closed at once, with the attempt a
   redelivery names; a `failed` or `unstored` gap is due for its redelivery at once (`ask_at`), a `signature` gap not
   yet; the reasons of the rows that were new.
@@ -165,14 +166,19 @@ def release(connection: Any, hook: str, holder: UUID, now: datetime) -> None:
     )
 
 
-def stored_of(connection: Any, delivery_ids: Sequence[str]) -> frozenset[str]:
-    """The listed delivery IDs that `hub.github_delivery_raw` holds."""
+STORED_OF = (
+    "SELECT delivery_id, CASE WHEN headers ? 'x-hub-signature-256' THEN hook_id END FROM hub.github_delivery_raw"
+    " WHERE delivery_id = ANY(%s)"
+)
+
+
+def stored_of(connection: Any, delivery_ids: Sequence[str]) -> dict[str, UUID | None]:
+    """The listed delivery IDs that `hub.github_delivery_raw` holds, each with the hub's hook whose signature verified
+    it; None for one the ledger took in from GitHub's record, which no signature verified (`contents`)."""
     if not delivery_ids:
-        return frozenset()
-    rows = connection.execute(
-        "SELECT delivery_id FROM hub.github_delivery_raw WHERE delivery_id = ANY(%s)", (list(delivery_ids),)
-    ).fetchall()
-    return frozenset(str(row[0]) for row in rows)
+        return {}
+    rows = connection.execute(STORED_OF, (list(delivery_ids),)).fetchall()
+    return {str(row[0]): None if row[1] is None else UUID(str(row[1])) for row in rows}
 
 
 OPEN_GAPS = (

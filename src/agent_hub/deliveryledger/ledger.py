@@ -67,7 +67,9 @@ show, as in S1a.
    newest delivery the hub stored that a walk saw GitHub list accepted is kept on the hook (`accepted_at`, `_accepted`):
    it makes a `signature` gap due. A gap still open after its last ask has its content read from GitHub's record
    (`redelivery`, step 7, and `agent_hub.deliveryledger.contents`): the delivery is taken in through the checks of the
-   webhook route, or the gap closes `settled` or `expired`.
+   webhook route, or the gap closes `settled` or `expired`. The hook that speaks for it is the one the walks saw prove
+   itself (`_accepted`, `redelivery.PROVEN`); since this step follows the pass's own walk, a hub that just started
+   knows it before its first read of a content wherever that walk met an accepted delivery the hub holds.
 
 **The App's budget.** The ledger is the lowest-priority user of the App's own limit: before each request it reads the
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
@@ -376,11 +378,16 @@ class _Walk:
     signature: int = 0
 
 
-def _accepted(connection: Any, attempts: tuple[listing.Attempt, ...]) -> datetime | None:
+def _accepted(connection: Any, hook: str, attempts: tuple[listing.Attempt, ...]) -> datetime | None:
     """The newest of `attempts` GitHub lists accepted (`2XX`) whose delivery the hub stored (S1c: another receiver's
-    `2XX` proves nothing of this hub's secret)."""
+    `2XX` proves nothing of this hub's secret). The hub's hook whose signature verified the newest of them is kept as
+    the one that speaks for the ledger's `hook` (`redelivery.prove`)."""
     answered = [a for a in attempts if 200 <= a.status_code <= 299]
-    stored = store.stored_of(connection, [a.delivery_id for a in answered]) if answered else frozenset()
+    stored = store.stored_of(connection, [a.delivery_id for a in answered])
+    for attempt in answered:
+        verified = stored.get(attempt.delivery_id)
+        if verified is not None:
+            redelivery.prove(hook, attempt.delivered_at, verified)
     return max((a.delivered_at for a in answered if a.delivery_id in stored), default=None)
 
 
@@ -532,7 +539,7 @@ def _walk(run: _Pass, claimed: store.Claimed, walk: _Walk) -> None:
         measured = last and walk.sweep and claimed.compared_through is not None
         below = tuple(a for a in inside if a not in relevant) if measured else ()
         with run.write() as connection:
-            walk.accepted_at = _later(walk.accepted_at, _accepted(connection, inside))
+            walk.accepted_at = _later(walk.accepted_at, _accepted(connection, run.hook, inside))
             opened = compare_page(connection, run.hook, relevant, run.now_of())
             beyond = compare_page(connection, run.hook, below, run.now_of()) if below else []
             refused = store.settle_listed(connection, run.hook, inside, run.now_of())

@@ -44,8 +44,10 @@ DAY = 86_400
 
 @pytest.fixture
 def stats(monkeypatch: pytest.MonkeyPatch) -> Iterator[ledger.Stats]:
-    """The process's counts and what it knows of the gaps of the version before, fresh for each test."""
+    """The process's counts and what it knows of the gaps of the version before and of the hook that speaks for the
+    App's webhook, fresh for each test."""
     monkeypatch.setattr(redelivery, "ARMED", set())
+    monkeypatch.setattr(redelivery, "PROVEN", {})
     previous = ledger.STATS
     ledger.STATS = ledger.Stats()
     yield ledger.STATS
@@ -54,20 +56,25 @@ def stats(monkeypatch: pytest.MonkeyPatch) -> Iterator[ledger.Stats]:
 
 @pytest.fixture
 def scene(watch: Watch, stats: ledger.Stats) -> Scene:
-    """The App's webhook signed with the `owner` hook's secret, beside the App's `app` hook, which judges a content.
-    The passes run with `github_hook_kinds` off, so it speaks for the account it names; with the switch on it is in
-    `test_a_content_of_an_app_hook_needs_a_bound_installation`."""
+    """The shape of production: the App's webhook signed with an `owner` hook's secret, and no `app` hook at all. An
+    `app` hook is in `test_a_content_of_an_app_hook_needs_a_bound_installation`."""
     del stats
-    operator = admin(watch)
-    found = Scene(watch, secret_of(create(operator, "DFX-Org")))
-    own = {"owner": "DFX-Org", "kind": "app", "app_id": APP_ID}
-    assert operator.browser.post("/v1/platform/github-hooks", json=own).status_code == 200
+    found = Scene(watch, secret_of(create(admin(watch), "DFX-Org")))
     found.redeliver = True
     return found
 
 
-def app_hook_id(scene: Scene) -> UUID:
-    [[found]] = scene.watch.desk.rows("SELECT id FROM hub.github_hook WHERE kind = 'app'")
+def only_hook(scene: Scene) -> UUID:
+    """The hub's only hook, which signs the App's webhook."""
+    [[found]] = scene.watch.desk.rows("SELECT id FROM hub.github_hook")
+    return UUID(str(found))
+
+
+def hook_of(scene: Scene, attempt: Any) -> UUID:
+    """The hub's hook the stored delivery of `attempt` names."""
+    [[found]] = scene.watch.desk.rows(
+        "SELECT hook_id FROM hub.github_delivery_raw WHERE delivery_id = %s", attempt.delivery.delivery_id
+    )
     return UUID(str(found))
 
 
@@ -195,6 +202,7 @@ def test_a_gap_whose_asks_were_spent_before_closes_settled_without_anybody(scene
 def test_the_gaps_of_the_version_before_are_looked_for_only_until_none_is_left(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    scene.push(after="b" * 40)
     spend(scene, *(scene.push(drop=True, after=f"{index:040x}") for index in range(1, 3)))
     armed: list[int] = []
     original = askstore.arm_spent
@@ -261,8 +269,8 @@ def test_the_content_is_read_after_the_last_ask_and_stored_through_the_route_s_c
         "SELECT hook_id, delivery_id, event, owner, repository, headers, body, size, digest = sha256(body)"
         " FROM hub.github_delivery_raw ORDER BY seq"
     )
-    assert first[0] != app_hook_id(scene)
-    assert second[:5] == (app_hook_id(scene), lost.delivery.delivery_id, "push", "dfx-org", "dfx-org/agent")
+    assert first[0] == only_hook(scene)
+    assert second[:5] == (only_hook(scene), lost.delivery.delivery_id, "push", "dfx-org", "dfx-org/agent")
     assert second[6:] == (lost.delivery.body, len(lost.delivery.body), True)
     assert "x-hub-signature-256" in first[5]
     assert "x-hub-signature-256" not in second[5]  # GitHub's answer proved it, no signature
@@ -281,9 +289,13 @@ def test_a_signature_gap_is_read_too_once_its_asks_are_spent(scene: Scene) -> No
 
 
 def test_a_content_of_an_app_hook_needs_a_bound_installation(watch: Watch, stats: ledger.Stats) -> None:
-    """The hub's `app` hook of the App is found by the App alone; its installation is checked as the route checks it."""
+    """Where an `app` hook's signature verified what GitHub lists, that hook speaks for the content; its installation is
+    checked as the route checks it."""
     scene = Scene(watch, secret_of(create_app(admin(watch), APP_ID)))
     bind(watch, BOUND, app_id=APP_ID)
+    came = scene.hooks.send(APP_ID, "push", app_push("Unhooked-Org", BOUND), sink=scene.sink, now=scene.now())
+    assert came is not None
+    assert came.status_code == 200
     lost = [
         scene.hooks.send(APP_ID, "push", app_push(owner, number), sink=scene.sink, now=scene.now(), drop=True)
         for owner, number in (("Unhooked-Org", BOUND), ("Unhooked-Org", 999))
@@ -299,24 +311,90 @@ def test_a_content_of_an_app_hook_needs_a_bound_installation(watch: Watch, stats
     assert stats.contents == {(HOOK, contents.TAKEN): 1, (HOOK, contents.REFUSED): 1}
     assert counts(watch)[("refused", "installation")] == 1
     assert scene.health()["open_failed"] == 0
-    assert scene.stored() == 1
+    assert scene.stored() == 2
+    assert hook_of(scene, lost[0]) == only_hook(scene)
+
+
+def test_an_owner_hook_that_signs_the_app_s_webhook_judges_every_owner_s_content(scene: Scene) -> None:
+    """The shape of production, without an `app` hook: what the hook's own owner lost is stored, what another owner's
+    repository sent is refused as the route refuses it."""
+    scene.push(after="b" * 40)
+    own, others = scene.push(drop=True), foreign(scene)
+    spend(scene, own, others)
+    scene.run()
+    assert {row[0]: row[1:] for row in scene.gaps()} == {
+        own.delivery.delivery_id: ("failed", 0, "stored"),
+        others.delivery.delivery_id: ("owner", 502, "settled"),
+    }
+    assert ledger.STATS.contents == {(HOOK, contents.TAKEN): 1, (HOOK, contents.REFUSED): 1}
+    assert hook_of(scene, own) == only_hook(scene)
+    assert scene.stored() == 2
+
+
+# --- the hook that speaks for the content ---
+
+
+def other_push(secret: bytes, delivery_id: str | None = None) -> gh.Delivery:
+    """A valid delivery of `Other-Org`, signed with the `secret` of its own hook."""
+    payload = gh.push(repo("Other-Org"), "refs/heads/main", "0" * 40, SHA, 1000)
+    return gh.deliver("push", payload, secret, delivery_id=delivery_id)
 
 
 def test_a_foreign_hook_that_names_the_app_s_webhook_never_judges_the_content(scene: Scene) -> None:
-    """The holder of another owner's secret posts a valid delivery of their own owner with the `X-GitHub-Hook-ID` of the
-    App's webhook, which no signature covers: the lost delivery is still judged by the App's own hook."""
-    lost = lost_one(scene)
+    """The holder of another owner's secret posts valid deliveries of their own owner with the `X-GitHub-Hook-ID` of the
+    App's webhook, which no signature covers, newer than everything else the hub holds. GitHub's list names none of
+    them, so the lost delivery is judged by the App webhook's hook, also in the first pass after a restart."""
+    lost, own = lost_one(scene), only_hook(scene)
+    redelivery.PROVEN.clear()
     other = secret_of(create(admin(scene.watch), "Other-Org"))
-    named = gh.deliver("push", gh.push(repo("Other-Org"), "refs/heads/main", "0" * 40, SHA, 1000), other)
-    assert named.headers["X-GitHub-Hook-ID"] == lost.delivery.headers["X-GitHub-Hook-ID"]
-    assert scene.sink("", named.headers, named.body) == 200
+    for _ in range(5):
+        named = other_push(other)
+        assert named.headers["X-GitHub-Hook-ID"] == lost.delivery.headers["X-GitHub-Hook-ID"]
+        assert scene.sink("", named.headers, named.body) == 200
     scene.run()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
     assert ledger.STATS.contents == {(HOOK, contents.TAKEN): 1}
-    [[hook]] = scene.watch.desk.rows(
-        "SELECT hook_id FROM hub.github_delivery_raw WHERE delivery_id = %s", lost.delivery.delivery_id
-    )
-    assert hook == app_hook_id(scene)
+    assert hook_of(scene, lost) == own
+
+
+def test_a_foreign_row_under_an_id_of_github_s_list_proves_no_hook(scene: Scene) -> None:
+    """Even where another hook's holder knew an ID before GitHub's try came through, that try is answered `409`, and
+    only a delivery GitHub lists accepted proves a hook."""
+    lost, own = lost_one(scene), only_hook(scene)
+    known = scene.push(drop=True, after="c" * 40)
+    named = other_push(secret_of(create(admin(scene.watch), "Other-Org")), known.delivery.delivery_id)
+    assert scene.sink("", named.headers, named.body) == 200
+    answered: list[int] = []
+
+    def sink(url: str, headers: Any, body: bytes) -> int:
+        answered.append(scene.sink(url, headers, body))
+        return answered[-1]
+
+    scene.hooks.redeliver(APP_ID, known.id, sink=sink, now=scene.now())
+    assert answered == [409]
+    redelivery.PROVEN.clear()
+    scene.run()
+    assert hook_of(scene, known) != own
+    assert redelivery.PROVEN[HOOK][1] == own
+    assert hook_of(scene, lost) == own
+
+
+def test_after_a_rotation_the_newest_accepted_delivery_names_the_hook(scene: Scene) -> None:
+    lost, before = lost_one(scene), only_hook(scene)
+    scene.hooks.configure(APP_ID, ADDRESS, secret_of(create(admin(scene.watch), "DFX-Org")))
+    came = scene.push(after="c" * 40)
+    assert came.status_code == 200
+    scene.run()
+    assert hook_of(scene, lost) == hook_of(scene, came) != before
+
+
+def test_a_content_taken_in_proves_no_hook(scene: Scene) -> None:
+    """Its row has no signature, so a later try GitHub lists accepted elsewhere says nothing of a hook."""
+    lost = lost_one(scene)
+    scene.run()
+    assert hook_of(scene, lost) == only_hook(scene)
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        assert store.stored_of(connection, [lost.delivery.delivery_id, "unknown"]) == {lost.delivery.delivery_id: None}
 
 
 def test_the_delivery_is_stored_after_the_gap_s_own_writes(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -489,15 +567,28 @@ def test_a_gap_without_a_repository_leaves_it_to_the_regular_reconciliation(scen
     assert reader.keys == []
 
 
-def test_without_an_app_hook_the_gap_stays_open_and_is_read_again(scene: Scene) -> None:
-    """The `owner` hook whose secret verified the App webhook's other deliveries does not speak for the content."""
+def test_without_a_proven_hook_the_gap_stays_open_until_a_delivery_proves_one(scene: Scene) -> None:
+    """GitHub lists nothing the hub accepted yet, so no hook speaks for the content, though the hub has one."""
+    lost = scene.push(drop=True)
+    spend(scene, lost)
+    scene.run()
+    assert redelivery.PROVEN == {}
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
+    scene.push(after="b" * 40)
+    scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1, (HOOK, contents.TAKEN): 1}
+
+
+def test_a_retired_hook_speaks_for_no_content(scene: Scene) -> None:
     lost = lost_one(scene)
-    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = created_at WHERE kind = 'app'")
+    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = created_at")
     scene.run()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
     assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
     assert due_at(scene, lost) == scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS)
-    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = NULL WHERE kind = 'app'")
+    scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = NULL")
     scene.later(redelivery.CONTENT_AGAIN_SECONDS)
     assert {row[3] for row in scene.gaps()} == {"stored"}
 
