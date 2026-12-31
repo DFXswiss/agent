@@ -1,5 +1,5 @@
 """The one lock order of the writers of a core repository's heads: its branches, checks and pull requests (ADR-3826,
-third amendment, point 2).
+third amendment, point 2, and fourth amendment, points 2 and 3).
 
 Four writers hold rows of more than one of these tables in one transaction: the reconciliation's first page
 (`reader._write_first`), the read of a pull request (`store.write_pull`), the hand-off of a push and that of a check
@@ -10,12 +10,19 @@ them, and two of them could each wait for a row the other one held. They follow 
 1. the locks of the commits whose checks the writer writes (`sync.lock_head`), several in the order of their SHAs
    (`store.lock_branches`);
 2. the row of `hub.core_repo`, where the writer writes it (`store.write_repo`, the signs of a delivery, the list's
-   `sync._lock_claims`), in a mode that lets the foreign keys of the other writers' rows pass;
+   `sync._lock_claims`), in a mode that lets the foreign keys of the other writers' rows pass; a transaction that writes
+   the rows of several repositories takes them in the order of their IDs, all in one go (the list; `heads.expire` and
+   the states of the reader's pass, `reader._pass`, each in a transaction of its own; the signs of one delivery);
 3. the heads of the repository (`lock_heads`), which one of the four holds at a time;
 4. the locks of the claims, where the writer writes a title (`tasks.lock_claims`);
-5. the rows of `hub.core_branch`, `hub.core_pull` and `hub.core_check`; a statement that locks several pull requests
-   takes them in the order of their numbers, so it also agrees with the writers of pull requests alone, which take no
-   lock of the heads (`handoff.write_pull`, `merging.executor._base_moved`).
+5. the rows of `hub.core_branch`, `hub.core_pull` and `hub.core_check`. Whoever writes several pull requests in one
+   transaction locks all it reaches before it writes the first, in the order of their numbers (of several repositories:
+   by the repository's ID first). So the four agree with the writers of pull requests that take no lock of the heads:
+   the hand-off of a pull request (`handoff.write_pull`), the hub's own merge (`merging.executor._base_moved`), the
+   counts of the release pull requests (`records.contained`) and the triggers of a task and of a repository
+   (`hub.core_pull_claimed()`). The trigger of a check locks the pull requests of its head itself, in this order, when
+   the writer has not done so; none can join that head meanwhile, since every writer of a head holds the lock of its
+   commit (point 1).
 
 All four run in the background, in short transactions without a request to GitHub. No route of the Agent API takes the
 lock of a commit or of the heads, but some take that of the claims (a device's involvement row, a task created, closed

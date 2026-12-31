@@ -354,6 +354,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_repo", ORG_ROWS),
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
+    TableRule("core_base_move", ORG_ROWS),  # ADR-3826: the newest move of a branch
     # its lists of test runs and response times, the file before its rows (ADR-2784)
     TableRule("core_list", ORG_ROWS),
     TableRule("core_list_row", ORG_ROWS),

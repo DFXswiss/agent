@@ -54,7 +54,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, leftovers, locks, review_source, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, leftovers, locks, moves, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, head_rows, lock_head, new_id, own_displays, rollup
 from agent_hub.records import contained
@@ -471,11 +471,13 @@ def write_branch(
     it (`agent_hub.pulls.lists.see`) in the same transaction.
 
     A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
-    out of order, `agent_hub.pulls.handoff._push`). What the hub keeps of the open pull requests into it was computed
-    for the head before: their merge state is not current any more (`BASE_UNKNOWN`), and their kept facts, which where
-    the platform runs the light checks judged the aggregate under the definition at that head, decide nothing and are
-    built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's time after GitHub answered (default `now`, the
-    time before the read): facts of a build begun until then may have read the older tip."""
+    out of order, `agent_hub.pulls.handoff._push`), which counts as a move like a push (`moves.move`). What the hub keeps
+    of the open pull requests into it was computed for the head before: their merge state is not current any more
+    (`BASE_UNKNOWN`), and their kept facts, which where the platform runs the light checks judged the aggregate under the
+    definition at that head, decide nothing and are built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's
+    time after GitHub answered (default `now`, the time before the read): facts of a build begun until then may have read
+    the older tip. A branch that moved while GitHub was asked is not written at all: the caller leaves it out
+    (`reader._write_first`), since the answer may be older than the head the hub has by now."""
     outdated: frozenset[int] = frozenset()
     if branch.head_sha is None:
         return False, outdated
@@ -484,6 +486,7 @@ def write_branch(
         (repo.id, branch.name),
     ).fetchone()
     if before is not None and before[0] != branch.head_sha:
+        moves.move(connection, repo.id, repo.org_id, branch.name, written or now)
         moved = {"now": written or now, "repo": repo.id, "base": branch.name}
         outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
         connection.execute(BASE_READ, moved)
@@ -643,42 +646,6 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
 
 
 @dataclass(frozen=True)
-class Seen:
-    """What the hub knew of the bases when a read of a pull request began (`seen`): GitHub's merge state in its answer
-    may be the one of that moment, so it is written as current only while the base did not move since (`moved`)."""
-
-    branches: dict[str, tuple[Any, ...]]
-    """The listed branches: the kept head, the head the newest delivered push left and since when the chain of the
-    pushes is unbroken. Every move the hub learns of changes one of them, also a forced push back to an earlier head."""
-    pull: tuple[Any, ...] | None
-    """The stored pull request: its base, whether its merge state is current and `changed_at`, one of which every push
-    to an unlisted base changes (`handoff._push`); None for one the hub did not know."""
-
-    def moved(self, now: Seen, base: str) -> bool:
-        """Whether the base may have moved between this and `now`, read under the locks of the write. Of an unlisted
-        base any change of the pull request counts, and so does one the hub did not know, whose pushes left no trace:
-        the read is repeated, never trusted."""
-        if base in self.branches and base in now.branches:
-            return self.branches[base] != now.branches[base]
-        return self.pull is None or self.pull != now.pull
-
-
-def seen(connection: Any, repo: Repo, number: int) -> Seen:
-    """The bases of the repository as the hub knows them now, for the read of the pull request `number` (two statements
-    by the unique keys of `hub.core_branch` and `hub.core_pull`; no lock)."""
-    branches = connection.execute(
-        "SELECT name, head_sha, pushed_sha, linear_since FROM hub.core_branch"
-        " WHERE repo_id = %s AND unlisted_at IS NULL",
-        (repo.id,),
-    ).fetchall()
-    pull = connection.execute(
-        "SELECT base, mergeable_current, changed_at FROM hub.core_pull WHERE repo_id = %s AND number = %s",
-        (repo.id, number),
-    ).fetchone()
-    return Seen({row[0]: tuple(row[1:]) for row in branches}, None if pull is None else tuple(pull))
-
-
-@dataclass(frozen=True)
 class Context:
     """What a pull request's computed state reads of its repository, and when its read began."""
 
@@ -694,9 +661,10 @@ class Context:
     """The switch `task_todos` (`agent_hub.records.contained.on`): a write that makes a release pull request new or
     changes its state, base or head, or that links a merged pull request to a task by its title, queues the count of
     the repository's release pull requests at its end (`write_pull`); off, it runs not one statement more."""
-    seen: Seen | None = None
-    """What the hub knew of the bases before the read asked GitHub (`seen`); None for a writer whose answer no push can
-    have overtaken, and then nothing is compared."""
+    seen: int | None = None
+    """The number of the repository's newest move before the read asked GitHub (`moves.newest`): an answer whose base
+    moved after it is no current merge state; None for a writer whose answer no push can have overtaken, and then
+    nothing is compared."""
 
 
 HEAD_REVIEWS = (
@@ -771,10 +739,13 @@ def runs(
 
 @dataclass(frozen=True)
 class Written:
-    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub."""
+    """What `write_pull` did: whether a value of the row changed, whether the merge state waits for GitHub, which still
+    computes it, and whether the base of the open pull request moved while GitHub was asked, so that the answer has to be
+    asked again, at once and whatever it said."""
 
     changed: bool
     pending: bool
+    overtaken: bool = False
 
 
 _PULL_COLUMNS = (
@@ -791,8 +762,8 @@ _TRACKED = ("state", "head_sha", "draft", "mergeable", "ci", "review", "class", 
 
 def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime, *, moved: bool = False) -> tuple[Any, ...]:
     """(mergeable, head SHA, base SHA, current, pending since) after GitHub's answer (ADR-1137 section 3). With `moved`
-    the base moved while the answer was under way (`Seen.moved`): GitHub may have computed it for the tip before, so it
-    counts as none, the last one stays and is not current, whatever the row says (ADR-3826, third amendment)."""
+    the base moved while the answer was under way (`Context.seen`): GitHub may have computed it for the tip before, so
+    it counts as none, the last one stays and is not current, whatever the row says (ADR-3826, fourth amendment)."""
     if pull.mergeable in ("MERGEABLE", "CONFLICTING") and not moved:
         answer = "clean" if pull.mergeable == "MERGEABLE" else "conflict"
         return answer, pull.head_sha, pull.base_sha, True, None
@@ -807,8 +778,16 @@ def _merge_state(pull: Pull, before: dict[str, Any] | None, now: datetime, *, mo
         )
     # an answer without GitHub's merge state never makes the last one current again: the hand-off of a push to the base
     # cleared it (`handoff._push`), while GitHub's recorded base (`baseRefOid`) does not follow the base branch's tip
-    # (ADR-1417 addendum of 2026-12-23)
-    kept = not moved and (before is None or before["mergeable_current"] is not False)
+    # (ADR-1417 addendum of 2026-12-23). Such a push reaches the open pull requests into the base alone, so the last one
+    # says nothing either for a pull request that was not open then or stood on another base
+    kept = not moved and (
+        before is None
+        or (
+            before["mergeable_current"] is not False
+            and before["base"] == pull.base
+            and (pull.state != "open" or before["state"] == "open")
+        )
+    )
     current = kept and last[1] == pull.head_sha and last[2] == pull.base_sha and last[0] is not None
     pending = (last[3] or now) if pull.state == "open" else None
     return last[0], last[1], last[2], current, pending
@@ -921,9 +900,20 @@ def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
     return None if row is None else row[0]
 
 
+_REACHED = (
+    "SELECT number FROM hub.core_pull WHERE repo_id = %(repo)s AND number = ANY(ARRAY(SELECT %(number)s::integer"
+    " UNION SELECT p.number FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.head_sha = %(head)s))"
+    " ORDER BY number FOR NO KEY UPDATE"
+)
+"""Lock every pull request a write of the pull request `number` at `head` reaches, in the order of their numbers: its own
+row and those of the same head, which the trigger of a changed check locks (index `core_pull_head_sha`). Under the lock
+of the commit no other pull request gets that head meanwhile (`handoff.write_pull` takes it too)."""
+
+
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
+    # the mode of the update, as `_REACHED` took it: a stronger one could wait while this writer holds other rows
     row = connection.execute(
-        f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
+        f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR NO KEY UPDATE",
         (repo.id, number),
     ).fetchone()
     if row is None:
@@ -1019,17 +1009,19 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`) and then
     that of the repository's heads (`agent_hub.pulls.locks`), under which no push moves a base: the merge state of an
-    answer the base moved under is not written (`Context.seen`). Routes of the Agent API take the claim lock, so nobody
-    waits for either of the two while holding it. `now` is when the read began: a read that began before the one the
-    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
+    answer the base moved under is not written (`Context.seen`). The rows come last, all it reaches at once (`_REACHED`).
+    Routes of the Agent API take the claim lock, so nobody waits for either of the two while holding it. `now` is when
+    the read began: a read that began before the one the row holds writes nothing, since the reader beside this one asked
+    GitHub later (`reader.Reader.beside`, ADR-4716)."""
     lock_head(connection, repo.id, pull.head_sha)
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
+    connection.execute(_REACHED, {"repo": repo.id, "number": pull.number, "head": pull.head_sha})
     before = _before(connection, repo, pull.number)
     if before is not None and before["written_by"] in READS and before["read_at"] > now:
         return Written(False, False)
     began = context.seen
-    moved = began is not None and began.moved(seen(connection, repo, pull.number), pull.base)
+    moved = began is not None and bool(moves.since(connection, repo.id, (pull.base,), began))
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now, moved=moved)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     if context.records_decide:
@@ -1137,8 +1129,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)
-    # an answer the base moved under is asked again like one GitHub still computes
-    return Written(answered or checks or reviews, mergeable_unanswered(pull) or (moved and pull.state == "open"))
+    return Written(answered or checks or reviews, mergeable_unanswered(pull), moved and pull.state == "open")
 
 
 _BUMPS = frozenset({"read_at", "written_by", "delivery_seq"})
