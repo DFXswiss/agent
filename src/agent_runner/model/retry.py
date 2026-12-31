@@ -310,15 +310,13 @@ async def _drop(env: Any, conn: AsyncConnection[Any], session_id: str) -> None:
         await _report(env, conn, session_id, None)
 
 
-async def _give_up(
-    env: Any, conn: AsyncConnection[Any], session: LocalSession, error: str, attempts: int, login: tuple[float, ...]
-) -> None:
+async def _give_up(env: Any, conn: AsyncConnection[Any], session: LocalSession, error: str, attempts: int) -> None:
     """No (further) continuation: the row goes, and a subagent's instruction ends its turn (module docstring)."""
     await _drop(env, conn, session.id)
     if session.depth > 0:
         ended = await instructions.turn_ended(conn, session.id, datetime.fromtimestamp(env.wall(), UTC))
         await remote.mark_ended(env, conn, session, ended)
-    if error == LOGIN_REFUSED and not login:
+    if error == LOGIN_REFUSED and not policy.child_login(env.desired):
         _line(env, f"decision_missing field=model_fallback.child_login session_id={session.id}")
     else:
         _line(env, f"retry_exhausted session_id={session.id} stop_error={error} attempts={attempts}")
@@ -343,10 +341,9 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     found = await _row(conn, session.id)
     attempts = 0 if found is None else found.used(error)
     undecided = error == LOGIN_REFUSED and env.desired is None
-    login = policy.child_login(env.desired)
-    delay = 0.0 if undecided else backoff(error, attempts, login)
+    delay = 0.0 if undecided else backoff(error, attempts, policy.child_login(env.desired))
     if delay is None:
-        await _give_up(env, conn, session, error, attempts, login)
+        await _give_up(env, conn, session, error, attempts)
         return
     now = datetime.fromtimestamp(env.wall(), UTC)
     not_before = None if provider is None else datetime.fromtimestamp(provider[0], UTC)
@@ -416,10 +413,9 @@ async def _decide(env: SessionEnv, session_id: str) -> None:
         if session is None or session.state not in WAITING or await _person_waits(conn, session_id):
             await _drop(env, conn, session_id)
             return
-        login = policy.child_login(env.desired)
-        delay = backoff(LOGIN_REFUSED, found[1], login)
+        delay = backoff(LOGIN_REFUSED, found[1], policy.child_login(env.desired))
         if delay is None:
-            await _give_up(env, conn, session, LOGIN_REFUSED, found[1], login)
+            await _give_up(env, conn, session, LOGIN_REFUSED, found[1])
             return
         due = _due(found[0], delay, found[2])
         await conn.execute(
