@@ -8,7 +8,7 @@ row comes with one that never ran as it was, and gets its line at its place. If 
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
 A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
 second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`). Below a header that
-is not one readable record nothing is entered at all, because nobody can say which columns a line needs there.
+is none of the list (`lists.header`) nothing is entered at all, because nobody can say which columns a line needs there.
 A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
@@ -48,9 +48,8 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
     places = {line: at for at, line in enumerate(plain)}
     named, odd = _read(plain)
     newer, refused, unreadable, added = [], [], [], []
-    header = lists.fields(plain[0])
     for change in changes:
-        at = places.get(change.was)
+        header, at = lists.header(change.list, plain[0]), places.get(change.was)
         if at is None and change.entry not in named and _in(odd, change.entry):
             unreadable.append(change)
         elif at is None and (change.entry in named or not (entries and _never(change.was))):

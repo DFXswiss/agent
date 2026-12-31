@@ -354,6 +354,49 @@ def test_a_row_a_line_nobody_can_read_holds_back_is_not_finished_and_says_why(sc
     assert not any("Newer on develop" in line or "From good to bad" in line for line in body)
 
 
+MAXIMA = ENDPOINTS.replace("\n", ",max_ms,max_reason")
+
+
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["LF", "CRLF"])
+@pytest.mark.parametrize(
+    ("header", "fixed", "known"),
+    [
+        (ENDPOINTS.strip(), "", True),
+        (MAXIMA, ",500,", True),
+        ("<<<<<<< HEAD", "", False),
+        ("endpoint,duration_ms", "", False),
+        (MAXIMA.replace("max_ms,max_reason", "max_reason,max_ms"), ",500,", False),
+        (f'"{MAXIMA}', ",500,", False),
+    ],
+    ids=["four columns", "six columns", "conflict", "two columns", "other order", "quote"],
+)
+def test_only_below_a_header_of_the_list_its_rows_are_entered(
+    scene: Scene, header: str, fixed: str, known: bool, end: str
+) -> None:
+    """Below another one each row is named as not finished with the reason, a new one as well as one that stands
+    there."""
+    was = [took("GET /a", OLD, "10.0") + fixed, took("GET /new", "0", "0") + fixed]
+    becomes = [took("GET /a", AT, "11.0") + fixed, took("GET /new", AT, "11.0") + fixed]
+    folder = TIMES.removesuffix(".csv")
+    held = end.join([header, was[0], ""])
+    scene.github.develop({**files(red="pass"), TIMES: held, f"{folder}/README.md": "What these files are."})
+    scene.run(
+        result("red", "fail", "pass"),
+        *(
+            (store.Report(TIME, name, "a line", "pass", 11.0), old, new)
+            for name, old, new in zip(("GET /a", "GET /new"), was, becomes, strict=True)
+        ),
+    )
+    assert scene.publish() == 1
+    assert scene.github.branch().files[TIMES] == (end.join([header, *becomes, ""]) if known else held)
+    body = scene.body()
+    assert f"- Endpoints and pages: {2 if known else 0} within 100 ms, 0 over 100 ms" in body
+    named = {line for line in body if text.UNREADABLE in line}
+    assert named == (set() if known else {f"| `{name}` | {text.UNREADABLE} |" for name in ("GET /a", "GET /new")})
+    assert ("**Not finished: 2**" in body) != known
+    assert not any("Newer on develop" in line for line in body)
+
+
 @pytest.mark.parametrize("open_rows", [[], ["red"]])
 def test_a_row_of_an_earlier_run_such_a_line_holds_back_is_not_finished_either(
     scene: Scene, open_rows: list[str]

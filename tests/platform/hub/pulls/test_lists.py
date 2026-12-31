@@ -215,6 +215,33 @@ def test_a_file_out_of_form_is_refused_as_a_whole(text: str) -> None:
 
 
 @pytest.mark.parametrize(
+    ("name", "line", "known"),
+    [
+        (TIMES, FULL_HEADER, True),
+        (TIMES, TIME_HEADER, True),
+        (TIMES, "endpoint,duration_ms,measured_at\n", True),
+        (TIMES, '"endpoint",duration_ms,measured_at\n', True),
+        (TESTS, TEST_HEADER, True),
+        (TESTS, TIME_HEADER, False),
+        (TIMES, FULL_HEADER.replace("max_ms,max_reason", "max_reason,max_ms"), False),
+        (TIMES, FULL_HEADER.replace(",max_reason", ""), False),
+        (TIMES, "endpoint,duration_ms\n", False),
+        (TIMES, "<<<<<<< HEAD\n", False),
+        (TIMES, "\ufeff" + TIME_HEADER, False),
+        (TIMES, "\n", False),
+    ],
+)
+def test_a_line_is_a_header_of_the_list_where_the_file_is_one(name: str, line: str, known: bool) -> None:
+    columns = lists.header(name, line.rstrip("\n"))
+    assert (columns is not None) == known
+    if known:
+        assert (columns, lists.parse(name, line)) == (tuple(line.strip().replace('"', "").split(",")), ())
+    else:
+        with pytest.raises(ListUnreadable):
+            lists.parse(name, line)
+
+
+@pytest.mark.parametrize(
     ("line", "fields", "written"),
     [
         ("a,,b", ("a", "", "b"), ("a", "", "b")),

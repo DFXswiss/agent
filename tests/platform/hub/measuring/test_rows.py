@@ -8,7 +8,9 @@ from agent_hub.measuring.rows import carry
 from agent_hub.measuring.store import Change
 from agent_hub.pulls import lists
 
-LIST = "test,result\na,fail\nb,pass\nc,pass\n"
+HEAD = "test,last_run,duration_seconds,cpu_cores,result,ignored_until\n"
+TIME_HEAD = "endpoint,duration_ms,measured_at,ignored_until\n"
+LIST = HEAD + "a,fail\nb,pass\nc,pass\n"
 
 
 def change(entry: str, was: str, becomes: str) -> Change:
@@ -17,7 +19,7 @@ def change(entry: str, was: str, becomes: str) -> Change:
 
 def test_a_line_that_stands_as_it_was_is_replaced_where_it_stands() -> None:
     carried = carry(LIST, [change("a", "a,fail", "a,pass"), change("c", "c,pass", "c,fail")], entries=True)
-    assert (carried.text, carried.newer) == ("test,result\na,pass\nb,pass\nc,fail\n", ())
+    assert (carried.text, carried.newer) == (HEAD + "a,pass\nb,pass\nc,fail\n", ())
 
 
 def test_a_row_renewed_on_develop_meanwhile_keeps_its_line_and_is_named() -> None:
@@ -30,9 +32,9 @@ def test_a_row_renewed_on_develop_meanwhile_keeps_its_line_and_is_named() -> Non
 def test_a_row_only_an_entry_had_gets_its_line_at_its_place(entry: str, place: int, between: str) -> None:
     rows = ["PUT /a,1,x\n", "GET /b,1,x\n", "GET /c,1,x\n"]
     new = Change("response-times", entry, f"{entry},0,0,", f"{entry},7,y,")
-    carried = carry("endpoint,ms,at\n" + between.join(rows), [new], entries=True)
+    carried = carry(TIME_HEAD + between.join(rows), [new], entries=True)
     rows.insert(place, f"{entry},7,y,\n")
-    assert (carried.text, carried.newer) == ("endpoint,ms,at\n" + between.join(rows), ())
+    assert (carried.text, carried.newer) == (TIME_HEAD + between.join(rows), ())
 
 
 def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
@@ -195,8 +197,26 @@ def test_the_header_says_the_columns_of_a_new_line_whatever_ends_it(
 
 @ENDS
 @WIDTHS
-@pytest.mark.parametrize("odd", ['"{}', "{}\r\r", "{}\x0b", ""], ids=["quote", "CR", "VT", "empty"])
-def test_below_a_header_nobody_can_read_nothing_is_entered(end: str, columns: str, fixed: str, odd: str) -> None:
+@pytest.mark.parametrize(
+    "odd",
+    [
+        '"{}',
+        "{}\r\r",
+        "{}\x0b",
+        "",
+        "<<<<<<< HEAD",
+        "endpoint,duration_ms",
+        "endpoint,duration_ms,measured_at,ignored_until,max_ms",
+        "endpoint,duration_ms,measured_at,ignored_until,max_reason,max_ms",
+        "test,last_run,duration_seconds,cpu_cores,result,ignored_until",
+        "\ufeff{}",
+        "{},more",
+    ],
+    ids=["quote", "CR", "VT", "empty", "conflict", "two", "five", "other order", "other list", "BOM", "more"],
+)
+def test_below_a_header_that_is_none_of_the_list_nothing_is_entered(
+    end: str, columns: str, fixed: str, odd: str
+) -> None:
     header = odd.format(f"endpoint,duration_ms,measured_at,ignored_until{columns}")
     text = f"{header}{end}GET /a,9,x,{fixed}{end}GET /c,9,x,{fixed}{end}"
     new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")

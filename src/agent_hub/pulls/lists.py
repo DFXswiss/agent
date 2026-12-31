@@ -16,7 +16,7 @@ nothing else of that file.
 - `texts`: the text of a file with its entries.
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
-- `row_of`, `fields`, `written`: a single line of a file, by the same reader.
+- `row_of`, `fields`, `header`, `written`: a single line of a file, by the same reader.
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
 - `refuse`: a file that was not taken over; the rows of the last one that was stay.
 
@@ -281,6 +281,12 @@ def fields(line: str) -> tuple[str, ...] | None:
     except csv.Error:
         return None
     return tuple(found[0]) if len(found) == 1 and found[0] else None
+
+
+def header(name: str, line: str) -> tuple[str, ...] | None:
+    """The columns of a file of the list `name` by its first line, None for one that is no header `parse` takes."""
+    found = fields(line)
+    return found if found in _columns(name) else None
 
 
 def written(line: str) -> tuple[str, ...] | None:
