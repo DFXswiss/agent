@@ -96,5 +96,6 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
   In the first case its device reports that end at once, with the output kept last; in the second the hub ends it without output.
 - A placed run cut off after the hub's authorization and before its job was noted also ends `vm_lost` when the deletion of its VM takes longer than the stop of the runner.
 - A placed run settled by the next runner from its kept end has its result files only while its VM still runs; else the session's device says that there are none.
-- The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off.
+- The start of a child placed here for a parent on another device still fails `device_shutdown` when it is cut off, as the start of a main session does.
+  Since the amendment of 2026-12-31 a restart the runner asks for itself because of the hub's decisions or class waits for starts and image builds first ([05-runner.md](../spec/05-runner.md) section 1.1); it does not drain the operations.
 - A device that fails or is reinstalled loses its runs as before ([ADR-087](087-device-failure.md) section 3.3).

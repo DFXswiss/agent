@@ -13,7 +13,7 @@ Phases, each measured with its own figures:
    free), so the pipeline's generic row `request.write` of each is only counted; `CALLS` unchanged saves and `CALLS`
    refused saves (a malformed entry, `400`) each the first of its write-log key (the windows are ended before it), so
    each writes the write log's first row `request.write` or `request.refused`, which waits durably for its place
-   (`agent_hub.audit.readwait.deferrable_write`, this route only).
+   (`agent_hub.audit.readwait.deferrable_write`, the routes of `readwait.ROUTES`).
 2. The lock of the list held the same way (a pass of the list that takes long): `CALLS` changing saves.
 3. No holder, the background work beside the saves: the job `pulls.sync_overview` and the read log's passes over the
    waiting rows (`readwait.chain_all`) run again and again in a thread while `CALLS` changing saves run; their
@@ -30,10 +30,11 @@ held from before the first save of its phase until the last is answered, by no c
 holder lets go before only when a transaction waits for the lock or its look for one fails, and counts it: no hold has
 ended when the last save of the phase is answered.
 
-The save takes neither advisory lock, but it still waits for another save of the same organization, which holds the
-setting's row or inserts its first one until it commits (Review 2 of #1889).
-`test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` measures that wait with `WRITERS` admins
-saving at once."""
+The save waits for neither advisory lock, but it can wait for a row another transaction changed: another save of the
+same organization, which holds the setting's row or inserts its first one until it commits (Review 2 of #1889), and on
+the first setting a pass of `coordinator.next_steps` that writes the organization's row of `hub.core_pull_counted`
+(Review 2 of #4622). `test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` runs the first kind
+with `WRITERS` concurrent requests of one admin's session."""
 
 from __future__ import annotations
 
@@ -43,7 +44,10 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
+from itertools import pairwise
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -51,8 +55,9 @@ import pytest
 from agent_hub import github_access
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK, verify_chain
+from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
-from agent_hub.pulls import sync
+from agent_hub.pulls import overview, shown, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -182,6 +187,12 @@ def _measured(monkeypatch: pytest.MonkeyPatch) -> timing.Timings:
     found = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", found)
     return found
+
+
+def _slowest(found: timing.Timings, part: str) -> tuple[int, float]:
+    """How often the route ran the statements whose shape holds `part`, and the slowest of them in ms."""
+    runs = [item for item in found.snapshot().statements if item.owner == OWNER and part in item.shape.text]
+    return sum(item.count for item in runs), max((item.largest * 1000 for item in runs), default=0.0)
 
 
 def _saves(
@@ -389,18 +400,53 @@ def test_a_save_of_the_overview_waits_for_neither_advisory_lock_of_another_trans
 
 
 WRITERS = 4
-"""Admins of one organization that save its overview at the same time (Review 2 of #1889)."""
+"""Concurrent saves of one organization's overview, each a request of the same admin's session (Review 2 of #1889)."""
 ROW_WAIT = (
     "SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid"
     " WHERE NOT l.granted AND l.locktype IN ('transactionid', 'tuple') AND a.datname = pg_catalog.current_database()"
 )
-"""Transactions of the test's database that wait for a row or another transaction now: the saves that wait for one
-another (the only wait the save has left)."""
+"""Transactions of the test's database that wait for a row or another transaction now: here the saves that wait for one
+another, the one kind of the save's waits this test builds (no pass of `coordinator.next_steps` runs in it)."""
+
+
+GIVE_UP_SECONDS = 20.0
+"""How long a held transaction of the tests below waits at most for what it waits for: far below the time limit of every
+test (`tests/platform/pytest.ini`), so a test whose wait never comes fails on its assertion instead of hanging."""
+
+
+class FirstHold:
+    """Stands for `readwait.record` (`agent_hub.pulls.overview.put` calls it in the save's transaction, after the save
+    locked the setting's row or inserted the first one): the first save that reaches it holds its transaction there
+    until another save is seen waiting for a row (`ROW_WAIT`, on a connection opened before the saves), at most
+    `GIVE_UP_SECONDS`. So at least one save waits for another whatever the scheduler does, and `seen` says it."""
+
+    def __init__(self, database: HubDatabase) -> None:
+        self.original = readwait.record
+        self.watcher = psycopg.connect(database.writer_url, autocommit=True)
+        self.armed = threading.Lock()
+        self.seen = False
+        self.held_ms = 0.0
+
+    def __call__(self, connection: psycopg.Connection[Any], row: Any) -> int | None:
+        if row.action == overview.AUDIT and self.armed.acquire(blocking=False):  # the first save alone, never again
+            started = time.perf_counter()
+            while time.perf_counter() - started < GIVE_UP_SECONDS:
+                waiting = self.watcher.execute(ROW_WAIT).fetchone()
+                if waiting is not None and waiting[0]:
+                    self.seen = True
+                    break
+                time.sleep(0.0005)
+            self.held_ms = (time.perf_counter() - started) * 1000
+        return self.original(connection, row)
+
+    def close(self) -> None:
+        self.watcher.close()
 
 
 class Writers:
-    """`WRITERS` admins of one organization that save `CALLS` times each, all at once, and a sampler that counts how
-    often a save was seen waiting for another (`ROW_WAIT`)."""
+    """`WRITERS` threads that each save one organization's overview `CALLS` times as the same admin, all at once, the
+    first changing save held until another one waits for it (`FirstHold`), and a sampler that counts how often a save
+    was seen waiting for another (`ROW_WAIT`)."""
 
     def __init__(self, desk: Desk, database: HubDatabase) -> None:
         self.admin, self.org, self.database = desk.scene.admin.browser, desk.scene.org, database
@@ -448,27 +494,44 @@ class Writers:
 def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1889: the save takes neither advisory lock, but two saves of one organization meet at the setting's
-    row (`overview._LOCKED`) or its first insert (`overview._FIRST`), and the later one waits until the earlier one
-    commits. `WRITERS` admins save `CALLS` times each, all at once, changing the list every time; every single request
-    and every statement of the route stays within 100 ms, measured at the hub. A sampler counts how often a save was
-    seen waiting for another, printed as evidence that the wait happened; every save is audited once, in order."""
+    """Review 2 of #1889: the save waits for neither advisory lock, but two saves of one organization meet at the
+    setting's row (`overview._LOCKED`) or its first insert (`overview._FIRST`), and the later one waits until the
+    earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; the first changing
+    save holds its transaction until another save waits for it (`FirstHold`), so the wait happens in every run, not
+    only when the scheduler lets two saves meet. Every single request and every statement of the route stays within
+    100 ms, measured at the hub; the slowest run of `_LOCKED` and `_FIRST` is the figure of the wait, and a sampler's
+    count of seen waits is printed beside it. Afterwards the audit chain verifies and holds the saves' rows
+    `org.pull_overview` each once, in the order of the saves: the kept versions of the setting (`hub.row_history`,
+    in the order of their updates under the row's lock) and the setting now give the entries before and after each
+    change, and the rows' `before_count` and `count` are exactly those, in the chain's order."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * WRITERS * 50)
     state = desk.hub.app.state
     original = state.hub
     state.hub = replace(original, config=replace(original.config, core_repos_org=str(desk.scene.org)))
     org = desk.scene.org
+    with desk.hub.pool.connection() as connection:
+        assert overview.setting(connection, org) == []  # the saves write the organization's first setting
+    hold = FirstHold(migrated_db)
+    monkeypatch.setattr(readwait, "record", hold)
     found = _measured(monkeypatch)
     writers = Writers(desk, migrated_db)
     report = Report()
     try:
         writers.run()
-        report.add(found, f"{WRITERS} admins of one organization at once", saves=WRITERS * CALLS)
+        report.add(found, f"{WRITERS} concurrent saves of one organization", saves=WRITERS * CALLS)
     finally:
         state.hub = original
-    report.lines.append(f"row waits: seen in {writers.waits} of {writers.samples} samples")
+        hold.close()
+    locked = _slowest(found, "FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE")
+    first = _slowest(found, "INSERT INTO hub.core_pull_overview")
+    report.lines.append(
+        f"same-organization wait: `_LOCKED` slowest {locked[1]:.1f} ms of {locked[0]}, `_FIRST` slowest"
+        f" {first[1]:.1f} ms of {first[0]}; the first save held {hold.held_ms:.1f} ms until another waited"
+        f" ({'seen' if hold.seen else 'not seen'}); row waits seen in {writers.waits} of {writers.samples} samples"
+    )
     print(report.lines[-1])
     job_summary("`routes/test_pull_overview_lock_timing.py` (one organization): " + "; ".join(report.lines))
+    assert hold.seen, report.lines  # a save waited for another
     assert report.over == 0, report.lines
     assert report.slowest <= BOUND * 1000, report.lines
     desk.hub.flush_read_log()
@@ -477,9 +540,153 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
         assert readwait.status(connection)["waiting"] == 0
         assert verify_chain(connection).ok
         audited = connection.execute(
-            "SELECT count(*) FROM hub.audit WHERE action = 'org.pull_overview' AND org_id = %s", (org,)
-        ).fetchone()
-    # every save changed the list (the writers alternate their own lists and EIGHT without its first entry), except a
-    # save that found the same list another writer had just saved: at most every save, at least one per writer
-    assert audited is not None
-    assert WRITERS <= audited[0] <= WRITERS * CALLS
+            "SELECT (detail->>'before_count')::int, (detail->>'count')::int FROM hub.audit"
+            " WHERE action = 'org.pull_overview' AND org_id = %s ORDER BY seq",
+            (org,),
+        ).fetchall()
+        kept = connection.execute(
+            "SELECT old_values->'repos' FROM hub.row_history WHERE table_name = 'core_pull_overview' AND sel_id = %s"
+            " ORDER BY changed_at",
+            (org,),
+        ).fetchall()
+        versions = [list(row[0]) for row in kept] + [overview.setting(connection, org)]
+    changes = [(0, len(versions[0])), *((len(old), len(new)) for old, new in pairwise(versions))]
+    # every change is in the chain once, in the order of the saves; a save that found the list another writer had just
+    # saved changed nothing and has no row: at least one change per writer, at most every save
+    assert [tuple(row) for row in audited] == changes
+    assert WRITERS <= len(changes) <= WRITERS * CALLS
+
+
+class PassHolder:
+    """The end of a pass of the job `coordinator.next_steps` for one organization, as the job runs it: `shown.settle` in
+    the job's own transaction under the lock of the organization (`nextstore._written`), held open after the
+    settlement, which inserted or updated the organization's row of `hub.core_pull_counted`, until `release` is set or
+    `limit` seconds passed; `by_limit` says that it ended by its limit."""
+
+    def __init__(self, desk: Desk, org: UUID, limit: float) -> None:
+        self.desk, self.org, self.limit = desk, org, limit
+        self.settled = threading.Event()
+        self.release = threading.Event()
+        self.by_limit = False
+        self.failures: list[BaseException] = []
+        self.thread = threading.Thread(target=self._run, name="next-steps-settle")
+
+    def _run(self) -> None:
+        context: Any = SimpleNamespace(pool=self.desk.hub.pool)
+
+        def work(connection: psycopg.Connection[Any]) -> None:
+            shown.settle(connection, self.org, self.desk.hub.clock(), worked=())
+            self.settled.set()
+            self.by_limit = not self.release.wait(self.limit)
+
+        try:
+            nextstore._written(context, [self.org], work)
+        except BaseException as exc:  # reported by `holding`
+            self.failures.append(exc)
+        finally:
+            self.settled.set()
+
+    @contextmanager
+    def holding(self) -> Iterator[PassHolder]:
+        self.thread.start()
+        try:
+            assert self.settled.wait(GIVE_UP_SECONDS), "the pass never settled"
+            assert not self.failures, self.failures
+            yield self
+        finally:
+            self.release.set()
+            self.thread.join(GIVE_UP_SECONDS)
+            assert not self.thread.is_alive(), "the pass did not end"
+        assert not self.failures, self.failures
+
+
+def _counted(desk: Desk, org: UUID) -> list[str] | None:
+    """The names of the committed row of `hub.core_pull_counted` of the organization, None without one."""
+    with desk.hub.pool.connection() as connection:
+        row = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org,)).fetchone()
+    return None if row is None else [entry["name"] for entry in row[0]]
+
+
+def _next_pass(desk: Desk, org: UUID) -> None:
+    """The end of a pass of `coordinator.next_steps` for the organization, committed (`PassHolder` without a hold)."""
+    context: Any = SimpleNamespace(pool=desk.hub.pool)
+    nextstore._written(context, [org], lambda connection: shown.settle(connection, org, desk.hub.clock(), worked=()))
+
+
+def _no_setting_yet(desk: Desk, kind: str) -> UUID:
+    """The scene's organization without a setting; for `kind` `update` with the row of `hub.core_pull_counted` a pass
+    stored before any setting (its page lists repositories also without one), else without that row."""
+    org = UUID(str(desk.scene.org))
+    with desk.hub.pool.connection() as connection:
+        assert overview.setting(connection, org) == []
+    assert _counted(desk, org) is None
+    if kind == "update":
+        _next_pass(desk, org)
+        assert _counted(desk, org) is not None
+    return org
+
+
+@pytest.mark.parametrize("kind", ["insert", "update"])
+def test_the_first_save_waits_for_no_pass_that_holds_the_organizations_counted_row(
+    desk: Desk, migrated_db: HubDatabase, kind: str
+) -> None:
+    """Review 2 of #4622: a pass of `coordinator.next_steps` that inserts or updates the organization's row of
+    `hub.core_pull_counted` (`shown.settle`) and has not committed holds that row. The organization's first save
+    (`shown.first`) is answered while the pass still holds it - the pass ends only by its release after the answer, or
+    after `GIVE_UP_SECONDS`, which fails the test - and leaves the row to the pass. After the pass the row is the
+    pass's, from a snapshot without the setting; the next pass settles the setting, whose names lead the row."""
+    org = _no_setting_yet(desk, kind)
+    before = _counted(desk, org)
+    with PassHolder(desk, org, GIVE_UP_SECONDS).holding() as held:
+        answer = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        assert answer.status_code == 200, answer.text
+        assert answer.json()["repos"] == EIGHT
+        assert held.thread.is_alive()
+        assert not held.release.is_set()
+        assert _counted(desk, org) == before  # nothing of the save's own: the pass holds the row
+    assert held.by_limit is False  # the pass ended by its release after the answer, never by its limit
+    assert not set(EIGHT) & set(_counted(desk, org) or [])
+    _next_pass(desk, org)
+    assert (_counted(desk, org) or [])[: len(EIGHT)] == EIGHT
+
+
+def test_the_first_save_without_a_pass_stores_the_counted_row_of_its_setting(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Without a pass beside it, the organization's first save stores the row of `hub.core_pull_counted` itself, with
+    the setting's names and no repository counted (`shown.first`), and the caller's `lock_timeout` holds again after
+    it."""
+    org = _no_setting_yet(desk, "insert")
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL lock_timeout = '7s'")
+        assert shown.first(connection, org, EIGHT) is True
+        assert connection.execute("SHOW lock_timeout").fetchone() == ("7s",)
+    assert _counted(desk, org) == EIGHT
+
+
+@pytest.mark.timing
+@pytest.mark.parametrize("kind", ["insert", "update"])
+def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_100_ms(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The figure of the first save's wait for a pass (Review 2 of #4622, ADR-1191 V51): the pass holds the
+    organization's row of `hub.core_pull_counted` `HOLD_SECONDS` after its settlement, five times the bound, so a save
+    that waits for it shows it; the request and every statement of the route within 100 ms, measured at the hub, the
+    insert of that row (`shown.FIRST`) named with its own figure."""
+    org = _no_setting_yet(desk, kind)
+    found = _measured(monkeypatch)
+    report = Report()
+    with PassHolder(desk, org, HOLD_SECONDS).holding():
+        started = time.perf_counter()
+        answer = desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        client = (time.perf_counter() - started) * 1000
+        assert answer.status_code == 200, answer.text
+    report.add(found, f"first save, a pass holds the counted row ({kind})", saves=1)
+    counted = _slowest(found, "INSERT INTO hub.core_pull_counted")
+    report.lines.append(
+        f"first save ({kind}): {client:.1f} ms at the client; `shown.FIRST` slowest {counted[1]:.1f} ms of {counted[0]}"
+    )
+    print(report.lines[-1])
+    job_summary("`routes/test_pull_overview_lock_timing.py` (first save beside a pass): " + "; ".join(report.lines))
+    assert report.over == 0, report.lines
+    assert report.slowest <= BOUND * 1000, report.lines

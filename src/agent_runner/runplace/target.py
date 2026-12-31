@@ -8,6 +8,9 @@ of its own (`Target.carry`); an attempt the list no longer names (cancelled, los
    placed (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
    `refused` with its reason, and the hub gives the run to another device; the session's device and its VMs are not
    touched. Else `accepted`; from here a report every `REPORT_SECONDS` keeps the attempt's lease.
+   A VM whose task volume does not open is no refusal, which the hub would answer with another start nobody hears of:
+   the run starts by step 3 and ends `error` before its command, and its tail names the VM, this device and whether to
+   ask again (`_closed`, `manager.volume_message`).
 2. **Workspace**: over the stream `workspace` in the role `target` (on the daemon's device socket,
    `agent_runner.runplace.stream`): the order's signature is checked against the
    source's key from this runner's verified logs and the order opened with this device's key, every part opened
@@ -327,7 +330,9 @@ class Target:
         # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
         alive = asyncio.ensure_future(self._alive(placement))
         try:
-            vm = await self.runs.workvms.obtain(holder, scope=RUN_SCOPE, cpus=int(order["cpus"]), hub_placed=True)
+            vm = await self.runs.workvms.obtain(
+                holder, scope=RUN_SCOPE, cpus=int(order["cpus"]), hub_placed=True, volume_later=True
+            )
         except OperationFailed as refused:
             await _stop(alive)
             await self._report(placement, "refused", reason=_reason(refused.code))
@@ -335,14 +340,15 @@ class Target:
         except BaseException:
             await _stop(alive)
             raise
-        ready_ms = int((self.clock() - begun) * 1000)
         life = self._life(policy, vm)
         deleted = False
         try:
             try:
+                closed = await self._closed(vm, holder)
+                ready_ms = int((self.clock() - begun) * 1000)
                 async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
-                    cut, ready = await self._before_job(vm, placement, order, exported, life)
+                    cut, ready = await self._before_job(vm, placement, order, exported, life, closed=closed)
                     if cut:  # the lifetime ended setup: the VM goes first, the hub hears of it after (ADR-1849)
                         deleted = True
                         await self.runs.workvms.delete(vm, reason="run_ended")
@@ -352,7 +358,15 @@ class Target:
                         return
                     received, access = ready
                     kept = await self._run(
-                        vm, holder, order, received, exported=exported, ready_ms=ready_ms, life=life, access=access
+                        vm,
+                        holder,
+                        order,
+                        received,
+                        exported=exported,
+                        ready_ms=ready_ms,
+                        life=life,
+                        access=access,
+                        closed=closed,
                     )
                     deleted = True
             finally:
@@ -361,6 +375,17 @@ class Target:
         finally:
             if not deleted and placement not in self.left:
                 await self.runs.workvms.delete(vm, reason="run_ended")
+
+    async def _closed(self, vm: Any, holder: LocalSession) -> str | None:
+        """Open the task volume of the run's VM; what the run's tail says when it did not open: the VM, this device by
+        its ID, as the session's device knows it, and whether to ask again (module docstring, step 1)."""
+        from agent_runner.workvm.manager import VolumeFailed, volume_message  # noqa: PLC0415
+
+        try:
+            await self.runs.workvms.open_volume(vm, holder.task_id)
+        except VolumeFailed as error:
+            return volume_message(VolumeFailed(error.returncode, f"the test VM {vm.id} on the device {self.device}"))
+        return None
 
     async def _carry_on(self, placement: str, here: Any) -> None:
         """Go on with an attempt whose job outlived the restart (`TestRuns.PlacedHere`): its whole output is mirrored
@@ -414,7 +439,14 @@ class Target:
         await self._offer(placement, kept.sealed, kept.sig, outcome=kept.outcome, answer=ended)
 
     async def _before_job(
-        self, vm: Any, placement: str, order: Mapping[str, Any], exported: Path, life: lifetime.Lifetime | None
+        self,
+        vm: Any,
+        placement: str,
+        order: Mapping[str, Any],
+        exported: Path,
+        life: lifetime.Lifetime | None,
+        *,
+        closed: str | None = None,
     ) -> tuple[bool, tuple[Mapping[str, object], modelaccess.Access | str | None] | None]:
         """`accepted`, the workspace, the model access and `started` (module docstring, steps 1 to 3): `(False, (the
         opened order, its model access))` once the hub gave `go`, `(False, None)` when it did not. With the
@@ -422,7 +454,7 @@ class Target:
         its setup (`TestRuns._run`): a transfer that hangs or a hub that does not answer never keeps the VM beyond it -
         `(True, None)`, and the caller deletes the VM before it gives the attempt up `lifetime` (a report the hub
         records as a refusal, or answers as gone when the start already counted, which its lease then ends): no report
-        to a hub that is away holds the VM."""
+        to a hub that is away holds the VM. A run whose VM stays `closed` (`_closed`) asks for no model access."""
 
         async def steps() -> tuple[Mapping[str, object], modelaccess.Access | str | None] | None:
             accepted = await self._report(placement, "accepted")
@@ -433,7 +465,8 @@ class Target:
                 await self._report(placement, "refused", reason="transfer_refused")
                 return None
             try:
-                access = await self._model_access(vm, placement) if received.get("model") else None
+                asks = closed is None and bool(received.get("model"))
+                access = await self._model_access(vm, placement) if asks else None
             except modelaccess.KeyTaken:  # given back before `started`, so the operation keeps its one start
                 self.log(f"runner.runplace refused placement_id={placement} cause={modelaccess.KEY_TAKEN}")
                 await self._report(placement, "refused", reason=modelaccess.KEY_TAKEN)
@@ -559,8 +592,10 @@ class Target:
         ready_ms: int,
         life: lifetime.Lifetime | None = None,
         access: modelaccess.Access | str | None = None,
+        closed: str | None = None,
     ) -> Kept | None:
-        """The job as on the session's device (module docstring, step 4) and its sealed result (`_attend`)."""
+        """The job as on the session's device (module docstring, step 4) and its sealed result (`_attend`). `closed`:
+        why its VM can run none (`_closed`)."""
         from agent_runner.workvm.testrun import Files, Items, Outcome, Spool, _draft, new_run_id  # noqa: PLC0415
 
         placement = str(order["placement_id"])
@@ -585,17 +620,21 @@ class Target:
         active = self._active(order, run.run_id)
         outcome = Outcome(spool=Spool(exported.parent / "output", runs.spool_keep))
         vault = list(opened["vault"]) if isinstance(opened["vault"], list) else []
-        work = runs._execute_job(
-            vm,
-            holder,
-            run=run,
-            active=active,
-            exported=exported,
-            outcome=outcome,
-            vault=Items(self.vault_context, vault),
-            life=life,
-            relay=access.spec() if isinstance(access, modelaccess.Access) else access,
-        )
+        work: Awaitable[None]
+        if closed is not None:
+            work = _unopened(outcome, closed)
+        else:
+            work = runs._execute_job(
+                vm,
+                holder,
+                run=run,
+                active=active,
+                exported=exported,
+                outcome=outcome,
+                vault=Items(self.vault_context, vault),
+                life=life,
+                relay=access.spec() if isinstance(access, modelaccess.Access) else access,
+            )
         return await self._attend(vm, order, run, active, outcome, life=life, work=work)
 
     def _run_of(self, order: Mapping[str, Any], job: Mapping[str, Any], run_id: str) -> Any:
@@ -944,6 +983,12 @@ def _cut_off(outcome: Any) -> None:
     """The run ends unstarted: a restart of this device came before its command (`CUT_OFF`)."""
     outcome.end("error", reason="start_failed")
     outcome.note, outcome.job_id = CUT_OFF, None
+
+
+async def _unopened(outcome: Any, said: str) -> None:
+    """The run ends unstarted: the task volume of its VM did not open (`Target._closed`)."""
+    outcome.end("error", reason="start_failed")
+    outcome.note = said
 
 
 async def _stop(task: asyncio.Task[None]) -> None:

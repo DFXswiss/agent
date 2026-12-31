@@ -47,6 +47,14 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
         " FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, PULLS, PULLS, now, PULLS, now, now, PULLS, now, total),
     )
+    # `HEADS` of the open ones go on under a new definition; the head before is over
+    owner.execute(
+        "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
+        " priority, state, reason, post_after, settled_at, created_at, ended_at) SELECT gen_random_uuid(), org_id,"
+        " repo_id, number, head_sha, base, 'ba9876543210', wg_id, task_id, session_id, priority, 'ended', 'definition',"
+        " %s, %s, created_at, %s FROM hub.ci_head WHERE number <= %s",
+        (now, now, now, HEADS),
+    )
     owner.execute(
         "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt,"
         f" held, state, not_before, duration_ms, created_at, ended_at) SELECT gen_random_uuid(), {head}, %s,"
@@ -117,7 +125,11 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     later = {row[0] for row in fetched(statuses._DUE, behind)}
     assert (len(later), later & set(heads)) == (HEADS, set())
     _each_call("the heads behind the first page", lambda: fetched(statuses._DUE, behind))
+    over = [row[0] for row in fetched("SELECT id FROM hub.ci_head WHERE reason = 'definition'", ())]
+    timed.clear()
+    timed.add(statuses._DUE)
     for label, statement, params, rows in (
+        ("what a new definition names", statuses._NAMED, (over,), HEADS),
         ("their checks", statuses._CHECKS, (heads,), HEADS * CHECKS),
         ("their check runs", checkruns.RUNS, (heads,), HEADS * len(NAMES)),
         ("the statuses on them", statuses._STANDING, {"heads": heads}, HEADS * len(NAMES)),

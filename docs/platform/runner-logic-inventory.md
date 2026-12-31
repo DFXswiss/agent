@@ -124,6 +124,7 @@ On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_wor
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
+On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4440,6 +4441,7 @@ covers that.
     `src/agent_runner/metrics/tasks.py` `one_round` (132), `run` (162), `_paused` (186), `ROUND_LIMIT_S` (56), `CANCEL_GRACE_S` (58), `STALL_THRESHOLD` (60)
   - Decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row, 2026-12-11); at most three times an hour.
     A device-process necessity of ADR-820 section 3.1: only the process sees its own limits and hangs.
+    Also when a restart the hub's decisions or class call for comes: not while a session starts or an image is built on the device, at most `PLANNED_WAIT_S`; only the process sees both at the moment it would end.
   - Package: -
 - ID: MI-43
   - Risk: low
@@ -5378,6 +5380,8 @@ covers that.
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
+- Module: `src/agent_runner/ci/reports.py`
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
@@ -6863,6 +6867,8 @@ covers that.
   - Items: none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound
 - Module: `src/agent_runner/vm/__init__.py`
   - Items: none - empty file
+- Module: `src/agent_runner/vm/building.py`
+  - Items: none - a lock file that says whether an image is being built beside the daemon
 - Module: `src/agent_runner/vm/capacity.py`
   - Items: VM-01, VM-02, VM-03, VM-06
 - Module: `src/agent_runner/vm/claims.py`

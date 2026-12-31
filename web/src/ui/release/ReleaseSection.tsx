@@ -3,9 +3,10 @@
 // `dfxswiss/agent` into `main` (`useReleaseGrant`, `opensReleaseFlow`), only while the hub serves merge requests and only
 // for the pull request `staging` -> `main` of DFXswiss/agent (once closed, its requests show invalid). No task has to
 // link the pull request, because the release automation opens it without one: the hub names the workgroups of the
-// person's grants (`granted`, from `ReleaseReviews.tsx`), beside those that link it (`hits`). The page shows the first
-// ten, those of a grant before the others, once the hub answered for the grants; "Show all" leads to the list of every
-// one (`…/all?list=release`).
+// person's grants (`granted`, from `ReleaseReviews.tsx`) and the one of the person's own act (`own`), and names none for
+// a pull request that is no release. A task that links it adds no workgroup: without a grant or an own act nobody
+// approves there, so its row would stay empty. The page shows the first ten once the hub answered for the grants; "Show
+// all" leads to the list of every one (`…/all?list=release`).
 //
 // - It is an overview: of every list the first ten entries and one link with the total. Nothing is confirmed or signed
 //   here, since a person confirms only what they saw as a whole: the release text (its thirteen lines), the open checks
@@ -34,7 +35,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { releaseKeysPath } from '../../core/release/approvalKeys';
 import type { PullRef } from '../../core/pulls/address';
-import { type DeepLinkHit, deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
+import { deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
 import { addressWith } from '../../core/calm/query';
 import { conditionsTotal } from '../../core/release/overview';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
@@ -44,7 +45,7 @@ import { Disclosure } from '../calm/Disclosure';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import type { RowProps } from '../lists/WindowedList';
+import type { RowAttributes, RowProps } from '../lists/WindowedList';
 import { pullListPath } from '../merges/place';
 import { FirstConditions, Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
@@ -82,7 +83,6 @@ import '../../core/i18n/lazy/merge';
 import '../../core/i18n/lazy/release';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
-const NO_PLACES: readonly GrantPlace[] = [];
 
 /** The lists of the release on the sub-page of the pull request (`…/all`, `LIST_KEY`): every workgroup of the release
  *  action, and every organization with its reviews. */
@@ -102,47 +102,45 @@ export interface ReleasePlace {
 export const releasePlaceKey = (item: ReleasePlace): string => `${item.org} ${item.wg}`;
 
 /** The workgroups of the release action, each once: first the one the release is approved in, where the hub names it
- *  to the person (`own`), then those the hub names for a grant of the person, then the
- *  others that link the pull request; none while the hub serves no merge requests or for another repository. None
- *  either until the hub answered for the grants (`granted` null): a linked workgroup shown before would ask for its
- *  grant and then give its place to one the hub names. */
+ *  to the person (`own`), then those the hub names for a grant of the person; none while the hub serves no merge
+ *  requests or for another repository. None either until the hub answered for the grants (`granted` null), so no row
+ *  gives its place to another. */
 export function useReleasePlaces(
   pull: PullRef,
-  hits: readonly DeepLinkHit[],
   granted: readonly GrantPlace[] | null,
-  own: readonly GrantPlace[] = NO_PLACES,
+  own: readonly GrantPlace[],
 ): readonly ReleasePlace[] {
   const { app } = useAppEnv();
   const on = useStore(mergeRequestsOn, app.store);
   return useMemo(() => {
     if (!on || granted === null || pull.repo.toLowerCase() !== RELEASE_REPOSITORY.toLowerCase()) return [];
-    const all = [...granted, ...hits.map(({ org, link }): GrantPlace => ({ org, wg: link.wg }))];
     const { repo, number } = pull;
     const places = new Map<string, ReleasePlace>();
     for (const { org, wg } of own) places.set(`${org} ${wg}`, { org, wg, repo, number, own: true });
-    for (const { org, wg } of all)
+    for (const { org, wg } of granted)
       if (!places.has(`${org} ${wg}`)) places.set(`${org} ${wg}`, { org, wg, repo, number });
     return [...places.values()];
-  }, [on, pull, hits, granted, own]);
+  }, [on, pull, granted, own]);
 }
+
+/** A row without its action (its right is still read, or GitHub refuses the person's own act) takes no space. */
+const hiddenWhileEmpty = (): RowAttributes => ({ className: 'empty:hidden' });
 
 /** The release action once per workgroup of `useReleasePlaces`: the first `OVERVIEW_LIMIT`, so the page asks for no
  *  more grants than these, then "Show all" to the list of every one, without a number: the hub names no total of them
  *  (module comment). */
 export function ReleaseSections({
   pull,
-  hits,
   granted,
   own,
 }: {
   readonly pull: PullRef;
-  readonly hits: readonly DeepLinkHit[];
   readonly granted: readonly GrantPlace[] | null;
   /** The workgroups a release is approved in, where the person may write (`PersonActs.tsx`). */
   readonly own: readonly GrantPlace[];
 }) {
   const { t } = useI18n();
-  const places = useReleasePlaces(pull, hits, granted, own);
+  const places = useReleasePlaces(pull, granted, own);
   if (places.length === 0) return null;
   return (
     <Overview
@@ -156,6 +154,7 @@ export function ReleaseSections({
         getKey={releasePlaceKey}
         Row={ReleasePlaceRow}
         label={t('release.title')}
+        rowAttributes={hiddenWhileEmpty}
         framed={false}
         testId="release.places"
       />

@@ -286,6 +286,9 @@
             },
             {
               "$ref": "../common.json#/$defs/task_waiting_reason"
+            },
+            {
+              "$ref": "../common.json#/$defs/model_stop_reason"
             }
           ]
         },
@@ -528,6 +531,10 @@
         "combination": {
           "$ref": "#/$defs/agent_combination",
           "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
+        },
+        "agent_program": {
+          "$ref": "#/$defs/agent_program",
+          "description": "contracts/changes/TASK-AGENT-PROGRAM.md: the agent program the task runs, for every task: the one of its combination, else the one the hub runs a task without a combination with; a client reads it and assumes no program of its own. Absent from an older hub"
         },
         "serving_org_id": {
           "$ref": "../common.json#/$defs/uuid",
@@ -1605,6 +1612,9 @@
             },
             {
               "$ref": "../common.json#/$defs/session_wake_reason"
+            },
+            {
+              "$ref": "../common.json#/$defs/model_stop_reason"
             }
           ]
         },
