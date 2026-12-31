@@ -37,7 +37,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
-from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.scheduler import diskroom, health, occupancy
 from agent_hub.sessions import work_cap
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import memory_mib
@@ -178,6 +178,21 @@ def test_a_full_caller_gets_its_work_vm_on_the_device_with_room(scene: Moves) ->
     assert scene.mark(session).requested_at is None  # no release, no move of the task
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(scene.short.id,)]
     assert figure(scene, started) == 0
+
+
+def test_a_device_with_start_failures_takes_the_work_vm_the_others_have_no_memory_for(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-4588: `B` had start failures and room, `A` none of either. Left out before the room was tested, `B` got
+    nothing and the start waited `busy`; it is asked last, so it takes the work VM. With room on `A`, `A` takes it."""
+    monkeypatch.setattr(health, "failures", lambda *_args, **_more: {scene.room.id: health.FAILING_THRESHOLD})
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, {**ROOMY, "memory_free_mib": 0})
+    assert poll(scene, session)["device_id"] == scene.room.id
+    scene.desk.online(scene.short, ROOMY)
+    busy(scene, scene.short)  # `A` carries more work than `B`, and is still asked first
+    _, other = scene.task(state="working")
+    assert poll(scene, other)["device_id"] == scene.short.id
 
 
 def test_a_heartbeat_between_the_reads_of_the_figures_and_of_the_reservations_places_nothing(

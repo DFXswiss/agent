@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import psycopg
 import pytest
 
+from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
 from agent_hub.device.features import CAPACITY_MOVE, START_CONFIRMED, SUBAGENT_BESIDE, SUBAGENT_RETRY
 from agent_hub.failover import watchdog
 from agent_hub.scheduler import health, jobs, occupancy, reschedule, settings
@@ -179,6 +180,58 @@ def test_otherwise_the_start_goes_on_until_the_long_limit_and_is_placed_again_th
     assert desk.rows("SELECT not_before = created_at FROM hub.session WHERE id = %s", found[1][0]) == [(True,)]
 
 
+@pytest.mark.parametrize("state", ["requested", "vm_assigning"])
+def test_a_start_that_only_waits_for_room_waits_in_the_queue(desk: Desk, state: str) -> None:
+    """2026-12-30: starts sat on full devices and ended `stalled`. Without room on its device and elsewhere the session
+    goes back to the queue as after a refusal, no start failure counts against the device, and the first device with
+    room gets it. One in `vm_assigning` keeps the long limit: its own VM may be what fills the device."""
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    if state == "vm_assigning":
+        desk.walk(first, state, device=device)
+    for each in (desk.scene.device, desk.scene.other_device):
+        full(desk, each)
+    later(desk, watchdog.PLACE_SECONDS[state] - 1)
+    assert run(desk) == 0
+    later(desk, 1)
+    if state == "vm_assigning":
+        assert run(desk) == 0
+        later(desk, watchdog.MAX_SECONDS[state] - watchdog.PLACE_SECONDS[state])
+    assert run(desk) == 1
+    [ended, attempt] = mains(desk, task)
+    assert ended[1:3] == ("failed", "capacity_exhausted")
+    assert (attempt[1], desk.session(attempt[0])["device_id"]) == ("requested", None)
+    shown = desk.task(task)
+    assert (shown["state"], shown["state_reason"]) == ("scheduling", "capacity_exhausted")
+    with desk.hub.pool.connection() as connection:
+        assert not health.failures(connection, desk.hub.clock(), [str(device.id)])
+    later(desk, 1)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 0
+    desk.set_capacity(device, CAPACITY)
+    later(desk, 1)
+    assert reschedule.reschedule(context(desk), [UUID(desk.wg)]) == 1
+    assert desk.session(attempt[0])["device_id"] == device.id
+
+
+def test_a_start_that_joins_a_running_vm_waits_for_no_room(desk: Desk) -> None:
+    announce(desk, *RUNNER)
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    vm = desk.full_vm(device)
+    for each in (desk.scene.device, desk.scene.other_device):
+        full(desk, each)
+    later(desk, watchdog.PLACE_SECONDS["requested"])
+    with desk.hub.pool.connection() as connection:
+        now = desk.hub.clock()
+        assert watchdog._full(connection, UUID(task), UUID(first), now) == UUID(device.id)
+        assert watchdog._full(connection, UUID(task), uuid4(), now) is None
+    desk.execute("UPDATE hub.session SET join_vm_id = %s WHERE id = %s", vm, first)
+    with desk.hub.pool.connection() as connection:
+        assert watchdog._full(connection, UUID(task), UUID(first), desk.hub.clock()) is None
+    assert run(desk) == 0
+
+
 def test_a_start_that_got_its_vm_meanwhile_is_left(desk: Desk) -> None:
     """The judgment before the locks is only a hint: under them the session must still wait on that device."""
     announce(desk, *RUNNER)
@@ -276,6 +329,49 @@ def test_a_child_waits_the_long_limit_while_no_other_device_has_room(ops: Ops) -
     [(_attempt, state, device, reason, _hold)] = _attempts(ops, child)
     # its device is avoided only while another one has room (rule E-78)
     assert (state, device, reason) == ("requested", ops.device.id, "stalled")
+
+
+def test_a_child_that_only_waits_for_room_waits_in_the_queue(ops: Ops) -> None:
+    _task, _parent, _operation, child = child_of(ops)
+    ops.hub.clock.advance(watchdog.PLACE_SECONDS["requested"])
+    keep_online(ops.desk)
+    _room(ops, ops.device, 0.5)
+    _room(ops, ops.scene.other_device, 0.5)
+    assert run(ops.desk) == 1
+    assert ops.desk.session(child)["state_reason"] == "capacity_exhausted"
+    [(attempt, state, device, reason, hold)] = _attempts(ops, child)
+    assert (state, device, reason, hold) == ("requested", None, "capacity_exhausted", None)
+    assert shown(ops, attempt) == "capacity_exhausted"
+
+
+def idle_times(ops: Ops) -> tuple[int, int, int]:
+    """What the hub names a device for the rest of a session, of a session VM and of a work VM."""
+    idle = _state(ops, ops.device)["decisions"]["idle"]
+    return idle["session_s"], idle["vm_s"], idle["workvm_s"]
+
+
+@pytest.mark.parametrize("kind", ["main", "attempt", "first_child"])
+def test_resting_sessions_give_their_vm_back_sooner_while_others_wait_for_room(ops: Ops, kind: str) -> None:
+    """2026-12-30: more than half of the running session VMs belonged to sessions that rested, some for over an hour,
+    while others waited. While one waits for room the hub names shorter idle times, afterwards the stored ones."""
+    pressed = (PRESSURE_IDLE_SECONDS, PRESSURE_IDLE_SECONDS, 600)
+    if kind == "main":
+        announce(ops.desk, *RUNNER)
+        for each in (ops.device, ops.scene.other_device):
+            full(ops.desk, each)
+        assert idle_times(ops) == (1800, 1800, 600)
+        task, waiting = ops.desk.started()
+        reschedule.reschedule(ops.hub.app.state.hub, [UUID(ops.desk.wg)])
+        assert ops.desk.task(task)["state_reason"] == "capacity_exhausted"
+    else:
+        waiting = waiting_attempt(ops)
+        if kind == "first_child":
+            ops.desk.execute("UPDATE hub.session SET retry_of = NULL WHERE id = %s", waiting)
+    assert idle_times(ops) == pressed
+    # one that waits for another reason needs no room
+    table, key = ("hub.task", task) if kind == "main" else ("hub.session", waiting)
+    ops.desk.execute(f"UPDATE {table} SET state_reason = 'device_offline' WHERE id = %s", key)
+    assert idle_times(ops) == (1800, 1800, 600)
 
 
 def test_a_stalled_start_of_a_child_gets_its_attempt_in_every_start_state(ops: Ops) -> None:
