@@ -45,9 +45,9 @@ newest transition into it) is `session_resume_stuck` instead of `task_running`, 
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
 
-A start is decided within seconds. A session of the task, the main one or a subagent, that is still `requested` more than
-`UNDECIDED_SECONDS` after its creation although it has a device that is online, or without a device while the task names
-no reason, is `session_start_undecided`, whatever state the task has (`start_undecided`): the platform owes it the
+A start is decided within seconds. A session of the task, the main one or a subagent, that is still `requested` more
+than `UNDECIDED_SECONDS` after its creation although it has a device that is online, or without a device while the task
+names no reason, is `session_start_undecided`, whatever state the task has (`start_undecided`): the platform owes it the
 decision, or its device has not taken the start. A session without a device that names its reason waits for it and is
 none, and so is every session of a task that failed, is closed or names the reason it waits for.
 

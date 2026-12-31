@@ -148,10 +148,10 @@ device: the runner there is delayed, whatever the load of the machine. The two l
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
 
-The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the hub
-for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the worst
-of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for more
-than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
+The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the
+hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the
+worst of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for
+more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its

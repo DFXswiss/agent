@@ -281,7 +281,7 @@ def test_a_failing_signal_entry_is_logged_and_the_drain_goes_on(
 def test_a_start_somebody_asked_for_does_not_wait_behind_the_signals_of_the_devices(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """#4724: a pass of a device's signal does not end; the session a request leaves meanwhile is placed all the same."""
+    """#4724: a pass of a device's signal does not end; the session a request leaves meanwhile is placed anyway."""
     begun, release = threading.Event(), threading.Event()
     real = scheduler_signals.run
 

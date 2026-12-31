@@ -591,8 +591,11 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
-| alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session, the path and the lock; the jobs repeat it every 5 and 15 seconds |
-| alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained` names the held rows and the longest lock wait of each drain; without the line no drain ends: look for the statement that holds the audit lock |
+| alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
+
+The line `access.pending_drained` names the held rows and the longest lock wait of each drain.
+Without the line no drain ends: look for the statement that holds the audit lock.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
 
