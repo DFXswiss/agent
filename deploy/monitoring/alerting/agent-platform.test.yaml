@@ -823,6 +823,25 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: late-hub }
 
+  # Pull requests the hub leads that stand still (ADR-1417): one silent from the start fires at minute 5 with its cause;
+  # one the next passes repair within 3 minutes, and a hub without any, never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="silent"}'
+        values: '1x40'
+      - series: 'agent_hub_coordinator_standstill{server="stuck-hub", cause="review_late"}'
+        values: '1x12 0x28'
+      - series: 'agent_hub_coordinator_standstill{server="healthy-hub", cause="light_late"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-coordinator-standstill
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: stuck-hub, cause: silent }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s

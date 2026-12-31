@@ -30,7 +30,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, machine, store, texts
+from agent_hub.coordinator import carry, enrol, machine, standstill, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.modes import catalog
@@ -380,6 +380,22 @@ def _timed(measured: tuple[tuple[str, Callable[[], None], Callable[[], None]], .
         spent.sort()
         print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
         assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
+@pytest.mark.timing
+def test_the_count_of_what_stands_still_stays_below_100_ms(ops: Ops, migrated_db: HubDatabase) -> None:
+    """The one statement of the gauge `agent_hub_coordinator_standstill`, which the job `storage.textfile` runs every
+    minute: `JOBS` tasks in the mode, each late with its newest pull request and with the older one kept beside it."""
+    _jobs(ops)
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = driver_state || jsonb_build_object('late', 'silent')")
+    _others(ops)
+    quiet(migrated_db, "hub.task_mode", "hub.task")
+
+    def counted() -> None:
+        with transaction(ops.hub.pool) as connection:
+            assert standstill.measured(connection)[store.REVIEW_LATE] == 2 * JOBS
+
+    _timed((("standstill.measured", counted, lambda: None),))
 
 
 OPEN = 5

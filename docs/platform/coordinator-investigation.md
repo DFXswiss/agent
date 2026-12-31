@@ -119,7 +119,7 @@ A resting session is replaced after 1 hour when it was able to take the job for 
 | `ready_pending`, `merge_pending` | 1 h | `ask` |
 | `person_wait`, `person_merge`, `earlier_open` | none, by design | nothing |
 | `fork_head`, `no_change_yet`, `other_job` | none | nothing |
-| `silent` | none, an error in the log after 2 min | nothing |
+| `silent` | none, an error in the log after 2 min | an alert after 5 more minutes |
 
 ## How long it takes
 
@@ -263,6 +263,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G25**: The head of a fork waits for its checks without a limit or a signal.
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.
+  - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once one lasts 5 minutes (`agent_hub.coordinator.standstill`).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
 
 ## What no test could show here

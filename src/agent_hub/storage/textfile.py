@@ -73,6 +73,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
+| `agent_hub_coordinator_standstill` | gauge | `cause` (led pull requests that stand still, `coordinator.standstill`) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -109,6 +110,8 @@ The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails 
 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
 The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its facts of
 auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of #2576).
+The alert rule `agent-hub-coordinator-standstill` fires while a pull request the hub leads waits without a named reason
+or its review or light checks start late, for 5 minutes (one statement on the kept states, `coordinator.standstill`).
 
 The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
 fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above
@@ -422,13 +425,15 @@ def render(
     starts: Sequence[str] = (),
     mirror: Sequence[str] = (),
     pushes: Sequence[str] = (),
+    standstill: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
     statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
     hub's own starts and memory events (`starts`, `agent_hub.health.restarts`), the figures of the mirror of
-    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) and the parts of the outbox pushes (`pushes`,
-    `agent_hub.outbox.parts`) at Unix time `wall`."""
+    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
+    `agent_hub.outbox.parts`) and the led pull requests that stand still (`standstill`,
+    `agent_hub.coordinator.standstill`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -457,6 +462,7 @@ def render(
         *github_counts,
         *mirror,
         *pushes,
+        *standstill,
         *_holds(holds),
         *starts,
     ]
@@ -498,6 +504,7 @@ def write(
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
+    from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
@@ -539,6 +546,7 @@ def write(
             starts=restarts.prom_lines(restarts.STATE, now),
             mirror=figures.lines(figures.measured(connection, now)),
             pushes=parts.PUSHES.lines(),
+            standstill=standstill.lines(standstill.measured(connection)),
         ),
     )
     timing.TIMINGS.written()
