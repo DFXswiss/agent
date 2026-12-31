@@ -238,7 +238,8 @@ describe('the list page', () => {
     expect(await screen.findByTestId('pulls.every.row')).toHaveTextContent('Staging to main');
     expect(kinds).toEqual(['release']);
     expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Release pull requests');
-    expect(explained('pulls.open.info')).toContain('A release pull request carries develop to staging');
+    // the hub's definition (`RELEASE_HEADS`): the head branch alone
+    expect(explained('pulls.open.info')).toContain('one whose head branch is develop or staging, whatever its base');
     expect(screen.getByTestId('pulls.open.total')).toHaveTextContent(/^1 open$/);
     cleanup();
     some = false;

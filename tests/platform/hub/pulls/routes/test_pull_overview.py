@@ -70,7 +70,7 @@ def formed(params: dict[str, Any]) -> dict[str, Any]:
 def plain(answer: Json) -> Json:
     """An answer of `open-counts` without the split of its total, the time of the check and the repositories no total
     names (`test_covered_pulls`)."""
-    left = ("figures", "counted_at", "unreadable_total", "unreadable")
+    left = ("figures", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
     return {key: value for key, value in answer.items() if key not in left}
 
 
@@ -103,7 +103,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
-    nothing |= {"unreadable_total": 0, "unreadable": None}
+    nothing |= {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -798,7 +798,7 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     assert alone == get(desk, counts_path(desk) + named, actor=desk.scene.admin)
     # every member reads the default workgroup until that access is withdrawn
     member = get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2")
-    assert (member, alone["unreadable"]) == ({**alone, "unreadable": None}, [])
+    assert (member, alone["unreadable"], alone["pending"]) == ({**alone, "unreadable": None, "pending": None}, [], [])
     seed.run(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
         {"wg": default, "user": desk.scene.reader.id},

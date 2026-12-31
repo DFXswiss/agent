@@ -7,7 +7,10 @@ moved. This job shows that stored judgement on the head and asks GitHub for noth
 It writes only `success`. The judgement takes every other state of this status for the word of a device's controller and
 never lifts it, so a refusal the hub wrote would hold the head for ever, also after the base moved. A head that does not
 fit therefore gets no status, and one that no longer fits keeps the green one: the merge asks the judgement, which holds
-the head beside a green status too, and the platform's page names it."""
+the head beside a green status too, and the platform's page names it.
+
+It stays a commit status, no check run: it is never `pending`, so it shows no yellow dot (ADR-4550). A write takes its
+room from the budget all such writes of the hub share (`prflow.live`, "Pace")."""
 
 from __future__ import annotations
 
@@ -21,6 +24,7 @@ from agent_hub.coordinator import light
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring.writer import Access, NotWritten
+from agent_hub.prflow import live
 
 LOG = logging.getLogger("agent_hub.cicontrol")
 SUCCESS = "success"
@@ -66,11 +70,14 @@ def run(context: Any) -> int:
     """One pass; the number of statuses written."""
     with transaction(context.pool) as connection:
         rows = connection.execute(_ROWS, (MIGRATIONS, list(light.PLATFORM))).fetchall()
-    count = 0
+    count, now, budget = 0, context.clock(), live.PACE[0]
     for org, repo, number, sha, judgement, files, unread, shown in rows:
         text = wanted(judgement, files, unread)
         if text is None or shown is not None or (repo, sha) in _posted:
             continue
+        if not budget.room(now, live.STATUS_KEEP):
+            break  # the next pass goes on
+        budget.spend(1)
         try:
             WRITER[0].post(org, repo, sha, text, f"{context.config.public.origin}/github/{repo}/pull/{number}")
         except (NotWritten, DfxAppError) as error:

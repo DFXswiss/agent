@@ -575,8 +575,8 @@ async def get_states(
 
 def _overview(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
     """The answer of `GET` and `PUT /v1/orgs/{org}/pull-overview`: the setting and the state of the reader's list
-    (`list_pending`, `agent_hub.pulls.sync.pending`)."""
-    return {**overview.answer(connection, org_id), "list_pending": sync.pending(connection, config, org_id)}
+    (`list_pending`), read in one statement (`agent_hub.pulls.sync.answer`)."""
+    return sync.answer(connection, config, org_id)
 
 
 @router.get("/v1/orgs/{org}/pull-overview", auth="browser", right="org:member", read_resource="org.pull_overview")

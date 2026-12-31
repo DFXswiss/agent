@@ -256,7 +256,7 @@ def test_a_covered_repository_is_no_core_one(tool: Tool, hub: HubFake, account: 
     commands: tuple[tuple[str, ...], ...] = (
         ("pr", "fix-conflicts", "Else/Where#5"),
         ("pr", "merge", "Else/Where#5", "--wg", wg),
-        ("pr", "ci-start", "Else/Where#5", "--head", "a" * 40),
+        ("pr", "ci-start", "Else/Where#5", "--head", "a" * 40, "--check", "unit"),
     )
 
     def answers() -> list[Any]:
