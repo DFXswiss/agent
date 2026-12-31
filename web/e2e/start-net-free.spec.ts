@@ -79,7 +79,7 @@ test.describe('with the switch on', () => {
     await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
   });
 
-  test('a desktop of 1280 px shows every range beside a short organization name in each language', async ({
+  test('a desktop of 1280 px without a credit shows every range beside a short name in each language', async ({
     page,
     baseURL,
   }) => {
@@ -105,6 +105,42 @@ test.describe('with the switch on', () => {
       expect(Math.min(...boxes.map((box) => box!.width))).toBeGreaterThanOrEqual(44);
       expect(await headerProblems(page), language).toEqual([]);
       expect(await horizontalOverflow(page), language).toBeNull();
+    }
+  });
+
+  test('beside the credit the period has the form its balance leaves room for, and the bar one line', async ({
+    page,
+    baseURL,
+  }) => {
+    await addAuthenticator(page);
+    // the test hub has no billing: its answer for a balance, in front of the page
+    let balance = 0;
+    await page.route('**/v1/orgs/*/billing?*', (route) =>
+      route.fulfill({ json: { balance_micro_usd: balance * 1e6, exhausted: false, billing_active: true } }),
+    );
+    const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
+    for (const { language, usd, words, wideAt1280 } of [
+      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: true },
+      { language: 'de', usd: 123456.78, words: /^Guthaben 123\.456,78\s\$$/, wideAt1280: false },
+      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: true },
+    ]) {
+      balance = usd;
+      await navigateInApp(page, '/settings/preferences');
+      await page.getByTestId('settings.language.select').selectOption(language);
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      // loaded anew, so the header reads this balance
+      await page.goto(`/o/${user.org}`);
+      await expect(page.getByTestId('credit.badge')).toHaveText(words);
+      for (const width of [1440, 1280, 1101, 820, 390, 360]) {
+        await page.setViewportSize({ width, height: 800 });
+        await settled(page);
+        const place = `${language} ${usd} at ${width} px`;
+        expect(await headerProblems(page), place).toEqual([]);
+        expect(await horizontalOverflow(page), place).toBeNull();
+        const wide = width === 1440 || (width === 1280 && wideAt1280);
+        await expect(page.getByTestId('home.period.wide'), place).toBeVisible({ visible: wide });
+        await expect(page.getByTestId('home.period.open'), place).toBeVisible({ visible: !wide });
+      }
     }
   });
 });

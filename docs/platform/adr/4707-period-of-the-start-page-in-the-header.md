@@ -33,9 +33,15 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
    From 24rem of it the period is the segmented control, below one button with the chosen range that opens the same ranges one below the other.
    From 27rem, the width of the longest texts of a language (German, 428 px), its ranges keep the 12 px at their sides; from 24rem to there they have 8 px (German, 380 px), each still at least 44 px wide.
    So a long organization name counts as well as a narrow window, and nothing is measured in a script or moves after the first paint.
+   The ranges of the segmented control stand in one row and never wrap.
+   The menu of the button and the one of the organization switcher close on a press or a focus outside of them (`web/src/ui/hooks/useLeave.ts`), so one of the two is open at a time and neither knows the other.
+   A second click on the button closes its menu, also in a browser that gives a clicked button no focus.
 4. **The bar never wraps, nothing in it overlaps, and its parts give up width in a fixed order.**
    On a page with such a control, first the search of the header, from the breakpoint `lg` (1101 px): from 256 px down to 160 px.
-   So a window of 1280 px shows the segmented control beside a short organization name in every language.
+   So a window of 1280 px without a credit in the bar shows the segmented control beside a short organization name ("DFX") in every language.
+   The credit, at most 160 px wide, takes its width from the same bar, so there its balance counts too.
+   Beside "DFX" the segmented control stays in German with a balance of two digits before the comma ("Guthaben 12,34 $") and in English with one of six ("Credit $123,456.78").
+   In German a credit of its full 160 px, as "Guthaben 123.456,78 $", leaves less than 24rem, and the period is its button.
    Then the control itself, down to its button.
    Last the name in the organization switcher and, from 640 px and below `lg`, the words of the credit, each down to a touch target of 44 px.
    "Create", the bell and the account entry keep their size and place, and the bar its 64 px.

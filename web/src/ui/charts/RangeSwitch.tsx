@@ -19,8 +19,9 @@ export function RangeSwitch(props: {
   readonly label?: string;
   /** A range in words (default: the monitoring's words of its ranges). */
   readonly text?: (id: string) => string;
-  /** The ranges one below the other, for a menu (default: side by side). */
-  readonly stacked?: boolean;
+  /** How the ranges stand: side by side and in a second row where they do not fit (the default), always in one row (the
+   *  header, whose bar has no second one), or one below the other (a menu). */
+  readonly layout?: 'flex-wrap' | 'flex-nowrap' | 'flex-col';
   /** The padding at the sides of each range (default: 12 px). */
   readonly padding?: string;
 }) {
@@ -47,7 +48,7 @@ export function RangeSwitch(props: {
       role="radiogroup"
       aria-label={props.label ?? t('monitoring.range.label')}
       className={`inline-flex w-max max-w-full shrink-0 grow-0 self-start rounded bg-gray-100 p-0.5 ${
-        props.stacked === true ? 'flex-col' : 'flex-wrap'
+        props.layout ?? 'flex-wrap'
       }`}
       onKeyDown={keys}
     >

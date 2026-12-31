@@ -191,8 +191,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
-    the head with "New task with agent", the period filter, the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
-    the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations"
+    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
+    the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations";
+    the period filter stands in the header (§4.0, ADR-4707)
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
@@ -1114,9 +1115,11 @@ It shows, in this order, and nothing else:
 
 The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
 It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
-Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges with 8 px at their sides and from 27rem with 12 px; a window of 1280 px has that room beside a short organization name.
+Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
+A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of the balance, and a large one in German leaves less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
+A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.

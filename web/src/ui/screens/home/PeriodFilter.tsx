@@ -1,5 +1,6 @@
-// The one period of the start page (06-web.md section 4.0, ADR-3861, ADR-4707): one switch of the ranges 1 h, 5 h, 24 h,
-// 7 d, 30 d and 90 d for both forms of the page, in the header directly after the organization switcher (`PageTools`).
+// The one period of the start page (06-web.md section 4.0, ADR-3861, ADR-4707): one switch of the ranges 1 h, 5 h,
+// 24 h, 7 d, 30 d and 90 d for both forms of the page, in the header directly after the organization switcher
+// (`PageTools`).
 // Every chart and every other figure of the page that depends on a period follows it; none has a switch of its own
 // there. The choice is in the address (`?range=`), so a reload and a link keep it; without it, and with one the page
 // does not know, the default counts. The ranges of the charts of the subscriptions and of the devices are the same six
@@ -8,12 +9,13 @@
 // Two forms, picked by the width the header leaves (a container query, so nothing moves after the first paint): the
 // segmented control where all six ranges fit side by side in every language (27rem; from 24rem with 8 px instead of
 // 12 px at the sides of a range), else one button with the chosen range that opens the same ranges one below the other.
-// The header's search gives up width for it first (`PageTools.tsx`). The other form is not displayed, so the keyboard and a screen
-// reader meet one.
-import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
+// The header's search gives up width for it first (`PageTools.tsx`). The other form is not displayed, so the keyboard
+// and a screen reader meet one.
+import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { DEFAULT_HISTORY_RANGE, HISTORY_RANGES, historyRange } from '../../../core/subscriptions/summary';
 import { useQueryParam } from '../../calm/useQuery';
 import { RangeSwitch } from '../../charts/RangeSwitch';
+import { useLeave } from '../../hooks/useLeave';
 import { useI18n } from '../../i18n';
 import { PageTools } from '../../shell/PageTools';
 
@@ -31,9 +33,9 @@ interface Props {
   readonly onPeriod: (id: string) => void;
 }
 
-/** The compact form: the chosen range as a button in the look of the organization switcher, and its menu. The arrow keys
- *  choose, as in the segmented control; Enter, Space or a click on a range and Escape close it with the focus back on
- *  the button, and it closes when the focus leaves it. */
+/** The compact form: the chosen range as a button in the look of the organization switcher, and its menu. The arrow
+ *  keys choose, as in the segmented control; Enter, Space or a click on a range and Escape close it with the focus back
+ *  on the button. A second click on the button closes it, and so does a press or a focus outside of it (`useLeave`). */
 function PeriodMenu({ period, onPeriod }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -44,6 +46,8 @@ function PeriodMenu({ period, onPeriod }: Props) {
   useEffect(() => {
     if (open) root.current!.querySelector<HTMLElement>('[role="radio"][tabindex="0"]')!.focus();
   }, [open]);
+  const leave = useCallback(() => setOpen(false), []);
+  useLeave(root, leave);
   const close = () => {
     setOpen(false);
     button.current!.focus();
@@ -57,9 +61,6 @@ function PeriodMenu({ period, onPeriod }: Props) {
     <div
       ref={root}
       className="relative min-w-0 [@container_(min-width:24rem)]:hidden"
-      onBlur={(event) => {
-        if (!root.current!.contains(event.relatedTarget)) setOpen(false);
-      }}
       onKeyDown={onKey}
       data-testid="home.period.compact"
     >
@@ -91,7 +92,7 @@ function PeriodMenu({ period, onPeriod }: Props) {
             value={historyRange(period)}
             onChange={onPeriod}
             testId="home.period.menu"
-            stacked
+            layout="flex-col"
           />
         </div>
       )}
@@ -109,6 +110,7 @@ export function PeriodFilter({ period, onPeriod }: Props) {
             value={historyRange(period)}
             onChange={onPeriod}
             testId="home.period"
+            layout="flex-nowrap"
             padding="px-2 [@container_(min-width:27rem)]:px-3"
           />
         </div>

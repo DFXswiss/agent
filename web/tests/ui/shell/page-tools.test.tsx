@@ -1,8 +1,8 @@
 // The place of the open page in the header (ADR-4707, 06-web.md sections 4.0 and 12.3a): the period of the start page
 // stands directly after the organization switcher, in both forms of that page and on no other one; the choice, its
 // address and its reload are those of before; the compact form is one button with the chosen range and a menu of the
-// same ranges. The real app over the simulated hub; the widths that pick a form are measured in the browser
-// (`e2e/start-net-free.spec.ts`), as jsdom lays nothing out.
+// same ranges, and one of the two menus is open at a time. The real app over the simulated hub; the widths that pick a
+// form are measured in the browser (`e2e/start-net-free.spec.ts`), as jsdom lays nothing out.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { preparePrivateOrg } from '../../../src/core/account/genesis';
@@ -64,6 +64,13 @@ function open(made: Made, path: string) {
   return router;
 }
 
+/** A press and its click as Safari does them: the pressed button gets no focus, what had it loses it to nothing. */
+function press(element: HTMLElement) {
+  fireEvent.pointerDown(element);
+  act(() => (document.activeElement as HTMLElement).blur());
+  fireEvent.click(element);
+}
+
 const FORMS = [
   { form: 'Home', netFree: false, page: 'home.screen' },
   { form: 'the start page of net free', netFree: true, page: 'home.netfree' },
@@ -93,6 +100,57 @@ describe('the period of the start page in the header', () => {
     // from `lg` the header items give up the width of their search before it
     expect(place).toHaveClass('lg:basis-[27rem]', 'lg:shrink-[1000000]');
     expect(screen.getByTestId('shell.header.items')).toHaveClass('lg:shrink-[1000000000000]', 'min-w-min');
+  });
+
+  it('leaves the bar to one row and one line beside a long balance of the credit', async () => {
+    const { made, org } = await signedIn(true);
+    // the simulated hub has no billing: its answer for a large balance, in front of the client
+    const { client } = made.app;
+    const request = client.request.bind(client);
+    client.request = (async (method: string, target: string, options?: { body?: unknown }) =>
+      target.startsWith(`/v1/orgs/${org}/billing?`)
+        ? { balance_micro_usd: 123_456_780_000, exhausted: false, billing_active: true }
+        : request(method, target, options)) as typeof client.request;
+    open(made, `/o/${org}`);
+    const badge = await screen.findByTestId('credit.badge');
+    expect(badge).toHaveTextContent('Credit $123,456.78');
+    expect(screen.getByTestId('shell.header.items')).toContainElement(badge);
+    // the credit takes at most 160 px and cuts its words there, on a phone the icon alone (44 px); it stays whole from
+    // `lg`, where the place of the page gives up the width and shows the button (measured in the browser)
+    expect(badge).toHaveClass('w-11', 'sm:w-auto', 'sm:max-w-40', 'lg:shrink-0');
+    expect(screen.getByText('Credit $123,456.78')).toHaveClass('truncate');
+    expect(screen.getByTestId('shell.header.page')).toContainElement(screen.getByTestId('home.period.open'));
+    // the ranges never take a second row in the bar
+    const wide = within(screen.getByTestId('home.period.wide')).getByRole('radiogroup');
+    expect(wide).toHaveClass('flex-nowrap');
+    expect(wide).not.toHaveClass('flex-wrap');
+  });
+
+  it('has one menu open at a time: the one of the organizations or the one of the period', async () => {
+    const { made, org } = await signedIn(true);
+    open(made, `/o/${org}`);
+    const summary = await screen.findByTestId('org-switcher.current');
+    const switcher = screen.getByTestId<HTMLDetailsElement>('org-switcher');
+    const period = screen.getByTestId('home.period.open');
+    const periods = () => screen.queryByTestId('home.period.menu');
+    press(summary);
+    expect(switcher.open).toBe(true);
+    // a press inside its own menu leaves it open
+    fireEvent.pointerDown(screen.getByTestId('org-switcher.create.open'));
+    expect(switcher.open).toBe(true);
+    press(period);
+    expect(periods()).not.toBeNull();
+    expect(switcher.open).toBe(false);
+    press(summary);
+    expect(switcher.open).toBe(true);
+    expect(periods()).toBeNull();
+    // with the keyboard, which moves the focus and presses nothing
+    act(() => period.focus());
+    expect(switcher.open).toBe(false);
+    fireEvent.click(period);
+    expect(periods()).not.toBeNull();
+    fireEvent.focusIn(summary);
+    expect(periods()).toBeNull();
   });
 
   // that the charts follow the period is tested with their figures in `../start-net-free.test.tsx`
@@ -216,5 +274,19 @@ describe('the compact form of the period', () => {
     act(() => screen.getByTestId('after').focus());
     expect(menu()).toBeNull();
     expect(screen.getByTestId('after')).toHaveFocus();
+  });
+
+  it('closes on a second click and on a press outside, also where a clicked button gets no focus', () => {
+    mount(<Period />);
+    press(button());
+    expect(menu()).not.toBeNull();
+    press(button());
+    expect(menu()).toBeNull();
+    press(button());
+    expect(menu()).not.toBeNull();
+    // the press alone closes it, on a text as on a control, without a focus that moves
+    fireEvent.pointerDown(document.body);
+    expect(menu()).toBeNull();
+    expect(button()).toHaveAttribute('aria-expanded', 'false');
   });
 });
