@@ -49,6 +49,8 @@ SIMPLIFIED = (
     " with one worker nothing shows that only two passes at once can show",
     "a pass of a job takes no virtual time, so nothing the hub does ever comes later because a pass before it was slow;"
     " the real time of each pass is judged against the interval of its job instead",
+    "when the hub ends right after a write, the passes beside it run to their end before it starts again; the end of a"
+    " real process stops them all at once",
     "a person's instruction is only its turn of the main session, without the prompt's own delivery",
     "sessions run no program: only their transitions, their records and their pushes exist",
     "the times of turns, reviews, fixes and checks are assumed ranges, not measurements",
@@ -74,6 +76,15 @@ WORKED = frozenset({machine.REVIEW_RUNNING, machine.FIX_RUNNING, machine.WORK_RU
 """The hub's reasons that say somebody works on the pull request."""
 IDLE = " (nobody works on it)"
 """Behind a reason of `WORKED` while no actor does."""
+PAUSES = (15 * 60.0, 30 * 60.0, 60 * 60.0, 120 * 60.0)
+"""The seconds the hub must leave a delivered question alone before it asks again, growing with each time it asked
+(`agent_hub.coordinator.machine`, "A job nobody works on"); written here on their own, so that a hub that asks sooner
+than its rule says fails."""
+REPLACED = 60 * 60.0
+"""The seconds within which a crashed main session explains that nobody does the work the hub names: the hub's own bound
+for a job no session takes (`machine.TAKE_WAIT`)."""
+OTHER_HEAD = re.compile(r"\b(stale_head|head_not_seen)\b")
+"""The hub's refusals of a record because the pull request has another head (`agent_hub.operations.review_records`)."""
 
 
 @dataclass(frozen=True)
@@ -129,6 +140,19 @@ class Given:
     head: str
     lost: str | None = None
     """Why it came to nothing, when it did: its session crashed or hung, or the hub refused its record."""
+    at: float = 0.0
+    """When it was delivered, in virtual seconds."""
+    current: bool = True
+    """Whether the pull request still had the head of the job then."""
+    worked: bool = False
+    """Whether the session did something for it, beyond reading it."""
+
+
+def _left_alone(earlier: list[Given], at: float) -> bool:
+    """Whether the hub may ask again at `at`: nobody worked on one of the `earlier` questions, and its growing pause
+    since the last of them is over (`PAUSES`)."""
+    pause = PAUSES[min(len(earlier), len(PAUSES)) - 1]
+    return not any(one.worked for one in earlier) and at - earlier[-1].at >= pause
 
 
 @dataclass
@@ -167,20 +191,23 @@ class Work:
     running one, a change of the head beside another one."""
     idle: float = 0
     longest_idle: float = 0
-    """Virtual seconds the hub named work nobody did (`WORKED`), in one stretch."""
+    """Virtual seconds the hub named work nobody did (`WORKED`), in one stretch no crash, hang or lost device explains
+    (`Crew.trouble`)."""
 
     @property
     def open(self) -> bool:
         return self.published is not None and self.ended is None
 
     def give(self, given: Given) -> None:
-        """Keep a delivery; one more of the same job is a doubled step unless the one before came to nothing."""
+        """Keep a delivery; one more of the same job is a doubled step unless the one before came to nothing, or it is a
+        question nobody worked on and the hub's pause since then is over (`_left_alone`)."""
         key = (given.kind, given.reason, given.head)
         before = [one for one in self.given if (one.kind, one.reason, one.head) == key]
+        stands = [one for one in before if one.lost is None]
         name = f"the job {given.kind}{'' if given.reason is None else f' ({given.reason})'} for {given.head[:8]}"
         if any(one.order == given.order for one in before):
             self.doubled.append(f"{name} was delivered twice")
-        elif any(one.lost is None for one in before):
+        elif stands and not (given.kind == machine.ASK and _left_alone(stands, given.at)):
             self.doubled.append(f"{name} was given again though no session lost it")
         self.given.append(given)
 
@@ -195,7 +222,15 @@ class Piece:
     review: tuple[int, str] | None = None
     open: bool = True
 
+    @property
+    def current(self) -> bool:
+        """Whether the pull request had the head of the job when it was given; a session that leads itself always takes
+        the head there is."""
+        return self.given is None or self.given.current
+
     def begin(self) -> Piece:
+        if self.given is not None and self.kind != "turn":
+            self.given.worked = True
         self.work.busy[self.kind] += 1
         if self.review is not None:
             self.work.reviewing.append(self.review)
@@ -224,6 +259,8 @@ class Session:
     pieces: list[Piece] = field(default_factory=list)
     hangs: bool = False
     """Its turn never ends and does nothing more."""
+    crashed: float | None = None
+    """When it crashed, in virtual seconds."""
 
     def begin(self, piece: Piece) -> Piece:
         self.pieces = [one for one in self.pieces if one.open]
@@ -420,7 +457,7 @@ class Crew:
         if session is None:
             return
         self.process.desk.transition(session.id, "failed", "agent_exited", device=session.device)
-        session.state = "failed"
+        session.state, session.crashed = "failed", self.driver.clock.elapsed()
         session.drop("its session crashed")
         for helper in self.sessions.values():
             if helper.parent == session.id and helper.state == "working":
@@ -626,7 +663,8 @@ class Crew:
         for number, order in orders:
             work = self.works[number]
             work.orders[order.kind] += 1
-            given = Given(str(order.id), order.kind, order.reason, order.head)
+            given = Given(str(order.id), order.kind, order.reason, order.head, at=self.driver.clock.elapsed())
+            given.current = order.head == self.repo.head_of(self.repo.pulls[number])
             work.give(given)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
@@ -692,17 +730,22 @@ class Crew:
         if order.reason == machine.NO_VERDICT:
             self.review(session, work, order.run or 1, order.head, given)
         elif order.reason == machine.NOT_MERGED:
-            self.ready(work)
+            made = self.ready(work)
+            if given is not None:
+                given.worked = made
         else:
             self.fix(session, work, f"ask ({order.reason})", given)
 
-    def ready(self, work: Work) -> None:
-        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298)."""
+    def ready(self, work: Work) -> bool:
+        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298);
+        whether the session made it so now."""
         pull = self.repo.pulls[work.number]
         clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
-        if pull.draft and clean == {1, 2}:
-            self.github.set_draft(self.repo, pull, False, self.author)
-            self.note(work, "the session made it Ready")
+        if not pull.draft or clean != {1, 2}:
+            return False
+        self.github.set_draft(self.repo, pull, False, self.author)
+        self.note(work, "the session made it Ready")
+        return True
 
     def helper(self, parent: Session, profile: str) -> Session:
         """A session the main session starts for one job."""
@@ -775,11 +818,21 @@ class Crew:
             piece.over()
         else:
             why = told.get("review_record") or told.get("error_code") or answer.text[:200]
-            self.refuse(f"record {why}")
-            self.note(work, f"Review {run} refused: {why}")
-            piece.over("the hub refused its record")
+            self._record_refused(piece, run, head, str(why))
         self.finished(helper)
         self.told(work, "review")
+
+    def _record_refused(self, piece: Piece, run: int, head: str, why: str) -> None:
+        """The hub takes no record of the review. That it names another head is right when the head was replaced while
+        the review was on its way; every other refusal needs an explanation (`invariants.unexplained`)."""
+        self.note(piece.work, f"Review {run} refused: {why}")
+        replaced = head != self.repo.head_of(self.repo.pulls[piece.work.number])
+        if piece.current and replaced and OTHER_HEAD.search(why):
+            self.other_notices["a review whose head was replaced meanwhile was refused"] += 1
+            piece.over("its head was replaced")
+            return
+        self.refuse(f"record {why}")
+        piece.over("the hub refused its record")
 
     def _change_begins(self, work: Work, what: str) -> None:
         """Somebody begins to change the head: a second change beside a running one is a doubled step."""
@@ -902,7 +955,7 @@ class Crew:
                 continue
             active[work.task] += sum(work.busy.values()) > 0
             reason = self.reason(states.get(number), work)
-            if reason is not None and reason.endswith(IDLE):
+            if reason is not None and reason.endswith(IDLE) and self.trouble(self.tasks[work.task]) is None:
                 work.idle += self.times.sample
                 work.longest_idle = max(work.longest_idle, work.idle)
             else:
@@ -919,6 +972,19 @@ class Crew:
             self.tasks[task].most_reviews = max(self.tasks[task].most_reviews, count)
         self.samples.append(sum(active.values()))
         self.reviews.append(sum(reviews.values()))
+
+    def trouble(self, task: Task) -> str | None:
+        """What explains now that nobody does the work the hub names: the main session crashed and the hub still has
+        time to replace it (`REPLACED`), its turn hangs, or its device is away. Nothing else does, an outage of GitHub
+        neither: the hub then names work that is long done."""
+        main = None if task.main is None else self.sessions[task.main]
+        if main is None:
+            return None
+        if main.crashed is not None:
+            return "crash" if self.driver.clock.elapsed() - main.crashed <= REPLACED else None
+        if main.hangs:
+            return "hang"
+        return "lost device" if main.device.id in self.lost else None
 
     def _told_apart(self, task: str, state: machine.State) -> None:
         """Whether the hub keeps `state` for the task that published its pull request, and leaves one outside the core

@@ -448,6 +448,8 @@ class GitHub:
         self.unchanged = 0
         self.unauthorized = 0
         """The requests refused for an expired token."""
+        self.on_expired: Callable[[], None] | None = None
+        """Told of each of them."""
         self.writes: list[Write] = []
         self.unknown: list[str] = []
         self.fault: Callable[[httpx.Request], httpx.Response | None] | None = None
@@ -607,6 +609,8 @@ class GitHub:
         token = request.headers.get("authorization", "").rpartition(" ")[2]
         if self.tokens.get(token, 0.0) <= self.clock.epoch():
             self.unauthorized += 1
+            if self.on_expired is not None:
+                self.on_expired()
             return httpx.Response(401, json={"message": "Bad credentials"})
         body: Any = json.loads(request.content) if request.content else None
         asked = Asked(dict(request.url.params), body)

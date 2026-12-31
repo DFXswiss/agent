@@ -15,6 +15,10 @@ from tests.platform.trial.clock import START
 from tests.platform.trial.github import BOT, JOBS, OUTSIDE, Pull, Repo
 
 UNNAMED_MINUTES = 10
+IDLE_MINUTES = 20
+"""How long the hub may name work nobody does, unless a crash, a hang or a lost device explains it (`Crew.trouble`): it
+gives such a job again after 15 minutes (`machine.REVIEW_IDLE`), and the job then needs a poll of the device and a pass
+of the hub on each side, at most a minute each, and a sample of a minute sees it."""
 CALL_MS = 100
 """The most a call of the hub and a statement behind it may take (`CONTRIBUTING.md`, "Every hub call within 100 ms")."""
 EXEMPT: Mapping[str, int] = {}
@@ -108,6 +112,8 @@ def steps(work: Work, repo: Repo) -> list[str]:
         found.append(f"merged without what it needs: {name}: {why}")
     if work.longest_unnamed > UNNAMED_MINUTES * 60:
         found.append(f"waits without a named reason: {name}: {work.longest_unnamed / 60:.0f} minutes")
+    if work.longest_idle > IDLE_MINUTES * 60:
+        found.append(f"nobody does the work the hub names: {name}: {work.longest_idle / 60:.0f} minutes")
     for (run, _head), count in Counter((one[1], one[2]) for one in work.reviewed).items():
         if count > 1:
             found.append(f"doubled step: {name}: Review {run} of one head was recorded {count} times")

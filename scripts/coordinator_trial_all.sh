@@ -8,19 +8,48 @@
 #          without the coordinator, and at last the full width for 8 minutes to measure the seconds per pull request
 #   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs (16 cores)
 #   wide   100 tasks with 10 pull requests each on one hub and one database, with the profile fast
+#   judge  <verdicts> <name>...: only judges a file of verdicts, as the end of each set does: every name has exactly one
+#          line, with exit 0 and the verdict pass, and no other line is there
 set -uo pipefail
+
+judge() {  # judge <verdicts> <name>...: 0 when each expected trial and check passed, else a line for each that did not
+  local file=$1 name found bad=0
+  shift
+  for name in "$@"; do
+    found=$(grep -c "^$name: " "$file")
+    if [ "$found" != 1 ]; then
+      echo "not passed: $name has $found verdicts" && bad=1
+    elif ! grep -qx "$name: exit 0 verdict: pass" "$file"; then
+      echo "not passed: $(grep "^$name: " "$file")" && bad=1
+    fi
+  done
+  while IFS= read -r found; do
+    case " $* " in
+      *" ${found%%: *} "*) ;;
+      *) echo "not expected: $found" && bad=1 ;;
+    esac
+  done < "$file"
+  return "$bad"
+}
+if [ "${1:-}" = judge ]; then
+  shift
+  judge "$@"
+  exit
+fi
+
 . /opt/trial/env
 out=trial-out
 mkdir -p "$out"
 : > "$out/verdicts"
 : > "$out/figures"
 
-run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>
+run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>; the last verdict is that of all shards
   local list=$1 name=$2 code
   shift 2
+  rm -f "$out/$name.json"
   python scripts/coordinator_trial.py "$@" --out "$out/$name.json" > "$out/$name.txt" 2>&1
   code=$?
-  echo "$name: exit $code $(grep -m1 '^verdict' "$out/$name.txt")" >> "$out/$list"
+  echo "$name: exit $code $(grep -oE '^verdict: [a-z]+' "$out/$name.txt" | tail -1)" >> "$out/$list"
 }
 check() {  # check <name> <command>: one check of the trial's own code, its line in $out/verdicts
   local name=$1 code
@@ -28,14 +57,18 @@ check() {  # check <name> <command>: one check of the trial's own code, its line
   "$@" > "$out/$name.txt" 2>&1
   code=$?
   tail -30 "$out/$name.txt"
-  echo "$name: exit $code" >> "$out/verdicts"
+  echo "$name: exit $code verdict: $([ "$code" = 0 ] && echo pass || echo fail)" >> "$out/verdicts"
   return "$code"
 }
 export -f run
 export out
 
+alone=(undisturbed findings conflicts migrations moving_base red_base runner_failure mutual_order outside crash
+  crash_before hanging_turn suspended lost_device restarts dies_after_write expired_tokens github_down github_down_long
+  primary_limit secondary_limit light_start_fails merge_fails webhooks)
 case "${1:-small}" in
   small)
+    expected=(format lint types unit fast all twelve_rounds person "${alone[@]}")
     files=(scripts/coordinator_trial.py tests/platform/trial)
     check format ruff format --check --diff "${files[@]}"
     check lint ruff check "${files[@]}"
@@ -48,17 +81,21 @@ case "${1:-small}" in
       echo "verdicts all --profile all --tasks 5 --pulls 10 --minutes 30 --beside"
       echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 15 --beside"
       echo "verdicts person --profile person --tasks 3 --pulls 5 --minutes 15 --beside"
-      for profile in undisturbed findings conflicts migrations moving_base red_base runner_failure mutual_order \
-        outside crash crash_before hanging_turn suspended lost_device restarts dies_after_write expired_tokens \
-        github_down github_down_long primary_limit secondary_limit light_start_fails merge_fails webhooks; do
+      for profile in "${alone[@]}"; do
         echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
       done
     } | xargs -P 7 -I{} bash -c 'run {}'
     run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
-  full) run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70 ;;
-  wide) run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70 ;;
-  *) echo "small, full or wide" >&2 && exit 2 ;;
+  full)
+    expected=(full)
+    run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70
+    ;;
+  wide)
+    expected=(wide)
+    run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70
+    ;;
+  *) echo "small, full, wide or judge" >&2 && exit 2 ;;
 esac
 
 echo "== verdicts"
@@ -68,7 +105,8 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|route over|a pass|[0-9]+ statements)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|route over|a pass|[0-9]+ statements)' \
     "$text" | cut -c1-260 | head -24
 done
-! grep -q 'exit [1-9]' "$out/verdicts"
+echo "== judgement"
+judge "$out/verdicts" "${expected[@]}" && echo "every expected trial and check passed"
