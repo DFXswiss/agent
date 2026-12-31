@@ -163,7 +163,12 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
         " next main session of the task and the deletion of a withdrawn one on its device, ADR-940 section 7)",
     ),
-    "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
+    "agents/store.py": (
+        1,
+        "out of scope: the claim of a pairing (ADR-1750 section 2); `person_of` and `person_ids` (ADR-4749) read the "
+        "session of an agent over several lines, which this net does not count: a session rule (E-72), a local agent and "
+        "the hosted orchestrator are their user alike",
+    ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
@@ -251,9 +256,10 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "paired to a session sends no `vnc.open` and holds no client end (`human_only`); G1 (`TOOL_GAPS`, `vnc`)",
     ),
     "tasks/service.py": (
-        1,
+        2,
         "a session rule (E-72): an agent that acts as a session never creates the canary of a production rollout "
-        "(`mode_needs_instruction`, #2545); the hosted orchestrator is its user, like a local agent",
+        "(`mode_needs_instruction`, #2545) and starts no review of the release page (ADR-4749); the hosted "
+        "orchestrator is its user, like a local agent",
     ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason

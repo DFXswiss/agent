@@ -37,7 +37,8 @@ request names the present head (`stale_head`) and the base, the range and the ea
 (`stale_base`), the state is none of `running` and `passed` (`exists`), and the hub takes release records
 (`records_off`: without them the session could only post its text). An unfinished review is ended in the same
 transaction, so it takes no result any more; its row is marked, and a job closes its task (`review_close`, ADR-1191).
-Who may ask at all - a person, never an agent - is the caller's check (`agent_hub.tasks.service`).
+Who may ask at all - a person or their agent with full access, never the agent of a session - is the caller's check
+(`agent_hub.tasks.service`); `user` is the person in both cases, so the grant is always the person's.
 
 **Lock order** as everywhere: the global audit lock, the pull request's row, the reviews. All starts hold the audit
 lock, so of two at once the second finds the first; the index `release_review_running` says the same. Every writer of a

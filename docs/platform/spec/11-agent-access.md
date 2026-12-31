@@ -200,7 +200,7 @@ implementations check them.
     sets `session.orchestrator_at`, audit `session.orchestrator`, hint `session.orchestrator {session_id}` to the device.
     While the session has a live pairing (open, confirmed or active) the answer is unchanged and nobody is hinted
 - Endpoint: `GET /v1/sessions/{id}/orchestrator`
-  - Auth / right: browser session of the task owner (`owner`)
+  - Auth / right: browser session of the task owner or the owner's agent with full access (`owner`); the agent of a session, a device or another reader `403 forbidden`, a session the user cannot read `404 not_found`
   - Request → Response: → `{session_id,device_id,available,reason,requested_at,pairing}` with `pairing` = null or `{pairing_id,pub:{kem,sig},fp,device_sig,state:"open"|"confirmed"|"active",expires_at,handover}` (the newest live pairing of the session; `handover`: the handover is stored); read resource `session.orchestrator`
 - Endpoint: `POST /v1/device/orchestrator-pairings`
   - Auth / right: device of the session (`device:session`)

@@ -1246,7 +1246,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: session-orchestrator
   - Screen: screens/session (the task owner makes a running main session on DFX hardware the main orchestrator: request, check of the device signature, passkey confirmation, signed handover; ADR-082 §6)
-  - Command: (defect to be opened, group A, ADR-4749 A3: the hub refuses every agent the request and the handover)
+  - Command: (defect to be opened, group A, ADR-4749 A3: the hub refuses every agent the request and the handover; an agent with full access reads the state with `api GET /v1/sessions/{session}/orchestrator`)
   - State: n/a
 - Action: orchestrators-claim
   - Screen: – (agent only: which orchestrator of the user runs the passes, ADR-2807)
@@ -1274,7 +1274,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: release-reviews
   - Screen: screens/github-pull (the release review and the security review of a release pull request, one button each; pull-request-records.md, "How a release is recorded")
-  - Command: (defect to be opened, group B, ADR-4749 B6: the hub refuses every agent the start, not only a session that would order its own review; the state is `api GET /v1/orgs/{org}/release-reviews`)
+  - Command: (defect to be opened, group B, ADR-4749 B6: the tool has no command of its own yet; the hub takes the start from an agent with full access as from its person, `api POST /v1/tasks` with `release_review`, and refuses only the agent of a session; the state is `api GET /v1/orgs/{org}/release-reviews`)
   - State: n/a
 - Action: person-acts
   - Screen: screens/github-pull (merge, ready, approve, close, reopen, re-run and start of a workflow through the person's own GitHub account, each with the conditions it passes over; ADR-3726, ADR-3819)
