@@ -97,8 +97,8 @@ class Case:
     wall: float = WALL
     login_timeout: float = checks.LOGIN_VERSION_TIMEOUT_S
     err: str = ""
-    disk: diskfit.Figures | None = field(default_factory=lambda: diskfit.Figures(102_400, 0, None, 0, 250_880))
-    """The measured volumes: 100 GiB free of 245 GiB."""
+    disk: diskfit.Figures | None = field(default_factory=lambda: diskfit.Figures(102_400, 0, None, 0, 204_800))
+    """The measured volumes: 100 GiB free of 200 GiB."""
 
     def cli(self, *argv: str, platform: str = "darwin") -> tuple[int, str, str]:
         captured = self.make_host(self.env, cluster=cluster_tools(self.dsn, self.stops), platform=platform)
@@ -238,7 +238,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["guest_stand"] == [("ok", "supported", "0")]
     assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["stopped_vms"] == [("ok", "none", None)]
-    assert found["disk_room"] == [("ok", "room", "free_mib=102400,room_mib=77312,needed_mib=16384")]
+    assert found["disk_room"] == [("ok", "room", "free_mib=102400,room_mib=81920,needed_mib=16384")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["program_login_cli"] == [("ok", "version", PROGRAM_PIN)]
@@ -1610,7 +1610,7 @@ def test_status_and_doctor_count_the_vms_per_guest_stand_and_the_disk_of_the_gol
 
 
 def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: Path) -> None:
-    """The state measured on 2026-12-31: stopped outdated VMs held for days by a child session or by unsaved work keep
+    """The acceptance state: stopped outdated VMs held for days by a child session or by unsaved work keep
     their disks and retired goldens, the free disk takes no further VM start, and `golden_disk` stays ok. The doctor
     names their number, bytes and causes by the hub's figure, and the missing room."""
     case.enroll()
@@ -1656,7 +1656,7 @@ def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: P
     hold("vm-00000002", "capacity", timedelta(minutes=5))  # a young cause beside the old one is not named
     hold(vm(3, "old3", "stopped"), "subagent", timedelta(hours=2))  # held, but not for long
     hold(vm(4, "old3", "running"), "session_active", timedelta(days=5))  # it works: no stopped VM
-    case.disk = diskfit.Figures(36_864, 0, None, 0, 250_880)
+    case.disk = diskfit.Figures(30_720, 0, None, 0, 204_800)
     code, out, err = case.cli("doctor")
     assert (code, err) == (0, "")
     found = check_map(out)
@@ -1665,7 +1665,7 @@ def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: P
     causes = f"subagent=1,subagent_since={since[0]},workspace_incomplete=1,workspace_incomplete_since={since[1]}"
     value = f"vms=2,bytes={sizes[0] + sizes[1]},after_s=86400,{causes},goldens=2,golden_bytes={goldens}"
     assert found["stopped_vms"] == [("warn", "held_too_long", value)]
-    assert found["disk_room"] == [("warn", "low", "free_mib=36864,room_mib=11776,needed_mib=16384")]
+    assert found["disk_room"] == [("warn", "low", "free_mib=30720,room_mib=10240,needed_mib=16384")]
 
     # the figure is the hub's: with a longer one the same VMs are only held, without one the doctor says so
     decided.install({"vm_held_warn_s": 30 * 86_400})
@@ -1683,7 +1683,7 @@ def test_the_storage_checks_say_what_they_cannot_read(tmp_path: Path) -> None:
     assert unread == checks.Check("stopped_vms", checks.WARN, "unknown")
     assert checks.check_disk_room(None) == checks.Check("disk_room", checks.WARN, "unreadable")
     # a work volume with a limit of its own binds where it holds less
-    work = checks.check_disk_room(diskfit.Figures(102_400, 0, 30_720, 0, 250_880))
+    work = checks.check_disk_room(diskfit.Figures(102_400, 0, 30_720, 0, 204_800))
     assert (work.detail, work.value) == ("low", "free_mib=30720,room_mib=10240,needed_mib=16384")
     # a VM without a readable directory still counts
     vm = storage.HeldVm("vm-1", "old", (("subagent", datetime(2026, 1, 1, tzinfo=UTC)),), None)

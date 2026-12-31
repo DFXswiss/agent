@@ -4476,15 +4476,15 @@ describe('platform overview: a device that differs from the other runner devices
 describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', () => {
   const NOTICE = {
     held_vms: {
-      count: 13,
-      bytes: 144 * 1024 ** 3,
+      count: 3,
+      bytes: 30 * 1024 ** 3,
       after_seconds: 86400,
       reasons: [
-        { reason: 'subagent', count: 11, since: '2026-11-27T08:00:00.000Z' },
-        { reason: 'workspace_incomplete', count: 2, since: '2026-11-24T08:00:00.000Z' },
+        { reason: 'subagent', count: 2, since: '2026-11-27T08:00:00.000Z' },
+        { reason: 'workspace_incomplete', count: 1, since: '2026-11-24T08:00:00.000Z' },
       ],
     },
-    low_disk: { free_bytes: 36 * 1024 ** 3, needed_bytes: 40 * 1024 ** 3 },
+    low_disk: { free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
   };
 
   it('says it in short with the name in the list and names each cause on the page of the device', async () => {
@@ -4503,10 +4503,10 @@ describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', 
     const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
     const shown = within(row(DEVICE)).getByTestId('platform-fleet.device.storage');
     expect(within(shown).getByTestId('platform-fleet.device.storage.low')).toHaveTextContent(
-      /^Disk too full for another VM36 GiB free, 40 GiB needed$/,
+      /^Disk too full for another VM30 GiB free, 36 GiB needed$/,
     );
     expect(within(shown).getByTestId('platform-fleet.device.storage.held')).toHaveTextContent(
-      /^Stopped VMs held for long13 · 144 GiB$/,
+      /^Stopped VMs held for long3 · 30 GiB$/,
     );
     expect(within(shown).queryAllByTestId('platform-fleet.device.storage.reason')).toHaveLength(0);
     expect(within(row(DEVICE)).getAllByTestId('platform-fleet.device.status')).toHaveLength(1);
@@ -4518,8 +4518,8 @@ describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', 
     mount(page, at, `/platform/fleet/${DEVICE}`);
     const causes = await screen.findAllByTestId('platform-fleet.device.storage.reason');
     expect(causes.map((item) => item.textContent)).toEqual([
-      expect.stringMatching(/^Subagent not ended: 11 · oldest since ./),
-      expect.stringMatching(/^Unsaved work in the workspace: 2 · oldest since ./),
+      expect.stringMatching(/^Subagent not ended: 2 · oldest since ./),
+      expect.stringMatching(/^Unsaved work in the workspace: 1 · oldest since ./),
     ]);
   });
 });

@@ -2026,7 +2026,7 @@ def test_the_fleet_names_the_device_that_announces_other_features(watch: Watch) 
 
 
 def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
-    """contracts/changes/STORAGE-NOTICE.md: the state measured on 2026-12-31 - stopped outdated VMs held for days by a
+    """contracts/changes/STORAGE-NOTICE.md, the acceptance state: stopped outdated VMs held for days by a
     child session or by unsaved work, and a disk that takes no further VM start. A young hold, a running VM and a
     deleted one do not count, and the notice is no reason of the device's state."""
     reader = admin(watch)
@@ -2055,9 +2055,7 @@ def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
     outdated("stopped", 2000, ("subagent", timedelta(days=4)), ("capacity", timedelta(minutes=5)))
     outdated("stopped", None, ("subagent", timedelta(days=3)), ("subagent", timedelta(days=2)))
     outdated("stopped", 4000, ("workspace_incomplete", timedelta(days=7)))
-    watch.desk.set_capacity(
-        watch.own, {**M6, "disk_container_free_mib": 36_864, "disk_container_size_mib": 250_880}
-    )
+    watch.desk.set_capacity(watch.own, {**M6, "disk_container_free_mib": 30_720, "disk_container_size_mib": 204_800})
     devices = shown()
     assert devices[watch.own.id]["storage_notice"] == {
         "held_vms": {
@@ -2069,7 +2067,7 @@ def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
                 {"reason": "workspace_incomplete", "count": 1, "since": format_time(now - timedelta(days=7))},
             ],
         },
-        "low_disk": {"free_bytes": 36_864 * 2**20, "needed_bytes": (25_088 + 16_384) * 2**20},
+        "low_disk": {"free_bytes": 30_720 * 2**20, "needed_bytes": (20_480 + 16_384) * 2**20},
     }
     assert devices[watch.shared.id]["storage_notice"] is None
 
@@ -2077,11 +2075,11 @@ def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
 def test_the_notice_follows_the_volume_that_binds() -> None:
     """The room is the one every placement reads (`diskroom.volume_rooms`): a work volume with a limit of its own binds
     where it holds less, and a device without measured figures is never named."""
-    figures = {"disk_container_free_mib": 102_400, "disk_container_size_mib": 250_880}
+    figures = {"disk_container_free_mib": 102_400, "disk_container_size_mib": 409_600}
     now = datetime(2026, 12, 31, tzinfo=UTC)
     assert held.low_disk({}) is None
     assert held.low_disk(figures) is None
-    assert held.low_disk({**figures, "disk_container_free_mib": 25_088 + 16_384}) is None
+    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 16_384}) is None
     assert held.low_disk({**figures, "disk_work_free_mib": 30_720}) == {
         "free_bytes": 30_720 * 2**20,
         "needed_bytes": (20_480 + 16_384) * 2**20,

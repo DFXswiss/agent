@@ -21,8 +21,7 @@ from agent_hub.scheduler import diskroom
 
 HELD_SECONDS = 86_400
 """How long a cause may hold a stopped outdated VM before the device is named: a day, far above the time a child
-session, a checkpoint or a switch of a working device takes, and well below the four and seven days measured on
-2026-12-31."""
+session, a checkpoint or a switch of a working device takes, and early enough to act before the disk is full."""
 STOPPED = "stopped"
 MIB = 1024 * 1024
 Held = tuple[Iterable[Mapping[str, Any]], int | None]

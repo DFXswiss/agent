@@ -254,16 +254,16 @@ describe('parseFleet', () => {
   it('reads what fills a disk (STORAGE-NOTICE) and drops none, an empty or a malformed value', () => {
     const judged = (storage_notice: unknown) =>
       parseFleet({ ...body(), devices: [deviceJson({ storage_notice })] }).devices[0]!;
-    const reason = { reason: 'subagent', count: 11, since: '2026-11-27T08:00:00.000Z' };
-    const held = { count: 13, bytes: 5, after_seconds: 86400, reasons: [reason] };
+    const reason = { reason: 'subagent', count: 3, since: '2026-11-27T08:00:00.000Z' };
+    const held = { count: 3, bytes: 5, after_seconds: 86400, reasons: [reason] };
     const low = { free_bytes: 1, needed_bytes: 2 };
-    const shown = { count: 13, bytes: 5, reasons: [reason] };
+    const shown = { count: 3, bytes: 5, reasons: [reason] };
     expect(judged({ held_vms: held, low_disk: low }).storage_notice).toEqual({ held_vms: shown, low_disk: low });
     expect(judged({ held_vms: null, low_disk: low }).storage_notice).toEqual({ held_vms: null, low_disk: low });
     // a cause this client does not know, a malformed one and no measured size
     const later = { ...held, bytes: null, reasons: [{ ...reason, reason: 'later' }, { reason: 'subagent' }] };
     expect(judged({ held_vms: later, low_disk: null }).storage_notice).toEqual({
-      held_vms: { count: 13, bytes: null, reasons: [{ ...reason, reason: 'unknown' }] },
+      held_vms: { count: 3, bytes: null, reasons: [{ ...reason, reason: 'unknown' }] },
       low_disk: null,
     });
     for (const bad of [

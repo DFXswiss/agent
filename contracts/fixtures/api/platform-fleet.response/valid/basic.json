@@ -72,25 +72,25 @@
       "feature_difference": null,
       "storage_notice": {
         "held_vms": {
-          "count": 13,
-          "bytes": 154618822656,
+          "count": 3,
+          "bytes": 32212254720,
           "after_seconds": 86400,
           "reasons": [
             {
               "reason": "subagent",
-              "count": 11,
+              "count": 2,
               "since": "2026-11-27T08:00:00.000Z"
             },
             {
               "reason": "workspace_incomplete",
-              "count": 2,
+              "count": 1,
               "since": "2026-11-24T08:00:00.000Z"
             }
           ]
         },
         "low_disk": {
-          "free_bytes": 38654705664,
-          "needed_bytes": 43486543872
+          "free_bytes": 32212254720,
+          "needed_bytes": 38654705664
         }
       }
     }
