@@ -65,13 +65,14 @@ counted `error` and never stops the comparison).
    route or closes the gap for what GitHub answered; its docstring says what proves such a delivery and which hook
    speaks for it. A read is due in the order of step 5 and bounded like an ask: the same address, deadline and budget
    floor, the same hook's hold (`HOOK_OUTCOMES` hold it, and the pass ends), and one of the identity's `PER_PASS` and
-   `PER_HOUR`, counted before its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the gap's asks. A read
-   without a usable answer (`no_answer`, an answer of the hook) leaves the gap due again `CONTENT_AGAIN_SECONDS` later,
-   until it expires with GitHub's three days, so a gap costs at most about 60 reads. `no_answer` is also an answer that
-   cannot be read (`invalid_answer`: not GitHub's form, larger than the client takes, or a status that says nothing of
-   the delivery, such as `422`): only GitHub's clear word that it has the delivery no more (`CONTENT_GONE`, or a
-   well-formed answer without a payload) gives it up. A read that did not leave (`not_sent`) is taken back as an ask is
-   in step 6: the gap is due again at once, the identity's hour keeps the count, and the pass asks nothing more.
+   `PER_HOUR`, counted before its request (`askstore.take_content`). It writes nothing at GitHub and moves none of the
+   gap's asks. A read without a usable answer (`no_answer`, an answer of the hook) leaves the gap due again
+   `CONTENT_AGAIN_SECONDS` later, until it expires with GitHub's three days, so a gap costs at most about 60 reads.
+   `no_answer` is also an answer that cannot be read (`invalid_answer`: not GitHub's form, larger than the client takes,
+   or a status that says nothing of the delivery, such as `422`): only GitHub's clear word that it has the delivery no
+   more (`CONTENT_GONE`, or a well-formed answer without a payload) gives it up. A read that did not leave
+   (`not_sent`) is taken back as an ask is in step 6: the gap is due again at once, the identity's hour keeps the count,
+   and the pass asks nothing more.
    Before each read the pass looks for the hook that speaks for this gap's content (`_speaker`): the one that verified
    accepted deliveries both before and after it (`signing`), while it is active. Without one the pass sends no read and
    counts none against a bound: the gap is counted `no_hook`, its repository is read once more (`contents.read_again`),

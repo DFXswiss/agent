@@ -69,8 +69,8 @@ show, as in S1a.
    (`redelivery`, step 7, and `agent_hub.deliveryledger.contents`): the delivery is taken in through the checks of the
    webhook route, or the gap closes `settled` or `expired`. The hook that speaks for it is the one that verified
    accepted deliveries before and after it with none of another hook between them. The walks keep that evidence on the
-   hook's row (`_accepted`, `signing`), so it is the same for every hub process and after a restart, and it is complete when this
-   step runs, since that is only after a walk ended. Without it no content is read.
+   hook's row (`_accepted`, `signing`), so it is the same for every hub process and after a restart, and it is
+   complete when this step runs, since that is only after a walk ended. Without it no content is read.
 
 **The App's budget.** The ledger is the lowest-priority user of the App's own limit: before each request it reads the
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
