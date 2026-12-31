@@ -963,19 +963,24 @@ def _chosen(order: Order, repo: str, number: int, model: str | None) -> str:
     return "an explicit model_id"
 
 
+REVIEW_HANGS = machine.REVIEW_WAIT - 2 * DELIVERY_BOUND
+"""How long before a review job a review that still runs must have begun to count as one that hangs. The hub orders the
+job that replaces such a review `machine.REVIEW_WAIT` after the head's step began or its last job was delivered, and the
+review begins some minutes after that, at the latest when the session starts it itself after `DELIVERY_BOUND`."""
 OWN_REVIEW = (
-    "When a review subagent you started yourself for this run of this head at {since} UTC or later runs already, start"
-    " no second one: it is the answer to this job, so skip step 1. This job replaces one you started earlier: stop"
-    " that one with subagent.stop and do step 1."
+    "When a review subagent you started for this run of this head at {since} UTC or later still works on it, start no"
+    " second one: it is the answer to this job, so skip step 1. Replace only one that failed, stalled or began earlier:"
+    " stop that one with subagent.stop and do step 1."
 )
-"""The job came at the moment the session started the review itself (topic `mode-coordinator`); one no session got yet
-is withdrawn instead (`machine._beside`, whose bound `since` names: an older review was known when the job was ordered,
-which then comes to replace it, `machine.REVIEW_WAIT`)."""
+"""The session may have started the review itself (topic `mode-coordinator`), and the hub cannot always tell: one that
+read no pull request holds its head only for `DELIVERY_BOUND` (`store.Working.own_review`), then the job comes while
+it works. Its age alone ends no review before `REVIEW_HANGS`. A job no session got yet is withdrawn instead for a review
+that began at the same moment (`machine._beside`)."""
 
 
 def _own_review(order: Order) -> str:
     """`OWN_REVIEW` of the job, to the full second before the bound, so the text excludes no review the bound allows."""
-    since = (order.at - DELIVERY_BOUND).astimezone(UTC)
+    since = (order.at - REVIEW_HANGS).astimezone(UTC)
     return OWN_REVIEW.format(since=since.strftime("%Y-%m-%d %H:%M:%S"))
 
 

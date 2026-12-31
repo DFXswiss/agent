@@ -299,6 +299,51 @@ def test_the_runs_a_time_limit_and_a_runner_ended_are_named_apart() -> None:
         ended(red)
 
 
+class Paged(Answers):
+    """GitHub as it pages: of a list only the first page, as long as the caller asked for."""
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        return self._found(path)[: int(params["per_page"])]
+
+
+BY_A_PERSON = {"message": "The run was canceled by @dev-one."}
+
+
+@pytest.mark.parametrize(
+    ("first", "named"),
+    [
+        (STOPPED, {"time_limit": [], "runner": [1]}),
+        ("The job has exceeded the maximum execution time of 20 minutes.", {"time_limit": [1]}),
+    ],
+)
+def test_a_run_whose_annotations_fill_the_page_is_not_started_again(first: str, named: dict[str, list[int]]) -> None:
+    """The person's cancellation stands on the second page. Red before: the run was named as ended from outside, so the
+    hub started again what a person had cancelled."""
+    page = [{"message": first}, *({"message": f"note {number}"} for number in range(1, checks.ANNOTATIONS))]
+    read = Paged({notes(1): [*page, BY_A_PERSON]})
+
+    def ended() -> dict[str, list[int]]:
+        return asyncio.run(checks.ended_outside(read, REPO, [run_(1, "cancelled")], VERDICTS))
+
+    assert ended() == {"time_limit": []}
+    read.answers[notes(1)] = page  # exactly one page: the hub cannot tell that nothing follows
+    assert ended() == {"time_limit": []}
+    read.answers[notes(1)] = page[:-1]  # all of them were read
+    assert ended() == named
+
+
+def test_a_plain_failure_whose_annotations_fill_the_page_is_not_re_run() -> None:
+    """What makes the run one that is never re-run stands on the second page. Red before: it was re-run."""
+    page = [{"message": f"note {number}"} for number in range(checks.ANNOTATIONS)]
+    read = Paged({notes(1): [*page, {"title": "review 1", "message": "no Review 1 comment names the head"}]})
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1)]}
+    assert triage(read, [run_(1)])["rerun"] == []
+    read.answers[notes(1)] = page[:-1]
+    assert triage(read, [run_(1)])["rerun"] == [[50, 1]]
+    read.answers[notes(1)] = [{"title": "ci after review 1", "message": MOVED}, *page]
+    assert triage(read, [run_(1)])["stale"] == 1  # what the page says is proven, however much follows
+
+
 @pytest.mark.parametrize("path", [notes(1), RUNS])
 def test_the_budget_holds_the_triage(path: str) -> None:
     read = Answers({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1)]}})
