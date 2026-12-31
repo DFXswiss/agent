@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 import pytest
 
@@ -18,8 +18,9 @@ A = Change("test-results", "a", "a,fail", "a,pass")
 B = Change("test-results", "b", "b,pass", "b,fail")
 
 
-def text(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
-    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}"
+def text(newer: Mapping[str, tuple[str, ...]], refused: Sequence[Change]) -> tuple[str, str]:
+    out = f", refused: {[one.entry for one in refused]}" if refused else ""
+    return "a title", f"newer: {sorted(entry for entries in newer.values() for entry in entries)}{out}"
 
 
 def write(github: GitHub, *changes: Change) -> writer.Written:
@@ -134,6 +135,14 @@ def test_the_hub_keeps_the_commit_and_its_text_before_the_branch_moves_to_it() -
     assert (github.own in github.commits, github.text, BRANCH in github.refs) == (True, "newer: []", False)
 
 
+def test_the_hub_keeps_the_commit_its_client_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """What `record` hands over is kept, never an ID the writer names beside it."""
+    github = GitHub(FILES)
+    monkeypatch.setattr(github, "record", lambda commit, keep: keep(f"checked {commit}"))
+    written = write(github, A)
+    assert (github.own, github.text) == (f"checked {written.commit}", "newer: []")
+
+
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_refresh_that_broke_off_is_finished_without_a_read(moved: bool) -> None:
     """Whether the branch is at the kept commit already or not."""
@@ -191,6 +200,15 @@ def test_a_run_whose_rows_are_all_newer_on_develop_writes_nothing() -> None:
     github = GitHub({**FILES, TESTS: "test,result\na,pass by hand\n"})
     assert refusal(github, A) == writer.NOTHING_CHANGED
     assert github.writes == []
+
+
+def test_a_line_the_list_does_not_take_is_named_apart_and_alone_writes_nothing() -> None:
+    wide = Change(A.list, "a", "a,fail", "a,1,2,3,pass,,more")
+    github = GitHub({**FILES, TESTS: RUNS.replace("b,pass", "b,pass by hand") + "c,pass\n"})
+    assert refusal(github, wide, B) == writer.NOTHING_CHANGED
+    assert github.writes == []
+    write(github, wide, B, Change(A.list, "c", "c,pass", "c,fail"))
+    assert github.pulls[0]["body"] == "newer: ['b'], refused: ['a']"
 
 
 def test_a_repository_without_develop_or_with_an_unreadable_answer_is_named() -> None:

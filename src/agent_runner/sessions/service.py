@@ -104,6 +104,9 @@ class SessionService:
         self.observers = list(observers)
         self.sleep = sleep
         self.tasks: dict[str, asyncio.Task[Any]] = {}
+        self.starting: set[str] = set()
+        """The sessions of `tasks` whose start is scheduled or runs: from the moment it is scheduled, before it takes
+        its turn in the queue of starts, a planned restart of the daemon waits for it (`selfcheck.tasks.starts`)."""
         self.readers: dict[str, asyncio.Task[None]] = {}
         self.reports: list[StartReport] = []
         self.wake = asyncio.Event()
@@ -122,6 +125,7 @@ class SessionService:
 
     def _done(self, session_id: str, task: asyncio.Task[Any]) -> None:
         self.tasks.pop(session_id, None)
+        self.starting.discard(session_id)
         if task.cancelled():
             return
         exc = task.exception()
@@ -131,12 +135,15 @@ class SessionService:
             self.reports.append(task.result())
 
     def schedule(self, session_id: str, work: Coroutine[Any, Any, Any]) -> bool:
-        """Run `work` for the session in the background unless a start or stop of it runs (HOT-42: a start set up
-        again elsewhere); False when one runs (`work` is closed)."""
-        return self._spawn(session_id, work)
+        """Run the start `work` of the session in the background unless a start or stop of it runs (HOT-42: a start
+        set up again elsewhere); False when one runs (`work` is closed)."""
+        if not self._spawn(session_id, work):
+            return False
+        self.starting.add(session_id)
+        return True
 
     def schedule_start(self, desired: Desired) -> bool:
-        return self._spawn(desired.session_id, self.starter.start(desired))
+        return self.schedule(desired.session_id, self.starter.start(desired))
 
     def schedule_stop(self, session_id: str, reason: str | None = None) -> bool:
         return self._spawn(session_id, stop_session(self.env, session_id, reason))

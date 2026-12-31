@@ -12,7 +12,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
-- `write_branch`: a listed branch's head, CI and checks.
+- `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
+  pull requests into it old where the platform runs the light checks of the repository (`BASE_READ`).
 - `stored_pulls`: the state fields of the stored pull requests of a repository (with base, head and `counted`, and
   the facts, class and `merge_ready` the derivation reads and wrote), for the reconciliation's comparison, and whether
   a run of its review columns rests on the source the switch `records_decide` does not count (`Stored.stale_source`,
@@ -25,7 +26,9 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `blocks_merge_of`).
 
 The CI of a head and the derived fields come from `agent_hub.pulls.derive` (shared with the webhook routing): the
-CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses, the class, `counted`,
+CI is `derive.rollup` of the conclusions of the head's check runs and commit statuses without the hub's own and those a
+heavy check left (`agent_hub.pulls.leftovers`, ADR-4552; a listed branch has no base, so there all count and no merge
+reads its CI), the class, `counted`,
 `merge_ready`, `release` and `on_head` are `derive.derive`, which waives no Review 2 (ADR-1153). Where the
 approval policy names the model of Review 2 for the base, the newest Review 2 counts only when it is invalid or of that
 model (`counted_review`), as the guard and the coordinator choose it; `hub.core_review` keeps every review comment
@@ -50,7 +53,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, leftovers, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
@@ -246,18 +249,50 @@ def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[C
     return changed
 
 
-def _ci(checks: Sequence[Check]) -> tuple[str, dict[str, int]]:
+def _ci(checks: Sequence[Check], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
     """The CI of a head and its counts: `derive.rollup` over its check runs and commit statuses, without the hub's own
-    statuses (`derive.counts_as_check`)."""
-    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name))
+    statuses and those of the contexts `heavy` (`derive.counts_as_check`)."""
+    return derive.rollup(check.conclusion for check in checks if derive.counts_as_check(check.kind, check.name, heavy))
 
 
-def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> bool:
-    """A listed branch's head and CI with its checks; True when its head, CI or a check changed. A branch GitHub
-    does not have keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
-    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction."""
+BASE_UNKNOWN = (
+    "UPDATE hub.core_pull SET mergeable_current = false"
+    " WHERE (repo_id, number) IN (SELECT repo_id, number FROM hub.core_pull WHERE repo_id = %(repo)s"
+    " AND base = %(base)s AND state = 'open' ORDER BY number FOR UPDATE)"
+    " RETURNING number"
+)
+"""The merge state of every open pull request into a base whose head a read found elsewhere is not current: GitHub
+computed it for the head before (`write_branch`), as the hand-off of a push says. The rows are found by the partial
+index `core_pull_open_counts` (the repository's open pull requests) and written by the unique key, locked in the order
+of their numbers after the row of the branch, as that hand-off locks them. The reconciliation that wrote the branch
+reads each of the numbers returned again (`agent_hub.pulls.reader.Reader.reconcile`), which computes the derived
+columns."""
+BASE_READ = (
+    "UPDATE hub.core_pull SET changed_at = GREATEST(%(now)s, changed_at, read_at) + interval '1 microsecond'"
+    " WHERE repo_id = %(repo)s AND base = %(base)s AND state = 'open'"
+)
+"""Move `changed_at` of the rows `BASE_UNKNOWN` wrote and locked, beyond the row's newest time as
+`agent_hub.pulls.handoff.OUTDATED` does for a delivery (the same index). A statement of its own: the trigger of the
+table keeps an own `changed_at` only where no other column of the row moves."""
+
+
+def write_branch(
+    connection: Any, repo: Repo, branch: Branch, now: datetime, *, written: datetime | None = None
+) -> tuple[bool, frozenset[int]]:
+    """A listed branch's head and CI with its checks; whether its head, CI or a check changed, and the open pull
+    requests into it to read again, those a head other than the stored one outdated. A branch GitHub does not have
+    keeps its last head. `lists_sha` is this head as well: the caller keeps the blob IDs of the lists
+    GitHub named with it (`agent_hub.pulls.lists.see`) in the same transaction.
+
+    A head other than the stored one says that the branch moved without a delivery that moved it here (lost, late or
+    out of order, `agent_hub.pulls.handoff._push`). What the hub keeps of the open pull requests into it was computed
+    for the head before: their merge state is not current any more (`BASE_UNKNOWN`), and their kept facts, which where
+    the platform runs the light checks judged the aggregate under the definition at that head, decide nothing and are
+    built again (`BASE_READ`, ADR-3826, #4601). `written` is the hub's time after GitHub answered (default `now`, the
+    time before the read): facts of a build begun until then may have read the older tip."""
+    outdated: frozenset[int] = frozenset()
     if branch.head_sha is None:
-        return False
+        return False, outdated
     before = connection.execute(
         "SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
@@ -268,8 +303,12 @@ def write_branch(connection: Any, repo: Repo, branch: Branch, now: datetime) -> 
         " WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
+    if before is not None and before[0] != branch.head_sha:
+        moved = {"now": written or now, "repo": repo.id, "base": branch.name}
+        outdated = frozenset(row[0] for row in connection.execute(BASE_UNKNOWN, moved).fetchall())
+        connection.execute(BASE_READ, moved)
     checks = _write_checks(connection, repo, branch.head_sha, branch.checks, now=now)
-    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks
+    return tuple(before or ()) != (branch.head_sha, ci, counts) or checks, outdated
 
 
 @dataclass(frozen=True)
@@ -317,13 +356,15 @@ class Stored:
     back): the reconciliation reads the pull request once more (`reader._differs`), which writes the columns from the
     counted source."""
     own: tuple[str, ...] = ()
-    """The results of the hub's own entries on the head: its statuses (`derive.HUB_STATUSES`), the check run of the
-    light checks and the newest shown run of each name (ADR-3794). The stored `ci` leaves them out and GitHub's rollup
+    """The results of the entries on the head the stored `ci` leaves out: the hub's own statuses
+    (`derive.HUB_STATUSES`), the check run of the light checks, the newest shown run of each name (ADR-3794) and the
+    statuses a heavy check left (`agent_hub.pulls.leftovers`, ADR-4552, of an open pull request). GitHub's rollup
     counts them (`derive.with_own`)."""
     miscounted: bool = False
-    """The open pull request's stored `ci` counts nothing but the hub's own statuses (a row written while `agent/hub`
-    still counted): it equals GitHub's rollup, so the reconciliation reads the pull request for this alone
-    (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    """The open pull request's stored `ci` counts what it leaves out: nothing but such entries stand behind it (a row
+    written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
+    (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
+    pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -345,12 +386,28 @@ class Stored:
         )
 
 
+def _words(results: frozenset[str]) -> str:
+    """The results as an SQL list of text constants (fixed words of `derive`, no input)."""
+    return ", ".join(f"'{word}'" for word in sorted(results))
+
+
+_BEHIND = (
+    "(NOT s.stopped OR CASE p.ci"
+    f" WHEN 'failure' THEN COALESCE(c.conclusion, 'pending') IN ({_words(derive.FAILURE)})"
+    f" WHEN 'pending' THEN COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})"
+    " ELSE true END)"
+)
+"""Whether the counted check `c` stands behind the stored CI: any one does, but on a head with the status of a heavy
+check that did not pass (`s.stopped`) only one that gives `failure` or `pending` itself."""
+
+
 def _stored(records: bool) -> str:
     """The statement of `stored_pulls` for the counted source `records`: the reviews of a pull request's head are read
     once per pull request (`h`), by the index of `hub.core_review` on repository, number and time. As one `EXISTS` per
     question the planner read the reviews of every repository into a hash instead, up to four times: 63 ms instead of 6
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
-    are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`)."""
+    are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
+    checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`)."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -364,10 +421,18 @@ def _stored(records: bool) -> str:
         " ORDER BY d.name, d.check_run_id DESC)),"
         " CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 THEN (SELECT true"
         " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND (c.kind = 'check_run'"
-        " OR (c.kind = 'status' AND c.name <> ALL(%s))) LIMIT 1) IS NULL ELSE false END"
-        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT"
-        " COALESCE(array_agg(COALESCE(c.conclusion, 'pending')), '{}') AS own FROM hub.core_check c"
-        " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status' AND c.name = ANY(%s)) s"
+        " OR (c.kind = 'status' AND c.name <> ALL(%s) AND c.name <> ALL(x.heavy))) AND "
+        + _BEHIND
+        + " LIMIT 1) IS NULL ELSE false END"
+        " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
+        f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
+        " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"
+        " AS heavy OFFSET 0) x CROSS JOIN LATERAL (SELECT"
+        " COALESCE(array_agg(COALESCE(c.conclusion, 'pending')), '{}') AS own,"
+        " COALESCE(bool_or(c.name = ANY(x.heavy)"
+        f" AND COALESCE(c.conclusion, 'pending') NOT IN ({_words(derive.SUCCESS)})), false) AS stopped"
+        " FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'status'"
+        " AND (c.name = ANY(%s) OR c.name = ANY(x.heavy))) s"
         " CROSS JOIN LATERAL (SELECT"
         " coalesce(bool_or(v.run = 2 AND v.result <> 'invalid' AND NOT v.model_read), false) AS model_unread,"
         " coalesce(bool_or(v.run = 2 AND v.result = 'defects' AND v.blocks_merge IS NULL), false) AS unflagged, "
@@ -616,6 +681,20 @@ def _changes(before: dict[str, Any] | None, after: dict[str, Any]) -> list[tuple
     return found
 
 
+READS = ("read", "reconcile")
+"""The writers of a row of `hub.core_pull` that asked GitHub: `read_at` of such a row is when that read began."""
+
+
+def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
+    """When the read of GitHub began whose answer the pull request's row holds; None for a row a delivery wrote since
+    and without one. By the key of the row."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s AND written_by = ANY(%s)",
+        (repo_id, number, list(READS)),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     row = connection.execute(
         f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
@@ -712,9 +791,12 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
-    taken before the row's (`tasks.lock_claims`)."""
+    taken before the row's (`tasks.lock_claims`). `now` is when the read began: a read that began before the one the
+    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
+    if before is not None and before["written_by"] in READS and before["read_at"] > now:
+        return Written(False, False)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     if context.records_decide:
@@ -726,7 +808,9 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         ]
         reviewed = [(comment, review) for comment, review in found if review is not None]
         first, second, model = runs(connection, repo, pull.base, pull.number, reviewed)
-    ci, counts = _ci(pull.checks)
+    asked = leftovers.possible((check.kind, check.name) for check in pull.checks)
+    left = leftovers.of_pull(connection, repo.id, pull.number, pull.head_sha) if asked else frozenset()
+    ci, counts = _ci(pull.checks, left)
     facts = derive.Facts(
         state=pull.state,
         draft=pull.draft,

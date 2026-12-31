@@ -35,6 +35,7 @@
 <!-- for end -->
 <!-- for: op:github.rerun -->
 - Fix what your change caused, and re-run a check with `github.rerun` only when your change is not the cause.
+  A run of a workflow that did heavy work is refused, on every branch: run those tests with `test.run`.
   A check of the platform's own CI (`agent/<check>`) you read with `get_task` and `ci`, and run again with `ci.rerun`.
   Its event holds the last 8 KiB of a red check; the full output is kept nowhere.
   For the full output of a check that is no whole suite, check its commit out and run there, with
@@ -50,8 +51,11 @@
 
 ## Files only a workflow makes
 
-- Visual baselines and goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after
-  your push.
+- Goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after your push.
   A work VM never makes them.
+- No workflow makes visual baselines: the script the repository names makes them outside the CI.
+  Run it with `test.run` when topic `run-order` lets you, keep the images with `files`, bring them back with
+  `workvm_sync` and the direction `from_run`, and commit them.
+  Files the run no longer has stay in your workspace: delete those the script lists as removed in the same commit.
 - The list of workflows you may start is closed; adding one is a reviewed change by a person.
 <!-- for end -->

@@ -21,7 +21,7 @@
     "vm_billing_granularity": {
       "type": "string",
       "const": "millisecond",
-      "description": "the unit a VM is charged in: its held milliseconds (runtime_ms x hourly price / 3.6 micro-USD per item, items every 5 seconds)"
+      "description": "the unit a VM is charged in: its held milliseconds (runtime_ms x hourly price / 3.6 micro-USD per item; measured every 5 seconds, an item covers about 120 seconds while nothing changes)"
     },
     "charged": {
       "type": "boolean",

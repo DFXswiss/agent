@@ -2,8 +2,8 @@
   "operation_id": "0193002d-0000-7000-8000-0000000004d4",
   "type": "github.workflow_dispatch",
   "params": {
-    "repo": "DFXswiss/app",
-    "workflow": ".github/workflows/visual-update.yml",
+    "repo": "RealUnitCH/app",
+    "workflow": ".github/workflows/golden-regenerate.yaml",
     "ref": "feature/x"
   }
 }

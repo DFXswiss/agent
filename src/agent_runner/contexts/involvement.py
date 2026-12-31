@@ -437,6 +437,9 @@ async def _post(env: ContextEnv, touch: Touch, pull: tuple[str, int], role: str,
         body["pull"] = {"repo": repo, "number": number, "head_sha": head}  # outside the core repositories
     elif _listed(core, touch, repo):  # another organization's row stays opaque (ADR-650)
         body["pull"] = {"repo": repo, "number": number}
+    ident = _number(touch.result.get("id")) if touch.type == "github.create_pull_request" else None
+    if ident is not None and "pull" in body:  # GitHub's ID of the pull request created or taken over (ADR-695)
+        body["pull"]["id"] = ident  # an older hub that refuses it gets the row without it (`prlinks.send`)
     if others:  # the tags under the other epochs (contracts/changes/PR-LINK-SAME.md, `prlinks.aliases`)
         body["aliases"] = others
     try:
