@@ -254,8 +254,8 @@ def _former(row: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _total(connection: Connection, org_id: UUID, found: Filter, scope: persons.Scope, repo: str | None) -> int | None:
-    """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring) or has not
-    counted it yet for the workgroups the caller reads (`persons.read`)."""
+    """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring) or has
+    not counted it yet for the workgroups the caller reads (`persons.read`)."""
     figure = found.figure()
     if figure is None:
         return None

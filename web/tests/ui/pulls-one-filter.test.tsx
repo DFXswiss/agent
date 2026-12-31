@@ -115,7 +115,8 @@ function serve(t: TaskWorld, hold: { readonly wait: Promise<void> | null } = { w
     next_cursor: null,
     total: base + 400,
     counts: {
-      open: base + 401,
+      // the client refuses an answer with more of a part than open ones
+      open: base + 409,
       conflict: base + 402,
       untold: base + 403,
       waiting: base + 404,
@@ -176,7 +177,7 @@ describe('the filters at the top hold for the whole page', () => {
       const group = choice === 'none' || choice === 'hidden';
       if (!group) {
         const open = await screen.findByTestId('pulls.summary.link.open');
-        await waitFor(() => expect(open).toHaveAttribute('data-count', String(base + 401)));
+        await waitFor(() => expect(open).toHaveAttribute('data-count', String(base + 409)));
       }
       // the course over time: its points in every period, the last one the total
       const line = (days: number) => `${base + 420 + days} ${base + 460 + days} ${base}`;

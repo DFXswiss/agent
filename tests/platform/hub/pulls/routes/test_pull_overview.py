@@ -64,13 +64,13 @@ def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted
 
 def formed(params: dict[str, Any]) -> dict[str, Any]:
     """The query with a person of one workgroup: with the `form` that means it (`every.FORM_WG`, `routes._person_form`).
-    A person over every workgroup the caller reads is checked in `test_person_bars`."""
+    A person over every workgroup the caller reads is checked in `test_covered_pulls`."""
     return {**params, "form": every.FORM_WG} if "person" in params else params
 
 
 def plain(answer: Json) -> Json:
-    """An answer of `open-counts` without the split of its total, its bars (`test_person_bars`), the time of the check
-    and the repositories no total names (`test_covered_pulls`)."""
+    """An answer of `open-counts` without the split of its total, its bars, the time of the check and the
+    repositories no total names (all in `test_covered_pulls`)."""
     left = ("figures", "people", "counted_at", "unreadable_total", "unreadable")
     return {key: value for key, value in answer.items() if key not in left}
 
