@@ -33,9 +33,9 @@
   job for `machine.TAKE_WAIT` (`untaken.replaced`) - starts a main session with ADR-1517's start
   (`agent_hub.openpulls.store.start_main`), audited `session_ended`; the next one for the same job waits longer
   (`machine.start_wait`). This closes the item "The hub starts a main session for a waiting job" of ADR-1417's "Later".
-- A step that waits without a job names why (`machine.State.wait_reason`; in `checks` from `wait_of`, auto-merge's read
-  reasons of facts the hub may not decide on), audited once per new reason or code as the reason of `start` is (item
-  6b of the second live test, 2026-12-21).
+- A step that waits without a job, or whose job stale facts hide, names why (`machine.State.wait_reason`; in `checks`
+  from `wait_of`, auto-merge's read reasons of facts the hub may not decide on), audited once per new reason or code as
+  the reason of `start` is (item 6b of the second live test, 2026-12-21).
 - Every other open pull request of the task (`others`) is decided in the same pass with its own state, kept in the
   driver state's `others` by `key_of`; its audit rows name its `number`. When a newer pull request becomes the task's,
   the state of the one before moves there, a closed one too, so it never starts over (the addendum "Every open pull
@@ -92,6 +92,7 @@ from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, re
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app import display
 from agent_hub.features import (
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
@@ -259,7 +260,7 @@ _PULLS = (
     " coalesce(p.mergeable_head_sha = p.head_sha, false),"
     # what GitHub's deliveries say of the head, also while the reader is throttled (`Delivered`)
     " ARRAY(SELECT c.name FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
-    " AND c.kind = 'status'),"
+    " AND (c.kind = 'status' OR (c.kind = 'check_run' AND c.name = '" + light.STATUS + "'))),"
     " ARRAY(SELECT DISTINCT c.workflow FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
     " AND c.kind = 'check_run' AND c.conclusion IS DISTINCT FROM 'skipped'"
     # a run without a name counts only until the mirror tells its workflow by its check suite, or that it has none
@@ -340,10 +341,11 @@ def rows_waited(
     connection: Connection, jobs: Collection[tuple[UUID, machine.State]], now: datetime, *, triage: bool
 ) -> set[UUID]:
     """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
-    for these rows alone by the facts the hub keeps at `now` (`checks_of`). The others are stale until the next pass of
-    the coordinator withdraws them (`machine._rows_over`): a light check runs again or went red since, the verdict did
-    not read, or the head moved. One statement, and none without such a job; `triage` is the switch
-    `coordinator_check_triage`."""
+    for these rows alone by the facts the hub keeps at `now` (`checks_of`). The others are not listed. The next pass of
+    the coordinator withdraws one whose head waits for anything else by fresh facts (`machine._rows_over`): a light
+    check runs again or went red since, the verdict did not read, or the head moved. While the facts are only stale,
+    the job stays as it is and is listed again with fresh ones (`machine.hidden`). One statement, and none without such
+    a job; `triage` is the switch `coordinator_check_triage`."""
     asked = [(task, state) for task, state in jobs if state.order is not None and machine.rows_job(state.order)]
     if not asked:
         return set()
@@ -530,10 +532,14 @@ def operating(connection: Connection, task_id: UUID) -> bool:
 
 
 CHECK_RUNS = (
-    "SELECT coalesce(bool_or(status <> 'completed'), false), max(completed_at) FROM hub.core_check"
+    "SELECT coalesce(bool_or(status <> 'completed' AND NOT (status = 'queued' AND starts_with(name, '"
+    + display.OWN_PREFIX
+    + "'))), false), max(completed_at) FROM hub.core_check"
     " WHERE repo_id = {repo} AND head_sha = {head} AND kind = 'check_run'"
 )
-"""The check runs of one head (`_CHECKING`); `nextstep` reads them for the heads of a page."""
+"""The check runs of one head (`_CHECKING`); `nextstep` reads them for the heads of a page. A check of the platform's CI
+controller (`display.OWN_PREFIX`) that is only queued is no work that goes on: it may wait for the very review or push
+the machine would hold back for it, as its `pending` status did."""
 _CHECKING = CHECK_RUNS.format(repo="%s", head="%s")
 """Whether a check run of the head has not ended, and when the newest one ended, through the unique key `(repo_id,
 head_sha, kind, workflow, name)` (`checking`). A commit status is no run: nothing works while it is pending."""
@@ -1219,6 +1225,7 @@ def _facts_of(
         mergeable=merge,
         ci=ci,
         rows_open=kept is not None and checks.rows_state(kept) != "success",
+        checks_stale=kept is None,
         refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
         notice=check_details.held((kept or {}).get(check_details.KEY), check_details.NOTICE_MISSING),
         review1=reviews.get(1),
@@ -1320,6 +1327,8 @@ class Delivered:
     """What GitHub's deliveries say of the checks of a head, without a read of the hub (`_PULLS`)."""
 
     statuses: Sequence[str] = ()
+    """The names of the commit statuses, and `light.STATUS` as well where a check run of that name stands there: the
+    platform's CI controller reports its aggregate in either form (ADR-871 section 10)."""
     workflows: Sequence[str] = ()
     """The workflows of the check runs that were not skipped (`hub.core_check`), `''` for a run whose workflow neither
     the reader named yet (`agent_hub.pulls.handoff._suite_workflow`) nor the mirror, by the run's check suite."""
@@ -1345,14 +1354,14 @@ def light_absent(
 ) -> bool:
     """The hub knows that a light check of the head has no run (`machine.Facts.light_absent`). Where the platform's CI
     controller runs the light checks (`light.platform_runs`), their aggregate `light.STATUS` is missing among the
-    delivered statuses, whatever else lies on the head; one that is there but shows no begun check is judged by
-    `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`) say whether a
-    required workflow has no run (`light_missing`), unless their build could not read the runs
+    delivered statuses and check runs, whatever else lies on the head; one that is there but shows no begun check, or
+    is not the platform's own, is judged by `light_begun` (`_facts_of`). Elsewhere the usable facts of the head (`kept`)
+    say whether a required workflow has no run (`light_missing`), unless their build could not read the runs
     (`hubfacts.LIGHT_UNREAD`); without such an answer, as while the reader is throttled, the delivered runs say it
-    (`Delivered.light_missing`). There the hub
-    starts none for the head of a fork or a draft a person holds (`agent_hub.prflow.start`), so none is owed - as the
-    newest facts of the pull request say (`built`, also those of an earlier head; without any it is not known); a
-    Review 1 of the head newer than the hold (`reviewed_at`) ends it, as at the start."""
+    (`Delivered.light_missing`). There the hub starts none for the head of a fork or a draft a person holds
+    (`agent_hub.prflow.start`), so none is owed - as the newest facts of the pull request say (`built`, also those of an
+    earlier head; without any it is not known); a Review 1 of the head newer than the hold (`reviewed_at`) ends it, as
+    at the start."""
     from agent_hub.automerge.rules import draft_hold  # noqa: PLC0415 - the rules read the GitHub app's errors
 
     if light.platform_runs(repo):
@@ -1880,7 +1889,7 @@ def step(
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit
     # rows: a start audits its session (`sessions.lifecycle`), so no read follows it (ADR-1191 section 3)
-    decisions: list[Decision] = [Decision(None, {}, before, after)]
+    decisions = [Decision(None, {}, before, after, hidden=read is not None and machine.hidden(read[0], after))]
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
@@ -1889,7 +1898,9 @@ def step(
         if key not in kept:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
-            decisions.append(Decision(key, {"number": found.number}, was, decided))
+            decisions.append(
+                Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
+            )
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
     decisions += hand_backs(connection, task_id, handed, now, main, leads=leads)
@@ -2122,7 +2133,8 @@ def _behind(item: Decision) -> machine.State:
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
-    that hand-back (`hand_backs`, `_followed`), and whether the pass started a session for its job (`_one_wake`)."""
+    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), and
+    whether stale facts hide its job from the device (`machine.hidden`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2130,6 +2142,7 @@ class Decision:
     after: machine.State
     follows: str | None = None
     started: bool = False
+    hidden: bool = False
 
 
 def _started(before: machine.State, after: machine.State) -> bool:
@@ -2149,7 +2162,10 @@ def _one_wake(
     session gets every job of the task, so each of them keeps the start (`_shared`), and its end counts for all, also
     once the pull request it was started for is closed: the next start waits the longest
     `machine.start_wait` of the jobs no session took, whichever job it is for; a job ordered after that end waits only
-    its own (`wake`), so a new conflict never waits for the failed starts of another job. `wakes` holds `step`'s
+    its own (`wake`), so a new conflict never waits for the failed starts of another job. A job stale facts hide
+    (`Decision.hidden`) wakes nothing: no session could take it now. Its time goes on, and so does the time a resting
+    session has to take it (`Order.able_since`), unless the job was hidden for longer than `DELIVERY_BOUND` after the
+    newest contact it keeps (`untaken._watched`). `wakes` holds `step`'s
     `online_seconds` and `effects`, passed for every task; a start needs both (`_woken`)."""
     found: list[Decision] = []
     session: UUID | None = None
@@ -2157,7 +2173,8 @@ def _one_wake(
     waits = [machine.start_wait(order) for order in orders if order is not None]
     wakes = {**wakes, "wait": max(waits, default=timedelta())}
     for item in decisions:
-        woken = item.after if session is not None else _woken(connection, task, item.after, now, wakes)
+        idle = session is not None or item.hidden
+        woken = item.after if idle else _woken(connection, task, item.after, now, wakes)
         started = _started(item.after, woken)
         if started:
             session = cast(machine.Order, woken.order).woken

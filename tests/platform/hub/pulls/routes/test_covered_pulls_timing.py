@@ -1,0 +1,197 @@
+"""U-HUB-covered-pulls (timing, ADR-1191, rule E-87): the page "Pull Requests" at the size it has with every repository
+of the GitHub owners with a webhook - 150 repositories, 30 core ones and 120 others, with 1,000 open pull requests, 200
+and 800, every state and one in five with a task, beside 20 ended ones per repository and 30 days of snapshots.
+
+Measured, `ROUNDS` times each, every single request through the hub app as a member's signed request:
+
+- every page of `open-all` in each order and by each filter, `open-counts` whole and as a preview, `open-list` of a core
+  repository and of another one, `open-history` over its longest window, and every page of `states`;
+- every statement of the hub behind them and of the jobs `coordinator.next_steps` and `pulls.open_history`: the first
+  fill, a pass with every covered row due, one with nothing due, and a snapshot with its settlement.
+
+Each request and each statement holds the bound; no percentile and no second round excuses one."""
+
+from __future__ import annotations
+
+import time
+from datetime import timedelta
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.coordinator import nextstore
+from agent_hub.http import limits, timing
+from agent_hub.pulls import every, history, shown
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
+
+CORE, COVERED, CORE_OPEN, COVERED_OPEN, ENDED = 30, 120, 200, 800, 20
+ROUNDS = 5
+BOUND_MS = 100.0
+V7 = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
+COLUMNS = (
+    "id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha, created_at, updated_at,"
+    " changed_at, ci, mergeable, mergeable_current, review1_result, review1_head_sha, review1_on_head, merge_ready,"
+    " release, read_at, responsible_task"
+)
+CORE_COLUMNS = (", class, counted, written_by", ", 'waiting', true, 'reconcile'")
+"""What a row of `hub.core_pull` holds besides, and its values."""
+
+
+def pulls_of(table: str, repos: str, count: int, opened: int, more: tuple[str, str] = ("", "")) -> str:
+    """The pull requests of the repositories `repos`: `opened` open ones over all of them, then `ENDED` ended each."""
+    each = -(-opened // count)
+    return f"""
+INSERT INTO hub.{table} ({COLUMNS}{more[0]}, closed_at)
+SELECT {V7}, %(org)s, r.id, n, 'Pull ' || n, 'author-' || (n %% 9), n %% 7 = 0, ARRAY['label'],
+  CASE WHEN n > {each} THEN 'closed' ELSE 'open' END, 'develop', 'feature-' || n, repeat('b', 40),
+  %(now)s - make_interval(hours => (r.position * 37 + n * 13)::integer %% 900, mins => 30), %(now)s,
+  %(now)s - make_interval(mins => (r.position * 7 + n)::integer %% 600),
+  (ARRAY['success', 'failure', 'pending', 'none'])[1 + n %% 4], CASE WHEN n %% 11 = 0 THEN 'conflict' ELSE 'clean' END,
+  n %% 13 <> 0, 'no_defect', repeat('b', 40), n %% 2 = 0, false, n %% 25 = 1, %(now)s,
+  CASE WHEN n %% 5 = 0 THEN %(task)s::uuid END{more[1]}, CASE WHEN n > {each} THEN %(now)s END
+FROM (SELECT x.id, row_number() OVER (ORDER BY x.full_name) AS position FROM hub.{repos} x WHERE x.org_id = %(org)s) r
+CROSS JOIN generate_series(1, {each + ENDED}) n WHERE n > {each} OR (r.position - 1) * {each} + n <= {opened}"""
+
+
+SEED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+VALUES (%(task)s, %(org)s, %(wg)s, %(writer)s, 'working', %(now)s, %(now)s, %(now)s);
+INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, read_at, reconciled_at, reader, reconcile_seconds)
+SELECT {V7}, %(org)s, 'example-org/core-' || r, %(now)s, %(now)s, %(now)s, 'ok', 60 FROM generate_series(1, {CORE}) r;
+INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, archived, default_branch, state, read_at,
+  reconciled_at, interval_seconds, due_at, first_seen_at)
+SELECT {V7}, %(org)s, 'example-org/other-' || r, 5000 + r, false, false, 'develop', 'covered', %(now)s, %(now)s, 300,
+  %(now)s, %(now)s FROM generate_series(1, {COVERED}) r;
+{pulls_of("core_pull", "core_repo", CORE, CORE_OPEN, CORE_COLUMNS)};
+{pulls_of("covered_pull", "covered_repo", COVERED, COVERED_OPEN)};
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)
+SELECT {V7}, %(org)s, p.repo_id, p.number, %(task)s, {V7}, 'created', 'operation', %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number %% 5 = 0;
+INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete, unattributed)
+SELECT {V7}, %(org)s, %(first)s::timestamptz + s * interval '{history.SLOT_SECONDS} seconds',
+  %(first)s::timestamptz + s * interval '{history.SLOT_SECONDS} seconds' + interval '5 seconds',
+  (SELECT array_agg('example-org/repository-' || n) FROM generate_series(1, 140 + s / 200) n), 900, 0, true, 900
+FROM generate_series(0, %(slots)s - 1) s
+"""
+SEEDED = (
+    "hub.task",
+    "hub.core_repo",
+    "hub.covered_repo",
+    "hub.core_pull",
+    "hub.covered_pull",
+    "hub.core_pull_task",
+    "hub.core_pull_open_snapshot",
+)
+STORED = ("hub.core_pull_shown", "hub.covered_pull_shown", "hub.core_pull_figure", "hub.core_pull_counted")
+SETTING = [f"example-org/core-{r}" for r in range(1, 8)]
+JOBS = {"next_steps": (nextstore.JOB.name, nextstore.run_job), "history": ("pulls.open_history", history.run_job)}
+
+
+def a_pass(desk: Desk, job: str) -> int:
+    """One pass of the job, its statements under its own name as in the hub."""
+    name, run = JOBS[job]
+    return timing.owned("job", name, run)(desk.hub.app.state.hub)
+
+
+def seeded(desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase) -> None:
+    """The volume of the module docstring and the setting of 7 core repositories."""
+    now, slots = desk.hub.clock(), 30 * 86_400 // history.SLOT_SECONDS
+    params = {
+        "org": desk.scene.org,
+        "wg": desk.scene.wg,
+        "writer": str(desk.scene.writer.id),
+        "task": "abcdef01-0000-7000-8000-000000000001",
+        "now": now,
+        "slots": slots,
+        "first": history.slot_of(now) - slots * history.SLOT,
+    }
+    for statement in SEED.split(";"):
+        owner.execute(statement, params)
+    saved = desk.scene.admin.browser.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": SETTING})
+    assert saved.status_code == 200, saved.text
+    quiet(database, *SEEDED)
+
+
+def read(desk: Desk, route: str, times: dict[str, list[float]], **query: str) -> list[Any]:
+    """Every page of one read, each request's time in ms under the name of the route; the answers."""
+    pages: list[Any] = []
+    after: str | None = None
+    while True:
+        asked = {**query, **({} if after is None else {"after": after})}
+        started = time.perf_counter()
+        response = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/{route}", params=asked)
+        times.setdefault(route, []).append((time.perf_counter() - started) * 1000)
+        assert response.status_code == 200, response.text
+        pages.append(response.json())
+        after = pages[-1].get("next")
+        if after is None:
+            return pages
+        after = str(after)
+
+
+def questions(desk: Desk) -> list[tuple[str, dict[str, str]]]:
+    """Every read the test measures (module docstring)."""
+    form = {"form": every.FORM}
+    scope = {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id), **form}
+    found: list[tuple[str, dict[str, str]]] = [("open-all", {"kind": "all", "sort": s, **form}) for s in every.SORTS]
+    found += [("open-all", {"limit": "10", **form}), ("open-all", {"person": "none", **form}), ("open-all", scope)]
+    found += [("open-all", {"state": state, **form}) for state in shown.STATES]
+    found += [("open-all", {"repo": f"example-org/other-{COVERED // 2}", **form})]
+    found += [("open-counts", {}), ("open-counts", {"limit": "10"}), ("open-counts", scope)]
+    found += [("open-list", {"repo": repo}) for repo in ("example-org/core-1", "example-org/other-1")]
+    found += [("open-history", {"days": "30"}), ("open-history", {"days": "30", **scope}), ("states", {})]
+    return found
+
+
+@pytest.mark.timing
+def test_the_page_of_150_repositories_and_1000_open_pull_requests_stays_below_100_ms(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)
+    seeded(desk, owner, migrated_db)
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    # the first fill: a pass works out at most `COVERED_MAX` of the covered ones
+    assert a_pass(desk, "next_steps") == CORE_OPEN + nextstore.COVERED_MAX
+    assert a_pass(desk, "next_steps") == COVERED_OPEN - nextstore.COVERED_MAX
+    quiet(migrated_db, *STORED)
+    assert a_pass(desk, "next_steps") == 0
+    desk.hub.clock.advance(shown.AGE_SECONDS + 5)
+    assert a_pass(desk, "next_steps") == 0
+    assert a_pass(desk, "history") == 1
+    times: dict[str, list[float]] = {}
+    warm: dict[str, list[float]] = {}
+    total = CORE_OPEN + COVERED_OPEN
+    counts = read(desk, "open-counts", warm)[0]
+    assert (len(counts["repos"]), counts["total"], counts["uncounted"]) == (CORE + COVERED, total, 0)
+    pages = read(desk, "open-all", warm, kind="all", form=every.FORM)
+    assert {page["total"] for page in pages} == {total} == {sum(len(page["pulls"]) for page in pages)}
+    stored = read(desk, "states", warm)
+    assert (sum(len(page["pulls"]) for page in stored), len(stored)) == (total, total // 100)
+    drawn = read(desk, "open-history", warm, days="30")[0]
+    assert (drawn["points"][-1]["open"], drawn["coverage"][-1]["repos"]) == (total, CORE + COVERED)
+    for _ in range(ROUNDS):
+        for route, query in questions(desk):
+            read(desk, route, times, **query)
+    snapshot = figures.snapshot()
+    maxima = {route: round(max(taken), 1) for route, taken in times.items()}
+    print(f"per request at the client, the maximum in ms: {maxima} of {sum(map(len, times.values()))} requests")
+    slowest: dict[str, tuple[float, str]] = {}
+    for one in snapshot.statements:
+        took = one.largest * 1000
+        if took > slowest.get(one.owner, (0.0, ""))[0]:
+            slowest[one.owner] = (took, one.shape.text[:110])
+    for name, (took, text) in sorted(slowest.items()):
+        if "/pulls/" in name or name.startswith("job "):
+            print(f"  {name}: the longest statement {took:.1f} ms ({text!r})")
+    job_summary(f"`routes/test_covered_pulls_timing.py`: per request the maximum in ms {maxima}")
+    assert snapshot.failures == 0
+    assert max(maxima.values()) <= BOUND_MS, maxima
+    assert max(took for took, _text in slowest.values()) <= BOUND_MS, slowest
+    assert timedelta(seconds=nextstore.INTERVAL_SECONDS) * (COVERED_OPEN / nextstore.COVERED_MAX) < timedelta(
+        seconds=shown.AGE_SECONDS
+    )

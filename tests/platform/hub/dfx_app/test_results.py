@@ -158,6 +158,55 @@ def test_without_the_branch_the_commit_follows_develop_alone(key: rsa.RSAPrivate
     assert github.requests() == []
 
 
+def finishing(key: rsa.RSAPrivateKey, *, status: int = 200, head: str = ENTERED) -> tuple[GitHub, Any]:
+    """A client that read nothing and got the commit and the pull request the hub kept; GitHub answers the move of the
+    branch with `status` and `head`."""
+    moved = {"object": {"sha": head}}
+    github = GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, moved, {})})
+    client = provider(github, key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    client.kept(ENTERED, 7)
+    return github, client
+
+
+def test_a_client_finishes_what_the_hub_kept_without_a_read(key: rsa.RSAPrivateKey) -> None:
+    github, client = finishing(key)
+    client.request("PATCH", f"/repos/DFXswiss/agent/{REF}", json={"sha": ENTERED, "force": False})
+    client.request("PATCH", "/repos/DFXswiss/agent/pulls/7", json={"title": "a", "body": "b"})
+    assert [(sent.method, sent.path) for sent in github.requests()] == [
+        ("PATCH", f"/repos/DFXswiss/agent/{REF}"),
+        ("PATCH", "/repos/DFXswiss/agent/pulls/7"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("method", "rest", "body"),
+    [
+        ("PATCH", REF, {"sha": OTHER, "force": False}),
+        ("PATCH", REF, {"sha": ENTERED, "force": True}),
+        ("PATCH", "pulls/7", {"title": "a", "body": "b"}),  # before the branch is at the commit
+        ("POST", "git/refs", {"ref": "refs/heads/measuring/results", "sha": ENTERED}),
+        ("POST", "git/trees", TREE),
+        ("POST", "git/commits", COMMIT),
+    ],
+)
+def test_what_the_hub_kept_serves_for_nothing_else(key: rsa.RSAPrivateKey, method: str, rest: str, body: Any) -> None:
+    github, client = finishing(key)
+    with pytest.raises(DfxAppError) as raised:
+        client.request(method, f"/repos/DFXswiss/agent/{rest}", json=body)
+    assert (raised.value.code, github.requests()) == ("body_refused", [])
+
+
+@pytest.mark.parametrize(("status", "head", "number"), [(422, ENTERED, 7), (200, OTHER, 7), (200, ENTERED, 8)])
+def test_no_text_is_sent_before_github_has_the_kept_commit_or_for_another_pull_request(
+    key: rsa.RSAPrivateKey, status: int, head: str, number: int
+) -> None:
+    github, client = finishing(key, status=status, head=head)
+    client.request("PATCH", f"/repos/DFXswiss/agent/{REF}", json={"sha": ENTERED, "force": False})
+    with pytest.raises(DfxAppError) as raised:
+        client.request("PATCH", f"/repos/DFXswiss/agent/pulls/{number}", json={"title": "a", "body": "b"})
+    assert (raised.value.code, len(github.requests())) == ("body_refused", 1)
+
+
 def test_a_new_client_knows_no_id_of_another_one(key: rsa.RSAPrivateKey) -> None:
     client_of(key)
     client = provider(GitHub(), key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)

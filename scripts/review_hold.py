@@ -1,11 +1,8 @@
 """No pull request event starts a heavy suite any more (ADR-863): this file only keeps the old gate copies held.
 
-The owner's correction of 2026-12-09: the heavy suites (`test.yml`, `platform-runner.yml` and the Linux guest tests it
-calls, `platform-web-e2e.yml`) run only on an explicit manual start (`workflow_dispatch`); their workflow files have no
-`pull_request` trigger and no gate job any more. Since ADR-902 the light checks (`platform-static.yml`,
-`platform-pr-check.yml`) start only through the gate `ci after review 1` after a Review 1 comment of the head, and
-`platform-web.yml` is a heavy suite too; no label, no ready for
-review and no Review 1 comment starts a heavy suite. The release workflow
+No workflow runs a heavy suite, not on an order either; their workflow files are gone (ADR-4554). Since ADR-902 the
+light checks (`platform-static.yml`, `platform-pr-check.yml`) start only through the gate `ci after review 1` after a
+Review 1 comment of the head. The release workflow
 `platform-review-hold.yml` and its signal `platform-ci-signal.yml` are gone: nothing is held, so nothing is released.
 
 A workflow file from before this change can still run - a re-run of an old run, or a pull request whose merge with its
@@ -24,7 +21,7 @@ import argparse
 import sys
 from collections.abc import Sequence
 
-HELD = "the heavy suites run only on an explicit manual start (workflow_dispatch, ADR-863)"
+HELD = "no workflow runs a heavy suite (ADR-4554)"
 """Why every old gate copy is held."""
 
 

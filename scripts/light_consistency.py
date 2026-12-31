@@ -4,11 +4,10 @@
 
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
-browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start only on a person's order (ADR-2559); the parts of
-`platform-pr-check.yml`, whose job `check` is the required check
-of every pull request, run every test of `tests/platform/light-consistency.json` with this script before a merge into
-develop, each part on a runner of its own (ADR-1998, amendment on runners of their own).
+browser, Docker or internet, so it runs in seconds. The heavy suites never run in the CI (ADR-4554), which only checks
+their rows (ADR-2559); the parts of `platform-pr-check.yml`, whose job `check` is the required check of every pull
+request, run every test of `tests/platform/light-consistency.json` with this script before a merge into develop, each
+part on a runner of its own (ADR-1998, amendment on runners of their own).
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
   (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
@@ -18,10 +17,10 @@ develop, each part on a runner of its own (ADR-1998, amendment on runners of the
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
   `ui` in the merge queue and on a dispatch whose branch changes what the web checks read (ADR-2546); a push runs
-  neither (ADR-1998). The job `vitest` of platform-web.yml runs every Vitest file, and the release into main needs
-  its fresh result (ADR-2559).
+  neither (ADR-1998). The heavy run `web/unit test coverage` runs every Vitest file, and the release into main
+  needs its fresh row (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
-  The job `e2e static` of platform-web.yml, a heavy suite started by hand, runs it right after `make launcher-check`
+  The heavy run `web/static checks of the end-to-end tests` runs it right after `make launcher-check`
   wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the part
   `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`) and waits for no build.
 
@@ -88,7 +87,8 @@ LAUNCHER_GUARD = (
     "tests/platform/launcher/test_no_directory_lookup.py::test_the_built_binary_imports_no_directory_function"
 )
 """The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
-the build (the job `e2e static` of platform-web.yml); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
+the build (the heavy run
+`web/static checks of the end-to-end tests`); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
 LAUNCHER_SKIP = "LAUNCHER_CHECK"
 """The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test,login]"'

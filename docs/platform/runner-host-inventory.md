@@ -554,6 +554,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - a target whose join the hub refuses `busy` opens its end again while the source's end waits (`calls.JOIN_TRIES`)
     - a stopped VM goes on starting when its session gives up the process it starts for after 30 s, so a VM that takes longer still comes up (`PlacedTarget._running`)
     - no idle stop takes a VM in which a long-lived process of its session lives, and its idle time counts from the end of that process (`WorkVms.placed_processes`)
+    - no idle stop takes a VM while the input or output of a call moves on, because every piece counts as a use (`PlacedTarget._moved`)
     - the end-to-end test of the production runners on the hub over the device sockets: `tests/platform/hub/stream/test_work_call_stream.py`
   - Covered by, no kept disk is lost by a restart or a refused report: pull request #3629, without effect while the switch `work_vm_anywhere` is off ([contracts/changes/ML-18-KEPT-OVER-RESTART.md](../../contracts/changes/ML-18-KEPT-OVER-RESTART.md))
     - after a restart the target stops a placed VM with its disk and lets the hub decide (`WorkVms._adopt`, `PlacedTarget._left`); one it had stopped itself it reports `stopped`
@@ -583,10 +584,16 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
   - Left (each read again with #3488):
     - the screencast and the SSH agent relay of a placed VM: carried by `RemoteShell.spawn` and `RemoteServer` of `agent_runner/workvm/remote.py` with #2806 (merged, `develop` 5f8ed9c, [contracts/changes/ML-18-DUPLEX-PROCESSES.md](../../contracts/changes/ML-18-DUPLEX-PROCESSES.md))
       - both ends are wired with #3456 (`PlacedShell.spawn`, and `placed_target` gives `Calls.add` its `spawn`), which also adds the browser's screen and the files of `browser_upload` ([contracts/changes/ML-18-CONNECTED-PROCESSES.md](../../contracts/changes/ML-18-CONNECTED-PROCESSES.md))
-    - the places of a device socket for placed VMs: done with #3341, 16 ends of the phase `calls` beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
+    - the places of a device socket for placed VMs: done with #3341, since #4569 64 ends of the phase `calls` (16 before) beside the 4 of placed runs, each with its own lane (`agent_hub.runplace.stream`, "Lanes" and "Places")
       - all calls and long-lived processes of one placement share one stream, which holds one place at the source and one at the target, both on the same socket when one device is both
       - it is open while a call or a process runs and `IDLE_SECONDS` longer, so a screencast or relay holds it for its whole duration
-      - twelve placed VMs in use at a device in one role leave its further calls in that role `busy`, and eight whose source and target it is all its further calls, never a placed test run
+      - 48 placed VMs in use at a device in one role (twelve before #4569) leave its further calls in that role `busy`, and 32 whose source and target it is all its further calls, never a placed test run
+    - the test VMs of a workgroup's `test.run` over that stream: repaired with #4569
+      - measured in production on 2026-12-30 (UTC), one workgroup: until 15:00 2 of about 960 `test.run` failed `workvm_unavailable`; the first ones after that failed at 15:02, and from 16:00 to 18:52 495 failed and 446 succeeded
+      - the runner that takes part in placements came with the release after 14:22, which is inferred from the times: neither the runner version of each device nor the number of streams open at once was read
+      - a run holds its place for its whole duration, and the call that found none of the twelve gave up after 10 s per attempt, reported as an encrypted volume that could not be opened: a role has 48 places, a call tries for a minute per attempt, and the message tells the two apart
+      - a workspace of 320 to 450 MB did not arrive within the 600 s of a mirror, which counted its way through the hub: that way counts no more while it moves on (`placed_source.PlacedShell`)
+      - left: the rate itself; what limits it (the line of a device or the hub) was not measured, and a workspace travels uncompressed, so the acceptance run of ML-19 has to measure it with as many runs at once as a workgroup has
     - the acceptance run on `dev` with three devices (#2236 names it): no record of it is found, so it is not evidenced and stays left
       - in `dev` the switch went on first, as the means of that run, by the owner's order of 2026-12-26
       - the run was named as the condition for `stg` and `prd`; by the owner's decision of 2026-12-29 the switch went on there without it, with #4319 (`develop` fda60518, after its repair #4329, `develop` b5c565ce), so it is no condition of the switch any more
@@ -702,6 +709,11 @@ The workspace keeps E-67:
 - The source exports from the session's guest as today (`_export`), plans against the manifest (`sync.plan_push`) and writes the push archive (`sync.write_push_tar`); the archive is the input of `HELPER apply`, sent as sealed `call.data` frames.
 - The hub passes ciphertext through a bounded buffer in memory and keeps no copy in any form; `workvm_sync` from the VM goes back the same way as the output of `HELPER pack`.
 - A reassignment before the start repeats the transfer, never a command (ADR-1774 section 1 point 6).
+- The archive does not travel whole when the target holds parts of it (`agent_runner/workvm/pieces.py`):
+  - The source names the contents of the archive by their SHA-256 (`pieces.have`), sends the missing ones compressed in batches (`pieces.put`) and then the recipe (`pieces.apply`), from which the target builds the same archive for `HELPER apply`.
+  - Each batch is a call of its own, so a transfer that broke off goes on with what is missing.
+  - The target keeps the batches per task, sealed with the task's key, for the next VM of the task on it; the wipe of the task removes them, and no task learns what another one holds.
+  - A target without these calls refuses the first one, and a content that went is reported before the VM saw anything: in both cases the archive goes whole.
 
 Tests:
 

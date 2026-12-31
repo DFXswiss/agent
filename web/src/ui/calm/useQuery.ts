@@ -20,16 +20,17 @@ export type AddressWriter = (changes: AddressChanges, mode?: WriteMode) => void;
 
 /** The query and the fragment of the address, and a writer of changes to them (null or '' removes a key). */
 function useAddress() {
-  const { search, hash } = useLocation();
+  const { search, hash, state } = useLocation() as { search: string; hash: string; state: unknown };
   const navigate = useNavigate();
   const address = useMemo(() => ({ search, hash }), [search, hash]);
   const write = useCallback<AddressWriter>(
     // at once, not as a transition (the router's `v7_startTransition`): the address is the state of controlled inputs
     // – a search field, a switch, a choice –, and an input whose value follows its event only later shows the old
-    // value for a moment (a checkbox that looks unchanged, a search field that loses what was typed)
+    // value for a moment (a checkbox that looks unchanged, a search field that loses what was typed).
+    // What the page was handed in its history entry goes along: it is the same page with another choice
     (changes, mode = 'replace') =>
-      void navigate(withAddress(address, changes), { replace: mode !== 'push', flushSync: mode !== 'effect' }),
-    [address, navigate],
+      void navigate(withAddress(address, changes), { replace: mode !== 'push', flushSync: mode !== 'effect', state }),
+    [address, navigate, state],
   );
   return [address, write] as const;
 }

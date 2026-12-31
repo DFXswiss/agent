@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo } from 'react';
 import { autoFixOn } from '../../core/work/features';
 import { loadLinks } from '../../core/pulls/links';
+import { watchList } from '../../core/pulls/queries';
 import {
   type LinkList as LinkListState,
   linkList,
@@ -81,17 +82,24 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   useEffect(() => {
     if (read) reload();
   }, [reload, read, fixOn]);
+  // the live channel brings an end without the link's stored state: the list is read again for it
+  useEffect(() => {
+    if (!read) return undefined;
+    const options = { autoFix: true, obligations, again: true };
+    return watchList(app.store, key, key, () => loadLinks(app.tasks, org, wg, task, false, options));
+  }, [app, org, wg, task, read, obligations, key]);
   return { list, items, more, reload };
 }
 
-/** The load error with "Try again" (also above rows loaded before, when a further page or a new read failed). */
+/** The load error with "Try again" (also above rows loaded before, when a further page or a new read failed). It stays
+ *  while the figures are read again by themselves (`loadQuery` `fresh`) and goes with their answer. */
 export function LinkError({ links }: { readonly links: Links }) {
   const { t, error } = useI18n();
   const { list } = links;
-  if (list.status !== 'error') return null;
+  if (list.code === null) return null;
   return (
-    <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code!}>
-      <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code!).title })}</p>
+    <div className="flex flex-col gap-2" role="alert" data-testid="pulls.error.list" data-code={list.code}>
+      <p className="text-sm text-red-800">{t('pulls.load-failed', { reason: error(list.code).title })}</p>
       <button type="button" className={BUTTON} onClick={links.reload} data-testid="pulls.reload">
         {t('pulls.reload')}
       </button>

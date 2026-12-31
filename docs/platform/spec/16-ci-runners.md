@@ -14,6 +14,8 @@ Actions (§13, plan in §18)**; stage 0 documented ([ci/stage0-inventory.md](../
 > Behind the switch `ci_check_anywhere`; while it is off, a check still waits on its controller's device.
 > §6.6 point 4, §17.3, §18.1 and §18.6 say so in their place.
 
+> Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or a poll that carries an event the user sees, it describes the built state or an older plan; that place is a defect against the rule, not the intended design.
+
 This document is the complete concept for running the self-hosted GitHub Actions jobs of the DFX organisations
 through agent.dfx.swiss, on the same devices as its work VMs ([E-35](../KONZEPT.md#e-35) and
 [E-36](../KONZEPT.md#e-36); before E-36 the interpretation [A21](../KONZEPT.md#a-21)).
@@ -56,7 +58,7 @@ permission: nothing of it is set up on a device anew or extended.
   (where the golden tests of the latter run today is open, §8.5, D-17); their current runners and fork-PR settings are
   part of the stage 0 inventory ([OPS]).
   `DFXswiss/agent` itself uses GitHub-hosted runners only
-  (`.github/workflows/platform-runner.yml:17,32-33,68`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
+  (`runs-on` of the workflows in `.github/workflows/`); [ADR-817](../adr/817-ci-never-queues-for-hours.md) builds,
   switched off, the delegation of its pull requests' suites to the platform CI of section 18 (no self-hosted runner).
 - GitHub-hosted jobs stay as they are; moving them is not part of E-34.
 
@@ -944,8 +946,8 @@ the latest every two to three weeks (§3.3), with digest and fallback version (r
   - Finding: Change or inspect the concrete host (`launchctl`/`plutil`) → host-bound (§1.3), not in a VM
 - Kind: A main-suite alarm job
   - Finding: Uses `/usr/bin/lockf` [OPS]; replaceable, no real macOS need
-- Kind: `DFXswiss/agent` `platform-runner.yml`
-  - Finding: Matrix with `macos-latest` (`.github/workflows/platform-runner.yml:32`), only for one branch (`:6-10`); GitHub-hosted, public repository (`.github/a38.json`, the exclusion of `platform-runner.yml` job `runner`)
+- Kind: `DFXswiss/agent` workflows
+  - Finding: No macOS need: every job runs on a GitHub-hosted Linux runner (`runs-on` in `.github/workflows/`, read on 2026-12-30); public repository
 - Kind: `DFXswiss/realunit-app` golden tests
   - Finding: Current location to be clarified ([OPS], D-17)
 - Kind: RealUnit app tier 3 (iOS simulator, Maestro)
@@ -1934,7 +1936,7 @@ quotations are excerpts and are to be checked against the original before any le
 - Decisions and checks: [HOT-20](../decisions/HOT-20.md), [KOR-59](../decisions/KOR-59.md),
   [own-device manual check](../manual-checks/own-device.md), [M0 measurements](../measurements/M0.md).
 - Outside `docs/platform/`: `docs/a38-guard.md`, `.github/actions/a38-guard/action.yml`, `images/workvm.yaml`,
-  `images/workvm/provision.sh`, `.github/workflows/platform-runner.yml`, `.github/workflows/a38-guard.yml` (removed by ADR-871
+  `images/workvm/provision.sh`, `.github/workflows/`, `.github/workflows/a38-guard.yml` (removed by ADR-871
   phase 3), `.github/a38.json`.
 
 ### 16.5 Operator documentation
@@ -2241,29 +2243,24 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    stopped check - also after a restart of the controller: the ledger keeps the head with the count while the draft
    waits, without attributing it, until the label, ready for review or a command attributes the head again.
    A light check a command names runs also on an unlabelled draft, also one that already waits there.
-   A heavy check is never queued by the
-   controller itself - not by a Review 1 comment, another release rule, a label or ready for review - only by the **manual
-   platform command**: a comment `/agent-ci run <40-hex head sha> [<check> ...]` on the pull request by a person's
+   A **heavy check never runs in the CI** ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md), the owner's decision of 2026-12-30): `Controller._accept` leaves it out of the head's checks, so no release rule, command, start of the hub, rerun or retry reaches it, and `Controller._end_heavy` ends what an earlier controller left of one (`error` "stopped: heavy checks never run in the CI").
+   A light check is also started by the **manual
+   platform command**: a comment `/agent-ci run <40-hex head sha> <check> ...` on the pull request by a person's
    account (`user.type` `User`) with write access (GitHub's collaborator permission `admin`, `maintain` or `write`), given by a
    person or on a person's explicit order.
-   The one exception ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), 2026-12-21): the head of the pull request of the release rule `staging` -> `main` queues every heavy check of the base's definition by itself, once per head (`RELEASE_HEAVY`); a restart restores their ends.
-   A heavy check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`heavy` and `uncounted` of `ci_retry`).
-   The entry of `DFXswiss/agent` never names that rule ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   A check that a restart of the runner cut (`runner_restarted`) runs again by itself, on the same head, each time (`uncounted` of `ci_retry`).
    The controller reads the newest 100 comments of the repository once per poll
-   (`AppGitHub.orders`, Metadata read for the permission); the command queues the named checks (without names: every
-   heavy check) for exactly that head of an open pull request; a command for another head starts nothing while that
+   (`AppGitHub.orders`, Metadata read for the permission); the command queues the named light checks (without names it is dropped,
+   `ci.order_dropped reason=no_heavy_checks`) for exactly that head of an open pull request; a command for another head starts nothing while that
    head is not the current one, and applies once it is (it is read again every poll); a check already run on the head
-   is not started twice, except one whose status is `error` (a fault of the platform, or a run that ended `cancelled`) and a heavy one whose run ended
-   `failure`: a new command that names it
-   replaces that run (`controller.Controller._order_again`; within one run of the controller never after `success`, nor
-   a light check after `failure`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the
-   escape hatch of ADR-889; a member's rerun runs a check it names again whatever its end, always under a new key,
+   is not started twice, except one whose status is `error` (a fault of the platform, or a run that ended `cancelled`):
+   a new command that names it
+   replaces that run (`controller.Controller._order_again`; never after `success` or `failure`, also after a restart;
+   a member's rerun runs a check it names again whatever its end, always under a new key,
    ADR-889 addendum of 2026-12-29), and the hub's retry
-   schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
+   schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
-   the bound the hub's); a heavy check runs again by itself only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 1/2 after runner_restarted"; such an end counts as no run, [ADR-1929, amendments](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
-   A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
-   `statuses` `aggregate` (step 6, `controller.posts_check`).
+   the bound the hub's).
    A replay never starts a check again; only a new comment
    does: the controller's ledger (`open-heads.json`) keeps every handled command (comment ID, head and names) as long
    as the read of the newest 100 comments returns it, and every command not applied yet, and a restarted controller
@@ -2271,11 +2268,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    complete read after the deploy mark the commands it returns handled without applying them; a read with a comment it cannot judge
    (`ci.order_unjudged`) applies its other commands but forgets nothing and, while the repository is still seeding,
    applies nothing and ends no seeding.
-   A heavy check queued or running at the restart comes back from the ledger's heads
-   (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that; for one that had
-   ended, the restarted controller's `agent/ci` counts the light checks alone and may turn `success` under the same
-   digest, and what keeps a failed heavy check blocking the merge is its own `agent/<name>` from before the restart,
-   which the merge gate counts (step 7).
+   An ordered check queued or running at the restart comes back from the ledger's heads
+   (`Controller._resume`), also on an unlabelled draft, which is followed again for exactly that.
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
    A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4463](../adr/4463-an-admin-starts-the-platforms-checks-and-a-pull-request-outside-the-core-repositories-gets-them.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
@@ -2303,7 +2297,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A start of a repository the configuration does not name is reported `repository_not_served` once (`Controller._unserved`) and stays open for another controller.
 5. **Run** (`area.py`, op `check`).
    A task in the working mode `coordinator` is no exception to the hold that follows ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
-   A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment, or a Review 1 record the hub carried over to it (`docs/a38.md`, section "Review records"); a release rule's head is not held;
+   A check starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment, or a Review 1 record the hub carried over to it (`docs/a38.md`, section "Review records"); a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;
    a succeeded `github.comment` of this device whose result names the first run on that head and whose machine block names exactly that head) once per tick while a check of the head is queued and the answer was no, and then, at most once per `poll_seconds`, the pull request's comments at GitHub: a comment counts only when its author's numeric user ID is the pull request author's,
@@ -2312,14 +2306,12 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It then starts only while a CI VM of its size would start now (`capacity`, the device's admission, kind `ci`, §6.6); otherwise it waits in the controller.
    It starts on the first tick on which `capacity` answers `fits`.
    A check that may start but does not is never a silent "queued": its status and the aggregate `agent/ci` name why and since when (`Controller._wait`), for example `queued: no room for a 4-core CI VM on this device (memory) since 11:50 UTC`.
-   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind`, `heavy` and `ledger`.
+   The reasons are a closed list (`controller.WAITS`): `room`, `runner`, `github`, `owner`, `behind` and `ledger`.
    `room` names what `capacity` named against the VM (§17.4).
    `runner` names `runner did not answer capacity in time`, `runner not reachable` or `runner refused capacity (<code>)`, and for the start itself `runner did not answer check in time` or `runner not reachable`.
    `github` names a head without its archive, with `waiting for GitHub (quota)` for GitHub's rate limit.
    `behind` means that a check of an earlier pull request waits for room first; when that check waits for the runner's answer to `capacity` instead, the later heads' checks name the same runner reason under `runner`.
-   `heavy` means that another heavy check of the same pull request runs: a pull request has at most one heavy check running at a time, so several ordered ones run one after the other, and light checks do not count.
-   One whose start the runner did not answer counts as running until the runner answers, because it may have taken it.
-   Another reason replaces the shown one only after `poll_seconds` (`heavy` comes and goes at once), and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
+   Another reason replaces the shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
    Every call of the runner over the link is answered within 5 s (`RUNNER_ANSWER_S`), `capacity`, `check` and `pull` within 30 s (`RUNNER_SLOW_ANSWER_S`); a call without an answer counts as a runner that does not answer (`LinkTimeout`, `ci.link_timeout`, `agent_ci_link_failures_total{op}`) and is made again on a later tick, so one runner operation that hangs never holds the other heads.
    When `capacity` answers `elsewhere`, the controller names the head's short-lived download link with the `check` (§18.1a), and the check runs on the device the hub placed it on; the hub stores no copy of code, and no head archive passes it (ADR-631, addendum of 2026-12-12, section 8 withdrawn; ML-20).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
@@ -2336,7 +2328,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A restart of the runner ends no check (D-14, [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)): the next runner takes each up under its `check_id` before it serves the controller.
    A running one goes on in its VM, with its time limit and the life of its VM counted over the restart; one of which nothing ran starts; one that ended keeps its result; one on another device is followed at the hub again.
    What this needs lies sealed with the task's key in `<runner home>/run-files` (kind `check`) until the check is forgotten.
-   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`): the hub's schedule runs it again with a status that says so, never silently, and counts no run for it (step 4).
+   A check whose VM or job is gone, whose VM never answered the next runner, or whose record could not be kept, ends `error` (`runner_restarted`); one its controller had cancelled ends `cancelled` instead.
+   The hub's schedule runs a light check that ended `runner_restarted` again with a status that says so, never silently, and counts no run for it (step 4); a heavy one keeps that end.
+   A check handed to the hub whose placement was not kept has its ticket settled at the hub (section 18.1a step 2): it starts here only when no device claimed it, and a claimed one is followed.
+   Of several kept records that name the same run, VM or placement, of whatever queue, only one is taken up; the others are forgotten.
 6. **Report.**
    Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
@@ -2353,7 +2348,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    comment of this head"), queued or running ("1 of 3 running, 1 queued, 1 passed"); `failure` (a check `failed` or
    `timed_out`) or `error` (else) as soon as one check ended other than `passed`, naming those checks, also while
    others still run; `pending` "N light not started" while a light check of the definition has no run on the head
-   (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy check, until the next poll
+   (`Head.unstarted`: a draft without the label `ci` on which a command ran only some of them, until the next poll
    after it becomes ready), even when every check that ran passed; `success` only when the head has checks, every
    one that ran `passed` and every light check of the definition has a run that passed (fail-closed: a state the
    aggregate does not know counts as not passed); `error` "superseded by a newer head" when a new head supersedes it
@@ -2370,36 +2365,32 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    It is no last word where the check ended in a newer `failure` or `error` for whichever pull request on the commit, also
    when GitHub refused that status and it gave way since: an `error` with the reason why the head was superseded is posted
    instead, or nothing while a `failure` GitHub took is the newest status there or the newer result waits as well.
-   Only the `failure` below that waits for a changed definition and then goes is no such result any more: the last words
-   held behind it are measured by the results of the other pull requests alone.
    Where the same pull request is followed again on the same commit after a restart with a changed definition and reports
    that context itself, its earlier turn posts no last word there: the newer status stays.
    Where another pull request reports that context on the same commit, a last word gives way to it: the other one's
    status is posted again.
-   Only the `failure` of a heavy check whose base changed the definition does not: the merge gate refuses its open pull
-   request by that result while the check is heavy.
-   Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
-   replaces it, or a `failure` GitHub had refused, and every other last word is held.
+   A context an earlier controller left of a heavy check is no exception: none runs in the CI, and the merge gate counts
+   none ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
    Once GitHub took a `failure` of a check, no older `success` is posted there once more or as a last word, also when a
    `pending` or an `error` followed it; only a followed pull request whose `success` GitHub had refused still posts it.
    Where such a `success` would be a last word and a `pending` or an `error` followed that `failure`, an `error` with the
    reason why the head was superseded is posted instead.
-   The `failure` that still waits gives way to a newer `success` of another pull request on that context.
-   It also goes once its pull request left the commit to another open one that reports the context there or has a last
-   word held behind it.
-   When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
-   words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
-   when it is the oldest beyond 200).
-   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`, but
-   not after a newer `success` of the check.
    The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
    The
    repository's setting `statuses` of the controller's configuration (`repos.py`) chooses `checks` (per check only),
    `both` (default: the aggregate and per check, so a branch rule that requires `agent/<name>` keeps working) or
-   `aggregate` (`agent/ci`, and `agent/<name>` only for a heavy check that has a run on the head, ADR-889); the
+   `aggregate` (`agent/ci` alone); the
    runbook ci-controller.md §9 names the switch.
+   **As check runs** ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)): the setting `reports` chooses `statuses` (default), `check_runs` (the target) or `both`, and everything above holds for check runs with the same texts.
+   A check that waits is `queued`, one that runs `in_progress`, one that ended `completed` with `success`, `failure` or, for every `error`, `cancelled`.
+   Each phase that begins is a new check run, created in that phase, and the run before it is ended as `cancelled`; a new text or the end updates the run.
+   `agent/ci` stays `in_progress` between two checks of a head.
+   `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's; a creation without an answer is looked for before another one is sent.
+   After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
+   Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
+   Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty).
    The app's account is no setting: the controller reads the app's slug at GitHub
@@ -2410,9 +2401,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    account created under the digest of an earlier definition (`merge.earlier_of`), so a check the base no longer
    defines or an `agent/ci` error of a file the base has fixed blocks no merge, also not through the workgroup's
    criterion `checks_green`, which then reads the same state - and, for every light check that `.agent/ci.json` on the
-   base branch of the pull request defines and every heavy one the app posted any status of for the head under that
-   file's digest (read at the merge, `merge.required_checks`, `merge.ran_of`; ADR-889: a heavy check that did not run
-   is no missing check, one that ran and failed blocks, and a base whose checks are all heavy and none ran requires
+   base branch of the pull request defines (read at the merge, `merge.required_checks`; ADR-4552: a status of a heavy
+   check is neither required nor counted, whatever it says, and a base whose checks are all heavy requires
    no status of agent CI), the newest status on
    `agent/<name>` that the app's account `<slug>[bot]` created `success` under the digest of that file (step 6;
    `merge.green_of`, from `GET /repos/{repo}/commits/{sha}/statuses`, which names each status's creator).
@@ -2424,8 +2414,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    every required check (it is `success` only when every check that ran passed and every light check of that
    definition has a run that passed, `controller.Head.summary`), so a repository whose setting
    `statuses` is `aggregate` passes the gate as well; it never hides a red status, since the state of the
-   head's checks above counts every context's newest status (a heavy check's `failure` behind an `agent/ci` `success`
-   of a restarted controller still refuses, step 4).
+   head's checks above counts the newest status of every other context.
    Since WP-29a (RG-04) and ADR-1905 every merge is written by the hub's merge executor, which no device's
    `merge_gate` reaches: the gate of every merge the executor writes is decided by the hub's declaration
    `agent_hub.automerge.hubfacts.MERGE_GATE` (repository and the account whose statuses count; empty by default, like
@@ -2506,7 +2495,7 @@ Stages `accepted` (a head whose checks run),
 `agent_ci_github_errors_total{call}`, `agent_ci_link_failures_total{op}` (runner calls without an answer),
 `agent_ci_checks_waiting_by_reason{reason}` (step 5), `agent_ci_release_pulls_total{outcome}` (§18.2), `agent_ci_checks_running`,
 `agent_ci_checks_waiting`, `agent_ci_oldest_waiting_seconds`, `agent_ci_oldest_room_wait_seconds` (ADR-817: only checks whose
-Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff, and a heavy check only from its turn),
+Review 1 comment was found; a check the hub's retry schedule queued again only from the end of its backoff),
 `agent_ci_poll_age_seconds`, pickup and check duration
 sums, and `agent_ci_build_info{commit}` (always 1: the commit of this repository the controller runs, from the
 `direct_url.json` pip wrote when `install --source <commit>` built its program environment, or `unknown`; the first log
@@ -2515,7 +2504,7 @@ Labels are
 closed codes only, and that one commit SHA.
 
 Tests: `tests/platform/runner/ci/` against the GitHub double `agent_doubles.ci.github` (installation tokens, open pull
-requests, contents, tarball with the codeload redirect, commit statuses, missing permissions, faults), the runner area
+requests, contents, tarball with the codeload redirect, commit statuses, check runs, missing permissions, faults), the runner area
 with the real PostgreSQL store and the fake Lima and job helper of the work VM tests, and the merge gate through the
 operation pipeline (`tests/platform/runner/github/test_merge.py`).
 
@@ -2562,6 +2551,12 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The check runs on the controller's device only on such an answer of the hub (`gone` with `no_room`, `refused`, `lost` or `unplaced`).
    The ticket is the digest of the check's key and the run nonce of the area's record of the check, made when the check starts and reused only for the repeats of a request whose answer was lost; a re-run of the same key (after `superseded` or `stopped`) gets a new nonce and so a new row, and never adopts the ended placement of an earlier run.
    A request whose answer was lost (the hub not reached, or a server error) is asked again with the same ticket, which the hub answers with the row it made; the check never runs on the controller's device while a placement of it may exist.
+   After a lost answer neither a refusal nor the time that passed proves that no placement exists.
+   Then, after a cancel, and after a restart that kept no placement, the area settles the ticket at the hub (`cancel` with the ticket instead of the ID), which the hub answers whatever the switch says.
+   A row no device claimed ends there, and a ticket the hub does not know gets an ended row, so a request still on its way is never placed: the check runs on the controller's device, or ends `cancelled`.
+   A row a device claimed stays as it is and is followed.
+   Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
+   A hub that does not know this form is asked with the order again, and its row is followed.
    No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, which only tries the lock (`occupancy.tried`) and leaves a step to the next round while another transaction holds it, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2581,6 +2576,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The job decides each row in a transaction of its own under the row's lock (`FOR UPDATE SKIP LOCKED`) and checks the bound again under that lock, and every report and cancel locks the row too, so a report of the target that came in between is never overwritten.
 4. **Result**: The controller's area follows the placement (`POST /v1/device/ci-placements/poll`, a read), opens the result and answers `result`, `cancel` and `report` exactly as for a check of its own device, so the statuses, the audit rows `ci.job` and the events `ci.check` are written where they were before.
    A cancel of the controller reaches the target through the order (`POST /v1/device/ci-placements/cancel`).
+   A cancelled check ends `cancelled` also when the hub falls silent, its placement is `gone` or its target reports `error`, so nothing runs it again.
    A cancelled check whose VM the target then refuses ends `ended` with `cancelled` and its controller is told; it is never requested again, and the job ends a `requested` row that carries a cancel at once the same way, so a cancelled check is never placed again.
    A check whose order the hub no longer lists is cancelled in the target's area first, so its VM is deleted, and then forgotten; a device state without `ci_placements` (the switch off and no placement on the device open) counts as an empty list while the target still keeps a check or an end.
 
@@ -2652,25 +2648,32 @@ A pass starts the runs first and records the nights afterwards, so a record that
    Its light checks on GitHub start by the hub's dispatch without a review (`agent_hub.prflow.measured`); the platform's own CI checks belong to pull requests of a session, so it gets none of them.
    A person merges it.
    When GitHub reports it in conflict while the hub's own commit is its head, the same job writes that commit anew on the newest develop, for 72 hours after the run and at most every ten minutes; a row renewed on develop meanwhile stays.
+   A pass of it that broke off before the branch moved or before the text was written is finished within the same limits, also when the conflict is gone, with the commit and the text the run kept and without a read of GitHub.
    A run that could not write it for six hours after its last VM fails with the reason; one that no further pass could write fails at once.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
 Since #4534 the hub runs the controller itself (`agent_hub.cicontrol`), and the service `agent-ci` of a device is no longer needed.
 The rules of the steps of section 18.1 hold for the light checks: which heads are checked, the definition from the base branch, the Review 1 before the checks, the statuses and their words.
-The hub runs no heavy check, on a release head and on an order neither (the owner's decision of 2026-12-30): a start that names one, or none, ends `refused` with `unknown_check`.
+The hub runs no heavy check, on a release head and on an order neither ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)): a start that names one, or none, ends `refused` with `unknown_check`.
 
 1. **Who leads**: the hub does nothing while a device's controller asks for its starts (`GET /v1/device/ci-starts`); it leads once none has asked for 5 minutes (`cicontrol.lead`).
+   The question counts only from a platform device with a workgroup in an organization whose repository the platform checks; an organization's own device never silences the hub.
    No switch decides that, so stopping the service or losing its device hands over by itself.
    Time in which the hub was down itself does not count, and a hub that leads goes on leading after its own restart.
-   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so no status stays pending.
+   A controller that comes back silences the hub again: the hub takes no further head and brings those it took to their end, so none of its check runs stays unfinished.
+   That holds at once, also in the middle of a pass: the hub takes each head and each start only while it still leads, and a controller's question waits for that one step.
+   Those a device's controller left when it stopped the hub ends once it leads (`cicontrol.checkruns.close`), as `cancelled`, never as passed.
 2. **Queue**: `cicontrol.plan` keeps one row per head (`hub.ci_head`) and one per run of a check (`hub.ci_check`); a release goes first, then a repair of the base branch, then every other head.
+   Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
+   A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.
 4. **Run**: the device reads the check in `ci_checks` of its state, claims it, downloads the head by GitHub's short-lived link, runs the command in a fresh CI VM and reports the end in plain (`agent_runner.ci.hub_checks`).
    The output goes to the task of the pull request as before and never into the queue.
    A restart of the device's runner hands the check over to the next one (step 5 of section 18.1); one it still cuts runs again each time and counts as no run (`ci_retry.UNCOUNTED`).
-5. **Write**: the statuses `agent/<check>`, `agent/ci` and `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+5. **Write**: the check runs `agent/<check>` and `agent/ci`, the status `agent/migrations` and the release pull requests go out with the one App of DFX Agent ([ADR-1759](../adr/1759-one-github-app-for-dfx-agent.md)).
+   A check that waits is `queued`, one that runs `in_progress`, and one that ended `completed` ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status of one of these names is written only where one stands on the head already.
    `agent/migrations` is written only as `success`; a head whose migrations do not fit gets none, and the merge refuses it by the hub's own judgement, also beside a green status.
 
 ### 18.2 Release `develop` → `main`
@@ -2793,7 +2796,7 @@ Repository permissions: Pull requests: write (reading the open pull requests, th
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
 directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
-Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10).
+Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10, ADR-4550).
 An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
@@ -2993,7 +2996,8 @@ for Review 1; without a rule it is still not checked.
   repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,reports=<mode>][,release=<head>><base>]...`, the
   fixed task of each, D-12; no size for the checks, which name their own `cpus` in `.agent/ci.json` (the former
   `size=` is refused `vm_size_invalid`; a `size` of an older configuration is ignored with a logged warning);
-  `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
+  `statuses=` the commit statuses of its heads and `reports=` (`statuses`, `check_runs` or `both`) whether they are
+  commit statuses or check runs, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
   `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit; the former `build=` and
   `build_cpus=` are refused `build_rule_central`, §18.8), `task_url`, `poll_seconds`, `socket`, `spool`, `images` and
   `app.key_file` (`<base>/app.pem`).

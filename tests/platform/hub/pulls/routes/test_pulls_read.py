@@ -684,6 +684,7 @@ def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: 
                 "started_at": at,
                 "completed_at": at,
                 "updated_at": at,
+                "heavy": True,  # a row from before ADR-4554; the answer says false for every check
                 "read_at": now,
             },
         )
@@ -925,6 +926,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
     get(desk, "/open-list", repo="dfxswiss/agent")
     get(desk, "/open-history")
     get(desk, "/open-all")
+    get(desk, "/states")
     overview = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pull-overview")
     assert overview.status_code == 200, overview.text
     assert {route: _count(route) - before[route] for route in metrics.ROUTES} == {
@@ -938,6 +940,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "overview": 1,
         "open_history": 1,
         "open_all": 1,
+        "states": 1,
         # the reads of the pull request records (`agent_hub.records.routes`), timed as well, are not made here
         "records": 0,
         "findings": 0,
@@ -959,6 +962,7 @@ def test_every_read_is_audited_and_timed(desk: Desk, seed: Seed) -> None:
         "read.org.pull_open_all",
         "read.org.pull_open_history",
         "read.org.pull_overview",
+        "read.org.pull_states",
     }
 
 

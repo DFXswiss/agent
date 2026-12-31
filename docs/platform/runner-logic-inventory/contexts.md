@@ -426,10 +426,10 @@
 ### CT-25  Push pacing and the hedged second request
 - where: `src/agent_runner/sync/push.py` `Pusher._rate_limit` (328), `hedge_after` (460), `_may_hedge` (468), `_post` (473), `run` (614)
 - names: `agent_runner.sync.push:MAX_ITEMS`, `agent_runner.sync.push:MAX_BATCH_BYTES`, `agent_runner.sync.push:MIN_INTERVAL_S`, `agent_runner.sync.push:HEDGE_MIN_S`, `agent_runner.sync.push:HEDGE_FACTOR`, `agent_runner.sync.push:HEDGE_WINDOW`, `agent_runner.sync.push:HEDGE_SPACING_S`, `agent_runner.sync.push:HEDGE_MAX_BYTES`, `agent_runner.sync.push:IDLE_POLL_S`,
-  `agent_runner.sync.push:Pusher.hedge_after`
+  `agent_runner.sync.push:Pusher.hedge_after`, `agent_runner.sync.push:BATCH_HEADROOM`, `agent_runner.sync.push:BATCH_LEAST`, `agent_runner.sync.push:Pusher._fit`
 - kind: schedule, measure-decide, threshold
-- decides: batch size, one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
-- inputs: fixed constants, measured answer times.
+- decides: batch size (after a push the hub stored in part, four times what it stored), one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
+- inputs: fixed constants, measured answer times, the hub's `acked_through`.
 - hub knows today: the hub's pacer has the matching rate as its own constant (`src/agent_hub/outbox/pacing.py`); it does not send it.
 - two devices differ: a device with another interval gets `429` from the pacer; no different result.
 - verdict: stays

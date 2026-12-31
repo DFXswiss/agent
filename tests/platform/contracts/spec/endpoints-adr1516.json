@@ -42,6 +42,14 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/states",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pull-overview",
       "rights": [
         "org:member"

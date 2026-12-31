@@ -29,8 +29,8 @@ from tests.platform.hub.measured import measured
 ORG = "01a2742e-0000-7000-8000-0000000000aa"
 OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
 USER = "01a2742e-0000-7000-8000-0000000000cc"
-AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ())
-API = CoreRepo(None, "api", ("develop", "main"), ())
+AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"))
+API = CoreRepo(None, "api", ("develop", "main"))
 ALIASES: Mapping[str, str] = MappingProxyType({"api": "example-org/backend"})
 
 
@@ -80,7 +80,7 @@ def test_the_settings_repositories_that_the_file_does_not_take_are_read_without_
 def test_a_repository_that_moves_between_the_file_and_the_setting_keeps_its_row(
     writer: psycopg.Connection[Any],
 ) -> None:
-    docs = CoreRepo("example-org/docs", None, ("main",), ())
+    docs = CoreRepo("example-org/docs", None, ("main",))
     write(writer, ["example-org/docs"])
     [(first,)] = writer.execute("SELECT id FROM hub.core_repo WHERE full_name = 'example-org/docs'").fetchall()
     write(writer, ["example-org/docs"], at=1, entries=(AGENT, API, docs))
@@ -103,8 +103,8 @@ def test_a_repository_that_moves_between_the_file_and_the_setting_keeps_its_row(
 def test_the_entries_of_the_setting_are_taken_once_in_its_order() -> None:
     wanted = sync.targets((AGENT, API), ALIASES)
     assert sync.overview_entries(["B/x", "a/Y", "b/X", "dfxswiss/agent", "example-org/BACKEND"], wanted) == [
-        CoreRepo("b/x", None, (), ()),
-        CoreRepo("a/y", None, (), ()),
+        CoreRepo("b/x", None, ()),
+        CoreRepo("a/y", None, ()),
     ]
 
 
@@ -288,6 +288,40 @@ def test_the_list_state_is_none_for_an_organization_whose_setting_feeds_no_list(
     with pool.connection() as connection:
         assert sync.pending(connection, context(pool, ORG).config, UUID(OTHER_ORG)) is None
         assert sync.pending(connection, context(pool, None).config, UUID(ORG)) is None
+
+
+def test_the_answer_reads_the_setting_and_the_list_state_in_one_statement(
+    pool: Any, writer: psycopg.Connection[Any]
+) -> None:
+    """Review 2 of #1889: `sync.answer` reads `repos`, `set_at` and `list_pending` in one statement, so a save that
+    commits in between cannot pair one setting's list with another's state. Without a row: empty and null; for the
+    core organization the state `pending` says; for another organization null."""
+    core = context(pool, ORG).config
+    with pool.connection() as connection:
+        assert sync.answer(connection, core, UUID(ORG)) == {"repos": [], "set_at": None, "list_pending": False}
+        assert sync.answer(connection, core, UUID(OTHER_ORG))["list_pending"] is None
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    set_overview(writer, ORG, ["example-org/one"])
+    statements: list[str] = []
+    with pool.connection() as connection:
+        execute = connection.execute
+
+        def counted(query: Any, *args: Any, **kwargs: Any) -> Any:
+            statements.append(str(query))
+            return execute(query, *args, **kwargs)
+
+        connection.execute = counted
+        found = sync.answer(connection, core, UUID(ORG))
+        connection.execute = execute
+        assert found["repos"] == ["example-org/one"]
+        assert found["set_at"] is not None
+        assert found["list_pending"] is True
+        assert found["list_pending"] == sync.pending(connection, core, UUID(ORG))
+    assert len(statements) == 1
+    assert sync.sync_overview(context(pool, ORG)) is not None
+    with pool.connection() as connection:
+        assert sync.answer(connection, core, UUID(ORG))["list_pending"] is False
+        assert sync.answer(connection, context(pool, None).config, UUID(ORG))["list_pending"] is None
 
 
 def _waiting_for_the_list_lock(connection: psycopg.Connection[Any]) -> bool:

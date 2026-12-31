@@ -126,11 +126,13 @@ HISTORY_EXPORT: Mapping[str, str] = {
     "old_values": (
         "CASE WHEN table_name = 'device_vm_queue' AND old_values ? 'entries'"
         f" THEN jsonb_set(old_values, '{{entries}}', {_KEPT_ENTRIES})"
-        " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' ELSE old_values END"
+        " WHEN table_name = 'device_presence' THEN old_values - 'inbox_drained' - 'reported_states'"
+        " ELSE old_values END"
     ),
 }
 """The kept old values as they leave the hub: a VM start queue only with the entries of the org's own tasks; a
-device's presence without the workgroups a pull drained (other orgs' workgroups, `PRESENCE_EXPORT`)."""
+device's presence without the workgroups a pull drained and the session states of its heartbeat (other orgs'
+workgroups and sessions, `PRESENCE_EXPORT`)."""
 NONCE_ROWS = (
     "(owner_kind = 'device' AND owner_id = ANY(%(devices)s)) OR (owner_kind = 'user' AND owner_id = ANY(%(users)s))"
     " OR (owner_kind = 'session' AND owner_id IN (SELECT id FROM hub.session WHERE org_id = %(org)s))"
@@ -160,13 +162,15 @@ CEREMONY_EXPORT: Mapping[str, str] = {
 """A ceremony leaves the hub without its challenge and hub value, and spent (`TableRule("ceremony")`)."""
 PRESENCE_EXPORT: Mapping[str, str] = {
     "inbox_drained": "NULL::uuid[]",
+    "reported_states": "NULL::jsonb",
     "disconnected_at": "COALESCE(disconnected_at, %(now)s)",
 }
 """A device's last contact leaves the hub as ended at the latest at the export: a restored hub counts the device as
 offline until it connects to the restored hub (as without the row). The workgroups its last pull drained
 (`inbox_drained`) stay behind: a platform device drains the workgroups of every org it serves, and the row is in the
 export of every such org, which the restore compares; the column is read only while the connection lasts
-(`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none."""
+(`agent_hub.scheduler.load`) and a connect clears it, so the ended restored row needs none. The same holds for the
+session states of its last heartbeat (`reported_states`): a platform device runs sessions of every org it serves."""
 
 
 @dataclass(frozen=True)
@@ -353,6 +357,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_skip_read", ORG_ROWS),
     TableRule("core_skip", ORG_ROWS),
     TableRule("core_pull", ORG_ROWS),
+    # the covered repositories beside the core ones and the state of their pull requests, the repository first (foreign
+    # key, ADR-4518)
+    TableRule("covered_repo", ORG_ROWS),
+    TableRule("covered_pull", ORG_ROWS),
     # the records of a pull request, the to-dos of a task they opened and their findings (docs/platform/
     # pull-request-records.md): after the repository and the task rows, before the review rows that name a record; a
     # pull request outside the core repositories (its last step) before the records and to-dos that name its row
@@ -474,6 +482,8 @@ RULES: tuple[TableRule, ...] = (
     # them
     TableRule("ci_head", ORG_ROWS),
     TableRule("ci_check", ORG_ROWS),
+    # the check runs that report those heads (20261230184500_hub_ci_report)
+    TableRule("ci_report", ORG_ROWS),
     # the CI checks of the org's sessions the hub placed on a device with room (ML-20, migration
     # 20261222190103_ci_placement): kept after they ended (KONZEPT E-66); after session and device (foreign keys)
     TableRule("ci_placement", SESSION_ROWS),
@@ -552,6 +562,8 @@ RULES: tuple[TableRule, ...] = (
     # the pull requests people named in repositories the hub does not keep (20261228191500_person_acts_any_repository)
     TableRule("person_pull", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
+    # the gesture of every release approval, once in any encoding (20261230080000_release_gesture)
+    TableRule("release_gesture", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
     # the reviews of a release a person started, after their records (20261226105959_release_review_run)
@@ -943,6 +955,14 @@ EXCLUDED: Mapping[str, str] = {
         "what a list shows of every open pull request, its next step included (migration"
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
+    ),
+    "covered_pull_shown": (
+        "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "covered_cursor": (
+        "up to which stored delivery the job pulls.covered_repos took over the names of repositories (migration"
+        " 20261230120622_covered_pulls): no export carries github_delivery_raw, so a restored hub begins at its first"
     ),
     "core_pull_counted": (
         "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"

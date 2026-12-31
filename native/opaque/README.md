@@ -40,8 +40,8 @@ make native-opaque              # = python -m pip install ./native/opaque
 
 - **Platform tests** (`make platform-test`): run `make native-opaque` in the environment first; the crypto tests of
   the hub and the runner copy import the binding.
-- **CI**: every shard of `.github/workflows/platform-runner.yml` builds the wheel itself (cached under the hash of
-  this directory, so no job waits for a build job) and installs it.
+- **CI**: no workflow builds the wheel (ADR-4554); `scripts/measuring_setup.sh` builds and installs it in the test VM of
+  a heavy run.
   `platform-static` needs no build: mypy reads
   `agent_opaque.pyi`.
   The build output (`target/`) is ignored by git.

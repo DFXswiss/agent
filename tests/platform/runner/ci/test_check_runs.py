@@ -16,11 +16,10 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_doubles.ci.github import CiGitHub, Installation
-from agent_runner.ci import github as ci_github
 from agent_runner.ci import install
 from agent_runner.ci.definition import DefinitionError, stamped
 from agent_runner.ci.definition import parse as parse_definition
-from agent_runner.ci.github import AppGitHub, GitHubUnavailable, iso, run_phase
+from agent_runner.ci.github import REPLACED, AppGitHub, GitHubUnavailable, iso, run_phase
 from agent_runner.ci.repos import ConfigError, parse
 from agent_runner.github import merge
 
@@ -59,6 +58,12 @@ def _double(**permissions: str) -> CiGitHub:
         ("pending", stamped(VERSION, "queued"), ("queued", None)),
         ("pending", stamped(VERSION, "running"), ("in_progress", None)),
         ("pending", "running", ("in_progress", None)),
+        # the aggregate `agent/ci`: it runs while one of the head's checks does
+        ("pending", stamped(VERSION, "1 of 2 running, 1 queued"), ("in_progress", None)),
+        ("pending", stamped(VERSION, "12 of 12 running"), ("in_progress", None)),
+        ("pending", stamped(VERSION, "0 of 2 running, 2 queued"), ("queued", None)),
+        ("pending", stamped(VERSION, "waiting for a clean Review 1 record of this head"), ("queued", None)),
+        ("pending", stamped(VERSION, "retry 2/3 after runner_restarted"), ("queued", None)),
         ("success", stamped(VERSION, "passed in 3m 2s"), ("completed", "success")),
         ("failure", stamped(VERSION, "failed in 1m"), ("completed", "failure")),
         ("error", stamped(VERSION, "superseded by a newer head"), ("completed", "cancelled")),
@@ -96,8 +101,16 @@ def test_a_check_goes_from_queued_through_running_to_completed_with_its_times_an
     clock[0] = NOW + 190
     report("success", "passed in 3m")
     assert double.statuses == []  # check runs only
-    assert list(double.check_runs) == [1]  # one run, updated in place
-    run = double.check_runs[1]
+    # the run that says "running" was created so: GitHub tells the hub of no step from `queued` to `in_progress`
+    assert [(method, number, body["status"]) for method, number, body in double.run_writes] == [
+        ("POST", 1, "queued"),
+        ("POST", 2, "in_progress"),
+        ("PATCH", 1, "completed"),
+        ("PATCH", 2, "completed"),
+    ]
+    waited = double.check_runs[1]
+    assert (waited["conclusion"], waited["output"]["summary"]) == ("cancelled", stamped(VERSION, REPLACED))
+    run = double.check_runs[2]
     assert run["name"] == "agent/test"
     assert run["head_sha"] == SHA
     assert run["status"] == "completed"
@@ -106,9 +119,7 @@ def test_a_check_goes_from_queued_through_running_to_completed_with_its_times_an
     assert run["completed_at"] == iso(NOW + 190)
     assert run["details_url"] == "https://dev-agent.example/t/1"
     assert run["external_id"] == VERSION
-    assert run["output"]["title"] == "agent/test: passed"
-    assert [method for method, _number, _body in double.run_writes] == ["POST", "PATCH", "PATCH", "PATCH"]
-    assert "started_at" not in double.run_writes[2][2]
+    assert run["output"] == {"title": "agent/test: passed", "summary": stamped(VERSION, "passed in 3m")}
 
 
 def test_a_check_judged_again_after_it_completed_is_a_new_run() -> None:
@@ -128,15 +139,15 @@ def test_a_check_judged_again_after_it_completed_is_a_new_run() -> None:
     clock[0] = NOW + 5
     report("pending", "running")
     report("failure", "failed")
-    assert sorted(double.check_runs) == [1, 2]
-    assert (double.check_runs[1]["conclusion"], double.check_runs[2]["conclusion"]) == ("success", "failure")
-    assert double.check_runs[2]["started_at"] == iso(NOW + 5)
+    assert [double.check_runs[number]["conclusion"] for number in (1, 2, 3)] == ["success", "cancelled", "failure"]
+    assert double.check_runs[3]["started_at"] == iso(NOW + 5)
     assert [(method, number) for method, number, _ in double.run_writes] == [
         ("POST", 1),
         ("PATCH", 1),
         ("POST", 2),
+        ("POST", 3),
         ("PATCH", 2),
-        ("PATCH", 2),
+        ("PATCH", 3),
     ]
     status, _headers, _body = double.handle(
         "PATCH",
@@ -159,22 +170,19 @@ def test_both_reports_post_the_status_and_the_check_run() -> None:
     assert "details_url" not in double.check_runs[1]
 
 
-def test_without_checks_write_the_report_is_refused_and_a_lost_run_is_created_anew() -> None:
+def test_a_run_github_no_longer_knows_is_created_anew() -> None:
     repository = replace(config().repositories[0], reports="check_runs")
-    refused = _app(_double(pull_requests="write", contents="read", statuses="write"), [NOW])
-    with pytest.raises(GitHubUnavailable):
-        asyncio.run(refused.status(repository, SHA, state="pending", context="agent/test", description="queued"))
     double = _double()
     app = _app(double, [NOW])
-    asyncio.run(app.status(repository, SHA, state="pending", context="agent/test", description="queued"))
+    asyncio.run(app.status(repository, SHA, state="pending", context="agent/test", description="running"))
     double.check_runs.clear()  # GitHub no longer knows the run the controller remembers
-    with pytest.raises(GitHubUnavailable):
-        asyncio.run(app.status(repository, SHA, state="success", context="agent/test", description="passed"))
+    asyncio.run(app.status(repository, SHA, state="success", context="agent/test", description="passed"))
+    assert [run["conclusion"] for run in double.check_runs.values()] == ["success"]
     with pytest.raises(ValueError, match="neutral"):
         asyncio.run(app.check_run(repository, SHA, state="neutral", context="agent/test", description="x"))
 
 
-def test_an_answer_without_an_id_is_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_answer_without_an_id_is_unavailable() -> None:
     double = _double()
     double.faults["check_runs"] = [(201, {"id": "x"})]
     app = _app(double, [NOW])
@@ -201,14 +209,14 @@ def test_agent_ci_never_reports_under_the_approval_gates_name() -> None:
     assert double.check_runs == {}
 
 
-def test_the_remembered_runs_are_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(ci_github, "CHECK_RUNS_KEPT", 2)
+def test_the_remembered_runs_are_bounded_and_an_unfinished_one_is_never_forgotten() -> None:
     double = _double()
     app = _app(double, [NOW])
+    app.runs.kept = 2
     repository = replace(config().repositories[0], reports="check_runs")
-    for name in ("agent/a", "agent/b", "agent/c"):
-        asyncio.run(app.status(repository, SHA, state="pending", context=name, description="queued"))
-    assert [key[2] for key in app.check_runs] == ["agent/b", "agent/c"]
+    for name, state in (("agent/a", "pending"), ("agent/b", "success"), ("agent/c", "pending"), ("agent/d", "pending")):
+        asyncio.run(app.status(repository, SHA, state=state, context=name, description="queued"))
+    assert [key[2] for key in app.runs.places] == ["agent/a", "agent/c", "agent/d"]
 
 
 def test_the_reports_mode_is_read_and_refused_out_of_form() -> None:

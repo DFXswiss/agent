@@ -63,7 +63,9 @@ the merge writer, the coordination writes and the approval check - takes its tok
   commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
-  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends the text write of `pull.text`
+  and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends with `ci.checks` only the check
+  runs the hub's CI controller reports, `agent/ci` and `agent/<check>`, and no other verdict
+  (`agent_hub.dfx_app.ci_checks.refusal`, `verdict_forgery`, ADR-4550), sends the text write of `pull.text`
   with exactly the field `body` (`TEXT_ONLY`, `body_refused` otherwise), and sends GraphQL only
   for an operation that allows it, a mutation only from the fixed texts of its operation (`MUTATIONS`); a protected
   operation sends only its merge (`PUT .../pulls/{number}/merge` with `sha` the authorized head) and the two queue
@@ -139,6 +141,7 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from types import MappingProxyType
 from typing import Any
 
 import httpx
@@ -147,7 +150,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import boundary, display, release_pull, results
+from agent_hub.dfx_app import boundary, ci_checks, display, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.github_access import MAX_INSTALLED
@@ -209,6 +212,12 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     # the check runs that only show a run on the page of a pull request (ADR-3794): only the names and the form of
     # `display.refusal`, so never `agent/approval` or another verdict
     "run.display": (
+        ("POST", re.compile(r"check-runs")),
+        ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
+    ),
+    # the check runs of the hub's CI controller (ADR-4550): only the names and the form of `ci_checks.refusal`, so never
+    # `agent/approval`, `agent/light-checks` or another verdict it does not report itself
+    "ci.checks": (
         ("POST", re.compile(r"check-runs")),
         ("PATCH", re.compile(r"check-runs/[0-9]{1,20}")),
     ),
@@ -371,6 +380,28 @@ class Verified:
     permissions: Mapping[str, str]
 
 
+@dataclass(frozen=True)
+class RepositoryFacts:
+    """What GitHub names of a repository in the list of an installation, beside its name; None for a fact that is
+    missing or no such value."""
+
+    github_id: int | None
+    private: bool | None
+    archived: bool
+    default_branch: str | None
+
+
+def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
+    found, private, branch = repo.get("id"), repo.get("private"), repo.get("default_branch")
+    kept = isinstance(branch, str) and "\x00" not in branch and 0 < len(branch.encode(errors="replace")) <= 255
+    return RepositoryFacts(
+        found if type(found) is int and 0 < found < 2**63 else None,
+        private if isinstance(private, bool) else None,
+        repo.get("archived") is True,
+        branch if kept else None,
+    )
+
+
 HEAD_OPERATION = "heads.read"
 """The one operation of the head read installation (module docstring, "Head read installation")."""
 
@@ -471,6 +502,10 @@ def _repo_parts(repo: str) -> tuple[str, str]:
 
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
+
+    _facts: Mapping[str, Mapping[str, RepositoryFacts]] = MappingProxyType({})
+    """What GitHub said of the repositories of each account, by the account's login in lower case (`repository_facts`).
+    Never changed in place: every answer puts a new mapping on the provider under the lock."""
 
     def __init__(
         self,
@@ -1079,6 +1114,12 @@ class DfxAppProvider:
                 return None
             return own.union(*(found.repos for found in self._further.values())), self.further_pending()
 
+    def repository_facts(self) -> Mapping[str, RepositoryFacts]:
+        """What GitHub's last complete answers said of each reached repository beside its name (`_installed`), by its
+        name in lower case, from memory: for the set of covered repositories (`agent_hub.pulls.covered.repos`,
+        ADR-4518). It decides nothing about access: `reach` alone names what is reached."""
+        return {name: facts for found in self._facts.values() for name, facts in found.items()}
+
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
         (`installed_repositories`); None for an answer that is not complete or a token that is not exactly the asked
@@ -1106,6 +1147,7 @@ class DfxAppProvider:
             return None
         owner = login.lower()
         found: set[str] = set()
+        facts: dict[str, RepositoryFacts] = {}
         for page in range(1, MAX_INSTALLED // 100 + 1):
             status, _headers, body = self._send(
                 "GET",
@@ -1122,9 +1164,12 @@ class DfxAppProvider:
                 name = repo.get("full_name") if isinstance(repo, dict) else None
                 if isinstance(name, str) and name.lower().partition("/")[0] == owner:
                     found.add(name.lower())
+                    facts[name.lower()] = _repository_facts(repo)
             if len(repos) < 100:
                 break
         del token
+        with self._lock:
+            self._facts = {**self._facts, owner: facts}
         return frozenset(found)
 
     # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------
@@ -1804,6 +1849,11 @@ class ScopedClient:
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
+    def kept(self, commit: str, number: int) -> None:
+        """Name what the hub kept of an earlier client of `measuring.results` (`results.Seen.kept`); no other operation
+        asks for it."""
+        self._results.kept(commit, number)
+
     def _rest_path(self, path: str) -> str:
         if (
             not path.startswith("/")
@@ -1850,10 +1900,12 @@ class ScopedClient:
         self._check_named(method, body)
 
     def _check_named(self, method: str, body: Any) -> None:
-        """What the hub shows on a commit carries no name of a verdict."""
+        """What the hub shows on a commit carries no name of a verdict, and what its CI controller reports no name of
+        another one."""
         name = self.operation.name
-        if name == "run.display":
-            refused = display.refusal(method, body, self._provider.approval_names)
+        rule = {"run.display": display.refusal, "ci.checks": ci_checks.refusal}.get(name)
+        if rule is not None:
+            refused = rule(method, body, self._provider.approval_names)
             if refused is not None:
                 raise DfxAppError(refused)
         if name == "status.hub" and isinstance(body, dict):

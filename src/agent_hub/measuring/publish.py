@@ -13,7 +13,13 @@ A row somebody renews on develop while the pull request is open puts it into con
 entries (ADR-3245), and then a person could not merge it before the next night. So the same job writes the commit of
 that run anew on the newest develop as soon as GitHub reports the conflict (`_refresh`), where develop's newer row
 stays. It does so only while the hub's own commit is the head of the open pull request, never onto somebody else's, for
-a run younger than `SERVES`, and asks GitHub about one run at most every `AGAIN`.
+a run younger than `SERVES`, and asks GitHub about one run at most every `AGAIN`. The conflict and the head it comes
+from are what the central synchronization read, and the run keeps what tells the hub's own heads (`store.refreshed`).
+
+A refresh that broke off is finished by a later pass, also when the conflict is gone by then. The run keeps the text of
+the new commit before the branch moves to it, and until GitHub took this text it is open. The later pass sends exactly
+that commit and that text (`writer.Repository.finish`) and reads nothing at GitHub: the head and the pull request are
+what the central synchronization read, and what changed on develop or in its lists since changes no word of the text.
 """
 
 from __future__ import annotations
@@ -23,7 +29,7 @@ import io
 import logging
 import re
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -54,18 +60,25 @@ ROUNDED_MS = 1.0
 _RUN = (
     "SELECT m.id, m.org_id, m.repo_id, r.full_name, m.head, m.night IS NOT NULL, m.created_at,"
     " (SELECT max(j.ended_at) FROM hub.measuring_job j WHERE j.run_id = m.id), m.commit_sha, m.number"
-    " FROM hub.measuring_run m JOIN hub.core_repo r ON r.id = m.repo_id"
 )
-_RUNS = f"{_RUN} WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
+_FROM = " FROM hub.measuring_run m JOIN hub.core_repo r ON r.id = m.repo_id"
+_RUNS = f"{_RUN}{_FROM} WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
+_IN_CONFLICT = (
+    "(p.head_sha = m.commit_sha AND p.mergeable = 'conflict' AND p.mergeable_current"
+    " AND p.mergeable_head_sha = p.head_sha)"
+)
+_OPEN = "(m.text_base IS NOT NULL AND m.text_sha = m.commit_sha)"
 _CONFLICTS = (
-    f"{_RUN} JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
-    " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.mergeable = 'conflict'"
-    " AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
+    f"{_RUN}, CASE WHEN {_OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
+    " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
+    " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.head_sha IN (m.commit_sha, m.follows_sha)"
+    f" AND ({_IN_CONFLICT} OR {_OPEN}) AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
     " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
     " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
 )
-"""The newest run of each open pull request GitHub reports in conflict, as the hub read it. Whether the head is the
-hub's own says `_own`: a pass that broke off can leave the head one commit behind the one the run keeps."""
+"""The newest run of each open pull request whose head is the run's commit and in conflict, or whose refresh broke off
+with a kept text (`_OPEN`); its head is then that commit or still the one before it. All of it is what the central
+synchronization read. A text of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -77,7 +90,7 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, {_HELD}"
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
@@ -95,7 +108,8 @@ Connection = store.Connection
 @dataclass(frozen=True)
 class Run:
     """A run that waits for its pull request, or has it (`number`); `ended_at` is the end of its last VM, `commit` what
-    an earlier pass wrote for it."""
+    an earlier pass wrote for it. `text` is the text of this commit while its pull request does not have it yet
+    (`store.refreshed`), and `conflict` whether GitHub reports the commit in conflict."""
 
     id: UUID
     org_id: UUID
@@ -107,6 +121,8 @@ class Run:
     ended_at: datetime
     commit: str | None = None
     number: int | None = None
+    text: str | None = None
+    conflict: bool = False
 
 
 def parsed(name: str, line: str) -> lists.Row | None:
@@ -171,13 +187,46 @@ def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> b
     return after.ignored_until <= develop.ignored_until
 
 
+def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bool:
+    """Whether the VM was not slower than `value`, a duration over the bound: by the duration it reported, and only by
+    its verdict when it reported none."""
+    return verdict == "pass" if milliseconds is None else milliseconds <= value
+
+
+def returned(
+    change: store.Change,
+    verdict: str | None,
+    milliseconds: float | None,
+    begun: datetime,
+    develop: lists.Row | None = None,
+) -> bool:
+    """Whether the line gives a row nobody measured its value of production back (ADR-2852 point 18), which a script
+    does before it enters a result the VM measured faster. Nobody measured a row whose line in the file holds no run, or
+    whose row in develop's list with its entries (`develop`) holds none: the line of a row that left the list and came
+    back may still have its run from before (ADR-3245 point 3). The hub reads no values of production here and knows the
+    line by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM
+    that was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
+    if change.list != lists.TIMES:
+        return False
+    before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
+    if before is None or after is None or after.at is None or after.duration is None:
+        return False
+    if lists.NEVER not in (before.state, None if develop is None else develop.state):
+        return False
+    return after.duration > BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
+
+
 def sound(
-    change: store.Change, verdict: str | None, milliseconds: float | None, develop: lists.Row | None = None
+    change: store.Change,
+    verdict: str | None,
+    milliseconds: float | None,
+    develop: lists.Row | None = None,
+    begun: datetime | None = None,
 ) -> bool:
     """Whether a changed line is the assigned row, before and after, with the result the VM that measured it reported
     and the ignore that follows from it and from `develop`, the row of develop's list: another VM enters the lines, and
-    the pull request takes no line that says anything else. An endpoint without a reported duration is compared by its
-    verdict."""
+    the pull request takes no line that says anything else but a value of production the row takes back (`returned`,
+    for the run that began at `begun`). An endpoint without a reported duration is compared by its verdict."""
     before, after = parsed(change.list, change.was), parsed(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
@@ -187,7 +236,8 @@ def sound(
         same = _good(after) == (verdict == "pass")
     else:
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
-    return same and _ignore(before, after, develop)
+    back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
+    return (same or back) and _ignore(before, after, develop)
 
 
 def _ms(value: float | None) -> str:
@@ -196,23 +246,24 @@ def _ms(value: float | None) -> str:
 
 def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
-    it; one the script left alone holds a slow value of production, or was not finished. Before the run a row was what
-    develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that line decides
-    where the list holds this run already, or a newer one."""
+    it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
+    production back (`returned`) holds that one, and any other one it did not enter was not finished. Before the run a
+    row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
+    line decides where the list holds this run already, or a newer one."""
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
         develop = _develop(entry, held)
-        if was is not None and not sound(store.Change(name, entry, was, becomes), verdict, milliseconds, develop):
+        change = None if was is None else store.Change(name, entry, was, becomes)
+        if change is not None and not sound(change, verdict, milliseconds, develop, run.created_at):
             unfinished.append(text.Row(entry))
             continue
-        if was is None:
-            value = develop.duration if develop is not None and name == lists.TIMES else None
-            slow = value is not None and value > BOUND_MS
-            faster = value is not None and milliseconds is not None and milliseconds <= value
-            if entered and slow and (verdict == "pass" or faster):
-                kept.append(text.Row(entry, f"production {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
+        if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
+            holds = develop if change is None else parsed(name, becomes)
+            value = holds.duration if holds is not None and name == lists.TIMES else None
+            if entered and value is not None and value > BOUND_MS and _faster(verdict, milliseconds, value):
+                kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
                 unfinished.append(text.Row(entry, reasons.get(why, "")))
@@ -249,10 +300,10 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     found: dict[str, list[store.Change]] = {}
     taken: set[tuple[str, str]] = set()
     earlier = 0
-    for name, entry, was, becomes, verdict, milliseconds, run_id, *held in rows:  # of each row the newest first
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, *held in rows:  # of each row the newest first
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
-        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held)):
+        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held), begun):
             taken.add(row)
             found.setdefault(paths[change.list], []).append(change)
             earlier += run_id != run.id
@@ -266,8 +317,12 @@ def _repository(run: Run) -> writer.Repository:
     return found
 
 
+def _title(run: Run) -> str:
+    return text.title(run.head, run.night, run.created_at)
+
+
 def _write(
-    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str], None]
+    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str, str], None]
 ) -> writer.Written:
     """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` as in
     `writer.Proposal`."""
@@ -278,14 +333,13 @@ def _write(
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
     def words(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
-        rows = [entry for entries in newer.values() for entry in entries]
-        return text.title(run.head, run.night, run.created_at), text.body(said, rows)
+        return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
     return repository.write(standing, changed, writer.Proposal(text.message(run.head), words, run.commit, keep))
 
 
 def _publish(context: Any, run: Run) -> writer.Written:
-    def keep(commit: str) -> None:
+    def keep(commit: str, _text: str) -> None:
         with transaction(context.pool) as connection:
             store.wrote(connection, run.id, commit)
 
@@ -293,34 +347,38 @@ def _publish(context: Any, run: Run) -> writer.Written:
     return _write(context, run, repository, repository.standing(), keep)
 
 
+def _told(context: Any, run: Run, commit: str) -> None:
+    with transaction(context.pool) as connection:
+        store.told(connection, run.id, commit)
+
+
 def _refresh(context: Any, run: Run) -> bool:
-    """Write the commit of an ended run anew on the newest develop, into its own open pull request (module docstring);
-    False when that is merged, closed or has another head by now. The run keeps the new commit before the branch moves
-    to it, so the hub knows the head as its own wherever a pass breaks off (`_own`)."""
-
-    def keep(commit: str) -> None:
-        with transaction(context.pool) as connection:
-            store.refreshed(connection, run.id, commit)
-
+    """Finish an earlier refresh of the run's own open pull request that broke off, and write the commit of the run anew
+    on the newest develop when that commit is in conflict (module docstring). False when nothing is to do: the pull
+    request is merged, closed or has another head by now."""
     repository = _repository(run)
+    if run.text is not None and run.commit is not None and run.number is not None:
+        repository.finish(run.number, run.commit, _title(run), run.text)
+        _told(context, run, run.commit)
+        if not run.conflict:
+            return True
     standing = repository.standing()
-    if standing.number != run.number or not _own(repository, run, standing.branch):
+    head = standing.branch
+    if head is None or head != run.commit or standing.number is None or standing.number != run.number:
         return False
-    _write(context, run, repository, standing, keep)
+
+    def keep(commit: str, said: str) -> None:
+        with transaction(context.pool) as connection:
+            store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base)
+
+    # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
+    _told(context, run, _write(context, replace(run, commit=None), repository, standing, keep).commit)
     return True
 
 
-def _own(repository: writer.Repository, run: Run, head: str | None) -> bool:
-    """Whether the head of the branch is the hub's own commit: the one the run keeps, or the one before it when a pass
-    broke off after it kept its new commit and before the branch moved there."""
-    if head is None or run.commit is None:
-        return False
-    return head == run.commit or repository.follows(run.commit, head)
-
-
 def _refresh_conflicts(context: Any) -> None:
-    """Refresh each open pull request GitHub reports in conflict (`_refresh`). A failure holds nothing: the next look
-    is `AGAIN` later, and the next night writes the pull request anyway."""
+    """Refresh each open pull request GitHub reports in conflict, and finish each refresh that broke off (`_refresh`). A
+    failure holds nothing: the next look is `AGAIN` later, and the next night writes the pull request anyway."""
     now = context.clock()
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_CONFLICTS, (now - SERVES,)).fetchall()]

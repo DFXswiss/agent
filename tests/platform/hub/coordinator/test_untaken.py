@@ -29,6 +29,7 @@ from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
+    _checks,
     _driver,
     _ended,
     _helper,
@@ -39,6 +40,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _on,
     _post,
     _pull,
+    _review,
     _session,
     _state,
     _sweep,
@@ -69,6 +71,26 @@ def _ordered(ops: Ops) -> tuple[str, str, datetime]:
     _sweep(ops, now)
     assert _state(ops, task).waiting
     return task, session, now
+
+
+def _rows_kept(ops: Ops, repo: str, at: datetime, rows: str = "open") -> None:
+    """The hub's facts of the head, built at `at`: every light check passed, and the rows of the heavy runs `rows`."""
+    green = {"red": False, "checks": "success"}
+    _checks(ops, repo, "pending", built=at, more={"heavy_rows_v2": rows, "light_alone": green})
+
+
+def _rows_ordered(ops: Ops) -> tuple[str, str, str, datetime]:
+    """As `_ordered`, with a job for the rows of the heavy runs: `(task, session, repository, time)`."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _ended(ops, session, "idle", now)
+    _rows_kept(ops, repo, now)
+    _sweep(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    assert machine.rows_job(order)
+    return task, session, repo, now
 
 
 def _online(ops: Ops, at: datetime, *, both: bool = True) -> None:
@@ -556,6 +578,84 @@ def test_a_resume_that_fails_does_not_restart_the_hour(ops: Ops) -> None:
     _online(ops, later)
     _sweep(ops, later)
     assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+def test_stale_facts_never_restart_the_hour_of_a_job_for_the_rows(ops: Ops) -> None:
+    """Review 1 of #4539: a pass with stale facts withdrew the job, and the one that came back waited its hour from the
+    start, so a session that never takes its job was never replaced while the base branch moves."""
+    task, session, repo, now = _rows_ordered(ops)
+    job = _state(ops, task).order
+    assert job is not None
+    for minute in (20, 40):
+        _online(ops, now + timedelta(minutes=minute))
+        _sweep(ops, now + timedelta(minutes=minute))  # the facts are older than `hubfacts.MAX_AGE_S`
+        order = _state(ops, task).order
+        assert order is not None
+        assert (order.id, order.at) == (job.id, job.at)
+        _rows_kept(ops, repo, now + timedelta(minutes=minute))
+    _rows_kept(ops, repo, now + ABLE)
+    _able(ops, now)
+    able = _state(ops, task).order
+    assert able is not None
+    assert able.able_since == now + ABLE
+    _online(ops, now + ABLE + timedelta(minutes=11))
+    _sweep(ops, now + ABLE + timedelta(minutes=11))  # stale again within the last minutes
+    hidden = _state(ops, task).order
+    assert hidden is not None
+    assert (hidden.id, hidden.able_since) == (job.id, able.able_since)
+    later = now + HOUR
+    _online(ops, later)
+    _rows_kept(ops, repo, later)
+    _sweep(ops, later)
+    old, new = _main_sessions(ops, task)
+    assert old[:2] == (session, "stopped")
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.id, str(order.woken)) == (job.id, new[0])
+
+
+def test_a_session_is_never_replaced_for_a_job_stale_facts_hide(ops: Ops) -> None:
+    """No session could take the job while the device was not shown it, so it gets its 15 minutes once the facts are
+    fresh again, however old the job is by then."""
+    task, session, repo, now = _rows_ordered(ops)
+    _rows_kept(ops, repo, now + ABLE)
+    _able(ops, now)
+    for minute in range(56, 120, 5):
+        _online(ops, now + timedelta(minutes=minute))
+        _sweep(ops, now + timedelta(minutes=minute))
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+    fresh = now + timedelta(hours=2)
+    for minutes in (0, 14, 16):
+        at = fresh + timedelta(minutes=minutes)
+        _online(ops, at)
+        _rows_kept(ops, repo, at)
+        _sweep(ops, at)
+        assert len(_main_sessions(ops, task)) == (2 if minutes == 16 else 1), minutes
+
+
+def test_stale_facts_never_restart_the_waits_between_two_starts(ops: Ops) -> None:
+    """Review 1 of #4539: the job that came back knew no start before it, so the hub started the next session at once
+    instead of after 30, 60 and then 120 minutes; and no session is started for a job stale facts hide."""
+    task, session, repo, now = _rows_ordered(ops)
+    _ended(ops, session, "failed", now)
+    at = now + timedelta(minutes=11)
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 1  # the facts are stale: no session could take the job now
+    _rows_kept(ops, repo, at)
+    _sweep(ops, at)
+    assert len(_main_sessions(ops, task)) == 2
+    for index, wait in enumerate((30, 60, 120)):
+        _ended(ops, _main_sessions(ops, task)[-1][0], "failed", at)
+        _sweep(ops, at + timedelta(minutes=wait - 1))  # stale
+        _rows_kept(ops, repo, at + timedelta(minutes=wait - 1))
+        _sweep(ops, at + timedelta(minutes=wait, seconds=-1))
+        assert len(_main_sessions(ops, task)) == 2 + index
+        at += timedelta(minutes=wait, seconds=1)
+        _sweep(ops, at)
+        assert len(_main_sessions(ops, task)) == 3 + index
+        order = _state(ops, task).order
+        assert order is not None
+        assert (str(order.woken), order.starts) == (_main_sessions(ops, task)[-1][0], index + 1)
 
 
 def test_the_new_session_takes_the_job(ops: Ops) -> None:

@@ -47,9 +47,9 @@ from tests.platform.hub.pulls.github_double import (
 )
 
 ORG = "01a2742e-0000-7000-8000-0000000000aa"
-CORE = CoreRepo("DFXswiss/Invented-Core", None, ("develop", "staging", "main"), ("platform-runner",))
-DOCS = CoreRepo("DFXswiss/invented-docs", None, ("main",), ())
-ALIAS = CoreRepo(None, "api", ("main",), ())
+CORE = CoreRepo("DFXswiss/Invented-Core", None, ("develop", "staging", "main"))
+DOCS = CoreRepo("DFXswiss/invented-docs", None, ("main",))
+ALIAS = CoreRepo(None, "api", ("main",))
 NAME = "dfxswiss/invented-core"
 DOCS_NAME = "dfxswiss/invented-docs"
 HEAD = reviews.HEAD
@@ -362,8 +362,9 @@ def test_a_reconciliation_writes_the_stored_state(scene: Scene, frames: MemoryPu
         "SELECT head_sha, kind, workflow, name, status, conclusion, heavy FROM hub.core_check ORDER BY head_sha, kind,"
         " name"
     ).fetchall()
-    assert (R_SHA, "check_run", "platform-runner", "run", "completed", "success", True) in checks
-    assert (R_SHA, "check_suite", "platform-runner", "platform-runner", "completed", "success", True) in checks
+    # ADR-4554: no check is a heavy suite, on a release head neither
+    assert (R_SHA, "check_run", "platform-runner", "run", "completed", "success", False) in checks
+    assert (R_SHA, "check_suite", "platform-runner", "platform-runner", "completed", "success", False) in checks
     assert (HEAD, "status", "", "agent/migrations", "completed", "success", False) in checks
     assert (HEAD, "check_run", "platform-pr-check", "test", "completed", "success", False) in checks
     assert scene.writer.execute(

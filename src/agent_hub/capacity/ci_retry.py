@@ -20,9 +20,8 @@ A run that a restart of the runner cut gave no result, so it does not count (`UN
 often that happens and is never left `error` by it. The next runner takes a running check over in its VM, so this is the
 case of a check that could not be handed over, for example after a reboot (ADR-1929, amendment of 2026-12-30).
 
-A heavy check has a schedule of its own (`heavy`): only one a restart of the runner cut (`HEAVY_REASONS`) runs again by
-itself, on the same head after the same wait (ADR-1929, amendment of 2026-12-28). Every other end of a heavy check waits
-for a person's command, as before (ADR-902). `HEAVY_ATTEMPTS` bounds a controller from before `uncounted`.
+There is no schedule of a heavy check: none runs in the CI (ADR-4552). The contract's optional `heavy` is no longer
+sent, so a controller from before that rule repeats none either.
 """
 
 from __future__ import annotations
@@ -45,20 +44,15 @@ REASONS = (
     "runner_restarted",
 )
 UNCOUNTED = ("runner_restarted",)
-"""The ends after which a check runs again without using up one of its runs, light or heavy."""
-HEAVY_ATTEMPTS = 2
-"""Runs of one heavy check at most, the first included, that end with a counted reason; none is listed today."""
-HEAVY_REASONS = ("runner_restarted",)
-"""The ends after which a heavy check runs again by itself: only the platform's own restart."""
+"""The ends after which a check runs again without using up one of its runs."""
 
 
 def policy() -> dict[str, Any]:
-    """The field `ci_retry` as every device gets it; a runner before `heavy` or `uncounted` reads past them."""
+    """The field `ci_retry` as every device gets it; a runner before `uncounted` reads past it."""
     return {
         "api": 1,
         "attempts": ATTEMPTS,
         "backoff_s": list(BACKOFF_S),
         "reasons": list(REASONS),
         "uncounted": list(UNCOUNTED),
-        "heavy": {"attempts": HEAVY_ATTEMPTS, "reasons": list(HEAVY_REASONS)},
     }

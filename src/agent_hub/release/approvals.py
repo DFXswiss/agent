@@ -34,8 +34,9 @@ text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on
    (`400 credential_invalid`, `auth.approval_keys`), and `signature` verifies over exactly the text with its point,
    the platform's RP ID and exact origin, UP, UV, no AT/ED, no crossOrigin (`401 signature_invalid`,
    `gate.verify_approval`);
-9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), and no
-   approval of the request has it yet (`key_used`);
+9. the key's fingerprint is one of the device's allowlisted keys (`403 forbidden`, `key_not_allowlisted`), no
+   approval of the request has it yet (`key_used`), and the gesture was never used before, in no encoding (`key_used`,
+   `hub.release_gesture`, `_gesture`);
 10. the device's mailbox of `target` holds the sealed signature entry of this key over this request, stored by the
     approving person (`409 conflict`, `signature_undelivered`, `delivered`): the device has its approval before the hub
     counts it, so no merge is ordered unless every counted approval was delivered by its own person (the owner's order,
@@ -46,7 +47,11 @@ same signature - is answered right after step 2 with the request's stored state,
 ordered with its one merge request, void): `200`, no second count, never `key_used`, no new gesture. The same holds
 for an approval given again (`hub.release_approval_again`). Such a repeat only reads: it takes no lock and its
 transaction writes nothing (`agent_hub.audit.recorder.unchanged`); the one write left is the request pipeline's own
-audit row `request.write` (ADR-063 section 1).
+audit row `request.write` (ADR-063 section 1). Only the same text is such a repeat: the same gesture in another encoding
+- another line wrapping, a needless leading zero of an integer, the other valid form `n - s` of the ECDSA value - is
+refused `key_used` once its signature verified, since the key's fingerprint and the ECDSA value `r` of a gesture stay
+the same in every encoding (`_gesture`) and the primary key of `hub.release_gesture` admits each pair once (Review 2 of
+#4452, finding 1: before, such a text counted as a new gesture and could order a renewal without a new one).
 
 A request whose facts moved (`not_open`, `stale_*`) or that expired becomes `void` in the background as soon as the
 hub observes it (`stale.sweep`, the job `release.facts`), and here, as defence in depth, in its own commit before
@@ -97,7 +102,7 @@ from uuid import UUID
 import psycopg
 
 from agent_core.signing import b64url_decode, b64url_encode
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, held, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.approval_keys import OF_APPROVAL, active_key, usable
 from agent_hub.crypto.encoding import format_time
@@ -147,6 +152,65 @@ _AGAIN = (
     " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The gesture of an approval given again with a key that approved before: recognized in a retry, never counted."""
+_GESTURE = (
+    "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING RETURNING approval_id"
+)
+"""Keep the gesture of a verified approval (`_gesture`): nothing where the key and `r` were used before (its primary
+key), so the caller refuses it."""
+_GESTURE_USED = "SELECT 1 FROM hub.release_gesture WHERE fingerprint = %s AND gesture = %s"
+"""Whether the gesture was used before: the primary key, at most one row."""
+_UNPARSED = (
+    "SELECT coalesce(a.signature, b.signature) FROM hub.release_gesture g"
+    " LEFT JOIN hub.release_approval a ON a.id = g.approval_id"
+    " LEFT JOIN hub.release_approval_again b ON b.id = g.approval_id"
+    " WHERE g.fingerprint = %s AND NOT g.parsed LIMIT %s"
+)
+"""The stored signatures of the key whose gesture the database could not read (`parsed` false, migration
+`20261230080000_release_gesture`), at most `UNPARSED_BOUND` + 1: the partial index `release_gesture_unparsed` and the
+primary keys of both approval tables, none in the usual case."""
+UNPARSED_BOUND = 16
+"""The most stored signatures of one key the database could not read that an approval reads itself
+(`_used_unparsed`); beyond it the key counts as used, so the work of an approval stays bounded and fails closed
+(follow-up of #4452, point 5 of the second analysis)."""
+_HOLDING = (
+    "SELECT true, not_after FROM hub.release_request WHERE merge_request_id = %(merge)s AND merge_owner"
+    " AND id <> %(release)s UNION ALL SELECT false, not_after FROM hub.release_request"
+    " WHERE merge_request_id = %(merge)s AND NOT merge_owner AND id <> %(release)s"
+)
+"""Every other release request ordered with the merge request, whether it owns it, and the end of its text: the owner
+by the unique index `release_request_merge` (migration `20261230120000_release_request_refers`), the texts that refer
+to it by the partial index `release_request_refers` (migration `20261230215000_release_request_one_rollout`). Before,
+only the owner was read, so while a second text that referred to the merge was still valid a third one could order the
+rollout once more (follow-up of #4464)."""
+
+
+def _used_unparsed(connection: Connection, fingerprint: str, used: bytes) -> bool:
+    """Whether a stored approval of the key whose gesture the database could not read (`_UNPARSED`) is the gesture
+    `used`: the hub reads it with its own parse (`_gesture`). A text that parse rejects carries no `r` the hub ever
+    verified, so no signature that verifies now can be its gesture in another encoding. More than `UNPARSED_BOUND` such
+    signatures of the key count as used: the key is refused `key_used` rather than read without bound."""
+    found = connection.execute(_UNPARSED, (fingerprint, UNPARSED_BOUND + 1)).fetchall()
+    if len(found) > UNPARSED_BOUND:
+        return True
+    for (signature,) in found:
+        try:
+            gesture = _gesture(str(signature))
+        except (CryptoError, ValueError, OverflowError):
+            continue
+        if gesture == used:
+            return True
+    return False
+
+
+def _gesture(signature: str) -> bytes:
+    """What no encoding of a verified approval's signature changes: the ECDSA value `r` of its WebAuthn assertion, 32
+    bytes big-endian - fixed by the verification, new with every signature the passkey makes. Only after
+    `gate.verify_approval`, which parsed the same structure."""
+    inner = sshsig.parse_webauthn(sshsig.parse(sshsig.blob_of_armored(signature)).signature)
+    return inner.r.to_bytes(32, "big")
+
+
 _KEY = active_key("%(credential)s", "%(user)s")
 """The public key of the caller's active approval key (step 8)."""
 
@@ -196,8 +260,9 @@ def _audit(
 ) -> None:
     """One `pr.release_approval` row: the event, the pull request, the state, the reason and the count; of an approval
     also the fingerprint of the passkey (`fingerprint`) and of the order who writes at GitHub (`written_by`). Never the
-    text, a signature or a public key (02-data-model.md section 2.9)."""
-    append_audit(
+    text, a signature or a public key (02-data-model.md section 2.9). Kept back inside `approve`'s `held` block until
+    the next append, which comes after the locks of the order (`audit.chain.hold`), and appended at once elsewhere."""
+    hold(
         connection,
         AuditRow(
             at=now,
@@ -402,9 +467,14 @@ def _stored(connection: Connection, row: tuple[Any, ...], user: UUID, body: Appr
     return connection.execute(_REPEATED, params).fetchone() is not None
 
 
-def _keep(connection: Connection, gesture: tuple[Any, ...]) -> None:
+def _keep(connection: Connection, gesture: tuple[Any, ...], used: bytes) -> None:
     """Store a verified approval; given again with a key that approved before, the stored one stays and still counts,
-    and the new gesture goes to `hub.release_approval_again`, where it adds none."""
+    and the new gesture goes to `hub.release_approval_again`, where it adds none. First its gesture `used` (`_gesture`):
+    one used before, also by a call that committed while this one ran, is refused `key_used`, and the transaction
+    writes nothing of it."""
+    kept = (gesture[6], used, gesture[0], gesture[2], gesture[3], gesture[8])
+    if connection.execute(_GESTURE, kept).fetchone() is None:
+        raise HubError("conflict", detail={"reason": "key_used"})
     added = connection.execute(
         "INSERT INTO hub.release_approval (id, release_id, org_id, wg_id, person_id, credential_id, fingerprint,"
         " signature, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (release_id, fingerprint) DO NOTHING"
@@ -506,10 +576,21 @@ def _order(
             key=f"release-{key}",
             now=scope.now,
         )
+    holding = connection.execute(_HOLDING, {"merge": merge[0], "release": row[0]}).fetchall()
+    owned = any(owner for owner, _not_after in holding)
+    if (owned and merge[14] != "merged") or any(scope.now < not_after for _owner, not_after in holding):
+        # the record of this merge is the order of another release text (`requests._end_proven`,
+        # `requests._MERGED_AT`) that can still be carried out: its merge still decides, or a text that owns it or
+        # refers to it is still valid for the rollout of the merge - one valid approval, one rollout, whatever text asks
+        raise HubError("conflict", detail={"reason": "request_ordered"})
+    # a recorded merge whose every ordering text expired: this text refers to that one record without owning it, so a
+    # valid text can always roll the merge out, and the merge keeps one record (follow-up of #4452, point 3 of the
+    # second analysis); the trigger `release_request_one_rollout` refuses the same in the database to a hub that
+    # still reads the owner alone
     done = connection.execute(
-        "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, updated_at = %s WHERE id = %s"
-        f" RETURNING {_COLUMNS}",
-        (merge[0], scope.now, row[0]),
+        "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, merge_owner = %s, updated_at = %s"
+        f" WHERE id = %s RETURNING {_COLUMNS}",
+        (merge[0], not owned, scope.now, row[0]),
     ).fetchone()
     return cast(tuple[Any, ...], done)
 
@@ -607,6 +688,11 @@ def approve(
     fingerprint = gate.verify_approval(body.signature, release.text, point, rp)
     if not gate.allowlisted(fingerprint):  # a registered key counts only once the device allowlists it
         raise HubError("forbidden", detail={"reason": "key_not_allowlisted"})
+    used = _gesture(body.signature)
+    if connection.execute(_GESTURE_USED, (fingerprint, used)).fetchone() is not None or _used_unparsed(
+        connection, fingerprint, used
+    ):
+        raise HubError("conflict", detail={"reason": "key_used"})  # the same gesture in another encoding
     renews = _renews(connection, row, merged, own=body.act is not None)
     given = _given(connection, row, body, release, fingerprint, user=user, renews=renews)
     if row is None:
@@ -615,37 +701,43 @@ def approve(
     exception.same(connection, row[0], 0 if renews else len(given), excepted)
     count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
-    # the device request before the first audit row, as every other path locks them (`review`, module docstring)
-    released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
-    gesture = (
-        UUID(uuid7(int(now.timestamp() * 1000))),
-        row[0],
-        org,
-        wg,
-        user,
-        b64url_decode(body.credential_id),
-        fingerprint,
-        body.signature,
-        now,
-    )
-    _keep(connection, gesture)
-    exception.store(
-        connection,
-        approval=gesture[0],
-        release=row[0],
-        org=org,
-        wg=wg,
-        person=user,
-        number=release.pull,
-        head=release.head,
-        found=excepted,
-        now=now,
-    )
-    _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
-    if orders:
-        row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
-        if released is not None and body.review is not None:
-            review.keep(connection, row, released, now)
-        by = review.APP if admitted is None else review.PERSON
-        _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
+    # every audit row of the approval is kept back (`held`) until the order took its row locks: the global audit lock
+    # comes last, as in the settlements, which lock a merge request's row and then audit (follow-up of #4452, point 2
+    # of the second analysis: the rollout held the audit lock from its first row and then waited for that row)
+    with held(connection):
+        # the device request before the first audit row, as every other path locks them (`review`, module
+        # docstring); its own audit row is kept back as well (`requests.store.create_request`), and so are those of the
+        # device requests it expires or replaces (`requests.store.audit_state`, Review 1 of #4464)
+        released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
+        gesture = (
+            UUID(uuid7(int(now.timestamp() * 1000))),
+            row[0],
+            org,
+            wg,
+            user,
+            b64url_decode(body.credential_id),
+            fingerprint,
+            body.signature,
+            now,
+        )
+        _keep(connection, gesture, used)
+        exception.store(
+            connection,
+            approval=gesture[0],
+            release=row[0],
+            org=org,
+            wg=wg,
+            person=user,
+            number=release.pull,
+            head=release.head,
+            found=excepted,
+            now=now,
+        )
+        _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
+        if orders:
+            row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
+            if released is not None and body.review is not None:
+                review.keep(connection, row, released, now)
+            by = review.APP if admitted is None else review.PERSON
+            _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
     return Approved(_views(connection, [row], now)[0], released=released)

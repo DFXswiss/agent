@@ -10,9 +10,11 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AGE_CHOICES, ageOf } from '../../src/core/pulls/age';
 import { loadOpenCounts, loadOpenList } from '../../src/core/repos/openCounts';
 import { historyTarget, loadOpenHistory } from '../../src/core/repos/openHistory';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { sealedRow } from '../core/pulls/rows';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { explained } from './explained';
 
@@ -26,6 +28,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 }));
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
+const TASK = '0190f000-0000-7000-8000-000000000001';
 const SLOT = 1_800_000;
 const START = Date.parse('2026-12-22T10:00:00.000Z');
 
@@ -67,9 +70,9 @@ function history(age: string) {
   };
 }
 
-/** The workgroup's links and their figures for an age. */
-const linksOf = (t: TaskWorld, age: string) => ({
-  items: [],
+/** The workgroup's links and their figures for an age; `items` are the rows. */
+const linksOf = (t: TaskWorld, age: string, items: readonly unknown[] = []) => ({
+  items,
   next_cursor: null,
   total: OPEN[age],
   counts: { open: OPEN[age], conflict: 0, untold: 0, waiting: 0, stale: OPEN[age] === 0 ? 0 : 1 },
@@ -79,8 +82,9 @@ const linksOf = (t: TaskWorld, age: string) => ({
   open_people_total: OPEN[age] === 0 ? 0 : 1,
 });
 
-/** A setting of one repository, the chart and the figures of the workgroup's links, each answering per age. */
-function scene(t: TaskWorld) {
+/** A setting of one repository, the chart and the figures of the workgroup's links, each answering per age; `items` are
+ *  the rows of the workgroup's lists. */
+function scene(t: TaskWorld, items: readonly unknown[] = []) {
   const on = (path: string, answer: (age: string) => unknown) =>
     t.client.on(`GET ${path}`, (_body: unknown, target: string) => answer(ageIn(target)));
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
@@ -108,7 +112,7 @@ function scene(t: TaskWorld) {
     next: null,
   }));
   on(`/v1/orgs/${t.org}/pulls/open-history`, history);
-  on(`/v1/workgroups/${t.wg}/pr-links`, (age) => linksOf(t, age));
+  on(`/v1/workgroups/${t.wg}/pr-links`, (age) => linksOf(t, age, items));
 }
 
 /** The targets of the reads of the page. */
@@ -282,7 +286,14 @@ describe('the age filter on the list pages', () => {
     ['w/:wg/pulls/people', 'pulls.people', 'pulls.people.row'],
   ])('counts no rows on %s, and a screen reader hears each age', async (path, testId, first) => {
     const t = await taskWorld();
-    await scene(t);
+    // the open list holds a row, which the page must not count
+    if (testId === 'pulls.all') {
+      const row = taskRow(t, { task_id: TASK }) as TaskRow;
+      putTasks(t.store, [row]);
+      t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: row, sessions: [] }));
+      t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+      scene(t, [await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 } })]);
+    } else scene(t);
     switches(t, true);
     const at = `/o/${t.org}/${path.replace(':wg', t.wg)}`;
     const { router } = mount(t, ROUTES, at);

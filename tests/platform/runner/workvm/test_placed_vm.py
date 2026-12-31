@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import random
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -42,6 +43,7 @@ from ..runplace.test_stream_wiring import context as device_context
 from .kit import TASK, WG, FakeLima, World, session
 from .test_remote_calls_stream import ORG, PLACEMENT, SESSION, Hub
 from .test_remote_processes import AGENT, ECHO
+from .test_remote_shell import tar_of
 
 OTHER = "0193002d-0000-7000-8000-0000000000d2"
 AWAY = HubTransportError("hub_unreachable")
@@ -269,6 +271,40 @@ def test_the_scratch_files_of_a_placement_are_sealed_with_its_tasks_key(world: W
         await shell.close()
         assert sealfile.seal_for(scratch) is None
         await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_the_device_keeps_a_tasks_workspace_contents_after_the_placement(world: World) -> None:
+    """The second push carries almost nothing over the stream, the VM gets it whole, and what stays after the end is
+    sealed and goes with the task's wipe."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        await started(target, reports)
+        shell = source_shell(link)
+        workspace = tar_of({"big.bin": (0o644, random.Random(4).randbytes(3_000_000))})
+        tar = world.tmp / "push.tar"
+        tar.write_bytes(workspace)
+        carried = [0]
+        for _push in range(2):
+            pushed = await shell(["sudo", "-n", jobs.HELPER, "apply", "."], stdin=tar, timeout=30.0, limit=4096)
+            assert pushed.returncode == 0
+            carried.append(sum(len(frame["data"]) for frame in link.data()))
+        tar.unlink()
+        assert world.helper.applied == [(".", workspace)] * 2
+        assert carried[1] > len(workspace)
+        assert carried[2] - carried[1] < 50_000
+        target.follow([])
+        await over(target)
+        await shell.close()
+        assert target.contents is not None
+        assert target.contents.serving == {}
+        (kept,) = world.tmp.iterdir()
+        assert kept == target.contents.tasks[TASK].directory
+        assert TASK in kept.name
+        assert all(path.read_bytes().startswith(sealfile.MAGIC) for path in kept.iterdir())
 
     world.run(body)
 
@@ -1480,6 +1516,73 @@ def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) 
         assert [found.state for found in await records.live(vms.deps.db)] == ["running"]
         (relay,) = relays
         await echoed(relay)
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_stays_while_the_input_of_a_call_moves_on_and_stops_once_it_stands_still(world: World) -> None:
+    """No call runs in the VM while its input travels: every piece is a use, and the last one ages like any other."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        pieces: remote.Input = asyncio.Queue()
+        storing = asyncio.ensure_future(server._stored(pieces))
+        for _ in range(3):
+            world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+            pieces.put_nowait((b"piece", True))
+            await until(lambda: vms.last_call[vm.id] == world.now)
+            assert vm.id not in vms.calls
+            assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        assert await vms.idle_pass() == [vm.id]
+        pieces.put_nowait(None)
+        with pytest.raises(EOFError):
+            await storing
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_stays_while_the_output_of_a_call_moves_on(world: World) -> None:
+    """The call ended in the VM and its large answer travels for longer than the idle time."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        answer, stopped = server._answer, list[list[str]]()
+
+        async def slowly(call: str, kept: Any, put: remote.Put) -> None:
+            async def late(name: str, number: int, plain: bytes) -> None:
+                world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+                stopped.append(await vms.idle_pass())
+                await put(name, number, plain)
+
+            await answer(call, kept, late)
+
+        server._answer = slowly  # type: ignore[method-assign]
+        world.helper.pack = bytes(3 * remote.CHUNK)
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        packed = await shell(argv, stdin=None, timeout=10.0, limit=4 * remote.CHUNK)
+        assert packed.stdout == world.helper.pack
+        assert stopped == [[]] * 4  # three pieces and the close
         target.follow([])
         await over(target)
         await shell.close()

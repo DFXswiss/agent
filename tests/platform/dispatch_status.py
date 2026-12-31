@@ -2,17 +2,13 @@
 tests/platform/test_ci_start_rule.py.
 
 GitHub lists no check run of a `workflow_dispatch` run in a pull request's checks section, so every job of a light
-workflow and every heavy suite reports the end of a dispatched run as a commit status: the step `final` posts the job's
-result, the step `cancel` of a job before a suite's aggregator posts `error` when the run is cancelled, and the step
-`not_run` of the job `cancelled` after the aggregator posts the same `error` when the aggregator ended `skipped` or
-`cancelled` (ADR-2111, amendment of 2026-12-23). No step posts `pending` on a commit without a result, since GitHub
+workflow reports the end of a dispatched run as a commit status: the step `final` posts the job's result. No heavy suite
+posts one, since none runs in the CI (ADR-4554). No step posts `pending` on a commit without a result, since GitHub
 draws it as waiting: that a run goes shows the check run the hub makes for it (ADR-3794). Only where an earlier result
 stands the step `REPLACE_STEP` replaces it by `pending`, so a run that goes is never red by the run before it. Each step
-is pinned whole here; only its context, its `RESULT`, the input `head` of a light workflow, the input `commit` of a
-heavy suite, a `working-directory` (in a job whose default directory does not exist before the checkout), the condition
-of the step `not_run` (`not_run_condition`) and that of the steps of platform-runner.yml (`suite_condition`) differ. The
-status steps of the light jobs run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what happened (#2526);
-the heavy suites keep `STATUS_RUN`.
+is pinned whole here; only its context, its `RESULT` and the input `head` of a light workflow differ. The status steps
+of the light jobs run `LIGHT_RUN` instead of `STATUS_RUN`, so their description says what happened (#2526); the release
+source check keeps `STATUS_RUN`.
 """
 
 from __future__ import annotations
@@ -185,143 +181,14 @@ within seconds."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
-    "cancel": ("Report the cancelled run as a commit status", f"cancelled() && {DISPATCH}", "cancelled"),
     "final": (
         "Report the result of the dispatched run as a commit status",
         f"always() && {DISPATCH}",
         "${{ job.status }}",
     ),
 }
-"""The two status steps by kind: name, condition and `RESULT`. Each holds `github.event_name == 'workflow_dispatch'`,
-so a push or merge queue run posts nothing (in a called run the event is the caller's,
-the dispatch of `heavy-results.yml`)."""
-
-WHOLE_SUITE = "inputs.storage_comparison == ''"
-"""What every status step of platform-runner.yml asks besides: a storage comparison runs no suite and posts no status. A
-called run has no such input, and GitHub's `==` takes a missing value as equal to an empty text."""
-
-
-def suite_condition(name: str, condition: str) -> str:
-    """The condition of a status step of the heavy suite file `name`: `condition`, which ends with `DISPATCH`, in
-    platform-runner.yml with `WHOLE_SUITE` before that end."""
-    if name != "platform-runner.yml":
-        return condition
-    return f"{condition.removesuffix(DISPATCH)}{WHOLE_SUITE} && {DISPATCH}"
-
-
-PERMISSIONS = {"contents": "read", "statuses": "write"}
-"""The job permissions of every job of a heavy suite that posts a status and neither asks for the branch's pull request
-(`BRANCH_JOBS`) nor calls a suite that does (`BRANCH_PERMISSIONS`)."""
-
-BRANCH_STEP = "Refuse a branch that is not the head of an open pull request"
-BRANCH_RUN = r"""refuse() {
-  echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
-  exit 1
-}
-if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
-  refuse "$GITHUB_REF is no branch."
-fi
-for lead in $LEADS; do
-  if [ "$GITHUB_REF_NAME" = "$lead" ]; then
-    echo "$lead gets results of its own, also without a pull request (ADR-3794)."
-    exit 0
-  fi
-done
-# the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
-ask() {
-  gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
-    -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
-      and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
-}
-found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
-  refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
-[[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
-echo "Open pull request: ${found//$'\n'/, }"
-"""
-"""The one script with which every heavy workflow refuses, before it checks anything out, a ref whose run no pull
-request would show (ADR-3794 point 9); tests/platform/test_due_tests_workflow.py runs it."""
-LEADS = "develop staging main"
-"""The branches that need no pull request: the suites give them results of their own. `due-tests.yml` names none."""
-CALLED_CONDITION = "inputs.commit == ''"
-"""A run that `heavy-results.yml` calls is not asked again: its own first job was, and it tests a commit of develop."""
-BRANCH_JOBS: dict[str, tuple[str, ...]] = {
-    "due-tests.yml": ("due-tests",),
-    "heavy-results.yml": ("commit",),
-    "platform-guest-linux.yml": ("guest-linux", "linux-root"),
-    "platform-hub-volume.yml": ("volume",),
-    "platform-runner.yml": ("plan",),
-    "platform-web-e2e.yml": ("vitest", "shard"),
-    "platform-web.yml": ("web", "vitest", "e2e-static"),
-    "test.yml": ("shard",),
-}
-"""The jobs of each heavy workflow that begin with the step: every one that waits for no other job, so nothing runs
-before it."""
-BRANCH_PERMISSIONS = {"contents": "read", "pull-requests": "read", "statuses": "write"}
-"""The job permissions of a job of a heavy suite with the step, and of every job that calls a suite with it."""
-
-
-def branch_step(name: str, job: dict[str, Any]) -> dict[str, Any]:
-    """The exact first step of the heavy workflow file `name` in its job `job`, as the YAML loads it. A storage
-    comparison may run anywhere: it measures the runner's disk, ends red by design and is no result of the suite."""
-    step: dict[str, Any] = {"name": BRANCH_STEP}
-    if name in HEAVY_STEPS:
-        step["id"] = "branch"
-    if name not in ("due-tests.yml", "heavy-results.yml"):
-        step["if"] = CALLED_CONDITION + (f" && {WHOLE_SUITE}" if name == "platform-runner.yml" else "")
-    if needs_workdir(job):
-        step["working-directory"] = "."
-    env = {"GH_TOKEN": "${{ github.token }}", "LEADS": "" if name == "due-tests.yml" else LEADS}
-    return {**step, "env": env, "run": BRANCH_RUN}
-
-
-def not_refused(name: str) -> str:
-    """The condition besides of a step that posts the result of a suite, and of the aggregator's step that takes an
-    earlier one off: a refused start ran nothing, and its commit may be the head of a pull request on another branch, so
-    it posts no red there and leaves the result that stands (ADR-3794). A run is refused when one of its first jobs was
-    and none accepted the branch; one whose first jobs all ended before they asked is not, so it posts its red."""
-    if name not in AGGREGATORS:
-        return OWN_ACCEPTED
-    jobs = BRANCH_JOBS[name]
-    none = " && ".join(f"needs.{job}.outputs.branch != 'failure'" for job in jobs)
-    if not says_accepted(name):
-        return none
-    accepted = [f"needs.{job}.outputs.accepted == 'yes'" for job in jobs]
-    return f"({' || '.join([f'({none})' if len(jobs) > 1 else none, *accepted])})"
-
-
-OWN_ACCEPTED = "(steps.branch.outcome == 'success' || inputs.commit != '')"
-"""What a job that asks for the branch wants of its own answer before it posts a result: a cancel can end the job before
-it asked, and another first job may have been refused by then. A suite with an aggregator leaves that case to its last
-job, which knows every answer; a job without one posts nothing, as when it is cancelled in the queue. A run that names
-its commit does not ask."""
-SHARDED = frozenset({("test.yml", "shard"), ("platform-web-e2e.yml", "shard")})
-"""The first jobs with a matrix. Each shard asks for the branch itself, and the job's output is that of the last shard
-that says something: so `branch` alone would call a run refused whose first shard ran and whose last one was refused."""
-
-
-def says_accepted(name: str) -> bool:
-    """Whether the first jobs of the suite file `name` say apart that they accepted the branch: several ask there."""
-    return any(file == name for file, _job in SHARDED)
-
-
-def none_accepted(name: str) -> str:
-    """The condition of the step that ends an aggregator before its checkout: a missing output is no acceptance."""
-    return " && ".join(f"needs.{job}.outputs.accepted != 'yes'" for job in BRANCH_JOBS[name])
-
-
-def branch_outputs(name: str, job_name: str) -> dict[str, str]:
-    """The outputs of a first job by which the jobs after it know whether the branch was refused. An empty output
-    replaces none of another shard (GitHub's workflow syntax, "Using job outputs in a matrix job"). A job or shard that
-    ended before it asked says neither, so it hides no refusal of another one and accepts nothing; a run that
-    `heavy-results.yml` calls names its commit and does not ask."""
-    assert job_name in BRANCH_JOBS[name]
-    if not says_accepted(name):
-        return {"branch": "${{ steps.branch.outcome }}"}
-    return {
-        "branch": "${{ steps.branch.outcome == 'failure' && 'failure' || '' }}",
-        "accepted": "${{ (steps.branch.outcome == 'success' || inputs.commit != '') && 'yes' || '' }}",
-    }
-
+"""The status step by its kind: name, condition and `RESULT`. It holds `github.event_name == 'workflow_dispatch'`, so a
+push or merge queue run posts nothing."""
 
 STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
 
@@ -348,147 +215,21 @@ STATIC_RESULT = (
 also when a later step of it fails or it is cancelled after that; `cancelled` when it was cancelled before; else
 `failure`."""
 
-HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
-    "test.yml": {
-        "shard": ("test (workflow_dispatch)", ("cancel",)),
-        "pytest": ("test (workflow_dispatch)", ("final",)),
-        "cancelled": ("test (workflow_dispatch)", ("not_run",)),
-    },
-    "platform-runner.yml": {
-        "plan": ("platform-runner (workflow_dispatch)", ("cancel",)),
-        "runner": ("platform-runner (workflow_dispatch)", ("cancel",)),
-        "realhub": ("platform-runner (workflow_dispatch)", ("cancel",)),
-        "combine": ("platform-runner (workflow_dispatch)", ("final",)),
-        "cancelled": ("platform-runner (workflow_dispatch)", ("not_run",)),
-    },
-    "platform-guest-linux.yml": {
-        "guest-linux": ("platform-guest-linux / guest-linux (workflow_dispatch)", ("final",)),
-        "linux-root": ("platform-guest-linux / linux-root (workflow_dispatch)", ("final",)),
-    },
-    "platform-web.yml": {
-        "web": ("platform-web / web (workflow_dispatch)", ("final",)),
-        "vitest": ("platform-web / vitest (workflow_dispatch)", ("final",)),
-        "e2e-static": ("platform-web / e2e static (workflow_dispatch)", ("final",)),
-    },
-    "platform-web-e2e.yml": {
-        "vitest": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
-        "shard": ("platform-web-e2e (workflow_dispatch)", ("cancel",)),
-        "merge": ("platform-web-e2e (workflow_dispatch)", ("final",)),
-        "cancelled": ("platform-web-e2e (workflow_dispatch)", ("not_run",)),
-    },
-}
-"""Each heavy suite's jobs with their context and status steps: a suite with an aggregator (`pytest`, `combine`,
-`merge`, which runs unless the run was cancelled and fails when a job before it did not pass) has one context, set by
-the aggregator; each job before the aggregator posts `error` when the run is
-cancelled, and the job `cancelled` after the aggregator posts it when the run was cancelled before the aggregator
-started (`CANCELLED_JOB`). `platform-web` and `platform-guest-linux` have no aggregator, so each of their jobs has a
-context of its own. A status step is a job's last step."""
-
 REPLACE_STEP = "An earlier result counts no longer while this run goes"
 AGAIN = "github.run_attempt > 1"
 """What the step asks besides in a job that other jobs of its run precede: they took the earlier result off, unless a
 person repeats the failed jobs alone."""
 
 
-def replace_step(contexts: str, condition: str, *, head_input: bool = False, workdir: bool = False) -> dict[str, Any]:
+def replace_step(contexts: str, condition: str) -> dict[str, Any]:
     """The exact step that replaces an earlier result of `contexts`, one a line, by `pending`, as the YAML loads it."""
-    step: dict[str, Any] = {"name": REPLACE_STEP, "if": condition}
-    if workdir:
-        step["working-directory"] = "."
-    env = {"GH_TOKEN": "${{ github.token }}", "CONTEXTS": contexts}
-    if head_input:
-        env["HEAD_INPUT"] = "${{ inputs.head }}"
-    env["COMMIT"] = "${{ github.sha }}" if head_input else "${{ inputs.commit || github.sha }}"
-    return {**step, "env": env, "run": REPLACE_RUN}
-
-
-def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
-    """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
-    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The
-    aggregator also runs after a refused start, which posts no result, so there the step leaves the earlier one
-    (`not_refused`). A suite that platform-runner.yml calls also takes off the result of that suite, whose own first job
-    a repeat may leave out."""
-    if job_name == CANCELLED_JOB:
-        return []
-    context = HEAVY_STEPS[name][job_name][0]
-    if name == "platform-guest-linux.yml":
-        context += "\n${{ inputs.suite }}\n"
-    condition = suite_condition(name, DISPATCH)
-    if job_name == AGGREGATORS.get(name):
-        condition = f"{not_refused(name)} && {condition}"
-    if job_name not in BRANCH_JOBS[name]:
-        condition = f"{AGAIN} && {condition}"
-    return [replace_step(context, condition, workdir=workdir)]
-
-
-CALLERS = {
-    ("platform-runner.yml", "guest-linux"): "./.github/workflows/platform-guest-linux.yml",
-}
-"""Jobs of a heavy suite that call a suite: they grant `BRANCH_PERMISSIONS`, since a called workflow gets no more."""
-
-
-AGGREGATORS = {"test.yml": "pytest", "platform-runner.yml": "combine", "platform-web-e2e.yml": "merge"}
-"""The aggregator of each heavy suite that has one: it runs only when the run was not cancelled (`!cancelled()`)."""
-
-CANCELLED_JOB = "cancelled"
-"""The last job of a suite with an aggregator (ADR-2111, amendment of 2026-12-23). A run cancelled after every job
-before the aggregator ended but before the aggregator started skips the aggregator, and no job of the suite runs any
-more to post its `cancel` step, so the head would keep the result of an earlier run. This job needs the aggregator and
-the first jobs, which say whether the branch was refused, and runs in every dispatched run (`always()`), also a
-cancelled one, so it never stands skipped next to a passed suite.
-Its one step (kind `not_run`) is the `cancel` step with another condition: the branch was not refused and the aggregator
-ended `skipped` or `cancelled` - skipped when the run was cancelled before GitHub queued it (its one condition is
-`!cancelled()`), cancelled when the run was cancelled while it was queued or running (a running aggregator posts the
-same `error` itself, so a second post changes nothing). A job that starts after the cancel does not see it in
-`cancelled()`, since that function reads the job's own status;
-the aggregator's result is set before this job starts. It covers a suite's own run and the run
-`heavy-results.yml` calls alike."""
-
-
-def not_run_condition(name: str) -> str:
-    """The condition of the step of kind `not_run` in the suite file `name`: its aggregator ended without running to its
-    result, `skipped` or `cancelled`, and the branch was not refused."""
-    result = f"needs.{AGGREGATORS[name]}.result"
-    ended = f"({result} == 'skipped' || {result} == 'cancelled')"
-    return suite_condition(name, f"{ended} && {not_refused(name)} && {DISPATCH}")
-
-
-def cancel_condition(name: str, job_name: str) -> str:
-    """The condition of the step of kind `cancel` in the job `job_name` of the suite file `name`: a job that asks for
-    the branch posts only when it accepted it (`OWN_ACCEPTED`); the other jobs start only after such a job passed."""
-    condition = suite_condition(name, STEPS["cancel"][1])
-    if job_name not in BRANCH_JOBS[name]:
-        return condition
-    return condition.replace("cancelled()", f"cancelled() && {OWN_ACCEPTED}", 1)
-
-
-def final_condition(name: str) -> str:
-    """The condition of the step of kind `final` in the suite file `name`, which a refused start skips."""
-    condition = suite_condition(name, STEPS["final"][1])
-    return condition.replace("always()", f"always() && {not_refused(name)}", 1)
-
-
-def heavy_step(name: str, job_name: str, kind: str, *, workdir: bool = False) -> dict[str, Any]:
-    """The exact status step of `kind` of the job `job_name` of the heavy suite file `name`: kind `not_run` is the
-    `cancel` step on the condition `not_run_condition`."""
-    context = HEAVY_STEPS[name][job_name][0]
-    step = status_step("cancel" if kind == "not_run" else kind, context, workdir=workdir, called=True)
-    if kind == "final":
-        return {**step, "if": final_condition(name)}
-    return {**step, "if": not_run_condition(name) if kind == "not_run" else cancel_condition(name, job_name)}
-
-
-def cancelled_job(name: str) -> dict[str, Any]:
-    """The job `CANCELLED_JOB` of the heavy suite file `name`, as the YAML loads it."""
-    return {
-        "name": "cancelled run",
-        "needs": [*BRANCH_JOBS[name], AGGREGATORS[name]],
-        "if": f"${{{{ always() && {DISPATCH} }}}}",
-        "runs-on": "ubuntu-latest",
-        "permissions": dict(PERMISSIONS),
-        "timeout-minutes": 2,
-        "steps": [heavy_step(name, CANCELLED_JOB, "not_run")],
+    env = {
+        "GH_TOKEN": "${{ github.token }}",
+        "CONTEXTS": contexts,
+        "HEAD_INPUT": "${{ inputs.head }}",
+        "COMMIT": "${{ github.sha }}",
     }
+    return {"name": REPLACE_STEP, "if": condition, "env": env, "run": REPLACE_RUN}
 
 
 RELEASE_SOURCE = ("platform-release-source.yml", "source")
@@ -577,9 +318,9 @@ def light_replace(job_name: str) -> list[dict[str, Any]]:
     again = "" if job_name == BEGIN else f"{AGAIN} && "
     check = LIGHT_CONTEXTS[("platform-pr-check.yml", "check")]
     dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == BEGIN else check
-    develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}", head_input=True)
+    develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}")
     return [
-        replace_step(dispatched, again + DISPATCH, head_input=True),
+        replace_step(dispatched, again + DISPATCH),
         {**develop, "name": DEVELOP_REPLACE_STEP},
     ]
 
@@ -633,26 +374,16 @@ def release_source_not_judged() -> dict[str, Any]:
     }
 
 
-def status_step(
-    kind: str, context: str, *, head_input: bool = False, workdir: bool = False, called: bool = False
-) -> dict[str, Any]:
-    """The exact status step of `kind` for `context`, as the YAML loads it. A heavy suite (`called`) posts on the commit
-    its caller names (`heavy-results.yml`), which is the one it tests, else on the run's own."""
+def status_step(kind: str, context: str, *, head_input: bool = False) -> dict[str, Any]:
+    """The exact status step of `kind` for `context`, as the YAML loads it; it posts on the run's own commit."""
     name, condition, result = STEPS[kind]
     step: dict[str, Any] = {"name": name, "if": condition}
-    if workdir:
-        step["working-directory"] = "."
     env = {"GH_TOKEN": "${{ github.token }}", "CONTEXT": context, "RESULT": result}
     if head_input:
         env["HEAD_INPUT"] = "${{ inputs.head }}"
-    step["env"] = env | {"COMMIT": "${{ inputs.commit || github.sha }}" if called else "${{ github.sha }}"}
+    step["env"] = env | {"COMMIT": "${{ github.sha }}"}
     step["run"] = STATUS_RUN
     return step
-
-
-def needs_workdir(job: dict[str, Any]) -> bool:
-    """A job whose default working directory is set: it may not exist before the checkout or after a failed one."""
-    return bool(((job.get("defaults") or {}).get("run") or {}).get("working-directory"))
 
 
 PARTS_RESULT = "${{ contains(needs.*.result, 'cancelled') && 'cancelled' || job.status }}"
@@ -688,5 +419,4 @@ def static_result() -> dict[str, Any]:
 
 def all_contexts() -> frozenset[str]:
     """Every context a status step or the gate posts."""
-    heavy = {context for jobs in HEAVY_STEPS.values() for context, _kinds in jobs.values()}
-    return frozenset(LIGHT_CONTEXTS.values()) | {STATIC_CONTEXT} | frozenset(heavy)
+    return frozenset(LIGHT_CONTEXTS.values()) | {STATIC_CONTEXT}

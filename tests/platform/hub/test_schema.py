@@ -130,6 +130,10 @@ NOT_PULL_REQUEST_PREFIXES = (
     # a pull request a person named for an act of their own outside the kept repositories, `person_pull` and its index
     # (ADR-3819, migration 20261228191500_person_acts_any_repository): only the facts the act pins, for that person
     "person_pull",
+    # the pull requests of the other repositories of a GitHub owner with an active webhook, `covered_pull` and
+    # `covered_pull_shown` with their indexes, for display only and in the clear like those of the core repositories
+    # (ADR-4518, migration 20261230120622_covered_pulls)
+    "covered_pull",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -319,6 +323,16 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # 20261229050500_condition_totals)
             ("person_act_passed_over_total",),
             ("release_own_conditions_total",),
+            # the gesture of a release approval, also one the previous hub code inserts (follow-up of #4452, migration
+            # 20261230080000_release_gesture)
+            ("release_gesture_kept",),
+            ("release_gesture_r",),
+            # one valid release text rolls a merge out, also when the previous hub code writes it (follow-up of
+            # #4464, migration 20261230215000_release_request_one_rollout)
+            ("release_request_one_rollout",),
+            # a rollout writes no second record of a merge, also when the previous hub code writes it (follow-up of
+            # #4464, migration 20261230215100_merge_request_one_rollout_record)
+            ("merge_request_one_rollout_record",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
@@ -826,6 +840,10 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
+        "release_gesture_kept",  # migration 20261230080000_release_gesture
+        "release_gesture_r",
+        "release_request_one_rollout",  # migration 20261230215000_release_request_one_rollout
+        "merge_request_one_rollout_record",  # migration 20261230215100_merge_request_one_rollout_record
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

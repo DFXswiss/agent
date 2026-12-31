@@ -90,6 +90,7 @@ CALLS: dict[str, Call] = {
     "GET /v1/orgs/{org}/costs/people/{user}": Call("writer", "costs", answer={"tasks": ..., "models": ...}),
     "GET /v1/orgs/{org}/pulls/changes": Call("writer", "pull", answer={"changes": ...}),
     "GET /v1/orgs/{org}/pulls/ignores": Call("writer", "ignored", answer={"ignores": ...}),
+    "GET /v1/orgs/{org}/pulls/states": Call("writer", "pull", answer={"pulls": ..., "repos": ...}),
     "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}": Call(
         "writer", "pull", answer={"head_sha": ..., "head_records": ...}
     ),

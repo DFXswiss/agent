@@ -1276,6 +1276,7 @@ fresh VM), never in the work VM; the required checks of a public repository's pu
 A test run, a check of `.agent/ci.json` and a central build rule may ask for at most 5280 seconds (`timeout_seconds`): their VM lives 90 minutes from its start, the last 2 minutes kept for the output and the deletion, so a larger value is refused with a message that names the limit, never cut (ADR-1849).
 The one exception is `.agent/ci.json`: a value from 5281 to 21600, the maximum before that limit, is read as 5280.
 While the switch `test_run_files` is on, a run can hand over named result files (`files`) and a later run of the same task gets them (`files_from`), for example to combine the coverage of a split suite; the files stay sealed on the session's device and the operation's result shows their counts (ADR-2488).
+A session of the same task on that device can also bring them into its workspace (`workvm_sync` with direction `from_run`), for example to commit rendered images (ADR-4574).
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
@@ -1399,7 +1400,7 @@ It reads the pull request as the hub keeps it, asks for exactly that head and ba
 It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
-The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (the organization's setting: `repo merge-rule list`), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1438,7 +1439,8 @@ agent-platform pr ready <owner>/<name>#<n> --own-account            # out of dra
 agent-platform pr merge --all --repo <owner>/<name>                 # every open pull request of the repository that is no draft and no release: merged, blocked, pending, unclear, ended
 ```
 
-**Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
+**Start checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts light checks of exactly one head as the comment `/agent-ci run <head sha> <check> ...` does - each `--check` of the base's `.agent/ci.json`, at least one.
+No heavy check runs in the CI, on no order either: one that names it is refused `unknown_check` (ADR-4552).
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
 The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason and, as `next`, what to do about it.
 It serves every pull request the hub keeps, also one in a repository no organization of yours lists that a session created; the checks then belong to the workgroup of that session, which the command finds by itself.
@@ -1446,29 +1448,29 @@ An admin of the organization starts checks in every workgroup of it that is not 
 Pass over the review only on your user's explicit order.
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
-A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
+A check that ended runs again by a plain start only when its status is `error` (also a cancelled one).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`, `not_from_session`, `pull_request_left`).
 `waiting=head_not_synced` means that the controller does not follow the head, a draft, and that a start does not make it; the line below the list says what does.
 `unserved` means that a CI controller does not serve the repository: start its own GitHub workflows instead.
 `--before` with the page's `next` shows older ones.
-Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
-Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
+Start checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 
 ```
-agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
+agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named light checks of exactly that head; --wg <wg_id>
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --rerun --check <check>  # run an ended check again whatever its end was (task ci-rerun reads the names from the run)
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --past-review --check <check>  # admins: although the Review 1 of that head is missing
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```
 
 **Start and re-run GitHub workflows** (contracts/changes/WORKFLOW-RUNS.md): `workflow-run start` has the hub start a permitted workflow, `workflow-run rerun` has it run a finished run again (the failed jobs; `--all`: every job).
-Use them for what a task cannot start itself: a missing heavy suite on the head of develop, staging or main, or a red run there whose cause is gone.
+Use them for what a task cannot start itself, such as a red light check on develop, staging or main whose cause is gone.
+No heavy suite starts this way, on no branch and on no order: heavy runs never happen in the CI (ADR-4554), which only checks their rows.
 `workflow-run list` shows which workflows of a repository are permitted on which branches (`pull`: the branch of an open pull request) and the newest runs the hub keeps.
 No workflow whose name holds deploy, release, prd, prod, production or publish is ever permitted.
 On develop, staging and main you need your user's admin right in the organization; on the branch of a pull request write rights in a workgroup of its task are enough.
 On the branch of a pull request nothing starts or runs again before a clean Review 1 of its current head (`review1_missing`), nor while another orchestrator of your user leads the pull request (`led_by_other`).
-One heavy run at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
+One run that is no light check at a time holds a branch, whoever started it: a second one is refused (`run_active`) with the `run_id` or the `request` in its way; wait for its end instead of asking again and again.
 `runs_unknown` means that the hub's copy of the runs is not current, `head_unknown` the same of the pull request, and `not_the_head` that its head moved: ask again later.
 A re-run keeps the inputs of its run: one the hub cannot vouch for is refused (`inputs_unknown`), so start the workflow anew.
 The hub stores a request at once and sends it within seconds, at most once: `workflow-run show` tells `queued`, `sent` with the run, `refused` with the reason, or `unsettled` (GitHub may have started it: look at `workflow-run list` before you ask anew).
@@ -1479,7 +1481,7 @@ In a repository the hub does not coordinate but its GitHub installation reaches,
 
 ```
 agent-platform workflow-run list --repo <owner>/<name> --branch develop     # permitted workflows with their branches, the newest kept runs; --org <org_id>
-agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop  # one start; --key <key> repeats a request, --org <org_id>
+agent-platform workflow-run start --repo <owner>/<name> --workflow platform-static.yml --branch <branch>  # one start; --key <key> repeats a request, --org <org_id>
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>      # the failed jobs of a finished run again; --all: every job
 agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id> --own-account  # with your user's own GitHub account, in every repository; they confirm it with their passkey
 agent-platform workflow-run show <request_id>                               # state, reason and the run it made
@@ -1660,10 +1662,20 @@ says what `since` is: `conflict` (since the conflict became untold - its first r
 base moved keeps that time unless a session was told of the one before), `read` (the last read) or `linked` (the link
 was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
-The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137), read from GitHub by the hub's own reader.
-Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, or `not_configured`; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
-`status_error` names what the hub could not read: `throttled` or `not_configured` (the row is shown as the hub last read it), `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` (the hub keeps the repository, but no row of that number yet), `not_kept` (the hub keeps no state row of the repository: only the core repositories have one, see below).
-The row behind `merge_state` exists only for the core repositories, and no device reads a repository instead.
+The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137) and of its covered repositories, read from GitHub by the hub's own reader.
+A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
+Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
+`pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
+It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
+The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
+A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).
+The hub names a covered repository it cannot read, or not yet, to an admin of the organization only; for anybody else its pull requests are `not_kept`.
+Everybody gets the numbers: `unreadable_total` counts the repositories the hub cannot read and `pending_total` those it has not read completely yet.
+Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, `not_configured`, or `failing` for a covered repository whose newest read failed; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
+`status_error` names what the hub could not read: `throttled`, `not_configured` or `failing` (the row is shown as the hub last read it), a reason of `unread`, `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` or `not_kept`.
+`no_row` means that the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones.
+`not_kept` means that the repository is neither a core nor a covered one, so the hub keeps no state row of it.
+No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
@@ -1701,7 +1713,7 @@ Follow
 it with `task follow`.
 The command refuses a pull request whose state in the hub shows no conflict (`pr_no_conflict` with the `reason`:
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
-`status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
+`status_error` as `reason` and the `state_line`; so for every pull request outside the core repositories) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
 The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than Markdown and CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 

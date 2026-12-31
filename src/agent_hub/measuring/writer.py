@@ -9,9 +9,10 @@ when there is one, and develop: so it merges develop without a conflict, and not
 request, whatever the branch held.
 
 The commit names no author, so GitHub makes it the App's and signs it; one GitHub did not verify never reaches the
-branch. Every step reads before it writes, so a pass that broke off is taken up by the next one: a commit without its
+branch. `write` reads before each step, so a pass that broke off is taken up by the next one: a commit without its
 branch is unreachable, a branch at the commit the hub kept for this run (`Proposal`) gets no second one while the run
-would write the same, and a branch without its pull request gets it.
+would write the same, and a branch without its pull request gets it. `finish` ends the refresh of an open pull request
+that broke off, from what the hub kept, and reads nothing at GitHub (E-93).
 """
 
 from __future__ import annotations
@@ -49,6 +50,8 @@ class Client(Protocol):
         self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
     ) -> Any: ...
 
+    def kept(self, commit: str, number: int) -> None: ...
+
 
 @dataclass(frozen=True)
 class Standing:
@@ -74,13 +77,13 @@ Text = Callable[[Mapping[str, tuple[str, ...]]], tuple[str, str]]
 @dataclass(frozen=True)
 class Proposal:
     """What a run says of its rows, and the commit an earlier pass of it wrote (`commit`). `keep` takes the ID of a new
-    commit before the branch moves to it, so that a later pass knows it as the hub's own, whoever else could write one
-    that looks the same."""
+    commit and the text of its pull request before the branch moves to it, so that a later pass knows it as the hub's
+    own, whoever else could write one that looks the same, and can say what it holds."""
 
     message: str
     text: Text
     commit: str | None
-    keep: Callable[[str], None]
+    keep: Callable[[str, str], None]
 
 
 def _verified(commit: Mapping[str, Any]) -> bool:
@@ -111,11 +114,6 @@ class Repository:
         found = self._ask("commit", "GET", f"git/commits/{commit}")
         return bool(found["tree"]["sha"] == tree and [parent["sha"] for parent in found["parents"]][-1:] == [base])
 
-    def follows(self, commit: str, head: str) -> bool:
-        """Whether the commit the hub wrote is the one it made to follow this head of the branch (`_commit`)."""
-        found = self._ask("commit", "GET", f"git/commits/{commit}")
-        return [parent["sha"] for parent in found["parents"]][:-1] == [head]
-
     def _list(self, path: str, ref: str) -> tuple[str, bool]:
         """The text of the list and whether it has the folder of its entries (ADR-3245): the directory both are in
         names them in one request."""
@@ -142,17 +140,13 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        files, newer = [], {}
-        for path, lines in changes.items():
-            held, entries = self._list(path, standing.base)
-            carried = carry(held, lines, entries=entries)
-            newer[path] = carried.newer
-            files.append({"path": path, "mode": "100644", "type": "blob", "content": carried.text})
+        texts, newer = self._carried(standing.base, changes)
         if all(len(newer[path]) == len(lines) for path, lines in changes.items()):
             raise NotWritten(NOTHING_CHANGED)
+        files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        commit = self._commit(standing, tree, proposal)
         title, body = proposal.text(newer)
+        commit = self._commit(standing, tree, proposal, body)
         said = {"title": title, "body": body}
         if standing.number is not None:
             self._ask("pull", "PATCH", f"pulls/{standing.number}", json=said)
@@ -160,22 +154,46 @@ class Repository:
         opened = self._ask("pull", "POST", "pulls", json={**said, "head": BRANCH, "base": BASE, "draft": False})
         return Written(commit, int(opened["number"]))
 
-    def _commit(self, standing: Standing, tree: str, proposal: Proposal) -> str:
-        """The commit with these files at the head of the branch, written unless the one of this run stands there."""
+    def finish(self, number: int, commit: str, title: str, body: str) -> None:
+        """Bring the branch to `commit`, a commit of the hub's own that follows its head or is it already, and then
+        write the text of the open pull request `number`. GitHub refuses the first step when somebody else's commit is
+        the head or the branch is gone, so no text is ever written for another head, and nothing is read for it."""
+        self.client.kept(commit, number)
+        self._move(commit)
+        self._ask("pull", "PATCH", f"pulls/{number}", json={"title": title, "body": body})
+
+    def _carried(
+        self, base: str, changes: Mapping[str, Sequence[Change]]
+    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]]]:
+        """The text of each file with its changed lines on this head of develop, and the rows that are newer there."""
+        texts, newer = {}, {}
+        for path, lines in changes.items():
+            held, entries = self._list(path, base)
+            carried = carry(held, lines, entries=entries)
+            texts[path], newer[path] = carried.text, carried.newer
+        return texts, newer
+
+    def _move(self, commit: str) -> None:
+        """Move the branch forward to the commit, never by force."""
+        self._ask("branch", "PATCH", f"git/refs/heads/{BRANCH}", json={"sha": commit, "force": False})
+
+    def _commit(self, standing: Standing, tree: str, proposal: Proposal, body: str) -> str:
+        """The commit with these files at the head of the branch, written unless the one of this run stands there;
+        `body` is the text of its pull request."""
         own = standing.branch is not None and standing.branch == proposal.commit
         if standing.branch is not None and own and self._current(standing.branch, tree, standing.base):
             return standing.branch
         parents = [standing.base] if standing.branch is None else [standing.branch, standing.base]
-        body = {"message": proposal.message, "tree": tree, "parents": parents}
-        made = self._ask("commit", "POST", "git/commits", json=body)
+        sent = {"message": proposal.message, "tree": tree, "parents": parents}
+        made = self._ask("commit", "POST", "git/commits", json=sent)
         if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
-        proposal.keep(commit)
+        proposal.keep(commit, body)
         if standing.branch is None:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:
-            self._ask("branch", "PATCH", f"git/refs/heads/{BRANCH}", json={"sha": commit, "force": False})
+            self._move(commit)
         return commit
 
 

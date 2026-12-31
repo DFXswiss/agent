@@ -58,7 +58,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, append_audit
+from agent_hub.audit.chain import MAX_DETAIL_TEXT, AuditRow, hold
 from agent_hub.automerge.rules import checks as rules
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -69,7 +69,7 @@ from agent_hub.mergepolicy.assess import assess
 from agent_hub.mergepolicy.inputs import GATE_ASKED, GATE_STATUS, KEY
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.orgs import rights
-from agent_hub.pulls.derive import FAILURE
+from agent_hub.pulls.derive import APART, FAILURE
 from agent_hub.release import gate as release_gate
 from agent_hub.release import merge_word
 from agent_hub.release import rules as github
@@ -130,7 +130,7 @@ _STORED = (
     " SELECT n.id, n.fingerprint, n.person_id, n.at FROM hub.release_approval_again n WHERE n.release_id = r.id) u"
     " ORDER BY u.fingerprint, u.at DESC, u.id DESC) k ORDER BY k.at DESC, k.id DESC LIMIT %(keys)s) g"
     " LEFT JOIN hub.release_exception e ON e.approval_id = g.id AND e.head = r.head"
-    " WHERE r.merge_request_id = %(id)s AND r.org_id = %(org)s AND r.state = 'ordered'"
+    " WHERE r.merge_request_id = %(id)s AND r.org_id = %(org)s AND r.state = 'ordered' AND r.merge_owner"
 )
 """The ordered release of a merge request: the newest approval of each of its last `gate.REQUIRED` keys, also one given
 again, with its own exception (the few approvals of one release by their indexes, the exception by its unique key)."""
@@ -233,10 +233,11 @@ _Newest = dict[tuple[str, str], dict[str | None, int]]
 
 
 def _newest(rows: Iterable[Sequence[Any]]) -> _Newest:
-    """The highest ID of the check runs by commit and name: of each workflow, and of all under None."""
+    """The highest ID of the check runs by commit and name: of each workflow, and of all under None. A run that does not
+    prove who posted it (`pulls.derive.apart`) is in neither, so it replaces no other one."""
     found: _Newest = {}
     for sha, kind, workflow, name, _status, _conclusion, ident in rows:
-        if kind == "check_run":
+        if kind == "check_run" and not workflow.startswith(APART):
             by_workflow = found.setdefault((sha, name), {})
             for key in (workflow, None):
                 by_workflow[key] = max(ident, by_workflow.get(key, ident))
@@ -246,13 +247,16 @@ def _newest(rows: Iterable[Sequence[Any]]) -> _Newest:
 def _counts(row: Sequence[Any], newest: _Newest, required: Collection[str]) -> bool:
     """A check run or status that is a result of its commit: not the hub's own status unless GitHub requires it
     (`required`), no placeholder, no canceller's skipped job and no run a newer one of its name on the same commit
-    replaced (`pulls.derive`): of its workflow, or where one of the two names none."""
+    replaced (`pulls.derive`): of its workflow, or where one of the two names none. No run replaces one that does not
+    prove who posted it (`pulls.derive.apart`)."""
     sha, kind, workflow, name, status, conclusion, ident = row
     if kind == "status":
         return name not in rules.HUB_STATUSES or name in required
     run = {"name": name, "status": status, "conclusion": conclusion}
     if kind != "check_run" or rules.documented_skip(run, frozenset()):
         return False
+    if workflow.startswith(APART):
+        return True
     known = newest[(sha, name)]
     others = (known[workflow], known.get("", ident)) if workflow else (known[None],)
     return bool(ident >= max(others))
@@ -590,7 +594,9 @@ def store(
     )
     texts = audited([f"{check.state}: {check.name}" for check in found.checks])
     for part, text in enumerate(texts, start=1):
-        append_audit(
+        # kept back inside the approval's held block, so the global audit lock comes after the order's row locks
+        # (`agent_hub.release.approvals.approve`; follow-up of #4452, point 2 of the second analysis)
+        hold(
             connection,
             AuditRow(
                 at=now,

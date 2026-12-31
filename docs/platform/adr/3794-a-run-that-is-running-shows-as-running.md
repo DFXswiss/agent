@@ -6,6 +6,7 @@ It amends [ADR-2915](2915-the-state-of-the-light-checks-on-the-pull-page.md): th
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3: the role `coordinator` gets the operation `run.display`, which writes check runs that only show something.
 It amends [ADR-2968](2968-the-heavy-tests-a-branch-touches-run-on-one-github-runner.md) point 1, [ADR-863](863-heavy-suites-only-by-manual-start.md) and [ADR-889](889-one-ci-start-rule.md): a heavy workflow starts only on the branch of an open pull request, with the exceptions of point 9.
 It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md), [ADR-957](957-fewer-ci-runs-per-head.md), [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md) and [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md).
+Point 9 is ended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the heavy workflows it names are removed.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -67,6 +68,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    The ID or the slug alone names the App, but nothing the check run or its check suite names may contradict it: then the check run counts as a check.
+   Since nothing proves who posted such a check run, the hub lets it neither replace another App's run of its name nor be replaced (#4560).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
    Two of them ask GitHub only for the ID of the check suite's App and so cannot see what contradicts it: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).
@@ -107,7 +109,8 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    - every name that ends with ` (workflow_dispatch)`.
 
    A change of a check run names it again, so it can never turn the approval's own check run green.
-   The catalogue still refuses `checks: write` for every operation but this one and those of the role `approval`.
+   The catalogue still refuses `checks: write` for every operation but this one, `ci.checks` and those of the role `approval`.
+   `ci.checks` writes the results of the hub's own CI controller and no display ([ADR-4550](4550-the-ci-controllers-checks-show-as-running.md)); it refuses `agent/light-checks` and every name `run.display` may write.
    A workflow whose name is reserved, or is a check its repository's trusted lifecycle requires, shows as `run of <name>`.
 6. **No `pending` for something that runs.**
    The workflows of this repository post no `pending` at the start of a first run; they post their result as before, so every reader of a result keeps it.
@@ -175,8 +178,10 @@ What remains there is the yellow dot their own workflows post, one pull request 
 - DFXswiss/app: `.github/workflows/pr.yml` posts `PR CI / ...` as `pending` at the start of a dispatched run; that post stays only over an earlier result (point 6), and the result stays.
 - DFXswiss/wallet-api: the same for `Wallet API CI / ...`.
 - DFXswiss/front-api: the same for `test (workflow_dispatch)`.
-- The private API repository, whose runs a runner's CI controller reports with its setting `reports`: with `statuses` a running run is a `pending` status.
-  The controller can report check runs instead, but the hub reads the start of its checks from the status `agent/ci` (`agent_hub.coordinator.light_begun`), so the hub has to read the check run as well before the setting changes.
+- The repositories whose checks a runner's CI controller reports, DFXswiss/backend among them: with its setting `reports` at `statuses` a running check is a `pending` status.
+  [ADR-4550](4550-the-ci-controllers-checks-show-as-running.md) decides on `check_runs` for all of them: the controller creates the check run of a running check `in_progress` and ends each of its runs itself, and the hub reads the App's check runs beside the statuses.
+  The setting is changed by hand after the hub's release, repository by repository ([runbook](../runbooks/ci-controller.md#check-runs-instead-of-statuses)); until then they show the yellow dot.
+  Where the hub runs the checks itself, because no controller on a device asks any more, it writes the same check runs without a setting.
 
 Each repository's own readers of the `pending` state are checked in its pull request before the post goes.
 
@@ -185,7 +190,7 @@ Each repository's own readers of the `pending` state are checked in its pull req
 - Two writes to GitHub for each dispatched run, one when the hub first sees it ended, and no read at all.
   A check run that no row names costs one more, from what the same budget has left.
 - The entry of the light checks costs as many writes as before, and one more when its run was seen in the queue: from `queued` to `in_progress`.
-  Both jobs take their writes from the one budget all such writes of the hub share (`agent_hub.prflow.live`), at most 380 an hour.
+  Both jobs, and the results of the hub's CI controller (ADR-4550), take their writes from the one budget all such writes of the hub share (`agent_hub.prflow.live`), at most 380 an hour.
   It stays below GitHub's secondary limits of 80 content-creating requests a minute and 500 an hour.
   When the budget is used up, the ends go first, then the starts, then results never shown; the rest waits for a later pass.
 - A heavy run on a branch without a pull request is no longer possible; open the draft first.

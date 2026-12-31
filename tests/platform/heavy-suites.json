@@ -4,37 +4,37 @@
   "suites": [
     {
       "name": "test",
-      "workflow": "test.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "legacy"
+      "check": null
     },
     {
       "name": "platform-runner",
-      "workflow": "platform-runner.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "platform"
+      "check": null
     },
     {
       "name": "platform-guest-linux",
-      "workflow": "platform-guest-linux.yml",
-      "called_by": "platform-runner",
+      "workflow": null,
+      "called_by": null,
       "check": null
     },
     {
       "name": "platform-hub-volume",
-      "workflow": "platform-hub-volume.yml",
+      "workflow": null,
       "called_by": null,
       "check": null
     },
     {
       "name": "platform-web",
-      "workflow": "platform-web.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "web"
+      "check": null
     },
     {
       "name": "platform-web-e2e",
-      "workflow": "platform-web-e2e.yml",
+      "workflow": null,
       "called_by": null,
       "check": null
     }
@@ -1770,6 +1770,7 @@
         "tests/platform/runner/workvm/test_test_rule*",
         "tests/platform/runner/workvm/test_full_suite*",
         "tests/platform/runner/workvm/test_result*",
+        "tests/platform/runner/workvm/test_runfiles*",
         "tests/platform/runner/workvm/test_a38*",
         "tests/platform/runner/workvm/test_lifetime*",
         "tests/platform/runner/workvm/test_typed*"
@@ -2795,6 +2796,9 @@
     "src/agent_guest/turn_rules.py": [
       "tests/platform/guest/sessions/test_codex_session_kinds.py",
       "tests/platform/guest/test_turn_rules.py"
+    ],
+    "src/agent_hub/cicontrol/checkruns.py": [
+      "tests/platform/hub/cicontrol/test_checkruns.py"
     ],
     "src/agent_hub/github_calls.py": [
       "tests/platform/hub/test_github_calls.py",
