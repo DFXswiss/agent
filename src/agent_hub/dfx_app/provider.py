@@ -1853,12 +1853,13 @@ class ScopedClient:
     def __repr__(self) -> str:
         return f"ScopedClient(operation={self.operation.name!r}, repo={self.repo!r})"
 
-    def record(self, commit: str, keep: Callable[[], None]) -> None:
-        """Let the hub keep the commit of a refresh (`keep`) only when this client of `measuring.results` made it of the
-        two lists and GitHub verified it, so the record `recover` trusts never holds another one."""
+    def record(self, commit: str, keep: Callable[[str], None]) -> None:
+        """Let the hub keep the commit of a refresh only when this client of `measuring.results` made it of the two
+        lists and GitHub verified it, so the record `recover` trusts never holds another one: `keep` gets the very
+        commit that was checked."""
         if self.operation.name != "measuring.results" or not self._results.made(commit):
             raise DfxAppError("commit_unverified")
-        keep()
+        keep(commit)
 
     def recover(self, commit: str, number: int) -> None:
         """Finish the refresh an earlier client of `measuring.results` began: only with the commit and the pull request

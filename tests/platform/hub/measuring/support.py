@@ -83,9 +83,9 @@ class GitHub:
         """What the hub keeps of a pass, for the tests without its database."""
         self.own, self.text = commit, text
 
-    def record(self, commit: str, keep: Callable[[], None]) -> None:
+    def record(self, commit: str, keep: Callable[[str], None]) -> None:
         assert self.seen.made(commit), commit
-        keep()
+        keep(commit)
 
     def recover(self, commit: str, number: int) -> None:
         """As `provider.ScopedClient.recover`, with the record of the test (`pending`)."""

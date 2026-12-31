@@ -235,10 +235,11 @@ def test_a_refresh_the_hub_did_not_record_is_refused(
 
 
 def test_the_hub_records_only_a_verified_commit_the_client_made(key: rsa.RSAPrivateKey) -> None:
-    """So what `recover` finds in the record holds the two lists alone and is signed."""
+    """So what `recover` finds in the record holds the two lists alone and is signed. The hub gets the commit from the
+    client that checked it."""
     kept: list[str] = []
     _github, client = client_of(key)
-    client.record(ENTERED, lambda: kept.append(ENTERED))
+    client.record(ENTERED, kept.append)
     _github, unverified = client_of(key, verified=False)
     for refusing, commit in (
         (client, OTHER),  # no commit of this client
@@ -248,7 +249,7 @@ def test_the_hub_records_only_a_verified_commit_the_client_made(key: rsa.RSAPriv
         (fresh(key, GitHub(), operation="pull.text"), ENTERED),
     ):
         with pytest.raises(DfxAppError) as raised:
-            refusing.record(commit, lambda: kept.append("refused"))
+            refusing.record(commit, kept.append)
         assert raised.value.code == "commit_unverified"
     assert kept == [ENTERED]
 

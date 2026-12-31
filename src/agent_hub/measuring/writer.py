@@ -50,7 +50,7 @@ class Client(Protocol):
         self, method: str, path: str, *, json: Any = None, params: Mapping[str, str | int] | None = None
     ) -> Any: ...
 
-    def record(self, commit: str, keep: Callable[[], None]) -> None: ...
+    def record(self, commit: str, keep: Callable[[str], None]) -> None: ...
 
     def recover(self, commit: str, number: int) -> None: ...
 
@@ -192,7 +192,7 @@ class Repository:
         if not _verified(made):
             raise NotWritten("commit_unverified")
         commit = str(made["sha"])
-        self.client.record(commit, lambda: proposal.keep(commit, body))
+        self.client.record(commit, lambda checked: proposal.keep(checked, body))
         if standing.branch is None:
             self._ask("branch", "POST", "git/refs", json={"ref": f"refs/heads/{BRANCH}", "sha": commit})
         else:

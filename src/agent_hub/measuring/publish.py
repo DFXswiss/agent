@@ -78,8 +78,8 @@ _CONFLICTS = (
 )
 """The newest run of each open pull request from the branch into develop whose head is the run's commit and in conflict,
 or whose refresh broke off with a kept text (`OPEN`); its head is then that commit or still the one before it. All of it
-is what the central synchronization read, so a pull request somebody pointed at another branch is left alone. A text of
-another commit than the run's is none: an earlier version of the hub keeps none."""
+is what the central synchronization read, so a pull request somebody pointed at another branch is not refreshed. A text
+of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"

@@ -13,6 +13,8 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,12 +25,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.config import ConfigError, load_config
-from agent_hub.dfx_app import boundary, jobs, shared, socket_key
+from agent_hub.dfx_app import boundary, jobs, pending, shared, socket_key
 from agent_hub.dfx_app import identity as identity_file
 from agent_hub.dfx_app.provider import DfxAppCredentials, DfxAppError, DfxAppProvider
 from tests.platform.hub.conftest import hub_environ
 from tests.platform.hub.dfx_app.socket_fixture import b64, serve
-from tests.platform.hub.dfx_app.support import INSTALLATION, PRD, TENANT, Bindings, GitHub
+from tests.platform.hub.dfx_app.support import HEAD, INSTALLATION, PRD, TENANT, Bindings, GitHub
 
 NON_PRODUCTION = (
     "https://dev-agent.dfx.swiss",
@@ -321,6 +323,51 @@ def test_no_repository_list_enters_the_provider(key: rsa.RSAPrivateKey) -> None:
     with pytest.raises(DfxAppError) as raised:
         made.role("coordinator").client("pull.comment", "DFXswiss/fixture-api", tenant=TENANT)
     assert raised.value.code == "not_granted"
+
+
+class Record:
+    """A pool of the hub's database that holds nothing but the answer to a look for a pending refresh."""
+
+    def __init__(self, found: tuple[int] | None) -> None:
+        self.found = found
+        self.asked: list[tuple[str, tuple[Any, ...]]] = []
+
+    @contextmanager
+    def connection(self) -> Iterator[Record]:
+        yield self
+
+    def transaction(self) -> Any:
+        return nullcontext()
+
+    def execute(self, statement: str, values: tuple[Any, ...]) -> Any:
+        self.asked.append((statement, values))
+        return SimpleNamespace(fetchone=lambda: self.found)
+
+
+@pytest.mark.parametrize("found", [(1,), None])
+def test_the_provider_of_the_hub_asks_the_hubs_own_record_of_pending_refreshes(
+    key: rsa.RSAPrivateKey, found: tuple[int] | None
+) -> None:
+    """A provider built without that record refuses every recovery (`ScopedClient.recover`)."""
+    github = GitHub()
+    record = Record(found)
+    made = shared.build(
+        load_config(_environ()),
+        record,
+        fetch=lambda _path: key,
+        binding=Bindings(),
+        transport=httpx.MockTransport(github.handler),
+        clock=lambda: github.clock[0],
+    )
+    assert made is not None
+    client = made.role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    if found:
+        client.recover(HEAD, 7)
+    else:
+        with pytest.raises(DfxAppError) as raised:
+            client.recover(HEAD, 7)
+        assert raised.value.code == "recovery_refused"
+    assert record.asked == [(pending.PENDING, (TENANT, "DFXswiss/agent", HEAD, 7))]
 
 
 def test_the_reader_apps_key_is_never_repurposed(key: rsa.RSAPrivateKey) -> None:
