@@ -61,7 +61,7 @@ def creation_counts(row: LiteralString) -> LiteralString:
     the mirror's row under the old GitHub ID is the old pull request and is not compared. The login takes no part in
     finding that row, so a mirror's row of another login still shows that the IDs differ. The creation is proven by its
     ID when its `pull_id` is the ID of that mirror's row and the row names the reader's author (`hub.core_pull.author`,
-    case-insensitively, as `owners._ACCOUNT` compares it). A known `pull_id` beside a found mirror's row is proven only
+    case-insensitively, as `owners.AUTHOR` compares it). A known `pull_id` beside a found mirror's row is proven only
     so: another ID is never proven, whatever login that row names, and neither is the same ID of another login. Only
     where one of the two IDs is missing - a row of an older device
     or from before the ID was kept, or no mirror's row of that time yet - is it proven by what the hub proves itself:

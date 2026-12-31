@@ -1389,6 +1389,7 @@
             "starting",
             "failed",
             "paused",
+            "unknown",
             "closed",
             "none"
           ],
@@ -1403,6 +1404,7 @@
             "starting",
             "blocked",
             "paused",
+            "unknown",
             "pull",
             "none"
           ],
@@ -2113,7 +2115,7 @@
     },
     "session_access_decision": {
       "type": "object",
-      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, only in orders before 2026-12-27, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one - false for every decision since the amendment of 2026-12-16, when no placement outweighs a higher figure any more; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, at an equal rank the fewest placements, then the key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, only in orders before 2026-12-27, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free and in_flight say what put the chosen one first in the order of the choice, at most one of them is true: in_flight that the counted sessions decided (another eligible candidate had no less free quota and more sessions), most_free that its free quota did. Both are false when the session does not run on the chosen one, for a session that keeps its subscription while another one ranks higher now, for a chosen one without a figure and without a chosen one: the hub says it, no client compares figures; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice, then the excluded ones. Every figure is the one the decision was made with: no client computes one",
       "properties": {
         "seq": {
           "type": "integer",
@@ -2213,7 +2215,7 @@
     },
     "session_access_candidate": {
       "type": "object",
-      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device, only in decisions before 2026-12-27), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device, only in decisions before 2026-12-27), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source, provider and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its free quota at the decision in percent, unrounded (null without a figure), of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the other sessions the decision counted for it, rank the value the choice compared - KONZEPT E-73 alone defines both, and a decision keeps the values of the rule it was made by - and until the release of a used-up one. Never an owner, a sealed name or a token",
       "properties": {
         "source": {
           "enum": [
@@ -2853,7 +2855,8 @@
         "sprint.state",
         "task.agent_offer",
         "automation.notice",
-        "deploy.attention"
+        "deploy.attention",
+        "measuring.standstill"
       ]
     },
     "notification_ref": {
@@ -2950,6 +2953,19 @@
     "notification_detail": {
       "description": "the hub's split of ref per kind (03-api.md section 4.9, agent_hub.notifications.view); null for a ref of another form",
       "anyOf": [
+        {
+          "type": "object",
+          "description": "measuring.standstill (ADR-2852): the measuring run that stands still",
+          "properties": {
+            "run": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "run"
+          ],
+          "additionalProperties": false
+        },
         {
           "type": "object",
           "description": "deploy.attention (ADR-849 section 7): the target and the request ID of an open deploy request",
@@ -3589,7 +3605,8 @@
             "org_skills",
             "messages",
             "milestone",
-            "deploy"
+            "deploy",
+            "measuring"
           ]
         },
         "org": {
@@ -8571,6 +8588,8 @@
         "pr_text",
         "merge_criteria",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
         "approvals",
         "named_checks",
