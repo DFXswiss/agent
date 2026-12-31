@@ -35,7 +35,13 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 const PERSON = '0193002d-0000-7000-8000-000000000043';
 // the former landing page, on which the chart stands at the top (the one page: `pulls-one-filter.test.tsx`)
 const PAGES = [{ path: '/o/:org/pulls', element: <OpenPullsScreen /> }];
-const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], repos_total: 1, total: 7, uncounted: 0, counted_at: null };
+const COUNTS = {
+  repos: [{ repo: 'example-org/app', open: 7 }],
+  repos_total: 1,
+  total: 7,
+  uncounted: 0,
+  counted_at: null,
+};
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
 

@@ -88,9 +88,7 @@ DUE: LiteralString = (
 SOON: LiteralString = (
     "UPDATE hub.pull_life_repo SET due_at = %(now)s WHERE repo_id = ANY(%(repos)s) AND due_at > %(now)s"
 )
-READ: LiteralString = (
-    "UPDATE hub.pull_life_repo SET read_at = %s, due_at = %s, failure = NULL WHERE repo_id = %s"
-)
+READ: LiteralString = "UPDATE hub.pull_life_repo SET read_at = %s, due_at = %s, failure = NULL WHERE repo_id = %s"
 FAILED: LiteralString = "UPDATE hub.pull_life_repo SET due_at = %s, failure = %s WHERE repo_id = %s"
 
 
@@ -340,7 +338,7 @@ class Reader:
         ends = self.monotonic() + PASS_LIMIT_SECONDS
         self.scope.refresh_installed()
         with transaction(context.pool) as connection:
-            repos = counted(connection, self.scope.org_id)
+            repos = counted(connection, UUID(self.scope.org_id))
             due = [row[0] for row in connection.execute(DUE, (list(repos), context.clock())).fetchall()]
             listed = connection.execute(covered_repos.LISTED, (self.scope.org_id,)).fetchall()
         budget = Budget.of(self.app, [str(name) for name, _github_id in listed])

@@ -105,7 +105,7 @@ class Story:
     def add_repo(self, name: str, *, covered: bool) -> None:
         now = self.desk.hub.clock()
         self.seed.now = now
-        times = {"read_at": now, "reconciled_at": now}
+        times: dict[str, Any] = {"read_at": now, "reconciled_at": now}
         self.repos[name] = self.seed.covered(name, **times) if covered else self.seed.repo(name, **times)
         self.github.repos[name] = FakeRepo()
         self.scope._publish(self.scope._number(), 0.0, (frozenset(self.repos), False))
@@ -157,7 +157,7 @@ class Story:
             self.seed.insert("core_pull_task", {**link, "at": self.start})
 
     def _record(self, past: Past, task: str) -> None:
-        row = {"id": self.seed.id(), "org_id": self.seed.org, "wg_id": past.wg, "repo": past.repo}
+        row: dict[str, Any] = {"id": self.seed.id(), "org_id": self.seed.org, "wg_id": past.wg, "repo": past.repo}
         row |= {"number": past.number, "head_sha": HEAD, "task_id": task}
         self.seed.insert(
             "pull_record_pull", {**row, "head_at": self.start, "created_at": self.start, "updated_at": self.start}

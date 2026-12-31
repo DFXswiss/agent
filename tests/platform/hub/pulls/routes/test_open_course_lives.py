@@ -64,7 +64,9 @@ def test_a_read_takes_every_page_of_the_window_and_nothing_older(story: Story) -
     assert (state(story, CORE), state(story, COVERED)) == ((True, day, None), (True, day, None))
     since = story.start - lives.WINDOW
     for name in (CORE, COVERED):
-        assert numbers(story, name) == {past.number for past in story.pasts if past.repo == name and past.updated >= since}
+        assert numbers(story, name) == {
+            past.number for past in story.pasts if past.repo == name and past.updated >= since
+        }
         asked = [given["cursor"] for _, given in story.github.queries if given["name"] == name.partition("/")[2]]
         # each page once, and the first one again for what changed meanwhile
         assert asked[0] is None and asked[-1] is None and len(set(asked)) == len(asked) - 1

@@ -587,9 +587,7 @@ async def get_open_history(
         named = None if mine else _who(person, form, None)
 
         def counted(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
-            return course.course(
-                connection, org_id, user, who=str(user) if mine else named, days=window, older=older
-            )
+            return course.course(connection, org_id, user, who=str(user) if mine else named, days=window, older=older)
 
         return await _read(context, principal, org, "open_history", counted, one_state=True)
     # a page that was open during the deployment: the snapshots, per person and workgroup alone
