@@ -851,9 +851,7 @@ class StreamService:
         for device, placement, phase, role, renewing in ends:
             try:
                 if phase == runstream.CALLS:
-                    source, target = workstream.admitted(
-                        connection, device, placement, phase=phase, role=role, now=now
-                    )
+                    source, target = workstream.admitted(connection, device, placement, phase=phase, role=role, now=now)
                 else:
                     found = runstream.admitted(
                         connection, device, placement, phase=phase, role=role, now=now, renewing=renewing

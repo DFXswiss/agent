@@ -28,7 +28,7 @@ from agent_hub.workplace import stream as workstream
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.stream.support import CAPACITY, LiveHub, wait_for
-from tests.platform.hub.stream.test_run_relay import _device, relay
+from tests.platform.hub.stream.test_run_relay import _device, _settled, relay
 from tests.platform.hub.stream.test_run_stream import _send
 from tests.platform.hub.stream.test_work_call_stream import (
     PHASE,
@@ -74,6 +74,8 @@ def test_both_ends_get_their_tickets_while_the_device_calls_and_the_audit_lock_a
 ) -> None:
     placement = _running(scene)
     source, target = _device(live, scene, scene.short), _device(live, scene, scene.room)
+    for socket in (source, target):
+        _settled(live, socket, placement)  # the hub reads the socket: what follows its connection is done
     beat = json.dumps({"type": "heartbeat", "capacity": dict(CAPACITY), "sessions": [], "vms": []})
     with _device_threads_taken(live) as executor, _audit_lock_held(hub):
         for socket in (source, target):
@@ -113,6 +115,10 @@ def _run(body: Callable[[], Coroutine[Any, Any, None]]) -> None:
     asyncio.run(asyncio.wait_for(body(), 20))
 
 
+def _unexpected(error: BaseException) -> None:
+    raise AssertionError("no work fails here") from error
+
+
 def test_the_work_of_one_key_keeps_its_order_and_holds_up_no_other() -> None:
     async def body() -> None:
         done: list[str] = []
@@ -125,7 +131,7 @@ def test_the_work_of_one_key_keeps_its_order_and_holds_up_no_other() -> None:
         async def quick(name: str) -> None:
             done.append(name)
 
-        work = Backlog(pytest.fail)
+        work = Backlog(_unexpected)
         await work.add("a", slow)
         await work.add("a", lambda: quick("a2"))
         await work.add("b", lambda: quick("b1"))
@@ -167,7 +173,7 @@ def test_a_socket_with_too_much_open_work_waits(monkeypatch: pytest.MonkeyPatch)
         async def wait() -> None:
             await go.wait()
 
-        work = Backlog(pytest.fail)
+        work = Backlog(_unexpected)
         for key in ("a", "b"):
             await work.add(key, wait)
         third = asyncio.ensure_future(work.add("c", wait))
