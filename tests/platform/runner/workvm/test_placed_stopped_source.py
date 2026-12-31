@@ -289,7 +289,7 @@ def test_a_failed_resume_whose_answer_came_too_late_is_told_to_the_next_call_onc
         await vms.stop(await recorded(vms), reason="credit_exhausted")
         said = ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
         assert await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found")) == said
-        assert vms.resumes.unheard[ID][0] == said[1]
+        assert vms.resumes.unheard[ID].message == said[1]
         told = list(hub.told)
         if asked:
             assert (await vms.request(session(), {"cpus": 4}))["workvm_id"] == ID
@@ -306,7 +306,8 @@ def test_a_failed_resume_whose_answer_came_too_late_is_told_to_the_next_call_onc
 def test_a_late_failure_of_a_resume_does_not_outlive_a_newer_start(world: World) -> None:
     async def body(vms: WorkVms) -> None:
         for newer in (False, True):
-            unheard = vms._resume_refused(ID, "old", time.monotonic()).unheard
+            old = manager_module.Unheard("old", time.monotonic(), time.monotonic())
+            unheard = vms._resume_refused(ID, old).unheard
             assert unheard is not None
             if newer:
                 await asyncio.sleep(0.001)
@@ -314,6 +315,28 @@ def test_a_late_failure_of_a_resume_does_not_outlive_a_newer_start(world: World)
             unheard()
             assert (ID in vms.resumes.unheard) is not newer
             vms.resumes.unheard.clear()
+
+    world.run(body)
+
+
+def test_an_unsettled_stop_nobody_heard_of_refuses_no_later_call(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #4712: the end of a stop that the hub does not confirm is no failed start. The next call asks again,
+    so nothing of it is kept, which would refuse a call once the VM could start."""
+
+    async def body(vms: WorkVms) -> None:
+        wire(world, vms, Keeping())
+        await vms.stop(await recorded(vms), reason="credit_exhausted")
+
+        async def unsettled(_vm: object) -> None:
+            raise OperationFailed("workvm_unavailable", message=NOT_THERE)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(vms, "_settled", unsettled)
+            said = await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found"))
+        assert said == ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
+        assert vms.resumes.unheard == {}
+        await vms.call(None, session(), "workvm_exec", RUN)
+        assert rows(world)[0][0] == "running"
 
     world.run(body)
 

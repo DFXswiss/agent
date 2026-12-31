@@ -1465,7 +1465,7 @@ machine-id at first boot (cloud-init new instance-id).
   One that began before a later opening that succeeded, or before the VM started again, ends nothing (`TaskVolumes.outdated`).
   A guest that waits less than that, 5 s for `wait_seconds` 0, may be gone when the opening fails.
   Whether the session got the failure only the journal knows (`journal.Calls`): not when the call was already answered `timeout`, when the answer came too late or when the guest was not reached.
-  Such a failure goes to the next call within 120 s after it, once, before the volume is opened anew (`CallFailed.unheard`); a restart of the VM, a later opening and `workvm.request` drop it.
+  Such a failure goes to the next call within 120 s after it, once, before the volume is opened anew (`CallFailed.unheard`); a restart of the VM, a later opening, one that failed later and `workvm.request` drop it.
   A call that finds a stopped VM on another device waits for its start within the same time and leaves those 10 s for the volume, but at most half of its time.
   A start that takes longer goes on without the call, which answers `unavailable` and says so; it started nothing, and the next call joins the start (`WorkVms._resume_within`).
   When that start fails and no call waits for it, or the session does not get the answer of the call that did, the next call within 120 s hears why, once, before the VM is started anew.

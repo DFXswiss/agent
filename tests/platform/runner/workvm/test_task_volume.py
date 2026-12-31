@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -24,7 +25,15 @@ from agent_runner.workvm import jobs, journal, records, remote
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.journal import SLOW
-from agent_runner.workvm.manager import NO_ID, VOLUME_FAILED, VOLUME_UNANSWERED, CallFailed, WorkVms
+from agent_runner.workvm.manager import (
+    NO_ID,
+    VOLUME_FAILED,
+    VOLUME_UNANSWERED,
+    CallFailed,
+    TaskVolumes,
+    Unheard,
+    WorkVms,
+)
 from agent_runner.workvm.shell import EXIT_REFUSED
 
 from .kit import TASK, World, pack_tar, session
@@ -252,13 +261,13 @@ def test_a_volume_failure_the_guest_no_longer_waited_for_is_told_to_the_next_cal
         monkeypatch.setattr(manager_module, "GUEST_MARGIN", manager_module.ANSWER_RESERVE)  # the volume gets 0.5 s
         given, said = hanging(vms, monkeypatch), VOLUME_UNANSWERED.format(where=here(vm.id))
         assert await answered(vms, "workvm_exec", run) == ("timeout", SLOW)
-        assert (vms.volumes.unheard[vm.id][0], len(given)) == (said, 1)
+        assert (vms.volumes.unheard[vm.id].message, len(given)) == (said, 1)
         assert await answered(vms, "workvm_exec", run) == ("unavailable", said)  # it arrived, so it is told once
         assert (vms.volumes.unheard, len(given)) == ({}, 1)
         assert await answered(vms, "workvm_exec", run) == ("timeout", SLOW)
         assert (vm.id in vms.volumes.unheard, len(given)) == (True, 2)
         assert await vms.delete(vm, reason="released")
-        assert (vms.volumes.unheard, vms.volumes.since) == ({}, {})
+        assert (vms.volumes.unheard, vms.volumes.since, vms.volumes.ended) == ({}, {}, {})
 
     world.run(body)
     assert world.started == []
@@ -306,16 +315,44 @@ def test_a_status_whose_answer_arrived_leaves_nothing_for_the_next_call(world: W
         assert vms.volumes.unheard == {}
         late = GuestRefused("pending", 404, "not_found")
         assert await answered(vms, "workvm_status", {}, late) == ("unavailable", said)
-        assert vms.volumes.unheard[vm.id][0] == said
+        kept = vms.volumes.unheard[vm.id]
+        assert kept.message == said
         world.helper_fail.clear()
-        kept_at = vms.volumes.unheard[vm.id][1]
         assert await answered(vms, "workvm_status", {}, late) == ("unavailable", said)
-        assert vms.volumes.unheard[vm.id][1] == kept_at  # told again, but not for longer
-        vms.volumes.unheard[vm.id] = (said, kept_at - manager_module.UNCLAIMED_SECONDS)
+        assert vms.volumes.unheard[vm.id] == kept  # told again, not for longer, and as old as it was
+        vms.volumes.unheard[vm.id] = replace(kept, failed=kept.failed - manager_module.UNCLAIMED_SECONDS)
         assert (await vms.call(None, session(), "workvm_status", {}))["workvm"] is not None  # too old
         assert vms.volumes.unheard == {}
 
     world.run(body)
+
+
+def test_only_the_newest_failure_of_a_volume_waits_for_the_next_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #4712: a failure the session heard left an older one for its next call, and an old one told again
+    counted as new, so it outlived an opening that succeeded meanwhile."""
+    now = 1000.0
+    monkeypatch.setattr(manager_module, "time", SimpleNamespace(monotonic=lambda: now))
+    volumes = TaskVolumes()
+    old = Unheard("old", 1.0, volumes.fails("vm", 1.0))
+    volumes.keep("vm", old)
+    assert volumes.unheard == {"vm": old}
+    now = 1001.0
+    volumes.fails("vm", 0.5)  # heard: it began before the old one and failed after it
+    assert volumes.unheard == {}
+    volumes.keep("vm", old)  # an answer that failed only now
+    assert volumes.unheard == {}
+    now = 1002.0
+    lost = Unheard("lost", 3.0, volumes.fails("vm", 3.0))
+    now = 1003.0
+    volumes.open("vm", 2.0)  # began before the try that failed, and succeeded after it: the volume is open
+    volumes.keep("vm", lost)
+    assert volumes.unheard == {}
+    volumes.open("vm", 4.0)
+    now = 1004.0
+    kept = Unheard("kept", 5.0, volumes.fails("vm", 5.0))
+    volumes.keep("vm", kept)
+    volumes.fails("vm", 3.5)  # outdated itself
+    assert volumes.unheard == {"vm": kept}
 
 
 def test_a_failure_of_an_opening_from_before_a_successful_one_changes_nothing(
@@ -432,7 +469,7 @@ def test_a_kept_volume_failure_does_not_outlive_a_later_opening(world: World, by
     async def body(vms: WorkVms) -> None:
         await vms.request(session(), {"cpus": 4})
         [vm] = await records.live(vms.deps.db)
-        vms.volumes.unheard[vm.id] = ("old", time.monotonic())
+        vms.volumes.unheard[vm.id] = Unheard("old", time.monotonic(), time.monotonic())
         if by == "request":
             await vms.request(session(), {"cpus": 4})
         else:
