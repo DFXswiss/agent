@@ -43,8 +43,8 @@ REFUSALS = 3
 PASS_WAIT_MS = 1000
 """The waits of a pass's refused steps, added up, that end it before `REFUSALS`: steps with long waits end it sooner."""
 AGAIN_S = 1.0
-"""The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row that finished
-no step."""
+"""The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row that
+finished no step."""
 AGAIN_MAX_S = 8.0
 """The longest such pause: a pass looks at everything that is due, so passes in a row must not become a load."""
 REFUSED = (psycopg.errors.LockNotAvailable, AuditHeld)
