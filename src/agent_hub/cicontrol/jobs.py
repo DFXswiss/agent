@@ -11,7 +11,13 @@ When one comes back, the hub brings the heads it took to their end: it follows t
   device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
 - `cicontrol.releases` opens the release pull requests (`releases`).
-"""
+
+**Events begin the passes** (KONZEPT E-105, `agent_hub.jobs.wake`). The report of a device that a check began or ended
+(`agent_hub.ciplace.routes`) wakes `cicontrol.statuses` after its commit; that pass takes the state of the placements
+into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
+`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`), and a plan that changed something
+wakes `cicontrol.statuses`. The intervals are only the net for an event that was lost, as with a restart. The wake lives
+in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
@@ -21,11 +27,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.cicontrol import definition, lead, migrations, releases, statuses, store
+from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, definition, lead, migrations, releases, statuses, store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, wake
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.stream.publish import hint
@@ -35,6 +41,8 @@ PLAN_SECONDS, LINKS_SECONDS, STATUS_SECONDS, MIGRATIONS_SECONDS, RELEASES_SECOND
 LINK_FRESH = timedelta(minutes=2)
 """How old a link may grow before a check that still waits for its device gets a new one; GitHub's end after five
 minutes."""
+TAKEN_S = 0.5
+"""How long `follow` waits where another pass changes the heads at this moment."""
 Definitions = dict[tuple[str, str], definition.Definition | None]
 
 
@@ -185,6 +193,8 @@ def plan(context: Any) -> int:
     if led:
         found.starts()
     found.queue()
+    if found.done:
+        wake(STATUSES_JOB)
     return found.done
 
 
@@ -219,8 +229,26 @@ def links(context: Any) -> int:
     return count
 
 
+def follow(context: Any) -> None:
+    """Take what the devices reported into the checks, before their check runs are written. While another pass changes
+    the heads the reports are written without it, and once more right after."""
+    try:
+        with transaction(context.pool) as connection:
+            free = store.locked(connection)
+            if free:
+                store.follow(connection, context.clock())
+    except Exception:
+        LOG.exception("cicontrol.statuses follow failed")
+        return
+    if not free:
+        wake(STATUSES_JOB, after=TAKEN_S)
+
+
 def write_statuses(context: Any) -> int:
-    return statuses.write(context, led=leads(context)) if able(context) else 0
+    if not able(context):
+        return 0
+    follow(context)
+    return statuses.write(context, led=leads(context))
 
 
 def write_migrations(context: Any) -> int:
@@ -232,9 +260,9 @@ def open_releases(context: Any) -> int:
 
 
 JOBS = (
-    Job("cicontrol.plan", PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS),
+    Job(PLAN_JOB, PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS, wakeable=True),
     Job("cicontrol.links", LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS),
-    Job("cicontrol.statuses", STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS),
+    Job(STATUSES_JOB, STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS, wakeable=True),
     Job("cicontrol.migrations", MIGRATIONS_SECONDS, write_migrations, initial_delay_seconds=MIGRATIONS_SECONDS),
     Job("cicontrol.releases", RELEASES_SECONDS, open_releases, initial_delay_seconds=RELEASES_SECONDS),
 )
