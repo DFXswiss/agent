@@ -92,7 +92,8 @@ The controller of a device:
 |---|---|
 | The check ends | The report of its end, in the tick that learns of it; a refused end is sent again every tick |
 | An ended check is started anew by a command | The ended run keeps its result; the new start is a run of its own, ended like the first |
-| A heavy check failed and GitHub did not take it | The waiting `failure`, once GitHub takes it, or the newer result it gives way to; no poll ends the run meanwhile |
+| A check failed, GitHub did not take it, and the definition changed | The waiting `failure`, or the newer result it gives way to, once GitHub takes it; no poll ends the run before |
+| A heavy check an earlier controller left open | Its last word "stopped: heavy checks never run in the CI" ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)) |
 | It starts, is held again or runs again after `runner_restarted` | The report of the new phase creates a run and ends the one before; a refused end is sent again at every poll |
 | A new head, a changed definition, a head refused now | The last word of the head ("superseded by a newer head"), sent until GitHub takes it |
 | The pull request is closed or merged, its last word is dropped or lost, or the definition names the check no more | The next poll, `cancelled` with "no result: this head is no longer checked" |
@@ -145,6 +146,8 @@ The hub reads the controller's checks from check runs, from statuses or from bot
    GitHub's list of the latest runs goes by the time of the end, and a replaced run whose end GitHub took late may have ended last.
    So where the newest run listed is `cancelled`, GitHub's full list of that name is read, one request for such a name, and the highest ID counts.
 6. **A queued check of the controller is no work that goes on** (`coordinator/store.py`), since it can wait for the very review it would hold back.
+7. **A check run of a heavy check counts as little as its status** ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md); `automerge/rules/checks.py`, `without_heavy_runs`), so the last word about such a check holds no merge.
+   A run of another App with that name stays a check of the head.
 
 ## Consequences
 

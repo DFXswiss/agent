@@ -423,16 +423,25 @@ def without_heavy(statuses: list[dict[str, Any]], heavy: frozenset[str]) -> list
     return [status for status in statuses if status["context"] not in heavy]
 
 
+def without_heavy_runs(runs: list[dict[str, Any]], heavy: frozenset[str]) -> list[dict[str, Any]]:
+    """The check runs but the platform App's own ones (`OWN`) of the contexts `heavy`, for the reason `without_heavy`
+    names: the controller may report the last word of such a check as a check run (ADR-4550). One of another App stays
+    a check of the head."""
+    return [run for run in runs if not (run.get(OWN) and run["name"] in heavy)]
+
+
 def only_hub_statuses_open(
     runs: list[dict[str, Any]], statuses: list[dict[str, Any]], heavy: frozenset[str] = frozenset()
 ) -> bool:
-    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a status of a check that
-    never runs (`heavy`, `without_heavy`), alone (ADR-2915, ADR-3794; no copy): the head carries one, and every other
-    check run and status passed or there is none. GitHub counts each status and check run that is not green, so a
-    waiting or red entry of the light checks and a shown run that goes or failed make the word `unstable`, whatever the
-    checks say. One that is green by now counts too: GitHub gave its word before the lists were read."""
-    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(judged(runs)) < len(runs)
-    return own and checks_state(runs, without_heavy(statuses, heavy)) in ("none", "success")
+    """GitHub's word `unstable` of the head comes from the hub's own statuses and displays, or a report of a check that
+    never runs (`heavy`, `without_heavy`, `without_heavy_runs`), alone (ADR-2915, ADR-3794; no copy): the head carries
+    one, and every other check run and status passed or there is none. GitHub counts each status and check run that is
+    not green, so a waiting or red entry of the light checks and a shown run that goes or failed make the word
+    `unstable`, whatever the checks say. One that is green by now counts too: GitHub gave its word before the lists were
+    read."""
+    counted = without_heavy_runs(judged(runs), heavy)
+    own = any(status["context"] in HUB_STATUSES | heavy for status in statuses) or len(counted) < len(runs)
+    return own and checks_state(counted, without_heavy(statuses, heavy)) in ("none", "success")
 
 
 def red_checks(runs: list[dict[str, Any]], statuses: list[dict[str, Any]], verdicts: frozenset[str]) -> bool:

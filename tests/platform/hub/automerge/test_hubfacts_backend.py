@@ -751,6 +751,34 @@ class Reported(Answers):
         return await super().get(path, params) if self.full is None else {"check_runs": self.full}
 
 
+def heavy_run(conclusion: str | None, word: str, app: dict[str, Any] = APP) -> Answers:
+    """A finished head under `WITH_HEAVY` with a check run of its heavy check by `app` and no status of it; GitHub's
+    word for the head is `word`."""
+    read = left_behind("success", "agent/format")
+    run = {**reported(conclusion, app=app), "name": "agent/coverage"}
+    read.answers[f"/repos/{JUDGED}/commits/{HEAD}/check-runs"] = {"check_runs": [run]}
+    read.answers[f"/repos/{JUDGED}/check-runs/{run['id']}/annotations"] = []
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    return read
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("conclusion", [None, "cancelled", "failure", "success"])
+def test_a_check_run_of_a_heavy_check_neither_passes_nor_holds_a_head(
+    rules: JudgedRules, conclusion: str | None, word: str
+) -> None:
+    """ADR-4552 for a controller that reports check runs (ADR-4550): its last word about a heavy check is a check run
+    that ended `cancelled`, which counts as little as the status does."""
+    facts = build(heavy_run(conclusion, word))
+    assert checks_of(facts) == ("success", False, False, False)
+    assert facts["mergeable"] is True
+
+
+def test_a_check_run_of_another_app_named_like_a_heavy_check_still_holds_a_head(rules: JudgedRules) -> None:
+    facts = build(heavy_run("failure", "unstable", OTHER_APP))
+    assert (facts["checks"], facts["mergeable"]) == ("failure", False)
+
+
 @pytest.mark.parametrize(
     ("runs", "state", "reason"),
     [

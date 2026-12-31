@@ -25,8 +25,9 @@ from agent_runner.ci.github import REPLACED, AppGitHub, Commands, GitHubUnavaila
 from agent_runner.ci.repos import Repository
 
 from .kit import REPO, SHA, config, config_data
-from .test_again import ONE_HEAVY, SCHEDULE, ScheduleLink
-from .test_controller import DEFINITION, NEW, FakeGitHub, _controller, _tick
+from .test_again import DRAFT, SCHEDULE, ScheduleLink
+from .test_controller import DEFINITION, NEW, FakeGitHub, FakeLink, _controller, _tick
+from .test_starts_controller import OTHER, Hub, StartsLink, rerun
 
 KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 PEM = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
@@ -53,7 +54,7 @@ class Scene:
         self.tmp_path = tmp_path
         self.double = CiGitHub("Iv23-test", expires_at="2027-01-15T09:00:00Z")
         self.double.installations[11] = Installation({REPO}, rights or dict(RIGHTS))
-        self.link = ScheduleLink(SCHEDULE)
+        self.link: FakeLink = ScheduleLink(SCHEDULE)
         self.open = [Pull(7, SHA, "develop")]
         self.lost: list[str] = []
         """Methods whose next answer never arrives although GitHub did what was asked."""
@@ -195,19 +196,13 @@ def test_a_restart_during_the_wait_for_a_retry_keeps_the_run_that_waits(tmp_path
     assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
 
 
-def _ordered(scene: Scene) -> list[Order]:
-    """The heavy `unit` runs by a person's command and the light `lint` beside it; the list takes further commands."""
-    scene.github.files["develop"] = ONE_HEAVY
-    orders = [Order(1, 7, SHA, ("unit",), 2_000_000.0)]
+def _commands(scene: Scene, *orders: Order) -> None:
+    """The commands of persons the controller reads from now on."""
 
     async def commands(_repository: Repository) -> Commands:
-        return Commands(tuple(orders))
+        return Commands(orders)
 
     scene.control.commands = commands
-    scene.tick()
-    scene.tick(poll=False)
-    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
-    return orders
 
 
 def _unit(scene: Scene) -> str:
@@ -216,22 +211,31 @@ def _unit(scene: Scene) -> str:
     return str(run.check_id)
 
 
-@pytest.mark.parametrize(("state", "reason", "shown"), [("failed", None, "failure"), ("error", "vm_lost", "cancelled")])
+@pytest.mark.parametrize(
+    ("state", "reason", "shown"), [("failed", None, "failure"), ("error", "archive_missing", "cancelled")]
+)
 def test_a_new_start_of_an_ended_check_gets_a_run_of_its_own(
     tmp_path: Path, state: str, reason: str | None, shown: str
 ) -> None:
-    """GitHub never moves a completed run back: the ended one keeps its result, and the new start is a newer run."""
+    """GitHub never moves a completed run back: the ended one keeps its result, and the new start is a newer run. A
+    member's rerun starts a failed check again, a person's command one that ended in an error off the schedule."""
     scene = Scene(tmp_path)
-    orders = _ordered(scene)
+    link = StartsLink(Hub())
+    link.schedule = SCHEDULE
+    scene.link = scene.control.link = link
+    scene.tick()
     unit = _unit(scene)
     scene.finish()
-    scene.link.finish(unit, state, reason=reason)
+    link.finish(unit, state, reason=reason)
     scene.tick()
     ended, before = scene.runs(UNIT), scene.runs(ALL)
     assert (ended[-1][0], before[-1][0], scene.unfinished()) == (shown, shown, [])
-    orders.append(Order(2, 7, SHA, ("unit",), 2_000_100.0))
-    scene.tick()
-    scene.tick(poll=False)
+    if state == "failed":
+        link.hub.starts[OTHER] = rerun(OTHER, checks=("unit",))
+    else:
+        _commands(scene, Order(2, 7, SHA, ("unit",), 2_000_100.0))
+    for _ in range(4):
+        scene.tick()
     assert scene.runs(UNIT)[: len(ended)] == ended
     assert scene.runs(ALL)[: len(before)] == before
     assert scene.runs(UNIT)[-1] == ("in_progress", "running")
@@ -243,21 +247,26 @@ def test_a_new_start_of_an_ended_check_gets_a_run_of_its_own(
 
 
 def test_a_failure_github_did_not_take_ends_its_run_after_the_definition_changed(tmp_path: Path) -> None:
-    """The `failure` of a heavy check waits (`Leftover.stays`): no poll ends its run without that result meanwhile."""
+    """The `failure` of a draft's check waits (`Leftover`) once nothing follows the draft any more: no poll ends its run
+    without that result meanwhile."""
     scene = Scene(tmp_path)
-    _ordered(scene)
-    scene.link.finish(_unit(scene), "failed")
+    scene.open = [DRAFT]
+    _commands(scene, Order(1, 7, SHA, ("unit", "lint"), 2_000_000.0))
+    scene.tick()
+    scene.tick(poll=False)
+    assert scene.runs(UNIT)[-1] == ("in_progress", "running")
+    unit = _unit(scene)
+    scene.finish()
+    scene.link.finish(unit, "failed")
     scene.double.faults["check_run"] = [(500, {})] * 100
     scene.tick(poll=False)
-    scene.github.files["develop"] = ONE_HEAVY + b"\n"
+    scene.github.files["develop"] = DEFINITION + b"\n"
     scene.poll()
+    assert (REPO, 7) not in scene.control.heads
     assert (SHA, UNIT, "in_progress") in scene.unfinished()
     assert [item.state for item in scene.control.leftovers if item.context == UNIT] == ["failure"]
     scene.double.faults.clear()
     scene.tick()
-    scene.tick()
-    assert scene.runs(UNIT)[-1][0] == "failure"
-    scene.finish()
     scene.tick()
     assert scene.runs(UNIT)[-1][0] == "failure"
     assert scene.control.leftovers == []
@@ -265,16 +274,12 @@ def test_a_failure_github_did_not_take_ends_its_run_after_the_definition_changed
 
 
 def test_a_waiting_failure_gives_way_to_the_success_of_another_pull_request(tmp_path: Path) -> None:
-    """`unit` passed for pull request 8 and then failed for 7, a draft on the same commit; GitHub took no write, and 7
-    closes. The newest run says what 8 reports, and nothing of 7 stays unfinished."""
+    """`unit` passed for pull request 8 and then failed for 7, a draft on the same commit; GitHub took no write, and the
+    definition of 7 changes. The newest run says what 8 reports, and nothing of 7 stays unfinished."""
     scene = Scene(tmp_path)
-    scene.github.files |= {"develop": ONE_HEAVY, "main": DEFINITION}
-    scene.open = [Pull(7, SHA, "develop", draft=True), Pull(8, SHA, "main")]
-
-    async def commands(_repository: Repository) -> Commands:
-        return Commands((Order(1, 7, SHA, ("unit",), 2_000_000.0),))
-
-    scene.control.commands = commands
+    scene.github.files |= {"develop": DEFINITION, "main": DEFINITION}
+    scene.open = [DRAFT, Pull(8, SHA, "main")]
+    _commands(scene, Order(1, 7, SHA, ("unit",), 2_000_000.0))
     scene.tick()
     scene.tick(poll=False)
     for run in scene.control.heads[(REPO, 8)].runs:
@@ -284,9 +289,9 @@ def test_a_waiting_failure_gives_way_to_the_success_of_another_pull_request(tmp_
     scene.link.finish(_unit(scene), "failed")
     scene.double.faults |= {key: [(500, {})] * 100 for key in ("check_run", "check_runs")}
     scene.tick(poll=False)
-    scene.github.files["develop"] = ONE_HEAVY + b"\n"
+    scene.github.files["develop"] = DEFINITION + b"\n"
     scene.poll()
-    assert [item.stays for item in scene.control.leftovers if item.context == UNIT] == [7]
+    assert [item for item in scene.control.leftovers if item.context == UNIT] == []
     scene.double.faults.clear()
     scene.open = [Pull(8, SHA, "main")]
     scene.tick()

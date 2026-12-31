@@ -103,9 +103,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   platform's App instead of a status, or as both (ADR-871 section 10): its newest check run of that name counts under
   the same rules, with the digest in its `external_id`, and where both stand `_deciding` says which one counts. Of the
   check of the migrations a green status counts beside an unfinished check run only where it is clearly the newer one
-  (`_migration_statuses`). The statuses of the checks the base's definition names `heavy` are left
-  out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover (`_heavy`,
-  ADR-4552).
+  (`_migration_statuses`). The statuses and the App's own check runs of the checks the base's definition names `heavy`
+  are left out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what stands there is a leftover
+  (`_heavy`, ADR-4552).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -1583,8 +1583,8 @@ def _mergeable(
     heavy: frozenset[str] = frozenset(),
 ) -> bool:
     """GitHub merges the head: `clean`, or `unstable` through nothing but the hub's own statuses and displays, which are
-    no checks (ADR-2915, ADR-3794), and the statuses of the `heavy` checks, which never run (`_heavy`); `lists` are the
-    head's check runs and statuses, None unread."""
+    no checks (ADR-2915, ADR-3794), and the statuses and the App's own check runs of the `heavy` checks, which never run
+    (`_heavy`); `lists` are the head's check runs and statuses, None unread."""
     if pull.get("mergeable") is not True:
         return False
     state = pull.get("mergeable_state")
@@ -1730,8 +1730,8 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
 
 async def _heavy(read: Any, repo: str, pull: Mapping[str, Any]) -> frozenset[str]:
     """The contexts of the heavy checks the base of `pull` defines, where the platform runs the repository's light
-    checks: none of them runs in the CI (ADR-4552), so a status an earlier controller left there, green, red, pending
-    or stopped, is no check of the head. Empty where the definition does not read: then every status counts."""
+    checks: none of them runs in the CI (ADR-4552), so a status or a check run of the App left there, green, red,
+    pending or stopped, is no check of the head. Empty where the definition does not read: then every one counts."""
     if not platform_light.platform_runs(repo):
         return frozenset()
     raw = await _definition_file(read, repo, _obj(pull.get("base")).get("sha"))
@@ -2049,12 +2049,14 @@ async def _platform_lists(
 ) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
     """The head's `lists` with only the CI controller's own aggregate under the base's current definition among its
     statuses (`_aggregate`, `definition` its digest at the base's tip), without the check runs that aggregate was
-    judged from (`Aggregate.others`) and without the statuses of the `heavy` checks (`_heavy`), and that aggregate,
-    where the platform runs the repository's light checks; else unchanged and none (module docstring)."""
+    judged from (`Aggregate.others`) and without the statuses and the App's own check runs of the `heavy` checks
+    (`_heavy`), and that aggregate, where the platform runs the repository's light checks; else unchanged and none
+    (module docstring)."""
     if lists is None or not platform_light.platform_runs(repo):
         return lists, None
     aggregate = await _aggregate(read, repo, head, definition, lists[1], runs=lists[0])
-    return (aggregate.others(lists[0]), checks.without_heavy(aggregate.statuses(lists[1]), heavy)), aggregate
+    runs = checks.without_heavy_runs(aggregate.others(lists[0]), heavy)
+    return (runs, checks.without_heavy(aggregate.statuses(lists[1]), heavy)), aggregate
 
 
 def _aggregate_missing(facts: dict[str, Any], reason: str | None) -> None:
