@@ -293,7 +293,7 @@ def _write_checks(
     # the runs a delivery wrote after GitHub was asked, and the proven ones the mirror just ended: no older run of the
     # answer takes their row, and none without a row gets one beside it, which nothing would end once the later run
     # loses its proof
-    later = {row[6]: (row[2], row[3]) for row, _ in unnamed if row[10] > now or ended.get(row[6])}
+    later = {row[6] for row, _ in unnamed if row[10] > now or ended.get(row[6])}
     past = {
         check.github_id
         for row, places in unnamed
@@ -314,8 +314,11 @@ def _write_checks(
     }
     _take_out(connection, gone)
     # nor does an older run of the answer take the row of a displaced one that failed
-    taken = {(row[2], row[3]) for row, _ in unnamed if row[6] in displaced and row[5] in derive.FAILURE}
-    changed, taken = bool(ended or gone), taken.union(later.values())
+    changed, taken = bool(ended or gone), {
+        (row[2], row[3])
+        for row, _ in unnamed
+        if row[6] in later or (row[6] in displaced and row[5] in derive.FAILURE)
+    }
     for check in checks:
         key = (check.workflow, check.name)
         if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
@@ -347,7 +350,7 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    beside, left = {*apart, *later} - keys.keys(), displaced - later.keys()
+    beside, left = (apart | later) - keys.keys(), displaced - later
     if not beside and not left:
         return changed, *_ci(checks, heavy)
     runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
