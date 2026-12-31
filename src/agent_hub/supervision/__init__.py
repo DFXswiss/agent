@@ -11,7 +11,9 @@ are shown to people as the attention record `blocked/pulls_unfinished` instead o
 - `store`: the append-only rows of `hub.task_supervision`, the decision of one task in its own transaction (`step`) and
   the device's outcome of a wake (`delivered`).
 - `texts`: the text and sender line of a wake.
-- `jobs`: the job `supervision.sweep`.
+- `todos`: the wakes for the open to-dos of a task whose pull requests all ended (ADR-4681), with the same rows, bound,
+  notices and escalation; they follow the feature `task_todos`.
+- `jobs`: the jobs `supervision.sweep` and `supervision.todos`.
 
 The wake reaches the session as a notice of the kind `supervision` (`agent_hub.notices.supervision`, ADR-1316 P4).
 """

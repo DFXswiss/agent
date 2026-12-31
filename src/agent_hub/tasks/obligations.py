@@ -32,7 +32,10 @@ facts of a merged link (`read_reviews`) while none were read, and again while th
 reviews or its instruction - at most `FACTS_PER_ANSWER` links per answer, the links never read first (`NEVER_READ`), so
 re-reads never keep a link waiting for its first facts. A merged link of a device that reads facts and whose facts were
 never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as clean
-reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
+reviews. Where the hub itself read the merged core pull request at or after its merge and holds both reviews of the
+merged head as clean, the link keeps nothing open either and waits for no device (`_HUB_CLEAN`, ADR-4681); a device's
+later report is taken as before. An older device sends no `reviews`; its merged link opens nothing and keeps nothing
+open.
 
 **Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
 `review1` other than `ok`, or `review2` other than `clean` - opens one obligation (`hub.merge_obligation`;

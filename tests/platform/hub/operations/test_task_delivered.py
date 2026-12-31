@@ -1,0 +1,442 @@
+"""U-HUB-tasks (ADR-4681): the hub closes a task whose result is delivered (`agent_hub.tasks.delivered`), in the job
+`contexts.pulls_done`.
+
+Red on the old state: the job booked only tasks with a linked pull request whose last outcome came after the last
+reopen, so a task without a pull request, and one reopened after its pull requests ended, stayed `done/idle` until a
+person closed it. Three of the five tasks of 2026-12-31 closed by hand although they were finished are rebuilt here
+(01a2c928, 01a2c9aa, 01a2c761); the other two waited for the review facts of a merge the hub had read itself
+(`tests/platform/hub/contexts/test_hub_clean_facts.py`)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Iterator
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.contexts import jobs
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion, delivered
+from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_task_todos import HEAD, NUMBER, _added, _repo
+from tests.platform.hub.tasks.support import audit_rows
+
+QUIET = delivered.QUIET.total_seconds()
+
+
+@pytest.fixture(autouse=True)
+def first_pass() -> Iterator[None]:
+    """A hub that just started: the job begins at the first task (`jobs._after`)."""
+    jobs._after[0] = delivered.FIRST
+    yield
+    jobs._after[0] = delivered.FIRST
+
+
+def _pass(ops: Ops) -> int:
+    return jobs.pulls_done(ops.hub.app.state.hub)
+
+
+def _wait(ops: Ops, seconds: float = QUIET) -> None:
+    ops.hub.clock.advance(seconds)
+
+
+def _state(ops: Ops, task: str) -> tuple[Any, ...]:
+    return tuple(ops.desk.rows("SELECT state, status, completed_by FROM hub.task WHERE id = %s", task)[0])
+
+
+def _why(ops: Ops, task: str) -> str | None:
+    with ops.hub.pool.connection() as connection:
+        return delivered.held(connection, UUID(task), ops.hub.clock()).why
+
+
+def _prompt(ops: Ops, task: str) -> None:
+    ops.hub.clock.advance(1)
+    response = ops.desk.prompt(ops.scene.writer, task)
+    assert response.status_code == 200, response.text
+    ops.hub.clock.advance(1)
+
+
+def _says(ops: Ops, session: str) -> None:
+    [(_seq, status, error)] = ops.outbox.statuses(ops.outbox.output(ops.outbox.position() + 1, session))
+    assert status == "ok", error
+
+
+def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = None) -> datetime:
+    """A turn of the session, with an answer unless said otherwise; when it ended."""
+    ops.desk.transition(session, "working")
+    ops.hub.clock.advance(20)
+    if answer:
+        _says(ops, session)
+    ops.hub.clock.advance(1)
+    ops.desk.transition(session, "idle", reason)
+    ended: datetime = ops.hub.clock()
+    return ended
+
+
+def _asked(ops: Ops) -> tuple[str, str]:
+    """A task whose first turn ended and that a person prompted since."""
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")
+    _prompt(ops, task)
+    return task, session
+
+
+def _involved(ops: Ops, repo: str, task: str, role: str) -> None:
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'operation', %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+        str(uuid7()),
+        role,
+        ops.hub.clock(),
+    )
+
+
+def _closed(ops: Ops, task: str) -> bool:
+    return _state(ops, task) == ("closed", "completed", "system")
+
+
+# ------------------------------------------------------------------------------------------ the named tasks
+
+
+def test_a_review_task_without_a_pull_request_closes_after_the_quiet_time(ops: Ops) -> None:
+    """01a2c928 (a review ordered as a task of its own): its session answered and rested, the early-stop check found
+    the end legitimate, and nothing could ever close it (`completion._waiting`: no pull request is `pulls_open`)."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    _early_stop(ops, task, session, "legitimate")
+    _wait(ops, QUIET - 1)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "idle")  # a person can still answer
+    _wait(ops, 1)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    [close] = audit_rows(ops.desk, "task.close")  # checked against its detail contract
+    assert (close[0], close[2]) == ("hub", task)
+    assert close[3] == {"by": "system", "reason": "result_delivered", "at": format_time(ended)}
+    assert _pass(ops) == 0  # closed once
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
+def test_a_task_that_only_read_and_reviewed_an_open_pull_request_closes(ops: Ops) -> None:
+    """01a2c9aa: the review task named the pull request of another task, which stayed open. A person's prompt had just
+    begun the next turn when it was closed by hand, so the hub leaves it alone until that turn ended too."""
+    task, session = _asked(ops)
+    repo = _repo(ops)
+    for role in ("read", "reviewed", "commented"):
+        _involved(ops, repo, task, role)
+    _turn(ops, session)
+    _wait(ops, 50)
+    _prompt(ops, task)
+    ops.desk.transition(session, "working")
+    _wait(ops)
+    assert (_pass(ops), _state(ops, task)[0]) == (0, "working")
+    _says(ops, session)
+    ops.desk.transition(session, "idle")
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+def test_a_task_reopened_after_its_last_merge_closes_after_its_next_turn(ops: Ops) -> None:
+    """01a2c761: all pull requests ended, a person closed the task, reopened it by its status and had it work again. No
+    outcome came after the reopen, so `pulls_done` never booked it (`completion.REOPENED`)."""
+    task, session = _asked(ops)
+    client = ops.fleet.client(ops.device)
+    link = client.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": TAG})
+    assert link.status_code == 200, link.text
+    outcome = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": "merged", "at": format_time(ops.hub.clock())}
+    assert client.post("/v1/device/pr-outcomes", json={"items": [outcome]}).status_code == 200
+    _turn(ops, session)
+    assert _pass(ops) == 1  # the rule of the ended pull requests, at once
+    browser = ops.scene.writer.browser
+    ops.hub.clock.advance(1)
+    assert browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"}).status_code == 200
+    _wait(ops)
+    assert _pass(ops) == 0  # reopened and nothing done since: the person's word counts
+    _prompt(ops, task)
+    [(newest,)] = ops.desk.rows(
+        "SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0 ORDER BY created_at DESC, id DESC LIMIT 1",
+        task,
+    )
+    ops.desk.execute(
+        "UPDATE hub.session SET device_id = %s, state = 'agent_starting' WHERE id = %s", ops.device.id, newest
+    )
+    ops.scene.sessions[newest] = (task, ops.desk.wg)
+    ended = _turn(ops, newest)
+    assert _pass(ops) == 0
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+    last = audit_rows(ops.desk, "task.close")[-1]
+    assert last[3] == {"by": "system", "reason": "result_delivered", "at": format_time(ended), "pulls": 1}
+
+
+# ------------------------------------------------------------------------------------------ what keeps a task open
+
+
+def _early_stop(ops: Ops, task: str, session: str, *decisions: str) -> None:
+    """The early-stop check found the session's last turn end, and its final decision when named."""
+    [(seq,)] = ops.desk.rows(
+        "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s AND state = 'idle'", session
+    )
+    case, now = str(uuid7()), ops.hub.clock()
+    who = (ops.desk.org, ops.desk.wg, task, session)
+    ops.desk.execute(
+        "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
+        " turn_at, turn_seq, device_id, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, %s, %s, %s)",
+        *(case, case, *who, now, seq, ops.device.id, now),
+    )
+    for decision in decisions:
+        ops.desk.execute(
+            "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, reason, at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 'final', %s, %s)",
+            *(str(uuid7()), case, *who, decision, now),
+        )
+
+
+def _undecided(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _early_stop(ops, task, session)
+
+
+def _broken_off(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _early_stop(ops, task, session, "limit")
+
+
+def _silent(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, answer=False)
+
+
+def _credit(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session, reason="credit_exhausted")
+
+
+def _prompted(ops: Ops, task: str, session: str) -> None:
+    _turn(ops, session)
+    _prompt(ops, task)
+
+
+def _monitor(ops: Ops, task: str, session: str) -> None:
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    _turn(ops, session)
+
+
+def _question(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(ops.asked(session))
+    ops.desk.transition(session, "idle")
+
+
+def _operation(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.decide(session, "github.get_checks")  # accepted, its end not reported
+    ops.desk.transition(session, "idle")
+
+
+def _todo(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(_added(ops, session)["id"])
+    ops.desk.transition(session, "idle")
+
+
+def _pushed(ops: Ops, task: str, session: str) -> None:
+    _involved(ops, _repo(ops), task, "pushed")
+    _turn(ops, session)
+
+
+def _stopped(ops: Ops, _task: str, session: str) -> None:
+    _turn(ops, session)
+    assert ops.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"}).status_code == 200
+
+
+def _unlinked(ops: Ops, _task: str, session: str) -> None:
+    ops.desk.transition(session, "working")
+    _says(ops, session)
+    ops.finish(ops.decide(session, "github.create_pull_request")[0])
+    ops.desk.transition(session, "idle")
+
+
+KEPT: dict[str, Callable[[Ops, str, str], None]] = {
+    "early_stop_undecided": _undecided,
+    "early_stop_final": _broken_off,
+    "no_answer": _silent,
+    "turn_cut": _credit,
+    "prompt_waits": _prompted,
+    "monitor": _monitor,
+    "question": _question,
+    "operation_runs": _operation,
+    "open_todo": _todo,
+    "own_open_pull": _pushed,
+    "stopped": _stopped,
+    "link_awaited": _unlinked,
+}
+
+
+@pytest.mark.parametrize("case", sorted(KEPT))
+def test_a_task_stays_open_while_anything_of_it_is(ops: Ops, case: str) -> None:
+    task, session = _asked(ops)
+    KEPT[case](ops, task, session)
+    _wait(ops, 4 * QUIET)
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_the_reasons_of_the_rule_are_told_apart(ops: Ops) -> None:
+    """`held` names its first reason: the table above would also pass when one early point kept every task open."""
+    found = {}
+    for case in ("early_stop_undecided", "no_answer", "turn_cut", "monitor", "operation_runs", "link_awaited"):
+        task, session = _asked(ops)
+        KEPT[case](ops, task, session)
+        _wait(ops)
+        found[case] = _why(ops, task)
+    assert found == {
+        "early_stop_undecided": "early_stop",
+        "no_answer": "no_answer",
+        "turn_cut": "turn_cut",
+        "monitor": "led",
+        "operation_runs": "works",
+        "link_awaited": completion.PULLS_OPEN,
+    }
+
+
+def test_a_pushed_pull_request_that_ended_keeps_nothing_open(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _pushed(ops, task, session)
+    _wait(ops)
+    assert (_why(ops, task), _pass(ops)) == (completion.PULLS_OPEN, 0)
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE head_sha = %s", HEAD)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
+# ------------------------------------------------------------------------------------------ passes, races, restarts
+
+
+def test_a_prompt_reopens_the_closed_task(ops: Ops) -> None:
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    assert _pass(ops) == 1
+    _prompt(ops, task)
+    assert _state(ops, task)[0] != "closed"
+    assert _pass(ops) == 0
+
+
+def test_a_prompt_between_the_read_and_the_lock_keeps_the_task_open(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule is read again under the task's lock (`close_if_delivered`)."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    lock = delivered.lock_task
+
+    def prompted_first(connection: Any, task_id: UUID) -> Any:
+        _prompt(ops, task)
+        return lock(connection, task_id)
+
+    monkeypatch.setattr(delivered, "lock_task", prompted_first)
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] != "closed"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def test_two_hubs_close_a_task_once(ops: Ops) -> None:
+    """A second pass that decided before the first one committed finds the task closed under its lock."""
+    task, session = _asked(ops)
+    _turn(ops, session)
+    _wait(ops)
+    now = ops.hub.clock()
+    with ops.hub.pool.connection() as connection:
+        assert delivered.held(connection, UUID(task), now).why is None
+    assert _pass(ops) == 1
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert delivered.close_if_delivered(connection, UUID(task), now, Effects()) is False
+    assert len(audit_rows(ops.desk, "task.close")) == 1
+
+
+def test_a_pass_looks_at_its_limit_and_goes_on_and_a_restart_begins_again(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Tasks the rule holds open never keep a later one from its turn; the position is no fact, so a hub that
+    restarted finds every task again."""
+    monkeypatch.setattr(delivered, "LIMIT", 1)
+    monkeypatch.setattr(delivered.candidates, "__defaults__", (delivered.FIRST, 1))
+    held, finished = sorted([_asked(ops), _asked(ops)])
+    _silent(ops, *held)
+    _turn(ops, finished[1])
+    _wait(ops)
+    assert _pass(ops) == 0  # the first task, held open
+    jobs._after[0] = delivered.FIRST  # the hub restarts
+    assert _pass(ops) == 0
+    assert _pass(ops) == 1  # the next pass goes on after it
+    assert _closed(ops, finished[0])
+    assert _state(ops, held[0])[0] == "idle"
+
+
+def test_a_failing_task_does_not_stop_the_pass(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    failing, other = sorted([_asked(ops), _asked(ops)])
+    for _task, session in (failing, other):
+        _turn(ops, session)
+    _wait(ops)
+    close = delivered.close_if_delivered
+
+    def broken(connection: Any, task_id: UUID, now: datetime, effects: Effects) -> bool:
+        if str(task_id) == failing[0]:
+            raise RuntimeError("a defect of one task")
+        return close(connection, task_id, now, effects)
+
+    monkeypatch.setattr(delivered, "close_if_delivered", broken)
+    assert _pass(ops) == 1
+    assert _closed(ops, other[0])
+    assert _state(ops, failing[0])[0] == "idle"
+    assert f"contexts.pulls_done task={failing[0]} failed" in caplog.messages
+
+
+# ------------------------------------------------------------------------------------------ the statements
+
+
+@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL"])
+def test_the_rule_reads_the_events_and_links_of_its_task_alone(
+    ops: Ops, owner: psycopg.Connection[Any], statement: str
+) -> None:
+    """Every table that grows with the platform's use is read by an index (ADR-1191). `enable_seqscan` off makes the
+    plan independent of the few rows of a test: a table without a usable index is scanned all the same."""
+    parameters = {"task": str(uuid7()), "quiet": ops.hub.clock(), "roles": list(delivered.OWN_ROLES)}
+    with owner.transaction():
+        owner.execute("SET LOCAL enable_seqscan = off")
+        [(plan,)] = owner.execute(
+            "EXPLAIN (FORMAT JSON) " + getattr(delivered, statement), parameters
+        ).fetchall()
+    nodes, scanned = [plan[0]["Plan"]], []
+    while nodes:
+        node = nodes.pop()
+        nodes += node.get("Plans", [])
+        if node["Node Type"] == "Seq Scan":
+            scanned.append(node["Relation Name"])
+    assert not set(scanned) & {
+        "event",
+        "session",
+        "session_transition",
+        "task",
+        "core_pull",
+        "core_pull_task",
+        "pr_involvement",
+        "pr_link",
+        "early_stop_event",
+    }, scanned

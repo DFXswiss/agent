@@ -1,0 +1,95 @@
+# ADR-4681: The hub closes delivered tasks and wakes a task for its open to-dos
+
+Status: Accepted (2026-12-31).
+It extends [ADR-387](387-tasks-the-system-books-as-completed.md) section 1: the system also books tasks without a pull request.
+It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md): a merge whose clean reviews the hub read itself waits for no device.
+It extends [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md): its wakes also serve open to-dos.
+
+- [KONZEPT](../KONZEPT.md): [E-41](../KONZEPT.md#e-41), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: A finished task needs no person to close it.
+  The hub closes a task once its result is delivered and nothing of it is open, with or without a pull request.
+  A task whose pull requests all ended while to-dos of it are open is woken once per state of its list.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- Since 2026-12-30 every close by the hub had the reason `pulls_done`; every task without a pull request was closed by a person.
+- Five finished tasks were closed by hand on 2026-12-31, for three causes:
+  - Two (01a2c7f1, 01a2c659) had only merged pull requests, and `task.complete` had succeeded.
+    The hub had booked the merges itself, which leaves the review facts unread until a device reports them (`obligations.waits_for_facts`), although the hub's own rows held both reviews.
+    Other tasks closed 8 to 36 minutes after their merge for the same reason.
+    For 01a2c659 the audit cannot exclude an open obligation instead.
+  - One (01a2c761) was reopened by its status after its last pull request ended.
+    The rule waits for another outcome then, and none could come.
+  - Two (01a2c928, 01a2c9aa) were reviews without a pull request of their own, which the rule never books.
+- An open to-do keeps a task open, and nothing brought its session back to it.
+
+## Decision
+
+### 1. The hub's own clean facts end the wait for review facts
+
+A merged link does not wait for a device's review facts when all of this is true:
+
+- the hub's records tie the core pull request of the link to the task,
+- the reader or the reconciliation read it at or after the merge,
+- Review 1 and Review 2 are at the merged head, both without a defect,
+- no review record of that head holds a merge blocker.
+
+Everything else waits as before, so missing facts are never taken as clean ones.
+The hub writes no facts in the name of a device (`hub.merge_review`): a later report still opens an obligation, and a row with words stays proof of a device's read.
+
+### 2. A delivered result closes the task
+
+The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub.tasks.delivered`):
+
+1. Nothing of it works: it is idle, its attention record is `done/idle`, and no operation runs.
+2. The newest main session rests after a turn that ended normally.
+3. That turn gave an answer after the newest prompt; no prompt waits, and no person stopped or interrupted the session.
+4. 15 minutes passed since then.
+5. Nobody reopened the task since that turn began.
+6. Every pull request it opened ended and owes nothing, and none its own work is in is open.
+7. No to-do of it is open.
+8. The early-stop check has no case for that turn end, or found it legitimate.
+9. No working mode, orchestrator, process analysis or urgency hold leads it.
+
+- What the hub cannot tell keeps the task open.
+- The close is audited `task.close {by: system, reason: result_delivered, at, pulls?}`, and a prompt reopens the task.
+- 15 minutes is the time the hub gives a wake to reach its session, so the close overtakes nothing the platform still hands over.
+- A pull request the task only read, reviewed or commented on is another task's.
+- The rule is read without a lock and again under the task's lock, so a second pass, a second process and a restart close a task once.
+- It applies to every task that rests today, 200 looked at per pass.
+
+### 3. Open to-dos wake the task
+
+The job `supervision.todos` wakes the main session of a resting task that has open to-dos and no open pull request (`agent_hub.supervision.todos`).
+
+- The wake uses the rows, notices, bound and escalation of ADR-1490.
+  Rows about to-dos and rows about pull requests are told apart and never decide each other.
+- The prompt names each to-do by position, ID and pull request of origin, because its words are sealed, and asks for a follow-up pull request.
+- One state is woken once: the open to-dos and the number of ended pull requests.
+- At most two wakes follow one input of a person.
+  Then, or after a wake that changed nothing or did not arrive within 15 minutes, people see `blocked/pulls_unfinished`.
+- One pass wakes at most ten tasks, since each wake is a turn of a session.
+- The hub never drops a to-do.
+  For one that is no longer valid the prompt asks the session to mark it done with the merged pull request that settled it, which is audited and can be opened again.
+- It follows the switch `task_todos`, without which no to-do holds a task, and not `pull_supervision`.
+
+## Consequences
+
+- Time decides both, not an event: a task closes up to a minute after its quiet time, and a wake is ordered up to a minute after the grace of two minutes.
+  Both then reach the page and the device over their open connections.
+- After the deployment the first passes close the tasks that already rest with a delivered result, and wake those with open to-dos, ten per minute at most.
+- A conversation somebody leaves for 15 minutes is closed; the next prompt opens it again.
+- A task that ends with a question in plain text stays open while the early-stop check has not found the end legitimate.
+  A device that does not run that check reports no case, and such a task closes.
+- A task whose facts the hub cannot read as clean, such as one of a repository it does not keep, still waits for its device.
+
+## Alternatives
+
+- Asking the agents to request `task.complete` more reliably: they did, and the hub held the task all the same.
+- Writing the hub's facts into `hub.merge_review`: a row with words there proves a device's read, on which a to-do of another task may be settled.
+- Closing a task without a pull request at the end of its turn: a person in a conversation could not answer first.
+- Closing a task with old to-dos after some time, or dropping them: real work would be lost unseen.
+- A table and a notice kind of its own for the to-do wakes: a second mechanism beside ADR-1490, and an older runner would not hand the new kind.

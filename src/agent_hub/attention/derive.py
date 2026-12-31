@@ -75,7 +75,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
    (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
-   a wake of the session did not finish it) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
+   a wake of the session did not finish it, or ADR-4681: to-dos of it stay open after its wakes) →
+   `blocked/pulls_unfinished` (ref: the main session); a task with a pull
    request of its own that is neither merged nor closed (HOT-53: `hub.pr_link` with a session and no `outcome`) → what
    the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,

@@ -1,0 +1,9 @@
+# ADR-4681: the hub closes delivered tasks and wakes a task for its open to-dos
+
+Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-delivered-tasks.md).
+
+- `audit/task.close.json`: the reason `result_delivered` (by `system`), with `at`, the end of the turn that delivered the result, and `pulls` where the task opened pull requests.
+- `audit/task.supervision.json`: the optional `todos`, the number of open to-dos a wake or an escalation names; `pulls` is 0 then.
+- No route, no operation and no enum of a device changes: the wake is a notice of the existing kind `supervision` with another text and line, which every runner that takes this kind hands to the session.
+- No migration: `hub.task_supervision.heads` holds `{todo}` entries for such a row.
+- An older hub or client reads both audit rows as before; the new values only appear once this hub writes them.
