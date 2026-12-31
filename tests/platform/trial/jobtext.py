@@ -9,7 +9,7 @@ its action must fail, whatever its constants say then.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 
 from agent_hub.coordinator import machine
@@ -57,20 +57,44 @@ def read(text: str) -> list[Told]:
     return found
 
 
+_REPAIR = ("Find the cause: ", "Repair the cause on the same branch", "push: the new head starts the steps")
+_ASKED: Mapping[str, tuple[str, ...]] = {
+    machine.NO_VERDICT: (f"{_STOPPED}review run ", " gave no valid result", *_REPAIR),
+    machine.ROUNDS_REASON: (f"{_STOPPED}it took ", " rounds of fixes", *_REPAIR),
+    machine.NO_PUSH: (f"{_STOPPED}no new head came within ", *_REPAIR),
+    machine.CHECKS_REASON: (f"{_STOPPED}the checks of the head did not finish", *_REPAIR),
+    machine.PR_TEXT: (
+        _HELD,
+        "its title or text does not keep the repository's rules",
+        "correct them with github.update_pull_request",
+    ),
+    machine.SUMMARY_MISSING: (
+        _HELD,
+        "its text lacks a summary block",
+        "Add the missing summary with github.update_pull_request",
+    ),
+    machine.CHANGES_REQUESTED: (
+        _HELD,
+        "a reviewer on GitHub requests changes",
+        "make every change it asks for",
+        "commit and push",
+    ),
+    machine.NOT_MERGED: (_HELD, "it was not marked ready or merged", "Find what holds it", "Remove it."),
+    machine.MIGRATIONS: (_HELD, "its migrations do not fit", "give each migration of the branch its place"),
+    machine.MERGE_RING: (
+        _HELD,
+        "name each other as the earlier one",
+        "correct the line of this one with github.update_pull_request",
+    ),
+    machine.MERGE_STOPPED: (_HELD, "its merge was refused again and again", "push a new head"),
+}
+"""For each reason of the job `ask` the words that name it and those that ask for its step."""
+
+
 def _asked(order: machine.Order) -> tuple[str, ...]:
     """The words the job `ask` needs so that the session takes the step of its reason."""
-    if order.reason == machine.NO_VERDICT:
-        return (f"{_STOPPED}review run {order.run} gave no valid result",)
-    if order.reason == machine.NOT_MERGED:
-        return (_HELD, "it was not marked ready or merged")
-    if order.reason == machine.MIGRATIONS:
-        return (_HELD, "its migrations do not fit")
-    if order.reason == machine.MERGE_RING:
-        ring = "name each other as the earlier one"
-        return (_HELD, ring, "correct the line of this one with github.update_pull_request")
-    if order.reason == machine.MERGE_STOPPED:
-        return (_HELD, "its merge was refused again and again", "push a new head")
-    return ()
+    named = (f"{_STOPPED}review run {order.run} gave",) if order.reason == machine.NO_VERDICT else ()
+    return (*named, *_ASKED.get(order.reason or "", ()))
 
 
 def _action(order: machine.Order, repo: str, number: int) -> tuple[str, ...]:
@@ -114,8 +138,8 @@ def _faults(told: Told, order: machine.Order, repo: str | None, number: int | No
     for words in _action(order, repo or "", number or 0):
         if words not in told.text:
             yield f"the text lacks {words.strip()[:60]!r}"
-    if order.kind == machine.ASK and _STOPPED not in told.text and _HELD not in told.text:
-        yield "the text names no reason of the question"
+    if order.kind == machine.ASK and order.reason not in _ASKED:
+        yield f"the trial does not know what the question {order.reason} asks for"
     if order.kind == machine.RERUN and not _reruns(told, order):
         yield f"the text asks for the runs {list(told.runs)}"
 

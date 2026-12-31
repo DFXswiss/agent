@@ -270,7 +270,8 @@ class Work:
     running one, a change of the head beside another one."""
     longest_idle: float = 0
     """Virtual seconds the hub named work nobody did (`WORKED`) or a run nobody had open (`CHECKED`), in one stretch no
-    disturbance explains (`Crew.idles`)."""
+    disturbance explains (`Crew.idles`). A stretch that was only the wait for ended checks counts for `longest_missed`
+    alone, whose bound is the lower one, so that one cause breaks one limit and hides no shorter stretch."""
     longest_missed: float = 0
     """The same for the wait for checks that had ended alone (`ENDED_CHECKS`)."""
     began: dict[str, float] = field(default_factory=dict)
@@ -288,14 +289,16 @@ class Work:
         begin and its real end."""
         if self.last is not None and self.last[1] is not None:
             self.waits[self.last[1]] = self.waits.get(self.last[1], 0) + now - self.last[0]
+        # what the look before saw at this same moment was judged then
+        other = self.since.get("idle") != self.since.get("missed") and self.last is not None and now > self.last[0]
         self.last = (now, reason)
-        self._stretch("idle", now, lasts=idle)
+        self._stretch("idle", now, lasts=idle, counts=other)
         self._stretch("missed", now, lasts=idle and reason == ENDED_CHECKS)
         self._stretch("unnamed", now, lasts=reason is None)
 
-    def _stretch(self, name: str, now: float, *, lasts: bool) -> None:
+    def _stretch(self, name: str, now: float, *, lasts: bool, counts: bool = True) -> None:
         begun = self.since.get(name)
-        if begun is not None and now - begun > getattr(self, f"longest_{name}"):
+        if counts and begun is not None and now - begun > getattr(self, f"longest_{name}"):
             setattr(self, f"longest_{name}", now - begun)
             self.began[name] = begun
         if not lasts:
@@ -437,6 +440,8 @@ def task_id(at: datetime, index: int, rng: random.Random) -> str:
 
 NO_ORDER = "- Merge order: none - it can merge at any time"
 ORDER = re.compile(r"^- Merge order: .*$", re.MULTILINE)
+AFTER = re.compile(r"\bafter #(\d+)")
+"""An earlier pull request in that line, in the one form a trial writes (`disturbances._mutual_order`)."""
 
 
 def body_of(name: str) -> str:
@@ -937,6 +942,8 @@ class Crew:
             given.unread = self.unread(work, order.head)
             self.other_notices["a job came for a head whose end the hub could not read"] += given.unread
             work.give(given)
+            if order.reason == machine.MERGE_RING:
+                self._one_of_the_ring(work)
             self.note(work, f"job {order.kind}{'' if order.reason is None else f' ({order.reason})'} delivered")
             session.open += 1
             reads = session.begin(Piece(work, "turn", given))
@@ -1019,7 +1026,7 @@ class Crew:
             self.resolve(session, work, given)
             return  # the main session merges the base itself: its turn goes on
         elif order.kind == machine.CLOSING:
-            self.ready(work)
+            self.asked_ready(work)
         elif order.kind == machine.ASK:
             self.decide(session, work, order, given)
         elif order.kind == machine.RERUN:
@@ -1046,7 +1053,7 @@ class Crew:
         if order.reason == machine.NO_VERDICT:
             self.review(session, work, order.run or 1, order.head, given)
         elif order.reason == machine.NOT_MERGED:
-            made = self.ready(work)
+            made = self.asked_ready(work)
             if given is not None:
                 given.worked = made
         elif order.reason == machine.MERGE_RING:
@@ -1072,6 +1079,20 @@ class Crew:
         self.note(work, "the session took the merge order out")
         return True
 
+    def _one_of_the_ring(self, work: Work) -> None:
+        """`work` got the job to correct its merge order. The hub gives it to one pull request of a ring, always the
+        same (`agent_hub.coordinator.finish.in_ring`): two of them would each take their order out. A trial has one
+        ring at most."""
+        for other in self.works.values():
+            if other is not work and any(one.reason == machine.MERGE_RING for one in other.given):
+                self.wrong(f"#{work.number} and #{other.number} of one ring both got the job to correct their order")
+
+    def _earlier(self, pull: Pull) -> list[int]:
+        """The open pull requests the merge order of the text names as earlier ones."""
+        line = ORDER.search(pull.body)
+        named = [] if line is None else [int(number) for number in AFTER.findall(line[0])]
+        return [number for number in named if number in self.repo.pulls and self.repo.pulls[number].state == "open"]
+
     def _held(self, pull: Pull) -> bool:
         """Whether a person other than the session's own account holds the draft: only such a person's Ready ends it
         (ADR-1905)."""
@@ -1084,10 +1105,22 @@ class Crew:
         ]
         return others[-1:] == ["convert_to_draft"]
 
-    def ready(self, work: Work) -> bool:
-        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298) and
-        no draft a person holds (ADR-1905); whether the session made it so now."""
+    def asked_ready(self, work: Work) -> bool:
+        """A job of the hub asks for Ready. One that comes while an earlier pull request is open asks for what the
+        platform refuses, so it is wrong; whether the session made the pull request Ready now."""
         pull = self.repo.pulls[work.number]
+        if pull.draft and (earlier := self._earlier(pull)):
+            self.wrong(f"Ready of #{work.number} was asked for while the earlier #{earlier[0]} is open")
+        return self.ready(work)
+
+    def ready(self, work: Work) -> bool:
+        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298), no
+        draft a person holds (ADR-1905) and no earlier pull request of its merge order open
+        (`agent_hub.operations.readying`, `earlier_open`); whether the session made it so now."""
+        pull = self.repo.pulls[work.number]
+        if pull.draft and (earlier := self._earlier(pull)):
+            self.note(work, f"Ready refused: the earlier #{earlier[0]} is open")
+            return False
         clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
         if not pull.draft or clean != {1, 2} or self._cut_off(work):
             return False

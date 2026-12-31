@@ -934,6 +934,25 @@ def test_a_wait_for_ended_checks_breaks_one_limit_and_other_idle_work_beside_it_
     assert _verdict(work, repo) == [f"nobody does the work the hub names: t1p1 #{work.number}: 30 minutes", waits]
 
 
+@pytest.mark.parametrize("then", ["wait: x", f"wait: {machine.RERUN_PENDING}"], ids=["nothing", "idle at once over"])
+def test_a_longer_wait_for_ended_checks_hides_no_shorter_idle_stretch(then: str) -> None:
+    """Red before: the report named 0 minutes, and 22 minutes of work nobody did passed beside a longer wait."""
+    work, repo = _merged(CLEAN)
+    work.sampled(0, ENDED_CHECKS, idle=True)
+    work.sampled(25 * 60, then, idle=then != "wait: x")
+    work.sampled(25 * 60, "wait: x", idle=False)
+    assert (work.longest_idle, work.longest_missed) == (0, 25 * 60)
+    work.sampled(30 * 60, f"wait: {machine.RERUN_PENDING}", idle=True)
+    work.sampled(52 * 60, "wait: x", idle=False)
+    assert (work.longest_idle, work.began["idle"]) == (22 * 60, 30 * 60)
+    assert _verdict(work, repo) == [
+        f"nobody does the work the hub names: t1p1 #{work.number}: 22 minutes",
+        f"waits for ended checks: t1p1 #{work.number}: 25 minutes",
+    ]
+    found = [str(one) for one in invariants.criteria(_result(), [work], repo)]
+    assert "longest wait for work nobody does: 22 min (max 20 min) BROKEN" in found
+
+
 @pytest.mark.parametrize(("seconds", "lines"), [(598, []), (600, []), (601, ["10 minutes"]), (658, ["11 minutes"])])
 def test_a_wait_counts_from_its_real_begin_to_its_real_end(seconds: int, lines: list[str]) -> None:
     """Red before: only a sample each minute saw it, so one from 00:01 to 10:59 counted as ten minutes and passed."""
@@ -1098,6 +1117,11 @@ JOBS_OF_THE_HUB: dict[str, dict[str, Any]] = {
     "rerun": {"kind": machine.RERUN, "runs": ((11, 1),)},
     "ask no_verdict": {"kind": machine.ASK, "reason": machine.NO_VERDICT, "run": 1},
     "ask rounds": {"kind": machine.ASK, "reason": machine.ROUNDS_REASON},
+    "ask no_push": {"kind": machine.ASK, "reason": machine.NO_PUSH},
+    "ask checks": {"kind": machine.ASK, "reason": machine.CHECKS_REASON},
+    "ask pr_text": {"kind": machine.ASK, "reason": machine.PR_TEXT},
+    "ask summary_missing": {"kind": machine.ASK, "reason": machine.SUMMARY_MISSING},
+    "ask changes_requested": {"kind": machine.ASK, "reason": machine.CHANGES_REQUESTED, "requests": (1,)},
     "ask not_merged": {"kind": machine.ASK, "reason": machine.NOT_MERGED},
     "ask migrations": {"kind": machine.ASK, "reason": machine.MIGRATIONS},
     "ask merge_order_ring": {"kind": machine.ASK, "reason": machine.MERGE_RING},
@@ -1141,7 +1165,22 @@ def test_the_hubs_own_text_of_each_job_is_right(name: str) -> None:
         ("ask not_merged", "it was not marked ready or merged", "it waits", "the text lacks"),
         ("ask merge_order_ring", "correct the line of this one", "look at it", "the text lacks"),
         ("ask merge_stopped", "push a new head", "wait", "the text lacks"),
-        ("ask rounds", "The coordinator stopped at this head: ", "", "the text names no reason of the question"),
+        ("ask rounds", "The coordinator stopped at this head: ", "", "the text lacks"),
+        # red before: of these questions only the general sentence was read, so one that asked for nothing passed
+        ("ask rounds", "rounds of fixes", "days", "the text lacks"),
+        ("ask rounds", "Repair the cause", "Think of the cause", "the text lacks"),
+        ("ask no_push", "no new head came", "something came", "the text lacks"),
+        ("ask no_push", "and push: the new head", "and rest: the new head", "the text lacks"),
+        ("ask checks", "the checks of the head did not finish", "it stopped", "the text lacks"),
+        ("ask checks", "Find the cause: ", "Rest: ", "the text lacks"),
+        ("ask no_verdict", "Repair the cause", "Think of the cause", "the text lacks"),
+        ("ask not_merged", "Find what holds it", "Look at it", "the text lacks"),
+        ("ask migrations", "give each migration of the branch its place", "rest", "the text lacks"),
+        ("ask pr_text", "correct them with github.update_pull_request", "read them", "the text lacks"),
+        ("ask pr_text", "its title or text does not keep", "it does not keep", "the text lacks"),
+        ("ask summary_missing", "Add the missing summary", "Read the summary", "the text lacks"),
+        ("ask changes_requested", "make every change it asks for", "read it", "the text lacks"),
+        ("ask changes_requested", "commit and push", "rest", "the text lacks"),
         ("rerun", "Do not re-run this", "Look at this", "the text asks for the runs []"),
     ],
 )
@@ -1150,6 +1189,16 @@ def test_a_text_that_says_something_else_than_the_hub_decided_is_wrong(name: str
     assert old in text
     [told] = jobtext.read(text.replace(old, new))
     assert (jobtext.wrong(told, order, REPO, 5001) or "").startswith(why)
+
+
+def test_every_question_of_the_hub_is_known_with_what_it_asks_for() -> None:
+    """A new reason must get its words here: without them its text could ask for nothing and pass."""
+    known = {options.get("reason") for options in JOBS_OF_THE_HUB.values() if options["kind"] == machine.ASK}
+    assert known == set(machine.REASONS)
+    order, text = _job("ask rounds")
+    [told] = jobtext.read(text)
+    why = "the trial does not know what the question brand_new asks for"
+    assert jobtext.wrong(told, replace(order, reason="brand_new"), REPO, 5001) == why
 
 
 def test_a_rerun_names_exactly_the_runs_of_its_job() -> None:
@@ -1994,6 +2043,60 @@ def test_only_the_job_of_the_hub_ends_a_ring_of_merge_orders() -> None:
     assert f"after #{second.number}" in first.body
 
 
+@pytest.mark.parametrize("both", [False, True], ids=["the newest one twice", "both"])
+def test_a_ring_of_merge_orders_gives_its_job_to_one_pull_request(both: bool) -> None:
+    """Red before: a hub that gave it to both passed, though each session then took its own order out."""
+    crew, github, repo = _disturbed("mutual_order")
+    crew.author = "dev-one"
+    states: list[machine.State] = []
+    texts_of: list[str] = []
+    for place, name in enumerate(("one", "two")):
+        _branch(repo, name, {f"{name}.py": "1\n"})
+        number = github.open_pull(repo, name, name, body_of(name), "dev-one").number
+        crew.works[number] = Work(name, "task", Plan(), number, 0.0)
+        order, text = _job("ask merge_order_ring", number, 7 + place)
+        states.append(machine.State(repo=REPO, number=number, head=order.head, order=order))
+        texts_of.append(text)
+    crew.tasks["task"].works = list(crew.works.values())
+    crew.hub.kept["task"] = states
+    crew.works[5002].give(Given("before", machine.ASK, machine.MERGE_RING, "c" * 40, "its session crashed"))
+    handed = [0, 1] if both else [1]
+    covers = [str(cast(machine.Order, states[place].order).id) for place in handed]
+    text = texts.prompt([texts_of[place] for place in handed], parallel=True, mid=False)
+    notice = {"id": "n", "kind": "coordinator", "session_id": "s", "covers": covers, "text": text}
+    crew.take(crew.sessions["s"].device, notice)
+    assert [len(work.given) for work in crew.works.values()] == [int(both), 2]
+    lines = [text for _at, text in crew.wrong_jobs]
+    said = "#{} and #{} of one ring both got the job to correct their order"
+    assert lines == ([said.format(5001, 5002), said.format(5002, 5001)] if both else [])
+
+
+@pytest.mark.parametrize("name", ["closing", "ask not_merged"])
+def test_ready_beside_an_open_earlier_pull_request_is_refused_and_its_job_is_wrong(name: str) -> None:
+    """Red before: the session made it Ready, which the platform refuses, and the job for it passed."""
+    work, repo = _merged(CLEAN)
+    work.ended = None
+    crew, (_clock, github, _repo) = _Alone(work, repo=repo), _world()
+    crew.github, crew.author = github, "dev-one"
+    _branch(repo, "two", {"two.py": "1\n"})
+    earlier = github.open_pull(repo, "two", "Two", body_of("two"), "dev-one")
+    pull = repo.pulls[work.number]
+    pull.body = body_of("one").replace(actors.NO_ORDER, f"- Merge order: after #{earlier.number}")
+    pull.draft = True
+    order, _text = _job(name, work.number)
+    session = crew.sessions["s"]
+    session.state = "working"
+    assert not crew.ready(work)  # a session that leads itself is refused as well, and nobody asked for it
+    assert crew.wrong_jobs == []
+    crew.act(session, work, order)
+    line = f"Ready of #{work.number} was asked for while the earlier #{earlier.number} is open"
+    assert (pull.draft, crew.wrong_jobs) == (True, [(0.0, line)])
+    github.close(repo, earlier)
+    session.state = "working"
+    crew.act(session, work, order)
+    assert (pull.draft, len(crew.wrong_jobs)) == (False, 1)
+
+
 def test_a_session_makes_no_draft_ready_that_a_person_holds() -> None:
     """Red before: it did, though the platform refuses it, so the trial merged against a person's hold."""
     work, repo = _merged(CLEAN)
@@ -2084,6 +2187,48 @@ def test_a_set_judges_only_lines_it_wrote_itself(tmp_path: Path) -> None:
     verdicts.unlink()
     verdicts.mkdir()
     assert _wide(tmp_path, "echo 'verdict: pass';") == (2, [])
+
+
+SCRIPT = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_all.sh"
+PASSES = {"BASH_FUNC_python%%": "() { echo 'verdict: pass'; }", "BASH_FUNC_nproc%%": "() { echo 4; }"}
+"""A trial that passes and a machine of four cores, for the script."""
+
+
+def _unwritable(root: Path, arguments: list[str], stream: str) -> int:
+    """The exit code of the script in `root` while nobody can write its `stream`."""
+    with open("/dev/full", "w", encoding="utf-8") as full:
+        streams: dict[str, Any] = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, stream: full}
+        command = ["bash", str(SCRIPT), *arguments]
+        return subprocess.run(command, cwd=root, env={**os.environ, **PASSES}, check=False, **streams).returncode
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [[], ["one: exit 1 verdict: fail"], ["one: exit 0 verdict: pass", "two: exit 0 verdict: pass"]],
+    ids=["no verdict", "a failed one", "one not expected"],
+)
+def test_a_failed_judgement_fails_also_when_nobody_can_write_it(tmp_path: Path, lines: list[str]) -> None:
+    """Red before: the failure was kept only once its line was written, so a full output ended with 0."""
+    verdicts = tmp_path / "verdicts"
+    verdicts.write_text("".join(f"{line}\n" for line in lines), encoding="utf-8")
+    assert _unwritable(tmp_path, ["judge", str(verdicts), "one"], "stdout") == 1
+
+
+def test_a_set_whose_judgement_or_refusal_nobody_can_write_never_ends_with_0(tmp_path: Path) -> None:
+    """Red before: a set that passed ended with 0 without its last line, and `full` began on a machine too small."""
+    assert _unwritable(tmp_path, ["wide"], "stderr") == 0
+    assert _unwritable(tmp_path, ["wide"], "stdout") == 1
+    assert _unwritable(tmp_path, ["full"], "stderr") == 2
+    assert _unwritable(tmp_path, ["unknown"], "stderr") == 2
+
+
+@pytest.mark.parametrize("names", [[], ["one"]], ids=["without a name", "with one"])
+def test_a_missing_file_of_verdicts_fails(tmp_path: Path, names: list[str]) -> None:
+    """Red before: without a name nothing failed, since only the names were counted."""
+    missing = tmp_path / "missing"
+    command = ["bash", str(SCRIPT), "judge", str(missing), *names]
+    found = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert (found.returncode, found.stdout) == (1, f"not passed: no file of verdicts: {missing}\n")
 
 
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:

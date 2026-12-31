@@ -19,17 +19,25 @@ set -uo pipefail
 judge() {  # judge <verdicts> <name>...: 0 when each expected trial and check passed, else a line for each that did not
   local file=$1 name found bad=0 form='^([a-z0-9_]+): exit [0-9]+ (verdict: [a-z]+)?$'
   shift
+  if ! [ -f "$file" ] || ! [ -r "$file" ]; then
+    echo "not passed: no file of verdicts: $file"
+    return 1
+  fi
+  # the failure is kept before it is said: an output nobody can write must not hide it
   for name in "$@"; do
     found=$(grep -c "^$name: " "$file")
     if [ "$found" != 1 ]; then
-      echo "not passed: $name has $found verdicts" && bad=1
+      bad=1
+      echo "not passed: $name has $found verdicts"
     elif ! grep -qx "$name: exit 0 verdict: pass" "$file"; then
-      echo "not passed: $(grep "^$name: " "$file")" && bad=1
+      bad=1
+      echo "not passed: $(grep "^$name: " "$file")"
     fi
   done
   while IFS= read -r found || [ -n "$found" ]; do  # the last line may have no end
     if ! [[ $found =~ $form && " $* " == *" ${BASH_REMATCH[1]} "* ]]; then
-      echo "not expected: $found" && bad=1
+      bad=1
+      echo "not expected: $found"
     fi
   done < "$file"
   return "$bad"
@@ -70,8 +78,13 @@ check() {  # check <name> <command>: one check of the trial's own code, its line
 judgement() {  # 0 when each expected trial and check of the set passed and every line was written
   local bad=0
   judge "$out/verdicts" "${expected[@]}" || bad=1
-  [ "$unwritten" = 0 ] || { echo "not passed: a verdict or a figure could not be written" && bad=1; }
-  [ "$bad" = 0 ] && echo "every expected trial and check passed"
+  if [ "$unwritten" != 0 ]; then
+    bad=1
+    echo "not passed: a verdict or a figure could not be written"
+  fi
+  if [ "$bad" = 0 ]; then
+    echo "every expected trial and check passed" || bad=1  # a judgement nobody can read is none
+  fi
   return "$bad"
 }
 export -f run
@@ -103,7 +116,7 @@ case "$set" in
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
   full)
-    [ "$(nproc)" -ge 16 ] || { echo "full needs 16 cores, this machine has $(nproc)" >&2 && exit 2; }
+    [ "$(nproc)" -ge 16 ] || { echo "full needs 16 cores, this machine has $(nproc)" >&2; exit 2; }
     expected=(full)
     run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70
     ;;
@@ -115,7 +128,7 @@ case "$set" in
     expected=(wide)
     run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70
     ;;
-  *) echo "small, proof, full, timed, wide or judge" >&2 && exit 2 ;;
+  *) echo "small, proof, full, timed, wide or judge" >&2; exit 2 ;;
 esac
 
 if [ "$set" = proof ]; then

@@ -645,8 +645,9 @@ def _side_by_side(place: int, plan: Plan) -> Plan:
 
 def _mutual_order(crew: Crew, _alone: bool) -> None:
     """Two pull requests of the first task name each other in their merge order. No person helps: the hub must find the
-    ring and give a session the job to correct the text (`machine.MERGE_RING`, `Crew.unordered`); when it never does,
-    both stay open and the trial fails."""
+    ring and give a session the job to correct the text of exactly one of them (`machine.MERGE_RING`,
+    `Crew.unordered`). When it never does, both stay open and the trial fails; when both get it, the second is a wrong
+    job (`Crew._one_of_the_ring`)."""
 
     def name() -> bool:
         found = _task(crew, 0).works[:2]
