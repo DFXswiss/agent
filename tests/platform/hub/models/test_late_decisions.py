@@ -15,6 +15,7 @@ from agent_hub.sessions import first_start, start_figures
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.start_figures import ALARM_SECONDS, ORDER, PLACEMENT, State
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _session
 from tests.platform.hub.models.test_occasions import _placed
 
 AT = datetime.fromisoformat("2026-12-31T10:00:00+00:00")
@@ -52,8 +53,7 @@ def test_the_queue_stands_still_while_rows_are_due_and_none_is_closed() -> None:
 
 def _waiting(keys: Keys, reason: str | None) -> str:
     """A main session without a device whose task names `reason`."""
-    session, _task = _placed(keys)
-    keys.execute("DELETE FROM hub.session_access WHERE session_id = %s", session)
+    session = _session(keys)
     keys.execute(
         "UPDATE hub.session SET device_id = NULL, state = 'requested', created_at = %s WHERE id = %s",
         keys.hub.clock() - timedelta(seconds=20),

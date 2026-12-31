@@ -21,12 +21,13 @@ from agent_hub.scheduler import settings
 from agent_hub.sessions import child_retry, first_start, jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
-from tests.platform.hub.conftest import real_decisions
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _log
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main, _review
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import frames, hints
 
 QUEUED = 640
@@ -292,8 +293,15 @@ def test_an_order_another_decision_recorded_stays_and_is_announced(
     assert _hinted(keys, published, child) == 1
 
 
-def test_the_reads_of_a_pass_use_the_indexes_of_the_open_work(keys: Keys) -> None:
+def test_the_reads_of_a_pass_use_the_indexes_of_the_open_work(keys: Keys, migrated_db: HubDatabase) -> None:
     """Both reads look at the sessions on their way to a VM and at the open rows alone, never at the hub's history."""
+    keys.execute(
+        "INSERT INTO hub.access_pending (occasion, subject, trigger, removed, requested_at, decided_at)"
+        " SELECT 'session', gen_random_uuid()::text, 'child', false, %s, %s FROM generate_series(1, 2000)",
+        keys.hub.clock(),
+        keys.hub.clock(),
+    )
+    quiet(migrated_db, "hub.access_pending")
     with keys.hub.pool.connection() as connection, connection.transaction():
         connection.execute("SET LOCAL enable_seqscan = off")
         connection.execute("SET LOCAL enable_sort = on")

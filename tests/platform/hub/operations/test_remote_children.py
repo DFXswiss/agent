@@ -2040,7 +2040,7 @@ def test_with_the_switch_off_choosing_a_task_device_also_leaves_the_pass_to_the_
     _main_waiting(ops)
     monkeypatch.setitem(load._bound, "child_anywhere", False)
     queued: list[tuple[Any, ...]] = []
-    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args: queued.append(args))
+    monkeypatch.setattr(scheduler_signals, "_queue", lambda *args, **_lane: queued.append(args))
     turned = _turns(monkeypatch)
     response = ops.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert response.status_code == 200, response.text

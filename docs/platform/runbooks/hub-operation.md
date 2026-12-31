@@ -610,7 +610,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 
-The line `access.pending_drained` names the held rows and the longest lock wait of each drain.
+The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
 Without the line no drain ends: look for the statement that holds the audit lock.
 
 ## 7. Durations of requests and statements (the 100 ms rule)
