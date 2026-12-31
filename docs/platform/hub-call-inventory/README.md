@@ -11,6 +11,7 @@ Git merges by line, so two pull requests that add or change different entries or
 - What you add to an entry that is already on `develop` is a file of its own beside it, never a line more in the entry: `<ID>.PR<your number>.md`, such as `V7.PR3427.md` or `F-PR2752.PR3427.md` ([ADR-3427](../adr/3427-an-addition-to-an-inventory-entry-is-a-file-of-its-own.md)).
   It opens with the line `# V7.PR3427` and a blank line, then the list items you add.
   Whoever reads an entry reads its additions with it; they stand right beside it and count as its text for every test.
+  An addition to a former entry that another entry took over, which lists it as `- <ID>: ...` (such as V57 in `M-PR4525.md`), is read with the entry that took it over.
 - Lines of an entry that are no longer true, such as its `- Repair: `, are replaced in the entry itself, without making it longer.
 - `scripts/inventory_additions.py` refuses an entry that grew, in the light check; a branch that began before that script is exempt.
 - The kinds are `V` a violation, `M` a held call, `P` a partly measured call, `F` a finding, `A` a statement and `C` a candidate; [the index](../hub-call-inventory.md) describes each kind in its section.

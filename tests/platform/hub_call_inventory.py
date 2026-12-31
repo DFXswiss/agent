@@ -14,7 +14,7 @@ parses its files.
 - What a later pull request adds to an entry is a file of its own beside it, `<ID>.PR<pull request>.md`
   (`V7.PR3427.md`), with the line `# <ID>.PR<pull request>`, a blank line and the added text (ADR-3427). `load` appends
   it to the text of the entry, in the order of the numbers. So two pull requests that add to one entry never meet
-  either.
+  either. An addition to a former entry that another entry took over (`TAKEN_OVER`) is appended to that entry.
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
   and path; its state names an entry as a link to the entry's file (`../V22.md`, `../M-PR2142.md`).
 - The index holds no entry heading and no table row (`index_problems`): those belong in their files.
@@ -51,6 +51,10 @@ ID = r"[VMPFAC](?:[1-9]\d*|-PR[1-9]\d*(?:-[b-z])?)"
 ENTRY_FILE = re.compile(rf"^({ID})\.md$")
 ADDITION_FILE = re.compile(rf"^({ID})\.PR([1-9]\d*)\.md$")
 """What a pull request adds to an entry that exists: the entry's ID and the pull request's number."""
+TAKEN_OVER = re.compile(rf"^- ({ID}): ", re.MULTILINE)
+"""A former entry whose calls another entry took over, as a list item of that entry (`- V57: ...` in `M-PR4525.md`,
+ADR-4525). An addition to such a former entry, which a pull request opened before the take-over still brings, is read
+with the entry that took it over, so it does not break the inventory of the branch it is merged into."""
 NUMBERED = {
     "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
     "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
@@ -186,10 +190,17 @@ def load(directory: Path = DIRECTORY) -> Inventory:
             continue
         ident, text = read_entry(path)
         entries[ident] = text
+    taken = {
+        former: ident
+        for ident, text in entries.items()
+        for former in TAKEN_OVER.findall(text)
+        if former not in entries
+    }
     for number, ident, text in sorted(additions):
-        if ident not in entries:
+        home = ident if ident in entries else taken.get(ident)
+        if home is None:
             raise InventoryError(f"{ident}.PR{number}.md: adds to {ident}, which has no file")
-        entries[ident] += f"\n{text}"
+        entries[home] += f"\n{text}"
     # `read_route` ties each file's name to its method and path, so no route is there twice
     routes = dict(read_route(path) for path in sorted((directory / ROUTES).iterdir()))
     return Inventory(entries, routes)

@@ -249,6 +249,27 @@ def test_an_addition_is_a_file_of_its_own_and_part_of_its_entry(tmp_path: Path) 
             inventory.load(_write(tmp_path / f"case{index}", {**good, name: text}))
 
 
+def test_an_addition_to_a_former_entry_is_part_of_the_entry_that_took_it_over(tmp_path: Path) -> None:
+    """ADR-4525: an entry that lists a former entry (`- V57: ...`) took its calls over. A pull request opened before
+    that still adds `V57.PR<n>.md`; it is read with the entry that took V57 over, also beside that entry's own
+    additions, and only an addition to an entry nothing took over fails. An entry that is still there keeps its own."""
+    own = "- Calls: those below.\n- V57: `GET /x`; largest recorded figure 219.6 ms.\n- M9: y."
+    files = {
+        "M-PR4525.md": f"# M-PR4525\n\n{own}\n",
+        "M-PR4525.PR4600.md": "# M-PR4525.PR4600\n\n- Measured: 3 ms.\n",
+        "V57.PR4582.md": "# V57.PR4582\n\n- Measured: 58.9 ms.\n",
+        "M9.md": "# M9\n\n- Call: y.\n",
+        "M9.PR4590.md": "# M9.PR4590\n\n- Measured: 2 ms.\n",
+        "routes/GET_x_task.md": ROUTE_FILE,
+    }
+    assert inventory.load(_write(tmp_path / "good", files)).entries == {
+        "M-PR4525": f"{own}\n- Measured: 58.9 ms.\n- Measured: 3 ms.",
+        "M9": "- Call: y.\n- Measured: 2 ms.",
+    }
+    with pytest.raises(inventory.InventoryError, match=re.escape("V58.PR4582.md: adds to V58, which has no file")):
+        inventory.load(_write(tmp_path / "none", {**files, "V58.PR4582.md": "# V58.PR4582\n\n- x\n"}))
+
+
 def _git(root: Path, *args: str) -> None:
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false")
     subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)
