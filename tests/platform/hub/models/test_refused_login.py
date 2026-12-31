@@ -170,6 +170,90 @@ def test_a_login_the_hub_does_not_count_as_blocked_is_told_after_the_runners_own
     assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
 
 
+def _unread(keys: Keys) -> list[bool]:
+    """Per notice of a refused login, oldest first, whether it is still open."""
+    found = keys.rows("SELECT read_at IS NULL FROM hub.notification WHERE kind = %s ORDER BY created_at, id", need.KIND)
+    return [row[0] for row in found]
+
+
+@each_kind()
+def test_the_notice_ends_with_the_renewal_and_a_later_refusal_is_told_anew(keys: Keys, subscription_kind: str) -> None:
+    writer = keys.bill.scene.writer.id
+    [session] = _on_own(keys, subscription_kind, 1)
+    assert _observe(keys, session, "401") == ("ok", None)
+    drained(keys)
+    _stopped(keys, session)
+    assert _run(keys) == {}
+    assert _run(keys) == {}
+    assert _unread(keys) == [True]  # the login is still the refused one
+    keys.hub.clock.advance(60)
+    _new_version(keys, writer, subscription_kind)
+    _stored(keys, writer, subscription_kind)
+    settings.bind(keys.hub.config)
+    model_wake.after_access(keys.hub.app.state.hub)
+    assert _unread(keys) == [False]
+    _settled(keys)
+    keys.bill.meter.desk.transition(session, "working", "platform_prompt")
+    _stopped(keys, session)
+    keys.hub.clock.advance(331)
+    for _look in range(2):
+        _run(keys)
+        assert _unread(keys) == [False, True]
+    assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")] * 2
+
+
+def test_an_open_notice_of_the_former_login_holds_no_new_one(keys: Keys) -> None:
+    """The renewed login is refused before the hub looked at the notice of the former one: one stays open."""
+    writer = keys.bill.scene.writer.id
+    [session] = _on_own(keys, keys.kind, 1)
+    _stopped(keys, session)
+    keys.hub.clock.advance(331)
+    _run(keys)
+    assert _unread(keys) == [True]
+    _new_version(keys, writer)
+    keys.hub.clock.advance(1)
+    keys.bill.meter.desk.transition(session, "working", "platform_prompt")
+    _stopped(keys, session)
+    stop = refused_login.Stop(UUID(session), keys.hub.clock())
+    keys.hub.clock.advance(331)
+    with transaction(keys.hub.pool) as connection:
+        assert len(refused_login.tell(connection, stop, keys.hub.clock(), waited=True) or []) == 1
+    assert _unread(keys) == [False, True]
+
+
+def test_a_login_that_answers_again_ends_its_notice_and_continues_its_task(keys: Keys) -> None:
+    """Nobody wrote the login: a reading or an answered request ended the block of the provider."""
+    writer = keys.bill.scene.writer.id
+    [session] = _on_own(keys, keys.kind, 1)
+    assert _observe(keys, session, "401") == ("ok", None)
+    _stopped(keys, session)
+    _run(keys)
+    keys.hub.clock.advance(400)
+    now = keys.hub.clock()
+    with transaction(keys.hub.pool) as connection:
+        assert not refused_login.renewed(connection, UUID(session), now - timedelta(seconds=400), now)
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s, ended_by = 'success' WHERE kind = 'blocked'", now)
+    with transaction(keys.hub.pool) as connection:
+        assert refused_login.close(connection, now) == 1
+        assert refused_login.close(connection, now) == 0
+        assert refused_login.renewed(connection, UUID(session), now - timedelta(seconds=400), now)
+        stop = refused_login.Stop(UUID(session), now - timedelta(seconds=400))
+        assert refused_login.tell(connection, stop, now, waited=True) == []
+    assert _told(keys) == [(writer, f"manual:{_record_id(keys, writer)}:provider_refused")]
+
+
+def test_a_failing_close_is_logged(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def failing(*_args: Any) -> None:
+        raise RuntimeError("planned to fail")
+
+    monkeypatch.setattr(refused_login, "close", failing)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.sessions.model_wake"):
+        assert _run(keys) == {}
+    assert "model_wake close failed" in caplog.text
+
+
 @each_kind()
 def test_a_login_renewed_right_after_the_refusal_tells_nobody(keys: Keys, subscription_kind: str) -> None:
     [session] = _on_own(keys, subscription_kind, 1)

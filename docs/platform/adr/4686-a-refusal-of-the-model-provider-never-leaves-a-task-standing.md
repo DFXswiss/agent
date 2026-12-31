@@ -69,14 +69,16 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 
 ### 3. A refused login
 
-- The session goes on once its access may work again: the hub ordered another access after the stop, or the login of the access was written after it, and no `blocked` limit holds it.
+- The session goes on once its access may work again: the hub ordered another access after the stop, the login of the access was written after it, or a `blocked` limit of it ended after it, and no `blocked` limit holds it.
 - The rules that choose an access stay those of `agent_hub.models.access`.
 - The notification worker looks at the waiting tasks after every change of an access, so a renewed login continues them without waiting for a job.
   The job `models.refused_logins` (every 300 seconds) is the safety net.
 - The hub continues such a session 330 seconds after the stop at the earliest, because the runner tries a renewed login itself within 300 seconds.
 - The person who can renew the login gets one notification `subscription.attention` with the cause `provider_refused`, however many tasks wait for it: the owner of the subscription, or the admins of the organization that owns it.
 - The notification goes out when the hub counts the access as `blocked`, or with the first look of the job 330 seconds after the stop when the login is still the refused one.
-- None is written while one is unread or was written since the login was last stored.
+- None is written while one was written since the login became usable last: since it was stored, or since a reading or an answered request ended its block.
+- Once the login works again its unread notification is marked read, after every change of an access and with the job.
+  A later refusal of that login gives one new notification, and an unread one of the former login does not hold it back.
 - An access without a subscription record, such as an API key, gives one notification per workgroup to the owner of the task.
 - A subagent whose login was refused keeps the turn of its instruction, so the instructions behind it stay in the queue and nothing fails it.
   Its runner continues the turn 10 to 70 seconds after the gateway of the session got another credential, and without one at the longest wait of the schedule, which costs one refused request every 15 to 30 minutes.

@@ -479,8 +479,19 @@ def _counted(steps: list[str]) -> dict[str, int]:
     return counted
 
 
+def _close(context: Any) -> None:
+    """The notices of the logins that work again end (`refused_login.close`); a failure is logged and stops no task."""
+    try:
+        with transaction(context.pool) as connection:
+            refused_login.close(connection, context.clock())
+    except Exception:
+        LOG.exception("model_wake close failed")
+
+
 def logins(context: Any) -> dict[str, int]:
-    """Every task that waits for a login, page by page; the number of steps written by step."""
+    """The notices of the logins that work again end, then every task that waits for a login, page by page; the number
+    of steps written by step."""
+    _close(context)
     after, _tasks, steps = _page(context, (LOGIN,), _FIRST, context.clock(), decided=(LOGIN,))
     while after != _FIRST:
         after, _tasks, more = _page(context, (LOGIN,), after, context.clock(), decided=(LOGIN,))

@@ -17,7 +17,7 @@ import pytest
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
-from agent_hub.models import jobs, refusals
+from agent_hub.models import jobs, refusals, refused_login
 from agent_hub.notices import model_wake as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications import rules
@@ -333,7 +333,7 @@ def test_a_task_a_person_put_into_the_coordinator_mode_is_left_to_it(situation: 
 
 
 def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Also with a working session, and the look at the logins is one read."""
+    """Also with a working session, and the look at the logins and their notices is two."""
     situation.working()
     sent: list[Any] = []
     execute = psycopg.Connection.execute
@@ -347,7 +347,7 @@ def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatc
     assert sent == [model_wake.STOPPED_SQL, model_wake._DUE]
     sent.clear()
     assert model_wake.logins(situation.hub.app.state.hub) == {}
-    assert sent == [model_wake.STOPPED_SQL]
+    assert sent == [refused_login.OPEN_SQL, model_wake.STOPPED_SQL]
 
 
 def test_the_want_of_credit_waits_for_a_person(situation: Situation) -> None:

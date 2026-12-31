@@ -5,16 +5,20 @@ it: it goes on once the session has an access that works.
 
 - `renewed(connection, session, stopped_at, now)`: the session's current order names an access without a wait that no
   `blocked` limit holds, and something changed since the stop: the hub made the order after it (another access the task
-  may use, chosen by the unchanged rules of `agent_hub.models.access`), or the login of the access was written after it.
-  A login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
+  may use, chosen by the unchanged rules of `agent_hub.models.access`), the login of the access was written after it, or
+  a `blocked` limit of the access ended after it, because a reading or an answered request showed that it works. A login written up to `limits.REACH` before the stop counts too: the refused request may still have carried the former
   token. All kinds of access are read alike - an own subscription, one of the organization, an own API key.
 - `tell(connection, stop, now, waited=...)`: one account-level notification `subscription.attention` (cause
   `provider_refused`) to the person who can renew the login - the owner of the record, for an organization's one its
-  admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one is unread or was
-  written since the login's last write. It is sent once the hub counts the access as `blocked`, or, when it does not,
+  admins (`agent_hub.subscriptions.need.recipients`) -, however many tasks wait for it: none while one was written since
+  the login became usable last (`_works_since`), read or not; an unread one from before is replaced. It is sent once the hub counts the access as `blocked`, or, when it does not,
   once the stop has `waited` for the runner's own renewal and the login is still the refused one: a request that crossed
   an automatic renewal tells nobody. None (instead of rows) for an access without a subscription record: the caller then
   notifies the task's owner once per workgroup (`agent_hub.notifications.rules.attention_rule`).
+- `close(connection, now)`: the unread notices of a login that became usable after them and that no `blocked` limit holds
+  are marked read, because nobody has to do anything any more. `agent_hub.sessions.model_wake.logins` does it after
+  every change of an access and every 300 seconds. No frame of its own tells an open page: it shows the count of the
+  next `notification` frame or of its next read of the profile.
 """
 
 from __future__ import annotations
@@ -26,13 +30,13 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import LOGGED_IN
+from agent_hub.credentials.records import LOGGED_IN, load_subscription
 from agent_hub.models import access, limits
 from agent_hub.notifications.rules import Notification, write_account
 from agent_hub.sessions.derive import MODEL_STOPS
 from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import need
-from agent_hub.subscriptions.store import MANUAL, PROVIDER_REFUSED
+from agent_hub.subscriptions.store import MANUAL, PROVIDER_REFUSED, access_keys
 
 Connection = psycopg.Connection[Any]
 REASON = MODEL_STOPS["authentication_failed"]
@@ -138,13 +142,41 @@ def renewed(connection: Connection, session: UUID, stopped_at: datetime, now: da
     if order.decided_at > stopped_at:
         return True
     record = record_of(connection, order)
-    return record is not None and record.logged_in and record.updated_at > stopped_at - limits.REACH
+    if record is None or not record.logged_in:
+        return False
+    return (
+        record.updated_at > stopped_at - limits.REACH
+        or _works_since(connection, [order.key] if order.key else [], record) > stopped_at
+    )
 
 
-_TOLD = (
-    "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s"
-    " AND (read_at IS NULL OR created_at >= %s) LIMIT 1"
+_UNBLOCKED = "SELECT max(ended_at) FROM hub.access_limit WHERE access_key = ANY(%s) AND kind = %s"
+
+
+def _works_since(connection: Connection, keys: list[str], record: Record) -> datetime:
+    """The newest fact that made the login of `record` usable: its last write, or the end of a `blocked` limit of one of
+    its access keys (a reading or an answered request showed that it works, `agent_hub.models.limits`)."""
+    ((ended,),) = connection.execute(_UNBLOCKED, (keys, limits.BLOCKED)).fetchall()
+    return record.updated_at if ended is None else max(record.updated_at, ended)
+
+
+def _keys(connection: Connection, record: Record) -> list[str]:
+    """The access keys the limits of a subscription record are kept under."""
+    identity = load_subscription(connection, record.id)
+    return [] if identity is None else access_keys(identity)
+
+
+_TOLD = "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND ref = %s AND created_at >= %s LIMIT 1"
+_REPLACED = (
+    "UPDATE hub.notification SET read_at = %s WHERE recipient_id = %s AND kind = %s AND ref = %s AND read_at IS NULL"
 )
+OPEN_SQL = (
+    "SELECT id, ref, created_at FROM hub.notification WHERE kind = %s AND ref LIKE %s AND read_at IS NULL"
+    " ORDER BY created_at DESC, id DESC LIMIT %s"
+)
+"""The unread notices of refused logins, from the index `notification_kind_ref`."""
+OPEN_LIMIT = 200
+_CLOSE = "UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) AND read_at IS NULL"
 
 
 def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> list[Notification] | None:
@@ -154,12 +186,34 @@ def tell(connection: Connection, stop: Stop, now: datetime, *, waited: bool) -> 
     record = None if order is None else record_of(connection, order)
     if order is None or record is None or record.kind not in SUBSCRIPTION_KINDS:
         return None
-    if not _blocked(connection, order, now) and (not waited or record.updated_at > stop.at):
+    since = _works_since(connection, _keys(connection, record), record)
+    if not _blocked(connection, order, now) and (not waited or since > stop.at):
         return []
     ref = f"{MANUAL}:{record.id}:{PROVIDER_REFUSED}"
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (NOTICE_LOCK, ref))
     written: list[Notification] = []
     for person in need.recipients(connection, record.owner):
-        if connection.execute(_TOLD, (person, need.KIND, ref, record.updated_at)).fetchone() is None:
+        if connection.execute(_TOLD, (person, need.KIND, ref, since)).fetchone() is None:
+            connection.execute(_REPLACED, (now, person, need.KIND, ref))  # one of the former login says nothing now
             written += write_account(connection, person, need.KIND, now, ref=ref)
     return written
+
+
+def close(connection: Connection, now: datetime) -> int:
+    """Mark the unread notices of the logins that work again as read (module docstring); how many."""
+    found = connection.execute(OPEN_SQL, (need.KIND, f"{MANUAL}:%:{PROVIDER_REFUSED}", OPEN_LIMIT)).fetchall()
+    if not found:
+        return 0
+    told: dict[UUID, list[tuple[UUID, datetime]]] = {}
+    for notice, ref, created_at in found:
+        told.setdefault(UUID(ref.split(":")[1]), []).append((notice, created_at))
+    ended: list[UUID] = []
+    for row in connection.execute(_RECORD + "c.id = ANY(%s::uuid[])", (list(told),)).fetchall():
+        record = Record(*row)
+        keys = _keys(connection, record)
+        held = limits.states(connection, keys, now).values()
+        if not record.logged_in or any(limit.kind == limits.BLOCKED for limit in held):
+            continue
+        since = _works_since(connection, keys, record)
+        ended += [notice for notice, created_at in told[record.id] if created_at < since]
+    return int(connection.execute(_CLOSE, (now, ended)).rowcount) if ended else 0
