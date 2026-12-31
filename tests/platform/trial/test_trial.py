@@ -753,14 +753,13 @@ def test_two_pull_requests_wait_for_each_other_only_when_the_hub_says_so_of_both
         _branch(repo, name, {f"{name}.py": "1\n"})
         works.append(Work(name, "task", Plan(), github.open_pull(repo, name, name, "", "dev-one").number, 0.0))
     crew.tasks["task"].works = works
-    first, second = (machine.State(repo=REPO, number=work.number) for work in works)
-    waits = {"wait_reason": machine.EARLIER_OPEN}
+    first, second = (machine.State(repo=REPO, number=work.number, wait_reason=machine.EARLIER_OPEN) for work in works)
     effect = "two pull requests waited for each other"
-    crew.hub.kept["task"] = [replace(first, **waits), replace(second, wait_reason=machine.CHECKS_PENDING)]
+    crew.hub.kept["task"] = [first, replace(second, wait_reason=machine.CHECKS_PENDING)]
     crew.driver.run(130 * 60, lambda: False)
     assert crew.effects[effect] == 0
     assert f"after #{works[1].number}" in repo.pulls[works[0].number].body
-    crew.hub.kept["task"] = [replace(first, **waits), replace(second, **waits)]
+    crew.hub.kept["task"] = [first, second]
     crew.driver.run(132 * 60, lambda: False)
     assert (crew.effects[effect], dict(crew.driver.failures)) == (1, {})
     assert "after #" not in repo.pulls[works[0].number].body
@@ -948,8 +947,13 @@ def test_a_restart_forgets_what_lies_in_a_tuple_a_weak_mapping_and_a_global_name
     held.KEY.seen = True
     held.count()
     first = held.Kept.asked(1)
+
+    def work() -> None:
+        time.sleep(0.05)
+        held.DONE.append(1)
+
     for _ in range(3):
-        held.WORKER.submit(lambda: (time.sleep(0.05), held.DONE.append(1)))
+        held.WORKER.submit(work)
     memory.restore()
     assert (held.NESTED[0], len(held.WEAK), vars(held.KEY), held.COUNT) == ({"inner": [1]}, 0, {}, 0)
     assert held.Kept.asked(1) is not first
@@ -975,7 +979,7 @@ class _Process(HubProcess):
     def start_jobs(self) -> None:
         self.driver.start_jobs([Job("trial.job", 60.0, lambda _context: None)], self.run_job, {})
 
-    def run_job(self, _job: Job) -> object:
+    def run_job(self, job: Job) -> object:
         coordinator_jobs._stepped[UUID(int=1)] = 1.0
         noted.NOTED._called = True
         if self.restarts < 2:
