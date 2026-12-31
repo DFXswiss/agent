@@ -1462,10 +1462,15 @@ machine-id at first boot (cloud-init new instance-id).
   A tool call waits for the task volume only as long as its guest waits for the call, but at least 10 s (`VOLUME_LEAST`); a VM that gave no answer by then is named in the message as well (`WorkVms._volume_for_call`).
   A VM on another device that no stream reaches is not waited for longer than the guest waits (`jobs.ANSWER_BY`), so its call may end before those 10 s.
   A failed opening ends what an earlier one said: the next call and the next `workvm.request` ask the VM anew.
-  A guest that waits less than that, 5 s for `wait_seconds` 0, may be gone when the opening fails: the next call within 120 s hears that failure, once, before the volume is opened anew.
+  One that began before a later opening that succeeded, or before the VM started again, ends nothing (`TaskVolumes.outdated`).
+  A guest that waits less than that, 5 s for `wait_seconds` 0, may be gone when the opening fails.
+  Whether the session got the failure only the journal knows (`journal.Calls`): not when the call was already answered `timeout`, when the answer came too late or when the guest was not reached.
+  Such a failure goes to the next call within 120 s after it, once, before the volume is opened anew (`CallFailed.unheard`); a restart of the VM, a later opening, one that failed later and `workvm.request` drop it.
   A call that finds a stopped VM on another device waits for its start within the same time and leaves those 10 s for the volume, but at most half of its time.
   A start that takes longer goes on without the call, which answers `unavailable` and says so; it started nothing, and the next call joins the start (`WorkVms._resume_within`).
-  When that start fails and no call waits for it, the next call within 120 s hears why, once, before the VM is started anew.
+  When that start fails and no call waits for it, or the session does not get the answer of the call that did, the next call within 120 s hears why, once, before the VM is started anew.
+  A restart of the runner drops both kept failures on purpose: the next call opens the volume or starts the VM anew and says what it finds then.
+  A stored failure could refuse a VM that works again, and the runner cannot tell after its restart whether the session heard it.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
   So do they for a command whose start got no answer: the runner follows it from before the start is sent, until the VM names the job, does not know it when asked 180 s after the start or later, or ends.

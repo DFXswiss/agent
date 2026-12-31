@@ -44,10 +44,20 @@ KINDS = ("coordinator", "pull", "supervision", "monitor")
 TAKEN = {"state": "delivered"}
 LATE = str(UUID(int=UUID(KEY).int ^ 1))
 """An older item that reached the hub after the prompt was handed."""
+THIRD, NEWEST = (str(UUID(int=UUID(KEY).int ^ item)) for item in (2, 4))  # 3 would be `PROMPT`
 
 
 def _listed(kind: str) -> list[Any]:
     return [{**JOB, "kind": kind, "covers": [KEY]}]
+
+
+def _jobs(*jobs: str, prompt: str = PROMPT) -> list[Any]:
+    """The listing of one prompt with these jobs of the coordinator, named after the first one."""
+    return [{**JOB, "id": jobs[0], "prompt_id": prompt, "covers": list(jobs)}]
+
+
+def _reported(found: Any) -> list[tuple[str, list[str]]]:
+    return [(body["outcome"], body["covers"]) for body in found.reports]
 
 
 def _outcomes(found: Any) -> list[str]:
@@ -183,6 +193,91 @@ def test_an_item_that_arrived_after_the_hand_over_is_never_reported_delivered(
     _run(store_dsn, body)
 
 
+def test_after_a_restart_every_job_of_a_prompt_is_reported_and_a_later_one_is_handed(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """#4699: one prompt held three jobs, its report was lost and the daemon restarted: all three are reported, not the
+    oldest alone, so none is handed a second time. A job that came later was in no prompt and is still handed."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        listings = [_jobs(KEY, LATE, THIRD), _jobs(KEY, LATE, THIRD, NEWEST), _jobs(NEWEST, prompt=NEWEST)]
+        found = hub(listings, [HubRefusal(503, "unavailable"), TAKEN, TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        await _ended(pool)
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 1
+        assert (len(env.prompts), env.refused) == (1, 0)
+        assert await delivery.run_once(restarted) == 1
+        assert _reported(found) == [("delivered", [KEY, LATE, THIRD])] * 2 + [("delivered", [NEWEST])]
+        assert (len(env.prompts), env.refused) == (2, 0)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_is_found_in_its_prompt_when_the_oldest_job_of_that_prompt_ended(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """#4699: the hub names a prompt after its oldest job. That job ended before the report, so the hub lists the others
+    under another ID and beside a newer one: what the session got is reported, and nothing is handed twice."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        later = _jobs(NEWEST, THIRD, LATE, prompt=NEWEST)
+        found = hub([_jobs(KEY, LATE, THIRD), later], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context()) == 1
+        assert _reported(found)[1] == ("delivered", [THIRD, LATE])
+        assert (found.reports[1]["session_id"], len(env.prompts), env.refused) == (MAIN, 1, 0)
+
+    _run(store_dsn, body)
+
+
+def test_a_job_the_guest_may_never_have_got_is_handed_again(store_dsn: str, rig: Any, hub: Any) -> None:
+    """#4699: the answer of the first registration was lost, and the guest refused the second one, whose prompt held
+    one job more: the session took the first, so the further job is not reported."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=False)
+        rig(Locking(env))
+        found = hub([_jobs(KEY), _jobs(KEY, LATE), _jobs(KEY, LATE)], [{"state": "open"}, {"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        env.failure = GuestRefused("prompts", 409, "state_conflict")
+        assert await delivery.run_once(ctx) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context()) == 1
+        assert _reported(found)[-1] == ("delivered", [KEY])
+
+    _run(store_dsn, body)
+
+
+def test_a_prompt_handed_before_its_jobs_were_kept_is_reported_by_its_own_id(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    """A prompt an older runner handed names no list: only the job that names it was surely in it."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_jobs(KEY, LATE)] * 2, [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        await _ended(pool)
+        async with pool.connection() as conn:
+            await conn.execute("UPDATE runner.platform_prompt SET notice_covers = NULL")
+        assert await delivery.run_once(_context()) == 1
+        assert _reported(found)[-1] == ("delivered", [KEY])
+
+    _run(store_dsn, body)
+
+
 def test_a_job_whose_registration_lost_its_answer_is_delivered_once_the_session_took_it(
     store_dsn: str, rig: Any, hub: Any
 ) -> None:
@@ -224,4 +319,4 @@ def test_without_a_deliverer_no_prompt_was_accepted(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(delivery, "deliverer_for", lambda _context: None)
     notice = delivery.notice_of(_listed("coordinator")[0])
     assert notice is not None
-    assert asyncio.run(delivery.accepted(_context(), notice)) is False
+    assert asyncio.run(delivery.taken(_context(), notice)) == ()
