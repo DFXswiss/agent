@@ -27,6 +27,14 @@ every hub process) ends a session that stays longer:
   While no other device has room the start goes on, at most `MAX_SECONDS`; then it is placed again as well. A main
   session ends `failed`/`stalled` and its attempt starts at once (`recovery.planned` with `placing`: never the end of
   the task, however often).
+- **A start that only waits for room** (2026-12-30: starts sat on full devices and ended `stalled` although nothing had
+  failed, which counted against the device and against the row of start failures): the device of such a session has no
+  room for its VM now, by the placement's own judgment (`_full`, read before any lock). The hub then ends the start as
+  the device's own refusal would, `failed`/`capacity_exhausted`, and the attempt of a refusal follows
+  (`agent_hub.sessions.retry`, `agent_hub.sessions.child_retry`): it goes to a device with room or waits in the queue
+  of the scheduler, bound to no device. One still `requested` goes back after `PLACE_SECONDS` also while no other device
+  has room: its device did not take it up. One in `vm_assigning` keeps the times above, since the room its device lacks
+  may be what its own VM is taking.
 - **A subagent whose start does not end** - in any state of the start chain, before it ever worked - ends
   `failed`/`stalled` too, and `agent_hub.sessions.child_retry` creates its next attempt with the request it was
   created for, as after a refusal. Every attempt leaves the device out while another one is eligible
@@ -72,30 +80,66 @@ every hub process) ends a session that stays longer:
   Taken as a hold, that stale reason left a prompt to such a session waiting for good, unseen by this watchdog
   (owner's report of 2026-12-19: tasks #1718 and #2216 stayed idle with their prompts `waiting`).
 
+- **Not stalled: a session that demonstrably works** (2026-12-30: the outboxes of several devices ran 3 to 20 minutes
+  behind, so the transitions of a session reached the hub long after the session had started, worked and even ended
+  its turn; the hub ended such sessions `failed`/`stalled` out of `vm_ready` and `requested` while it had already
+  carried out their operations, and each false end started one more session on the loaded devices). A transition
+  travels through the device's outbox, in order behind every other item of the device; an operation of the session
+  reaches the hub directly, and an agent that runs requests them (`PROVED_BY_WORK` names the one other source). So
+  an operation the session requested since
+  its state began proves that the start, the resume or the delivery has ended, whatever the transition rows say yet:
+  the age of the state counts from the newest such operation (`worked_since`). A session whose transitions never
+  arrive and that requests nothing any more is still ended, `MAX_SECONDS` after its last operation; `stopping` and
+  the waiting states are judged as before (a session that stops may still request operations).
+- **Judged only as far as the reports of its device reach** (the same day: the failures began in the ten minutes in
+  which the delay of the reports passed `PLACE_SECONDS['requested']`, and every false end placed one more session).
+  What ends a transitional state is a transition of the device, and it reaches the hub as late as the device's outbox
+  runs behind. The hub knows that delay from the newest transition the device reported for one of its open sessions:
+  its hub time less its device time (`report_lag`; up to `ON_TIME_SECONDS` a report is on time). The age of a
+  transitional state the hub counts from a moment the device acts on at once (`LAGGING`), and of one an operation
+  moved, counts later by that delay (`judged_since`), so a limit runs out only once the hub holds the
+  device's reports up to its end. The delay is bounded (`LAG_CAP_SECONDS`) and read only from a report the hub
+  received lately (`LAG_FRESH_SECONDS`): a start that really hangs is placed again or ended later by that bound at
+  most. A device that reports nothing has no delay and is judged by the hub's clock alone. The same delay moves
+  `PROMPT_SECONDS` of a waiting main session (`lost_prompt`): the report of `working` that shows a delivery is a
+  transition of the device too, so a prompt counts as lost only once the hub holds the device's reports that far.
+- **What the device's heartbeat names counts before its late reports** (addendum to ADR-371 of 2026-12-31).
+  The delay above is an estimate from the last report that arrived: it is too small while the delay grows, and it is
+  bounded. The heartbeat names the state of every open session every 15 s and does not pass the outbox
+  (`device_presence.reported_states`, `agent_hub.stream.presence`), so it needs no clock of the device:
+  a session it names `working` works and is never ended here; one it names in another state than the hub reads has
+  moved on (`moved_on`), and its limit runs out `LAG_CAP_SECONDS` later at the earliest, so a device whose outbox never
+  empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
+  judged as above. `stopping` is judged as before. A session the newest heartbeat frame does not name (a heartbeat
+  split into several frames keeps the last one's share) is judged by the rules above alone.
+
 Each session is handled in a transaction of its own, under the lock order of the tasks area with `SKIP LOCKED` (the
 audit lock first, then the task row and the session row, as `failover.sweep`): a session another writer holds is taken
-at the next run, and its state and age are read again under the lock. The effects go out after each commit. The
+at the next run, and its state and age are read again under the lock. The end of a session and its next attempt write
+audit rows, so they cannot do without the global audit lock, but no pass waits long for it (`brief_audit_lock`, 80 ms
+for each lock): while another transaction holds it longer, the pass ends there and the next one begins again, and a
+session whose further locks are held is passed over. The effects go out after each commit. The
 function answers the number of sessions ended; each is logged (`session_stalled`).
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AuditHeld, brief_audit_lock
 from agent_hub.billing import credit
 from agent_hub.capacity import room
 from agent_hub.db.pool import transaction
 from agent_hub.device.features import START_CONFIRMED, announced
 from agent_hub.monitor import store as monitors
-from agent_hub.scheduler import load, reschedule
-from agent_hub.sessions import child_retry, prompts, recovery
+from agent_hub.scheduler import load, reschedule, sessionvms
+from agent_hub.sessions import child_retry, prompts, recovery, retry
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
@@ -121,6 +165,7 @@ PLACE_SECONDS = {"requested": 120, "vm_assigning": 300}
 """How long a placed session may wait for its VM while another device has room for it (module docstring, "A start that
 gets no VM"): `requested` - its device did not take the start up; `vm_assigning` - no VM yet, more than a clone and a
 boot take. A runner that refuses by itself (`agent_runner.vm.lifecycle.LOCK_WAIT_S`) is faster."""
+REQUESTED = "requested"
 PROMPT_DELIVERING = "prompt_delivering"
 RESUMING = "resuming"
 WAITING = ("idle", "suspended")
@@ -152,7 +197,7 @@ HOLDS_SQL = (
 """SQL over `hub.session s`: the session holds its prompts on purpose (module docstring); a session suspended for model
 quota whose wait was lifted holds them only while its org's credit is used up, which `_due` reads."""
 _WATCHED = (
-    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth FROM hub.session s WHERE (s.state = ANY(%s)"
+    f"SELECT s.id, s.task_id, s.state, {SINCE_SQL}, s.depth, s.device_id FROM hub.session s WHERE (s.state = ANY(%s)"
     f" OR (s.state = ANY(%s) AND s.depth = 0 AND NOT {HOLDS_SQL} AND {SINCE_SQL} <= %s))"
     f" AND s.device_id IS NOT NULL AND NOT {INTERRUPTED_SQL}"
     " AND EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL"
@@ -163,8 +208,9 @@ _WATCHED = (
 
 @dataclass(frozen=True)
 class Watched:
-    """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts and whether
-    it is suspended for model quota (`QUOTA_PAUSED`)."""
+    """A watched session, locked: its device, state, since when, its depth, whether it holds its prompts, whether
+    it is suspended for model quota (`QUOTA_PAUSED`) and how far the hub's knowledge of its prompts runs behind
+    (`Judged.behind`)."""
 
     id: UUID
     device_id: UUID
@@ -173,6 +219,7 @@ class Watched:
     depth: int
     holds: bool
     quota_paused: bool = False
+    behind: timedelta = timedelta(0)
 
 
 def overdue(state: str, since: datetime, now: datetime) -> bool:
@@ -194,9 +241,166 @@ def undelivered_since(connection: Connection, task_id: UUID, session_id: UUID) -
     return pending[0].received_at if pending else None
 
 
-def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool:
-    """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long."""
-    return waited is not None and max(waited, since) <= now - timedelta(seconds=PROMPT_SECONDS)
+def lost_prompt(waited: datetime | None, since: datetime, now: datetime, lag: timedelta = timedelta(0)) -> bool:
+    """A prompt waits longer than `PROMPT_SECONDS` for a session that has been waiting at least as long - and longer
+    by `lag`, what the reports of the session's device run behind (`report_lag`): the report of `working` that shows
+    the delivery reaches the hub that much later (module docstring, "the reports of its device")."""
+    return waited is not None and max(waited, since) + lag <= now - timedelta(seconds=PROMPT_SECONDS)
+
+
+PROVED_BY_WORK = frozenset(MAX_SECONDS) - {STOPPING}
+"""The states an operation of the session ends in fact (module docstring, "a session that demonstrably works"): the
+start chain and `resuming`. An agent that runs requests operations; the runner's mode driver records one for the main
+session of a task at a change of a working mode as well (`agent_runner.modes.drivers.request`), which moves the limit
+of a start that hangs once by its length and no further."""
+WORKED_SQL = (
+    "SELECT o.created_at FROM hub.operation o WHERE o.session_id = %s AND o.created_at > %s"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1"
+)
+"""The newest operation the session requested after a moment, by the index `operation_session`: one row at most."""
+
+
+def worked_since(connection: Connection, session_id: UUID, state: str, since: datetime, now: datetime) -> datetime:
+    """Since when the age of the session's state counts (module docstring, "a session that demonstrably works"):
+    `since`, or the later moment the session requested its newest operation, which reached the hub directly while the
+    transitions that end the state may still wait in the device's outbox. That moment is the requesting side's clock,
+    so it counts at `now` at the latest; on a device whose clock runs behind, an operation may lie before `since` and
+    then proves nothing. Any other state keeps `since`."""
+    if state not in PROVED_BY_WORK:
+        return since
+    found = connection.execute(WORKED_SQL, (session_id, since)).fetchone()
+    return since if found is None else min(cast(datetime, found[0]), max(now, since))
+
+
+LAG_SQL = (
+    "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
+    " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
+    " ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
+    " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
+)
+"""How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
+a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
+newest report of each by the primary key of its transitions."""
+
+
+ON_TIME_SECONDS = 10
+"""A report that reached the hub at most this long after its device time is on time: a push leaves within 100 ms
+(`agent_runner.sync.push`), and the clocks of a device and the hub differ by less. Only a longer delay is a lag."""
+LAG_FRESH_SECONDS = 1200
+"""Only a report the hub received within this time tells how far the device's reports run behind now (the longest
+limit of `MAX_SECONDS`, so the report that began a state still counts when its limit runs out). A device whose reports
+run behind keeps reporting, each report late; one that reported nothing for this long tells nothing of a delay, so an
+old report - of a device that was cut off for hours, or whose clock ran behind - holds a start back no longer."""
+LAG_CAP_SECONDS = 1800
+"""The longest delay a limit is moved by, above the 20 minutes measured on 2026-12-30: the device's time of a report
+is the device's own word and not bounded when the hub takes it, so the delay it yields is. A start that hangs on a
+device whose reports run behind is therefore placed again or ended at most this much later than its limit."""
+LAGGING = frozenset({"requested", "vm_ready"})
+"""The transitional states whose age the hub counts from a moment the device acts on at once, so the report that ends
+them is late by the whole delay: `requested` (since the hub placed the session) and `vm_ready` (the device creates
+the session in its VM only once the hub took that report, `agent_runner.sync.confirm`). Every other state of the start
+chain and `resuming` begin with a report of the device and end with the next, both late alike while the delay stays the
+same; while it grows, the device's heartbeat shows that the session moved on (`moved_on`). A
+`stopping` the hub begins itself (a stop a person or the hub ordered) is not corrected either: its end is `stopped` with
+the reason `stalled`, after which nothing is started again, so a report that comes late costs only the reason of the
+end."""
+
+
+def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timedelta:
+    """How far the reports of the device run behind (module docstring, "the reports of its device"): the delay of the
+    newest transition it reported, `LAG_CAP_SECONDS` at most; none without a report of an open session within
+    `LAG_FRESH_SECONDS`, and none for a device whose clock runs ahead."""
+    found = connection.execute(LAG_SQL, (device_id, now - timedelta(seconds=LAG_FRESH_SECONDS))).fetchone()
+    lag = timedelta(0) if found is None else cast(timedelta, found[0])
+    return min(lag, timedelta(seconds=LAG_CAP_SECONDS)) if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
+
+
+def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:
+    """Since when the age of a transitional state counts for the hub's judgment (module docstring): from `worked`, the
+    newest operation of a session that works (`worked_since`), and, for a state of `LAGGING` or one such an operation
+    moved, later by `lag`, what the reports of its device run behind (`report_lag`) - the hub judges a state only once
+    it holds the device's reports up to the end of the state's limit. A state that is not transitional keeps
+    `since`."""
+    if state not in MAX_SECONDS or (state not in LAGGING and worked == since):
+        return since
+    return worked + lag
+
+
+WORKING = "working"
+NAMED_SQL = (
+    "SELECT p.reported_states ->> %s::text FROM hub.device_presence p"
+    " WHERE p.device_id = %s AND p.disconnected_at IS NULL"
+)
+"""The state the newest heartbeat of the device's connection names for a session, by the primary key of the row."""
+
+
+def named_state(connection: Connection, device_id: UUID, session_id: UUID) -> str | None:
+    """The state the device's newest heartbeat names for the session (module docstring, "What the device's heartbeat
+    names"); None when it names none."""
+    found = connection.execute(NAMED_SQL, (str(session_id), device_id)).fetchone()
+    return None if found is None else cast(str | None, found[0])
+
+
+def moved_on(state: str, named: str | None) -> bool:
+    """The device names the session (`named`) in a state that shows that what the watchdog waits for in `state` went
+    on, while the report of it is still on its way: for a state of the start chain and `resuming` any other state, for
+    a waiting session one that is neither waiting nor stopping (its prompt is being delivered), for `stopping` none."""
+    if named is None or state == STOPPING:
+        return False
+    if state in WAITING:
+        return named not in (*WAITING, STOPPING)
+    return named != state
+
+
+@dataclass(frozen=True)
+class Judged:
+    """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
+    from, how far the hub's knowledge of a waiting session's prompts runs behind, and whether the device names the
+    session `working`, which ends the judgment."""
+
+    since: datetime
+    behind: timedelta = timedelta(0)
+    works: bool = False
+
+
+def judged(
+    connection: Connection,
+    session_id: UUID,
+    device_id: UUID,
+    state: str,
+    since: datetime,
+    *,
+    now: datetime,
+    lags: dict[UUID, timedelta] | None = None,
+) -> Judged:
+    """The judgment of a session in a watched state, from the heartbeat, the operations and the reports of its device;
+    `lags` keeps the delay of each device for the pass. Any other state, and `stopping`, counts from `since`."""
+    if state == STOPPING or (state not in MAX_SECONDS and state not in WAITING):
+        return Judged(since)
+    named = named_state(connection, device_id, session_id)
+    if named == WORKING:
+        return Judged(since, works=True)
+    lags = {} if lags is None else lags
+    if device_id not in lags:
+        lags[device_id] = report_lag(connection, device_id, now)
+    lag, late, cap = lags[device_id], moved_on(state, named), timedelta(seconds=LAG_CAP_SECONDS)
+    if state in WAITING:
+        return Judged(since, behind=cap if late else lag)
+    counted = judged_since(state, since, worked_since(connection, session_id, state, since, now), lag)
+    return Judged(max(counted, since + cap) if late else counted)
+
+
+def _evidence(
+    connection: Connection, session_id: UUID, now: datetime
+) -> tuple[tuple[UUID, str, datetime], Judged] | None:
+    """The device, state and `since` of a session on a device as read without a lock (`PLACED_SQL`), with its judgment
+    (`judged`); None for a session without a device. `handle` reads it before the audit
+    lock, so no statement of it runs under that lock, and uses it only when the locked row still shows the same."""
+    row = connection.execute(PLACED_SQL, (session_id,)).fetchone()
+    if row is None or row[0] is None:
+        return None
+    device, state, since = cast(UUID, row[0]), cast(str, row[1]), cast(datetime, row[2])
+    return (device, state, since), judged(connection, session_id, device, state, since, now=now)
 
 
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
@@ -268,7 +472,8 @@ def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since:
 
 
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
-    """The locked session is still to be ended now (module docstring)."""
+    """The locked session is still to be ended now (module docstring); what the hub's knowledge of a waiting session
+    runs behind (`Watched.behind`) was read before the locks (`_evidence`)."""
     if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, found.since, now):
         return False
     if found.state in WAITING:
@@ -278,7 +483,7 @@ def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -
             # credit first (ADR-081 section 4 point 6): the quota wait was lifted, but the device keeps the session
             # suspended while the organization's credit is used up
             return False
-        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now)
+        return lost_prompt(undelivered_since(connection, task.id, found.id), found.since, now, found.behind)
     if found.state == PROMPT_DELIVERING and found.depth == 0:
         # read again under the lock: a prompt routed meanwhile makes the waiting start a delivery that must end
         waited = undelivered_since(connection, task.id, found.id)
@@ -313,6 +518,29 @@ def _elsewhere(connection: Connection, task_id: UUID, session_id: UUID, now: dat
     return device if found else None
 
 
+WAITS_SQL = f"SELECT s.device_id, s.state, {SINCE_SQL}, s.wg_id, s.join_vm_id FROM hub.session s WHERE s.id = %s"
+"""The session as `_full` reads it, without a lock, by its primary key and the one of its transitions."""
+
+
+def _full(connection: Connection, task_id: UUID, session_id: UUID, now: datetime) -> UUID | None:
+    """The device of a session that got no VM there within `PLACE_SECONDS` because the device has no room for it now
+    (module docstring, "A start that only waits for room"); None otherwise, also for a session that joins a running VM,
+    which needs no room, and for an older runner, which may still start what the hub ended. The session itself reserves
+    nothing there any more (`agent_hub.scheduler.diskroom.PENDING`). Read before the locks, as `_elsewhere`."""
+    row = connection.execute(WAITS_SQL, (session_id,)).fetchone()
+    if row is None or row[0] is None or not unplaced(row[1], row[2], now) or row[4] is not None:
+        return None
+    device = cast(UUID, row[0])
+    if not announced(connection, device, START_CONFIRMED):
+        return None
+    found = load.candidates(connection, row[3], now, binding.online_window())
+    own = next((item for item in found if item.device_id == str(device)), None)
+    if own is None:
+        return None
+    program = sessionvms.program_of(connection, task_id, session_id)
+    return device if replace(own, program=program).fit().level == 0 else None
+
+
 def _again(
     connection: Connection,
     task: TaskRow,
@@ -321,30 +549,39 @@ def _again(
     effects: Effects,
     *,
     room_beside: UUID | None,
+    full: UUID | None,
     move: room.Plan | None,
 ) -> bool:
-    """Start a session that did not come up on its device again (module docstring, "A start that gets no VM" and "A
-    subagent whose start does not end"); False when it is not that long, or when no attempt would follow: then `handle`
-    ends it as any other. `room_beside`: the device another one has room beside (`_elsewhere`)."""
-    early = room_beside == found.device_id and unplaced(found.state, found.since, now)
+    """Start a session that did not come up on its device again (module docstring, "A start that gets no VM", "A start
+    that only waits for room" and "A subagent whose start does not end"); False when it is not that long, or when no
+    attempt would follow: then `handle` ends it as any other. `room_beside`: the device another one has room beside
+    (`_elsewhere`); `full`: the device that has no room for it (`_full`)."""
+    waits = full == found.device_id and found.state in PLACE_SECONDS
+    leaves = room_beside == found.device_id or (waits and found.state == REQUESTED)
+    early = leaves and unplaced(found.state, found.since, now)
     late = overdue(found.state, found.since, now)
     row = SessionRow(found.id, task.id, found.device_id, found.state)
     if found.depth > 0 and (early or late) and found.state != STOPPING:
-        attempt = child_retry.planned(connection, task, found.id, now, reason=STALLED)
+        reason = child_retry.REASON if waits else STALLED
+        attempt = child_retry.planned(connection, task, found.id, now, reason=reason)
         if attempt is None:
             return False
-        record(
-            connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
-        )
+        record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
         child_retry.start(connection, task, attempt, now, effects)
     elif found.depth == 0 and (early or late) and found.state in PLACE_SECONDS:
-        plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
-        if plan is None:
-            return False
-        record(
-            connection, task, row, FAILED, STALLED, at=now, received_at=now, actor=HUB, effects=effects, derive=False
-        )
-        recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=plan.held)
+        # a session without a prompt to carry over (started for a terminal) gets no attempt of a refusal
+        refused = retry.planned(connection, task, found.id, now) if waits else None
+        plan = None
+        if refused is None:
+            plan = recovery.planned(connection, task, found.id, STALLED, was=found.state, now=now, placing=True)
+            if plan is None:
+                return False
+        reason = STALLED if refused is None else retry.REASON
+        record(connection, task, row, FAILED, reason, at=now, received_at=now, actor=HUB, effects=effects, derive=False)
+        if refused is not None:
+            retry.start(connection, task, refused, effects)
+        elif plan is not None:
+            recovery.start(connection, task, found.id, plan, now=now, effects=effects, wait=plan.held)
         prompts.carry_over(connection, task, found.id, now, effects, by_device=False, create=False, plan=move)
     else:
         return False
@@ -360,17 +597,27 @@ def _again(
 
 
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
-    """End one stalled session (module docstring); whether it ended."""
+    """End one stalled session (module docstring); whether it ended. `AuditHeld` when the audit lock stays held longer
+    than `brief_audit_lock` waits, `psycopg.errors.LockNotAvailable` for a later lock: the caller rolls back."""
     # what may be read before the locks: the room of a session without a VM on another device, and of the next session
     # of one a move released (ADR-631, `prompts.move_plan`)
+    evidence = _evidence(connection, session_id, now)
+    if evidence is not None and evidence[1].works:
+        return False
     beside = _elsewhere(connection, task_id, session_id, now)
+    full = _full(connection, task_id, session_id, now)
     planned = prompts.move_plan(connection, session_id, now)
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    brief_audit_lock(connection)
     locked = _locked(connection, task_id, session_id)
     if locked is None:
         return False
     task, found = locked
-    if _again(connection, task, found, now, effects, room_beside=beside, move=planned):
+    if evidence is not None:
+        read, judgment = evidence
+        if (found.device_id, found.state, found.since) != read:
+            return False  # it moved on since the evidence was read: the next pass judges it anew
+        found = replace(found, since=judgment.since, behind=judgment.behind)
+    if _again(connection, task, found, now, effects, room_beside=beside, full=full, move=planned):
         return True
     if not _due(connection, task, found, now):
         return False
@@ -413,11 +660,12 @@ def run(context: Any) -> int:
         ).fetchall()
         waits = {
             session_id: undelivered_since(connection, task_id, session_id)
-            for session_id, task_id, state, _since, depth in found
+            for session_id, task_id, state, _since, depth, _device in found
             if state in WAITING or (state == PROMPT_DELIVERING and depth == 0)
         }
     ended = 0
-    for session_id, task_id, state, since, depth in found:
+    lags: dict[UUID, timedelta] = {}  # read once per device and pass
+    for session_id, task_id, state, since, depth, device_id in found:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
         elif state == RESUMING and depth == 0 and overdue(state, since, now):
@@ -427,10 +675,31 @@ def run(context: Any) -> int:
             waited = waits.get(session_id)
             late = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)
             due = late or unplaced(state, since, now)
+        if due:
+            # before any lock: a session its device names at work or that requested an operation works, and a device
+            # whose reports run behind is judged only as far as they reach
+            with transaction(context.pool) as connection:
+                judgment = judged(connection, session_id, device_id, state, since, now=now, lags=lags)
+            waited = waits.get(session_id)
+            if judgment.works:
+                due = False
+            elif state in WAITING:
+                due = lost_prompt(waited, since, now, judgment.behind)
+            elif judgment.since != since:
+                counted = delivering_since(judgment.since, waited)
+                late = overdue(state, counted, now) and not at_terminal(state, depth, waited)
+                due = late or unplaced(state, judgment.since, now)  # `handle` judges it again under its locks
         if not due:
             continue
         effects = Effects()
-        with transaction(context.pool) as connection:
-            ended += handle(connection, task_id, session_id, context.clock(), effects)
+        try:
+            with transaction(context.pool) as connection:
+                ended += handle(connection, task_id, session_id, context.clock(), effects)
+        except AuditHeld:
+            LOG.info("watchdog.held session=%s lock=audit", session_id)  # rolled back; the next pass begins again
+            return ended
+        except psycopg.errors.LockNotAvailable:
+            LOG.info("watchdog.held session=%s lock=row", session_id)  # rolled back; the next pass takes it again
+            continue
         effects.flush()
     return ended

@@ -34,6 +34,9 @@ left out wherever the checks of a head are judged (`judged`)."""
 OWN = "own"
 """The key of a run that is a verdict of the platform's own App (`display.is_verdict`), such as the check runs of the CI
 controller (ADR-871 section 10): a check of the head like any other, but the only one whose name is trusted."""
+APART = "apart"
+"""The key of a run that does not prove who posted it (`agent_hub.dfx_app.display.apart`): a check like every other, but
+where only the newest run of a name counts it neither replaces another one nor is replaced."""
 HEAVY_ROWS = "heavy test rows"
 """The check that says whether every heavy test run the change touches has a renewed row that passed or is ignored
 (`scripts/list_checks.py --rows`, ADR-3478). It holds Ready and every merge like any other check, but it is no light
@@ -59,11 +62,13 @@ Run = Mapping[str, Any]
 
 
 def marked(run: Run) -> dict[str, Any]:
-    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App; nothing
-    for every other check of the head."""
+    """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART` for
+    one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
     if display.is_display(run):
         return {DISPLAY: True}
-    return {OWN: True} if display.is_verdict(run) else {}
+    if display.is_verdict(run):
+        return {OWN: True}
+    return {APART: True} if display.apart(run) else {}
 
 
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:

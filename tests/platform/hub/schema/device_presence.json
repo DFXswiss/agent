@@ -6,7 +6,8 @@
     ["last_heartbeat_at", "timestamp with time zone"],
     ["inbox_drained", "ARRAY"],
     ["disconnected_at", "timestamp with time zone"],
-    ["runner_reported", "boolean"]
+    ["runner_reported", "boolean"],
+    ["reported_states", "jsonb"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
@@ -17,7 +18,8 @@
     "columns": [
       "migration 0063_device_pull_epochs: the scopes the device's last pull drained",
       "migration 0095_device_presence_kept: when the row's connection ended",
-      "migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)"
+      "migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)",
+      "migration 20261230235500_device_reported_states: the session states of the newest heartbeat (ADR-371)"
     ],
     "triggers": [
       "the other triggers: the guard of the kept presence rows before every update and delete, also against the",
