@@ -25,7 +25,7 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, LINK, NUMBER, Scene, document, github, scene
 from tests.platform.hub.cistart.support import device_open
@@ -519,7 +519,8 @@ def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Sce
     scene.review()
     jobs.plan(scene.context)
     first, second = in_line(scene)
-    scene.hub.clock.advance(61)
+    # the scene's session without a VM reserves its RAM until then
+    scene.hub.clock.advance(diskroom.PENDING_SECONDS + 1)
     scene.desk.online(device, one_check)
     assert rounds.run(scene.context) == 1
     text = said(scene, second)
