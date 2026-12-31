@@ -1470,8 +1470,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_person_figure": (
             "3c",
             "the figures per responsible person over the rows of core_pull_shown and covered_pull_shown, replaced as"
-            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course is"
-            " in core_pull_open_person",
+            " core_pull_figure and removed once nothing is counted (20261231092500_pull_person_figures); their course"
+            " is in core_pull_open_person",
         ),
         "core_pull_open_window": (
             "3c",

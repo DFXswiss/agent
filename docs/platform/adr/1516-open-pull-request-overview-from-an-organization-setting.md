@@ -558,7 +558,7 @@ A person's figures:
 - A request works out the caller's reach from their access at that moment and reads the stored figures of exactly that reach.
   The commit of an entry of the membership log wakes the job `coordinator.readers` ([E-105](../KONZEPT.md#e-105)): it counts the figures for the present access from the stored rows and sends the frame `pulls`, so the page has them well within a second.
   Until that commit the page shows "–" for a set of workgroups nobody read before, never the figures of the access before.
-  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only.
+  The pass of `coordinator.next_steps` every five seconds counts them too and is the safety net only: a change of access it finds without the entry's signal it logs as a lost event.
 - A figure that fell to nothing and the figures of a set nobody reads any more are removed, so the table holds the present figures alone.
 - `form=2` keeps the meaning of section 13 for a page that was open during the deployment, and so does `open-history`.
 

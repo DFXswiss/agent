@@ -24,6 +24,7 @@ open pull request change."""
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.pulls import shown
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.pulls")
 
 EVERYBODY = ""
 NOBODY = "none"
@@ -103,16 +105,36 @@ def figures(cells: Collection[Sequence[Any]], reaches: Iterable[Collection[UUID]
     return found
 
 
-def keep(connection: Connection, org_id: UUID, cells: Collection[Sequence[Any]], now: datetime) -> int:
+def _unheard(org_id: UUID, wanted: Counter[Key], kept: Mapping[Key, int]) -> None:
+    """Log a change of access the safety net found, as a defect of the event path (KONZEPT E-105 point 6): the reaches
+    are others than the stored ones, and no entry of the membership log is noted in this process
+    (`agent_hub.coordinator.readers`). An entry another hub process took during a deployment is logged as well."""
+    from agent_hub.coordinator import readers  # noqa: PLC0415 - the coordinator reads this module
+
+    before = {key[0] for key in kept if key[4] == KNOWN}
+    if before and before != {key[0] for key in wanted if key[4] == KNOWN} and not readers.ASKED.open(org_id):
+        LOG.warning("event lost: a changed access of organization %s came without its signal log.appended", org_id)
+
+
+def keep(
+    connection: Connection,
+    org_id: UUID,
+    cells: Collection[Sequence[Any]],
+    now: datetime,
+    before: Collection[UUID] | None = None,
+) -> int:
     """Write each figure of the organization that changed and remove each that is none any more; how many. `cells` are
     its counted rows (`shown._cells`); the caller holds `shown.held`. A member who reads none of their workgroups has a
-    reach as well."""
+    reach as well. The safety net names the workgroups that had a counted pull request `before`: where they are the
+    present ones, only a change of access gives other reaches (`_unheard`)."""
     active = list({row[0] for row in cells if row[0] is not None})
     readers = connection.execute(READERS, {"org": org_id, "wgs": active}).fetchall()
     reaches = {frozenset[UUID](), *(frozenset(row[0]) for row in readers)}
     wanted = figures(cells, reaches)
     stored = connection.execute(STORED, (org_id,)).fetchall()
     kept: dict[Key, int] = {tuple(row[:6]): row[6] for row in stored}
+    if before is not None and set(before) == set(active):
+        _unheard(org_id, wanted, kept)
     gone = [row[7] for row in stored if tuple(row[:6]) not in wanted]
     for start in range(0, len(gone), shown.WRITE):
         connection.execute(DROP, {"ids": gone[start : start + shown.WRITE]})
@@ -202,8 +224,4 @@ def bars(
     known, rows = _stored(connection, org_id, one, EVERYBODY, older)
     if not known:
         return None
-    return [
-        {"person": key, "open": value}
-        for _, _, name, key, value in rows
-        if name == PERSON and who in (None, key)
-    ]
+    return [{"person": key, "open": value} for _, _, name, key, value in rows if name == PERSON and who in (None, key)]
