@@ -1,6 +1,6 @@
 // Every rights profile usable in a workgroup, the list page `/o/:org/w/:wg/settings/profiles` below its settings
-// (ADR-094 section 2, 06-web.md section 8.0): by name, each with where it is defined, what it reads and its operation
-// types, and "Delete" for one the reader may delete.
+// (ADR-094 section 2, 06-web.md section 8.0): by name, the hub's one order, each with where it is defined, what it reads
+// and its operation types, and "Delete" for one the reader may delete.
 import { useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import type { ListedProfile } from '../../../core/profiles/profiles';

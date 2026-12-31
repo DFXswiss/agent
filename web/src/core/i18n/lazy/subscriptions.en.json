@@ -1,6 +1,7 @@
 {
   "title": "My subscriptions",
   "urgency.held": "Tasks paused by their urgency now, in the workgroups you read.",
+  "urgency.sort.most": "Most paused tasks first",
   "urgency.org": "{org}: {n}",
   "urgency.none": "none",
   "urgency.failed": "The organizations could not be loaded: {reason}",
