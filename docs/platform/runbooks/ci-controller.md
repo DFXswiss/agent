@@ -776,11 +776,18 @@ What to expect and to look for:
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
-- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
-  That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
-  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
-- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
-- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
+  The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
+  - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good.
+    The first run is ended if it turns up within a day.
+  - The message goes on for longer than ten minutes: the answer to that creation got lost as well, and the hub grants no other one without a proof.
+    The next change of the check's state gets a check run of its own.
+    What the hub granted is in `hub.ci_creation`: `attempts`, `granted`, `reason` (`absent` or `unproven`) and `unproven_at`.
+    Look at why the mirror proves nothing: the projector's backlog, a delivery known as lost, or the comparison of the ledger.
+- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).
+  It is asked again after 5 minutes, and until then a check run whose creation got no answer is not created again.
+  Release the hub first.
+- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again and creates nothing meanwhile.
 - **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
   It holds no merge.
 - **Back to statuses:** set `"reports": "statuses"` and restart.

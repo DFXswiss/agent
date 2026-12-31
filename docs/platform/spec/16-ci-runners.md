@@ -2390,7 +2390,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    Each phase that begins is a new check run, created in that phase, and the run before it is ended as `cancelled`; a new text or the end updates the run.
    `agent/ci` stays `in_progress` between two checks of a head.
    `<spool>/check-runs.json` (mode 0600) keeps over a restart which runs are the controller's.
-   After a creation without an answer the controller asks the hub (`GET /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and creates another one only when the hub's record proves the first one missing, or once after 10 minutes where the hub cannot tell.
+   After a creation without an answer the controller asks the hub (`POST /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and does what the hub decides: it takes up the run the hub names, waits, or sends the creation once more.
+   It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
    Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).

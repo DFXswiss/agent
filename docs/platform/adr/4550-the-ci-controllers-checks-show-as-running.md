@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended on 2026-12-31 (the last section, which replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31 (the last two sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -217,3 +217,37 @@ The review of #4550 found that the controller of a device read GitHub for its ow
    Before, the page trusted every newer green status of that name, whoever posted it.
    Where the hub cannot judge a migration itself (a cut list of files, too many new ones, a declaration that does not fit), a green check counts for the merge only when the App posted it (`rules/migrations.py`, `proven`).
    A head without a migration shows no migration check.
+
+## Amendment 2 (2026-12-31, #4670)
+
+The review of #4629 found that the device still decided when to repeat a creation ([E-76](../KONZEPT.md#e-76)), that a delivery could wait unprojected while the mirror counted as current, and that the page's migration state was worked out by the read ([E-101](../KONZEPT.md#e-101)).
+
+1. **The hub decides what becomes of a creation without an answer** (it replaces the second and the third item of point 1 of the first amendment).
+   The controller gives each creation an ID before it sends it, keeps it in its file and names it in `POST /v1/device/github-mirror/{owner}/{name}/ci-reports`.
+   The answer holds the record as before and one decision for each creation:
+
+   | Decision | When | The controller |
+   |---|---|---|
+   | `adopt` | The record names a run that is newer than those the controller knew | takes the run up |
+   | `wait` | Neither the record nor a bound says more | creates nothing and asks again |
+   | `create`, `absent` | The record is current 2 minutes after the hub first heard of the attempt and names no run | sends the creation once more |
+   | `create`, `unproven` | 10 minutes passed without a proof, and none was granted before | sends it once more and still looks for the first run |
+   | `stop` | The one creation without a proof is spent | does not send this report again; another report is a creation of its own |
+   | `done` | An earlier creation is proven missing, or a day passed | forgets it |
+
+   - The bounds are only in the hub (`agent_hub.ghmirror.cireports`), and they count by the hub's clock.
+   - The hub keeps each creation with the attempts it heard of and those it granted in `hub.ci_creation`.
+     The same grant is answered until the controller names one attempt more, so neither a lost answer nor a restart of either side makes a second one.
+   - The controller sends an attempt again only after its file says so.
+   - The route is a `POST` beside the `GET`, which stays for older runners, because a read may not record what it grants.
+2. **A delivery that waits is no proof.**
+   `current` is false while any stored delivery of the repository, or one whose repository is not known, waits for the projector, however short it waits.
+   Before, one that waited less than 10 seconds did not count, so a creation delivered 119 seconds after it was sent could be declared missing.
+   A delivery that never reached the hub shows only in the ledger's next comparison; the 2 minutes are longer than its 90 seconds.
+3. **Without a decision nothing is created.**
+   A hub from before this route, or one that does not answer, leaves the check run of a lost creation out until it decides; before, the controller repeated it by itself after 10 minutes.
+4. **The build of the merge facts stores what the page shows for the migrations** (`migrations_shown`: `passed`, `failed`, `pending`), and the route of a pull request reads that one field.
+   Facts of a build from before the field show nothing: not judged, never passed.
+   They are built anew with the next change of the head, or with the regular rebuild.
+5. **A rerun of `agent/ci` that began while the pass wrote that it waits is shown running** (`cicontrol/checkruns.py`).
+   The row of a run that waits holds the time before the read it stands on, so a start after that read is later than it.

@@ -7701,7 +7701,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     - `create` with `reason` `absent`: the record is `current` and the hub has known the newest attempt for 120 seconds, so no check run exists.
     - `create` with `reason` `unproven`: nothing proves that after 600 seconds; granted once per creation.
     - `stop`: that one attempt is spent and its answer did not come either; the hub still looks for the run and still grants `absent`.
-    - `wait`: none of these yet. `done`: a creation that is `given_up` is proven missing, or nothing settled a creation for a day.
+    - `wait`: none of these yet.
+    - `done`: a creation that is `given_up` is proven missing, or nothing settled a creation for a day.
 
     A granted `create` is answered again until the controller names one more attempt, so neither a lost answer nor a restart of the hub or the controller grants a second one.
     `kept` false answers `creations` too: then nothing is ever adopted or proven.

@@ -1,11 +1,13 @@
 """What the CI controller of a device asks the hub instead of GitHub (ADR-4550, KONZEPT E-93,
 `agent_hub.ghmirror.cireports`) on a real PostgreSQL: the App's own check runs and statuses of a commit, and whether one
-that is not named is missing at GitHub as well - which the hub says only while nothing it knows of speaks against it."""
+that is not named is missing at GitHub as well - which the hub says only while nothing it knows of speaks against it -
+and what becomes of a creation without an answer, which the hub alone decides (KONZEPT E-76)."""
 
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -18,6 +20,7 @@ from tests.platform.hub.contexts.test_mirror_session_read import NAME, Database
 from tests.platform.hub.ghmirror.support import HEAD, NEXT_HEAD, Sent, stored
 from tests.platform.hub.ghmirror.test_checks import run, status
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.orgs.support import new_id
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
 GAP = (
@@ -38,6 +41,28 @@ class Reports(Checks):
         body = self.ask()
         assert body["kept"] is True
         return bool(body["current"])
+
+    @property
+    def moment(self) -> datetime:
+        found: datetime = self.ops.hub.clock()
+        return found
+
+    def post(self, *creations: dict[str, Any], age: int = 0, name: str = NAME, **change: Any) -> Any:
+        body = {"head_sha": HEAD, "age": age, "creations": list(creations), **change}
+        return self.client.post(f"/v1/device/github-mirror/{name}/ci-reports", json=body)
+
+    def decided(self, *creations: dict[str, Any], **change: Any) -> list[tuple[str, int | None, str | None]]:
+        """The hub's decision on each creation: `decision`, `run` and `reason`."""
+        status_code, body = error(self.post(*creations, **change))
+        assert status_code == 200, body
+        told = body["creations"]
+        assert [(one["id"], one["attempts"]) for one in told] == [(one["id"], one["attempts"]) for one in creations]
+        return [(one["decision"], one["run"], one["reason"]) for one in told]
+
+    def later(self, seconds: float) -> None:
+        """Time goes on, and the ledger is compared with GitHub's list as it always is."""
+        self.ops.hub.clock.advance(seconds)
+        self.compared(self.moment)
 
 
 @pytest.fixture
@@ -94,16 +119,42 @@ def lost(scene: Reports, event: str, at: datetime, repository: int | None = None
     scene.write(GAP.replace("'failed'", f"'{reason}'"), ident, event, at, repository)
 
 
-def test_a_delivery_not_projected_yet_is_no_proof_that_a_run_is_missing(scene: Reports) -> None:
-    assert scene.current()
+def waits(scene: Reports, payload: tuple[str, dict[str, Any]], ago: float = 0.0) -> None:
+    """The hub took the delivery `ago` seconds ago, and the projector has not come to it yet."""
     with scene.writer.transaction():
-        stored(scene.writer, Sent(*own(11, "agent/lint")), scene.now - timedelta(seconds=ci.LAG_SECONDS + 1))
-    assert not scene.current()
+        stored(scene.writer, Sent(*payload), scene.moment - timedelta(seconds=ago))
+
+
+def projected(scene: Reports) -> None:
     with scene.writer.transaction():
-        while projector.project_one(scene.writer, scene.now, checks_on=True) is not None:
+        while projector.project_one(scene.writer, scene.moment, checks_on=True) is not None:
             pass
+
+
+@pytest.mark.parametrize("ago", [0, ci.LAG_SECONDS + 1])
+def test_a_delivery_not_projected_yet_is_no_proof_that_a_run_is_missing(scene: Reports, ago: int) -> None:
+    """However short it waits. Red on the old state: one that waited less than ten seconds counted as projected."""
+    assert scene.current()
+    waits(scene, own(11, "agent/lint"), ago)
+    assert not scene.current()
+    projected(scene)
     assert scene.current()
     assert [item["id"] for item in scene.ask()["check_runs"]] == [11]
+
+
+def test_only_a_waiting_delivery_that_may_be_of_the_repository_counts(
+    scene: Reports, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    event, payload = own(11, "agent/lint")
+    waits(scene, (event, {**payload, "repository": {**payload["repository"], "full_name": "Invented-Org/Other"}}))
+    assert scene.current()
+    monkeypatch.setattr(cireports, "AHEAD", 1)  # so many wait that the ones behind them are not looked at
+    assert not scene.current()
+    monkeypatch.setattr(cireports, "AHEAD", 2)
+    assert scene.current()
+    monkeypatch.undo()
+    waits(scene, (event, {name: value for name, value in payload.items() if name != "repository"}))
+    assert not scene.current()
 
 
 @pytest.mark.parametrize("event", cireports.EVENTS)
@@ -190,3 +241,161 @@ def test_a_question_that_names_no_commit(scene: Reports, sha: str | None) -> Non
     assert answer.json()["detail"] == {"pointers": ["/head_sha"]}
     named = scene.client.get(f"/v1/device/github-mirror/-/x/ci-reports?head_sha={HEAD}", extensions=NOT_CONTRACT)
     assert named.status_code == 404
+
+
+# -- the decision on a creation without an answer ----------------------------------------------------------------------
+
+
+def creation(attempts: int = 1, **change: Any) -> dict[str, Any]:
+    found = {"id": new_id(), "name": "agent/lint", "age": 5, "attempts": attempts, "known": 0, "given_up": False}
+    return {**found, **change}
+
+
+SETTLED, GIVEN_UP = (int(bound.total_seconds()) for bound in (cireports.SETTLED, cireports.GIVEN_UP))
+WAIT, STOP, DONE = (("wait", None, None), ("stop", None, None), ("done", None, None))
+ABSENT, UNPROVEN = ("create", None, "absent"), ("create", None, "unproven")
+
+
+def test_a_creation_delivered_right_before_the_bound_is_never_declared_missing(scene: Reports) -> None:
+    """The finding of the review: the delivery comes at 119 s and is projected after the question at 120 s. Red on the
+    old state: the mirror counted as current, so the device made the run a second time."""
+    asked = creation(age=10**8)  # the times GitHub names in these payloads lie far back
+    assert scene.decided(asked) == [WAIT]
+    scene.later(SETTLED - 1)
+    waits(scene, own(11, "agent/lint"))
+    scene.later(1)
+    assert scene.decided(asked) == [WAIT]
+    projected(scene)
+    assert scene.decided(asked) == [("adopt", 11, None)]
+
+
+def test_the_record_proves_a_creation_missing_once_it_is_whole_and_settled(scene: Reports) -> None:
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    scene.later(SETTLED - 1)
+    assert scene.decided(asked) == [WAIT]
+    scene.later(1)
+    assert scene.decided(asked) == [ABSENT]
+    assert scene.decided(asked) == [ABSENT]  # the same authorization, until it is spent
+    again = {**asked, "attempts": 2}
+    assert scene.decided(again) == [WAIT]  # spent: this attempt is waited for as long as the first one
+    scene.later(SETTLED)
+    assert scene.decided(again) == [ABSENT]
+
+
+def rows(scene: Reports) -> list[tuple[Any, ...]]:
+    found = scene.owner.execute("SELECT attempts, granted, reason, unproven_at IS NOT NULL FROM hub.ci_creation")
+    return found.fetchall()
+
+
+def test_one_creation_without_a_proof_is_granted_for_good(scene: Reports, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mirror proves nothing, and every answer of GitHub is lost: the authorization is a row of the hub, so neither
+    a lost answer of the hub nor a restart of it or of the device gives a second one. Red on the old state: the device
+    alone counted, from its last attempt on, so another creation followed every ten minutes."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP - 1)
+    assert scene.decided(asked) == [WAIT]
+    scene.later(1)
+    assert [scene.decided(asked), scene.decided(asked)] == [[UNPROVEN]] * 2
+    assert rows(scene) == [(1, 2, "unproven", True)]
+    again = {**asked, "attempts": 2}
+    assert scene.decided(again) == [WAIT]
+    for _ in range(3):
+        scene.later(GIVEN_UP)
+        assert scene.decided(again) == [STOP]
+    assert rows(scene) == [(2, 2, "unproven", True)]
+    scene.write("UPDATE hub.gh_position SET checks_since = 0 WHERE name = 'projector'")
+    assert scene.decided(again) == [ABSENT]  # a proof grants more
+    assert rows(scene) == [(2, 3, "absent", True)]
+
+
+def test_a_repository_the_hub_does_not_mirror_gets_decisions_all_the_same(scene: Reports) -> None:
+    scene.repository(coordinated=False)
+    asked = creation()
+    assert scene.decided(asked, age=SETTLED) == [WAIT]
+    body = scene.post(asked, age=SETTLED).json()
+    assert {name: body[name] for name in body if name != "creations"} == {"kept": False, "settled": False}
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [UNPROVEN]
+
+
+def test_the_record_is_settled_for_a_controller_that_runs_long_enough(scene: Reports) -> None:
+    assert scene.post(age=SETTLED - 1).json()["settled"] is False
+    body = scene.post(age=SETTLED).json()
+    assert (body["settled"], body["current"], body["kept"], body["creations"]) == (True, True, True, [])
+    waits(scene, own(11, "agent/lint"))
+    assert scene.post(age=SETTLED).json()["settled"] is False
+
+
+NOW = datetime(2026, 12, 31, 6, tzinfo=UTC)
+
+
+def heard(seconds: float, *, granted: int = 1, reason: str | None = None, unproven: bool = False) -> cireports.Heard:
+    since = NOW - timedelta(seconds=seconds)
+    return cireports.Heard(since, 1, since, granted, reason, since if unproven else None)
+
+
+def listed(number: int, name: str = "agent/lint", ago: float = 0.0) -> tuple[int, str, str, str | None, datetime]:
+    return number, name, "queued", None, NOW - timedelta(seconds=ago)
+
+
+DAY = int(cireports.LATE.total_seconds())
+SKEW = int(cireports.SKEW.total_seconds())
+
+
+@pytest.mark.parametrize(
+    ("change", "row", "current", "runs", "decision"),
+    [
+        ({}, heard(5), True, (listed(9), listed(8)), ("adopt", 9, None)),  # the newest one
+        ({"known": 9}, heard(5), True, (listed(9),), WAIT),  # the one before it
+        ({}, heard(5), True, (listed(9, "agent/ci"),), WAIT),  # of another name
+        ({}, heard(5), True, (listed(9, ago=5 + SKEW),), ("adopt", 9, None)),
+        ({}, heard(5), True, (listed(9, ago=6 + SKEW),), WAIT),  # from long before it was sent
+        ({}, heard(SETTLED), False, (listed(9),), ("adopt", 9, None)),  # what is named is there, proof or not
+        ({}, heard(5, granted=2, reason="unproven", unproven=True), False, (), UNPROVEN),
+        ({}, heard(GIVEN_UP, unproven=True), False, (), STOP),
+        ({}, heard(DAY, unproven=True), False, (), DONE),
+        ({"given_up": True}, heard(SETTLED - 1), True, (listed(9),), WAIT),
+        ({"given_up": True}, heard(SETTLED), True, (listed(9),), DONE),  # the controller ends what the record names
+        ({"given_up": True}, heard(GIVEN_UP), False, (), WAIT),
+        ({"given_up": True}, heard(DAY), False, (), DONE),
+    ],
+)
+def test_the_decision(
+    change: dict[str, Any],
+    row: cireports.Heard,
+    current: bool,
+    runs: tuple[Any, ...],
+    decision: tuple[str, int | None, str | None],
+) -> None:
+    asked = cireports.Asked(**{**creation(), "id": UUID(new_id()), **change})
+    assert cireports.decide(asked, row, cireports.Record(True, current, runs), NOW) == decision
+
+
+def test_an_id_stands_for_one_creation_of_one_device(scene: Reports) -> None:
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    assert error(scene.post({**asked, "name": "agent/ci"})) == (409, {"error": "id_conflict"})
+    assert error(scene.post(asked, head_sha=NEXT_HEAD)) == (409, {"error": "id_conflict"})
+    scene.write("UPDATE hub.ci_creation SET device_id = (SELECT id FROM hub.device WHERE id <> device_id LIMIT 1)")
+    assert error(scene.post(asked)) == (409, {"error": "id_conflict"})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"head_sha": "x"},
+        {"age": -1},
+        {"creations": [{**creation(), "name": "test"}]},
+        {"creations": [{**creation(), "attempts": 0}]},
+        {"creations": [creation(id="01a2c799-91c2-7f6d-a505-a03c691cf5f3")] * 2},
+        {"creations": [creation() for _ in range(cireports.CREATIONS_MAX + 1)]},
+    ],
+)
+def test_a_question_out_of_form_keeps_nothing(scene: Reports, change: dict[str, Any]) -> None:
+    body = {"head_sha": HEAD, "age": 0, "creations": [], **change}
+    answer = scene.client.post(f"/v1/device/github-mirror/{NAME}/ci-reports", json=body, extensions=NOT_CONTRACT)
+    assert answer.status_code == 400, answer.text
+    assert rows(scene) == []
