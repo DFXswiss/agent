@@ -35,7 +35,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   newest run of a name (`derive.counted_results`), so an earlier run whose row a re-run could not take counts no more.
   A run that does not prove who posted it (`agent_hub.dfx_app.display.apart`) gets a row of its own and counts beside
   the others of its name (`derive.apart`), so it neither takes nor hides another App's result. A later delivery of the
-  run may prove it, or take the proof back: then the run moves to the row it now belongs to. Then the CI rollup
+  run may prove it, or take the proof back: then the run moves to the row it now belongs to, the run it had replaced in
+  the old one comes back (`_uncover`), and the pull requests of the head get a new `changed_at`. Then the CI rollup
   (`agent_hub.pulls.derive`) of every pull request and listed branch with that head is computed again. A suite is named
   by its app and a new one is stored with workflow `''`, so the suites of one app on one head (one per GitHub Actions
   workflow) share one row, the newest suite wins; suites do not count in the rollup, and the reader writes the workflow
@@ -585,10 +586,57 @@ def _suite_workflow(connection: Any, repo: Repo, check: Check) -> str:
     return "" if row is None else str(row[0])
 
 
+HIDDEN_MAX = 100
+"""The most runs of one name on a commit `_uncover` reads."""
+HIDDEN = (
+    "SELECT g.id, g.app_id, g.app_slug, g.status, g.conclusion, g.suite_id, g.as_of, c.workflow"
+    " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id AND g.head_sha = %(sha)s"
+    " AND g.owner = split_part(r.full_name, '/', 1)"
+    " LEFT JOIN LATERAL (SELECT k.workflow FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = g.head_sha"
+    " AND k.kind = 'check_run' AND k.github_id = g.id ORDER BY k.id LIMIT 1) c ON true"
+    " WHERE r.id = %(repo)s AND g.name = %(name)s AND g.id <> %(run)s ORDER BY g.id DESC LIMIT %(limit)s"
+)
+"""The other runs of a name on a commit as the mirror holds them, the newest first, each with the `workflow` of its row
+of `hub.core_check` (NULL without one): by the index `gh_check_run_head` and the unique key of `hub.core_check`."""
+
+
+def _uncover(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> None:
+    """Bring back the run that `check` replaced in the row of `workflow` before its App proved nothing: the newest
+    proven one of its name the mirror holds (`hub.gh_check_run`), unless it has a row. While the mirror holds none, the
+    reader's next read brings it."""
+    asked = {"sha": check.head_sha, "repo": repo.id, "name": check.name, "run": check.github_id, "limit": HIDDEN_MAX}
+    for run, app_id, slug, status, conclusion, suite, at, held in connection.execute(HIDDEN, asked).fetchall():
+        if display.unproven(app_id, slug) or display.shown(app_id, slug, check.name):
+            continue
+        ended = at if status == "completed" else None
+        found = Check("check_run", check.head_sha, check.name, status, conclusion, run, None, ended, at, suite)
+        if held is not None:
+            if held == workflow:
+                return
+            continue
+        if _suite_workflow(connection, repo, found) in ("", workflow):
+            _store(connection, repo, found, workflow, now)
+            return
+
+
+def _release(connection: Any, repo: Repo, check: Check, rows: Sequence[tuple[UUID, str]], now: datetime) -> None:
+    """Take `check` out of the rows (`id`, `workflow`) it no longer belongs to, with a copy in the history. The kept
+    facts of its head are from before it, whatever row stands afterwards, so `changed_at` moves (`CHANGED`)."""
+    connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", ([row_id for row_id, _ in rows],))
+    connection.execute(
+        "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND head_sha = %s"
+        " AND (changed_at IS NULL OR changed_at < %s)",
+        (now, repo.id, check.head_sha, now),
+    )
+    if check.apart:
+        for workflow in sorted({workflow for _, workflow in rows if workflow}) or [""]:
+            _uncover(connection, repo, check, workflow, now)
+
+
 def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> bool:
     """Write `check` into `hub.core_check` (module docstring); False when it was older than the stored one. A run whose
     proof of its App changed leaves its row and is stored like a new one, so it takes or loses the row of its name by
-    the same rule and never stands in two."""
+    the same rule; of two rows of one run the one with its workflow stays."""
     moved = False
     if check.kind != "status":
         held = connection.execute(
@@ -599,10 +647,13 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
         if check.updated_at is not None and any(at is not None and at > check.updated_at for _, at, _ in held):
             return False
         stay = [ident for ident, _, workflow in held if workflow.startswith(derive.APART) is check.apart]
-        gone = [ident for ident, _, _ in held if ident not in stay]
-        if gone:
-            connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
-            moved = True
+        if check.kind == "check_run":
+            named = [ident for ident, _, workflow in held if ident in stay and workflow]
+            stay = (named or stay)[:1]
+            gone = [(ident, workflow) for ident, _, workflow in held if ident not in stay]
+            if gone:
+                _release(connection, repo, check, gone, now)
+                moved = True
         if stay:
             connection.execute(
                 "UPDATE hub.core_check SET status = %s, conclusion = %s, started_at = %s, completed_at = %s,"
@@ -610,7 +661,11 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
                 (check.status, check.conclusion, check.started_at, check.completed_at, check.updated_at, now, stay[0]),
             )
             return True
-    workflow = _suite_workflow(connection, repo, check)
+    return _store(connection, repo, check, _suite_workflow(connection, repo, check), now) or moved
+
+
+def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> bool:
+    """Write `check` as a new row of `workflow` or over the one of its name there; False where that one is newer."""
     row = connection.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
         " github_id, started_at, completed_at, updated_at, read_at)"
@@ -639,7 +694,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             now,
         ),
     ).fetchone()
-    return moved or row is not None
+    return row is not None
 
 
 def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> tuple[list[int], list[int]]:

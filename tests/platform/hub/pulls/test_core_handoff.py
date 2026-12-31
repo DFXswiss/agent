@@ -615,14 +615,22 @@ TORN = {"id": 6080269, "slug": "other-ci"}
 
 
 def deliver(
-    writer: Connection, seq: int, ident: int, conclusion: str | None, app: dict[str, Any] | None, *, at: int
+    writer: Connection,
+    seq: int,
+    ident: int,
+    conclusion: str | None,
+    app: dict[str, Any] | None,
+    *,
+    at: int,
+    later: int = 0,
 ) -> list[Read]:
-    """The delivery of the run `ident` of the check `build`, unfinished without a `conclusion`, as `app` posted it."""
+    """The delivery of the run `ident` of the check `build`, unfinished without a `conclusion`, as `app` posted it at
+    GitHub's time `at`, `later` seconds after the first one at the hub."""
     status = "in_progress" if conclusion is None else "completed"
     run = CheckRun(ident, "build", HEAD, status, conclusion)
     payload = gh.check_run(double(), run, "created" if conclusion is None else "completed", at, [12])
     payload["check_run"]["app"] = app
-    return hand(writer, "check_run", payload, seq)
+    return hand(writer, "check_run", payload, seq, later)
 
 
 @pytest.mark.parametrize("app", [None, {}, TORN, {"id": 777, "slug": "dfx-agent"}], ids=["none", "empty", "id", "slug"])
@@ -667,9 +675,66 @@ def test_a_run_that_gets_its_proof_after_a_newer_one_leaves_the_rollup(writer: C
     deliver(writer, 2, 41, None, TORN, at=1100)
     deliver(writer, 3, 42, "success", VENDOR, at=1200)
     assert row(writer)["ci"] == "pending"
-    deliver(writer, 4, 41, "failure", VENDOR, at=1300)
+    deliver(writer, 4, 41, "failure", VENDOR, at=1300, later=9)
     assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 42)]
     assert (row(writer)["ci"], handoff.head_ci(writer, repo, HEAD)[0]) == ("success", "success")
+    # the kept facts are from before it, so the merge waits for no aged build (Review 1 of #4628)
+    assert row(writer)["changed_at"] == FIXED_NOW + timedelta(seconds=9)
+
+
+def test_a_run_that_takes_a_row_of_the_same_result_makes_the_facts_due(writer: Connection) -> None:
+    """Review 1 of #4628: the row of run 40 kept its result, so nothing said that the CI had turned green."""
+    listed(writer)
+    opened(writer)
+    deliver(writer, 2, 40, "success", VENDOR, at=1100)
+    deliver(writer, 3, 41, None, TORN, at=1200)
+    assert row(writer)["ci"] == "pending"
+    deliver(writer, 4, 41, "success", VENDOR, at=1300, later=9)
+    assert [item[2:] for item in checks(writer)] == [("", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["changed_at"]) == ("success", FIXED_NOW + timedelta(seconds=9))
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+def test_a_run_that_loses_its_proof_gives_back_the_row_it_had_taken(writer: Connection, workflow: str) -> None:
+    """Review 1 of #4628: run 41 had replaced the failure of 40 in one row and lost its proof afterwards; the failure
+    was in the history alone and the CI green. The mirror names it; a run that proves nothing (39) stands for none, and
+    neither does an older one (38)."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    for ident, conclusion, slug in ((38, "success", "vendor"), (39, "success", "dfx-agent"), (40, "failure", "vendor")):
+        writer.execute(
+            "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+            " fact_digest, seq, as_of, written_at, source, owner) VALUES (%s, 7, %s, 'build', 777, %s, 'completed', %s,"
+            " sha256('f'), 1, %s, now(), 'delivery', 'invented-org')",
+            (ident, HEAD, slug, conclusion, at(1100)),
+        )
+    deliver(writer, 2, 40, "failure", VENDOR, at=1100)
+    deliver(writer, 3, 41, "success", VENDOR, at=1200)
+    writer.execute("UPDATE hub.core_check SET workflow = %s", (workflow,))
+    assert [item[6] for item in checks(writer)] == [41]
+    deliver(writer, 4, 41, "success", TORN, at=1200)
+    assert [item[2:] for item in checks(writer)] == [
+        (workflow, "build", "completed", "failure", 40),
+        (derive.apart(41), "build", "completed", "success", 41),
+    ]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
+    # said once more, nothing moves
+    deliver(writer, 5, 41, "success", TORN, at=1200)
+    assert [item[6] for item in checks(writer)] == [40, 41]
+
+
+def test_a_delivery_ends_both_rows_of_one_run(writer: Connection) -> None:
+    """Review 1 of #4628: beside the row of a delivery the reader wrote one with the workflow, and a delivery ended only
+    the older of the two, so the CI stayed pending."""
+    repo = listed(writer)
+    opened(writer)
+    deliver(writer, 2, 41, None, VENDOR, at=1100)
+    stored_check(writer, repo, ("CI", "build", "neutral", 41))
+    writer.execute("UPDATE hub.core_check SET status = 'in_progress', conclusion = NULL")
+    deliver(writer, 3, 41, "success", VENDOR, at=1200)
+    assert [item[2:] for item in checks(writer)] == [("CI", "build", "completed", "success", 41)]
+    assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
 
 
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(

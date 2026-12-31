@@ -26,7 +26,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, jobs, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, derive, jobs, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -399,6 +399,26 @@ def test_a_pass_reads_only_what_is_due_and_differs(scene: Scene, frames: MemoryP
     # a boolean reads `true`/`false`, as the webhook hand-off writes it into the same table
     assert ("draft", "true", "false", "reconcile") in scene.changes(12)
     assert ("class", "draft", "conflict", "reconcile") in scene.changes(12)
+
+
+@pytest.mark.parametrize(
+    ("held", "left"), [("", "platform-pr-check"), (derive.apart(2), derive.apart(2))], ids=["no workflow", "apart"]
+)
+def test_the_reader_keeps_one_row_of_a_run_a_delivery_stored(scene: Scene, held: str, left: str) -> None:
+    """Review 1 of #4628: it wrote a second row under the workflow it read, and no delivery ended both. A run a delivery
+    kept apart stays so, since the reader does not see what its App contradicts."""
+    scene.run()
+    scene.writer.execute(
+        "UPDATE hub.core_check SET workflow = %s, status = 'in_progress', conclusion = NULL WHERE head_sha = %s"
+        " AND kind = 'check_run'",
+        (held, HEAD),
+    )
+    scene.github.repos[NAME].pulls[11].updated = "2026-11-21T12:01:00Z"
+    scene.run(60)
+    assert scene.writer.execute(
+        "SELECT workflow, name, conclusion, github_id FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run'",
+        (HEAD,),
+    ).fetchall() == [(left, "test", "success", 2)]
 
 
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:

@@ -212,13 +212,31 @@ def write_repo(
 
 def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
     """The checks of a head (one row per kind, workflow and name); True when one is new or changed. The column `heavy`
-    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
+    is written no more (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false. A check run stands
+    in one row: one a delivery kept apart (`derive.apart`) stays there, since this read does not see its App, and a row
+    without its workflow gives way to the one that names it."""
     rows = connection.execute(
-        "SELECT kind, workflow, name, status, conclusion FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
+        "SELECT id, kind, workflow, name, status, conclusion, github_id FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s",
         (repo.id, head_sha),
     ).fetchall()
-    stored = {(kind, workflow, name): (status, conclusion) for kind, workflow, name, status, conclusion in rows}
-    changed = False
+    stored = {(kind, workflow, name): (status, conclusion) for _, kind, workflow, name, status, conclusion, _ in rows}
+    apart = {row[6] for row in rows if row[1] == "check_run" and row[2].startswith(derive.APART)}
+    checks = [
+        replace(check, workflow=derive.apart(check.github_id))
+        if check.kind == "check_run" and check.github_id in apart
+        else check
+        for check in checks
+    ]
+    keys = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
+    gone = [(row[0], row[6]) for row in rows if row[1] == "check_run" and keys.get(row[6], row[2]) != row[2]]
+    if gone:
+        connection.execute(
+            "DELETE FROM hub.core_check c USING unnest(%s::uuid[], %s::bigint[]) g(id, run)"
+            " WHERE c.id = g.id AND c.github_id = g.run",
+            ([row_id for row_id, _ in gone], [run for _, run in gone]),
+        )
+    changed = bool(gone)
     for check in checks:
         connection.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"

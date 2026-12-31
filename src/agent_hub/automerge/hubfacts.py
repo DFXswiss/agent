@@ -3456,13 +3456,14 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     for each run that does not prove who posted it (`derive.apart`). A row nothing changed on stays as it is, so its
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
     decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
-    before or the other way round, or where a run with a row of its own is listed no more: nothing would ever end it."""
+    before or the other way round, or where a run with a row of its own is listed no more: nothing would ever end it.
+    One written after this build began (`now`) stays, since GitHub's list may be older than it."""
     sha, runs, statuses = merged
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
     held = connection.execute(
         "SELECT id, workflow, github_id FROM hub.core_check"
-        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run'",
-        (pull.repo_id, sha),
+        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' AND read_at <= %s ORDER BY id FOR UPDATE",
+        (pull.repo_id, sha, now),
     ).fetchall()
     gone = [row_id for row_id, workflow, ident in held if workflow.startswith(derive.APART) is not (ident in doubted)]
     if gone:
