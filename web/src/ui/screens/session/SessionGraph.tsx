@@ -111,7 +111,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
                   data-testid="session.graph.current"
                 >
                   <span className="font-semibold text-gray-900">{label(node)}</span>
-                  <SessionState state={node.entry.row.state} />
+                  <SessionState session={node.entry.row.session_id} state={node.entry.row.state} />
                 </li>
               ),
             )}

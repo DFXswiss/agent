@@ -142,6 +142,8 @@
   "state.stopping": "Wird beendet",
   "state.stopped": "Beendet",
   "state.failed": "Fehlgeschlagen",
+  "state.pending": "Läuft von selbst weiter",
+  "state.unknown": "Nicht bekannt",
   "sessions.device.reachable": "(erreichbar)",
   "sessions.device.unreachable": "(nicht erreichbar)",
   "sessions.runtime": "Laufzeit {duration}",

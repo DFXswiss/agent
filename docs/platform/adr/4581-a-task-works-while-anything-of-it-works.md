@@ -165,7 +165,7 @@ What the platform does after a refusal (unchanged by this decision):
 ## Amendment of 2026-12-31: a wait is not work ([E-106](../KONZEPT.md#e-106))
 
 Under rule E-106 two facts make a task work: a running turn of one of its sessions, or a machine that is busy with one of its operations right now.
-The text above stays as the record of what is built; the following sentences no longer hold as a rule.
+The text above stays as the record of the decision of that time; the following sentences no longer hold as a rule.
 
 Of section 1:
 
@@ -181,7 +181,7 @@ Of section 2:
 - The record `working/github_wait` is a wait for GitHub.
 - Neither of the two belongs to the category `working`, and `stop.continues` must not depend on that category.
 - After a stop by the model provider that nothing continues, only a person can get the task going again, so `idle` is wrong here as well and the task shows a wait for a person.
-  The ADR of the code pull request settles in its state table how the hub stores this wait.
+  ADR-4759 settles in its state table how the hub stores this wait.
 
 The records `working/subagents` for a subagent on its way and `working/operation` for an operation that only waits ("Consequences for existing consumers", rule 5) are waits for the same reason.
 
@@ -193,5 +193,4 @@ What stays:
 - A stop by the model provider keeps the class of the refusal as its reason and the time of the stop.
 - The hub computes the state in one place and stores it, and all surfaces read what is stored.
 
-The built code still follows the text above until the code pull request with an ADR of its own lands.
-Until then this is an open deviation ([KONZEPT part D](../KONZEPT.md#d-offen)).
+[ADR-4759](4759-a-wait-has-a-state-of-its-own.md) builds this amendment and replaces the sentences it names.

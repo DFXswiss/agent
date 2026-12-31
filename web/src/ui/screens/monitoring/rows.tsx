@@ -10,6 +10,7 @@ import { createContext, type ReactNode, useContext, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { costUsd, netRates, type Sampled } from '../../../core/monitoring/overview';
 import { vmMemory } from '../../../core/monitoring/memory';
+import { useShownState } from '../../hooks/useShownState';
 import { useI18n } from '../../i18n';
 import { NoName } from '../../names/names';
 import type { RowAttributes, RowProps } from '../../lists/WindowedList';
@@ -177,6 +178,7 @@ function SessionView({ row }: { readonly row: SessionRow }) {
   const panel = useId();
   const { item } = row;
   const usage = item.usage;
+  const shown = useShownState(item.session_id, item.state, item.task_id);
   const charts = { kind: 'session', id: item.session_id, open: row.charts, panel } as const;
   return (
     <>
@@ -192,9 +194,9 @@ function SessionView({ row }: { readonly row: SessionRow }) {
           <span
             className="rounded bg-gray-100 px-2 text-sm"
             data-testid="monitoring.session.state"
-            data-state={item.state}
+            data-state={shown}
           >
-            {t(`task.state.${item.state}`)}
+            {t(`task.state.${shown}`)}
           </span>
         </Header>
         <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">

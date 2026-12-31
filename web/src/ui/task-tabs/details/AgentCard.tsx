@@ -39,7 +39,7 @@ function MainSession({ row }: { readonly row: TaskRow }) {
           {t('task.sessions.main')}
         </Link>
         <ShortId id={id} testId="task.details.main-session.id" />
-        {state !== null && <SessionState state={state} />}
+        {state !== null && <SessionState session={id} state={state} />}
       </div>
       {glance !== null && <GlanceSubagents glance={glance} />}
     </div>

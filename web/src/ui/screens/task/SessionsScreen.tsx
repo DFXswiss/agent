@@ -7,6 +7,7 @@
 // instead of the list.
 import { createContext, useContext } from 'react';
 import { useLocation } from 'react-router-dom';
+import { shownState } from '../../../core/sessions/shown';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { SESSIONS_READ } from '../../../core/tasks/sessions';
 import { FullListPage } from '../../calm/FullListPage';
@@ -56,7 +57,7 @@ function SessionLine({ item }: RowProps<SessionItem>) {
         <StartedAt item={item} />
       </span>
       <span className="order-3 min-w-0 md:order-none">
-        <SessionState state={item.node.entry.row.state} />
+        <SessionState session={sessionKey(item)} state={item.node.entry.row.state} />
       </span>
       <span className="order-2 ml-auto shrink-0 md:order-none md:ml-0">
         <SessionMenu item={item} rows={rows} />
@@ -110,9 +111,11 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
         tableHead={<Head />}
         // the search covers what the row says: the session's name, its state and its ID
         text={(item) =>
-          [sessionName(t, item.node, item.handle), t(`task.state.${item.node.entry.row.state}`), sessionKey(item)].join(
-            ' ',
-          )
+          [
+            sessionName(t, item.node, item.handle),
+            t(`task.state.${shownState(sessionKey(item), item.node.entry.row.state, row.waits)}`),
+            sessionKey(item),
+          ].join(' ')
         }
         ready={list.rows !== null}
         hasMore={list.more}

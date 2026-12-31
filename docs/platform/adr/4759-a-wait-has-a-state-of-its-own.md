@@ -126,7 +126,7 @@ The state is derived at every write that can change it, and its frame is sent at
 - the start, the end and the cancellation of a test attempt (`run.placement`), after the commit of the device's report;
 - the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
 
-The job of the operations compares the stored states every 30 seconds beside this path, logs each difference as a defect of the path and repairs it.
+The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
 Only the known end of a wait that passes without a report has no event, so the same job ends that wait, without the log entry.
 A switch-off of the placement of test runs cancels attempts in a job that sends no signal; the comparison brings their tasks along.
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
@@ -165,8 +165,14 @@ The first passes after the release bring the stored tasks to the new states, and
 | CLI `provider_stop` | `continues` follows the wait, no longer the category `working` |
 | CLI `diagnose` | a waiting task is not answered as one that runs; a start older than its limit is a finding, also of a subagent |
 | CLI lists (`sessions.py`, `attention.py`, `queryplan.py`, `stalled.py`) | know the new values |
-| Web client | reads the stored values and maps words only |
+| Web client | reads the stored values and maps words only; a counter an older hub does not send reads as 0 |
 | Native menu bar app | counts running tasks from `open_working` and shows the waits beside them |
+
+The row of a single session (`session_row`) serves the `state` its device reported last.
+The web client shows it together with the entry of that session in the `waits` of its task (`web/src/core/sessions/shown.ts`): `unknown` on a silent device, `pending` while the session itself waits.
+
+Not built: the row itself says nothing of it, so a program that reads only `session_row` still finds `working` there, and so does a page that does not hold the task of the session or shows a session beyond the 20 stored waits.
+The gap stands in [KONZEPT part D](../KONZEPT.md#d-offen).
 
 ## Bounds
 
