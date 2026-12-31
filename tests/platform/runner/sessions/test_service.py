@@ -151,6 +151,25 @@ def test_a_daemon_that_ends_leaves_a_requested_session_to_the_next_one(rig: Rig,
     run(rig, body)
 
 
+def test_a_start_counts_from_the_moment_it_is_scheduled(rig: Rig) -> None:
+    """A planned restart decided before the start took its turn in the queue would cut it off (`selfcheck.tasks`). A
+    stop is no start."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        assert svc.schedule_start(desired(1))
+        assert found.session_env.gate.running == found.session_env.gate.waiting == 0
+        assert svc.starting == {session_id(1)}
+        await svc.idle()
+        assert svc.starting == set()
+        assert svc.schedule_stop(session_id(1))
+        assert svc.starting == set()
+        await svc.idle()
+
+    run(rig, body)
+
+
 def test_reconcile_stops_sessions_the_hub_stops_or_no_longer_lists(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await kit(env)
