@@ -12,6 +12,8 @@ Since [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.m
 Since 2026-12-27 that holds too when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 Amended on 2026-12-29: a head that changes no file against its base is judged `changed`, whatever its tree, because nothing of what was reviewed is left.
 No carry kept earlier counts for such a head either.
+Amended on 2026-12-31: while the switch `records_decide` is on, this carry judges nothing and counts for no open head; the only carry then is the review record of ADR-2930 ([amendment below](#amendment-2026-12-31-one-carry-while-the-records-decide)).
+Where the lines of 2026-12-24 and of ADR-2930 above say otherwise, this one holds.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -134,3 +136,18 @@ The decision, as the task's order states it:
 
 While the review records decide, "today's reduced review" of such a head is the one of [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md): Review 1 and Review 2 each read the conflict resolution and give a record of the new head.
 The carry-over itself does not change.
+
+## Amendment (2026-12-31): one carry while the records decide
+
+Two rules carried a review to a new head in this mode: this one, a judgement in the driver state, and [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), a review record of the new head.
+A head only this one accepted got no light checks, because they start on a record, and after 15 minutes a new Review 1.
+A Review 2 it carried counted for the coordinator and was missing for auto-merge and `github.merge`.
+
+- While `records_decide` is on, the reader's pass of this carry judges nothing (`carry.judge_due`), and the machine counts no judgement for an open head, also none kept before (`machine.Facts.carry_on` is false).
+- A review counts for a later head only by the record ADR-2930 writes, the same for the coordinator, the light checks, Ready, auto-merge and the merge.
+- A head that keeps the same own diff but does more than ADR-2930 allows, such as a rebase or a changed commit message, gets its reviews at once instead of after the 15 minutes.
+- No head counts as reviewed that did not before: the rule only removes a way to carry.
+- The merge obligation of ADR-1153 needs no judgement for a record ADR-2930 wrote, because the hub's review state and the device's facts both read it as the review of the merged head.
+- A judgement kept before this amendment keeps counting for the merge obligation of the head it names (section 3), and the hub deletes none (E-66).
+- While `records_decide` is off, the comments decide and this carry works as sections 1 to 6 say.
+- The switch `coordinator_review_carry` keeps its name and its value.

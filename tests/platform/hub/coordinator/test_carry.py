@@ -25,6 +25,7 @@ from agent_hub.automerge.rules import policy
 from agent_hub.coordinator import basehold, carry, machine, scope, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE, Switches
+from agent_hub.pulls import review_carry
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.tasks import obligations
 from tests.platform.fixtures.a38_review_comments import generate as reviews
@@ -55,6 +56,8 @@ MB, MOVED = "3" * 40, "4" * 40
 """The merge base of the older head with the base branch, and a later one after a merge of the moved base."""
 CUT = '<https://api.github.test/x?page=2>; rel="next"'
 ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
+BOTH = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY, RECORDS_DECIDE}))
+"""The switch of the carry-over is on and the review records decide."""
 SCOPE_ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
 __all__ = ["comments_decide"]  # the fixture of the hub whose comments decide
 BASE = "develop"
@@ -303,12 +306,6 @@ def test_review_2_of_the_policy_s_model_and_a_comment_that_is_no_record(
     assert shapeless.outcome == "unproven"
 
 
-def record_due(model: str | None, *, fell_back: bool = False) -> carry.Due:
-    """Review 2 of `OLD` as a review record (`records_decide` on): its lanes name `model` (None for several)."""
-    found = carry.Candidate(2, None, OLD, AT, UUID(int=9), model)
-    return carry.Due(UUID(int=1), REPO, UUID(int=2), NUMBER, BASE, HEAD, (found,), fell_back=fell_back)
-
-
 Case = tuple[str | None, str | None, str | None, bool, bool]
 """The model the record's lanes name, the policy's model, the fallback, whether the task fell back, and whether the
 record counts."""
@@ -325,23 +322,13 @@ record counts."""
         ("model-f", "model-a", "model-f", False, False),
     ],
 )
-def test_review_2_of_a_record_is_judged_from_its_clear_facts_without_a_read(
-    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch, case: Case
-) -> None:
-    """docs/platform/pull-request-records.md, "With the record deciding": a Review 2 record carries over by the model
-    its lanes name (the review row's `model`) against the policy's model and the fallback, read from no comment; the
-    judgement names the record and no comment."""
+def test_a_review_2_record_counts_by_the_model_its_lanes_name(monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
+    """docs/platform/pull-request-records.md, "With the record deciding": a Review 2 record counts by the model its
+    lanes name (the review row's `model`) against the policy's model and the fallback (`store.reviewed_of`)."""
     named, policy_model, fallback, fell_back, counts = case
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: policy_model)
     monkeypatch.setattr(carry, "_fallback", lambda _repo, _base: fallback)
-    if counts:  # a Review 2 that does not count is `unproven` before any comparison is read
-        compared(github, HEAD, [changed_file()])
-        compared(github, OLD, [changed_file()])
-        commit(github, HEAD, TREE)
-        commit(github, OLD, TREE)
-    [found] = judge(app, record_due(named, fell_back=fell_back), AT) or []
-    assert (found.outcome == "carried", found.comment_id, found.record_id) == (counts, None, str(UUID(int=9)))
-    assert not [path for path in github.paths() if "/issues/comments/" in path]
+    assert carry.record_counts(REPO, BASE, named, lambda: fell_back) is counts
 
 
 def test_the_model_comes_from_the_approval_policy(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -631,30 +618,70 @@ def _record(
     return record
 
 
-def test_with_the_records_deciding_a_judgement_of_a_comment_is_judged_again_from_the_records(ops: Ops) -> None:
-    """docs/platform/pull-request-records.md, "With the record deciding" (ADR-1468 with the records): a head whose
-    driver state keeps judgements of comments from before the activation is due again while `records_decide` is on
-    (`RECORD_DUE`), its candidates are the review records, and the judgements of the records replace those of the
-    comments (the history keeps them); without the switch the head is judged and due as before. The merge obligation
-    counts a carried run as today (`carried_runs`)."""
-    task, session, repo, now = _observed(ops)
-    comments = [machine.Carry(run, "carried", OLD, 300 + run, store.in_ms(now), "tree", TREE) for run in (1, 2)]
-    records = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+def _records_carried(ops: Ops, repo: str, now: datetime, judged: review_carry.Judged) -> list[int]:
+    """The reader's comparison of the head with the head of the clean records (`review_carry`, ADR-2930), answered
+    `judged`; the runs whose record it carried over."""
+    ops.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", repo)
     with ops.hub.pool.connection() as connection, connection.transaction():
-        assert carry.keep(connection, UUID(task), HEAD, comments, now)
-        assert carry.due(connection) == ([], store.FIRST)  # off: both runs judged
-        [item], _after = carry.due(connection, records=True)
-        assert [(found.run, found.comment_id, found.record_id) for found in item.runs] == [
-            (run, None, UUID(records[run])) for run in (1, 2)
-        ]
-        judged = [
-            machine.Carry(run, "carried", OLD, None, store.in_ms(now), "tree", TREE, records[run]) for run in (1, 2)
-        ]
-        assert carry.keep(connection, UUID(task), HEAD, judged, now)
-        assert not carry.keep(connection, UUID(task), HEAD, judged, now)  # judged from the records before
-        assert carry.due(connection, records=True) == ([], store.FIRST)
+        due_runs = review_carry.due(connection, [UUID(repo)])
+        assert [found.run for found in due_runs] == [1, 2]
+        return [found.run for found in due_runs if review_carry.keep(connection, found, judged, switches=BOTH, now=now)]
+
+
+@pytest.mark.parametrize("named", ["comment", "record"])
+def test_a_head_only_the_coordinator_s_carry_accepts_gets_its_review_1_while_the_records_decide(
+    ops: Ops, app: GitHubApp, github: GitHub, named: str
+) -> None:
+    """G21 of the investigation of the mode, ADR-1468 as amended on 2026-12-31: the head keeps the same own diff but
+    `review_carry` carries no record to it. The coordinator's carry reads nothing and keeps nothing then, and a
+    judgement kept before counts for no open head: the head gets Review 1 at once, not `LIGHT_WAIT` later. The merge
+    obligation keeps counting the kept judgement. Red on the old code: the machine counted the judgements that name a
+    record, gave no review job, and waited for light checks nothing starts."""
+    task, session, repo, now = _observed(ops)
+    records = {run: _record(ops, (task, session, repo), run, OLD, blockers=0, at=now) for run in (1, 2)}
+    assert asyncio.run(carry.judge_due(_context(ops, now, BOTH), app)) == 0
+    assert github.paths() == []
+    assert _state(ops, task).carry == ()
+    kept = [
+        machine.Carry(run, "carried", OLD, 300 + run, store.in_ms(now), "tree", TREE)
+        if named == "comment"
+        else machine.Carry(run, "carried", OLD, None, store.in_ms(now), "tree", TREE, records[run])
+        for run in (1, 2)
+    ]
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert carry.keep(connection, UUID(task), HEAD, kept, now)
+    assert _records_carried(ops, repo, now, review_carry.Judged(reason="own_commit")) == []
+    _session(ops, session, "idle")
+    later = now + machine.CARRY_WAIT + timedelta(minutes=1)  # it waits for the reviewed head to name first
+    assert later - now < machine.LIGHT_WAIT
+    for at in (now, later):
+        _sweep(ops, at)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head, order.records) == ("review_1", HEAD, True)
+    assert _state(ops, task).carry == tuple(kept)  # nothing is deleted (E-66)
+    with ops.hub.pool.connection() as connection:
         assert carry.carried_runs(connection, UUID(repo), NUMBER) == frozenset({1, 2})
-    assert _state(ops, task).carry == tuple(judged)
+
+
+def test_a_carried_record_counts_for_the_machine_and_the_merge_obligation_without_a_judgement(ops: Ops) -> None:
+    """The one carry while the records decide (ADR-2930): the carried records are the head's reviews for the machine,
+    and the merged head owes nothing, with no judgement of the coordinator's carry in the driver state."""
+    task, session, repo, now = _observed(ops)
+    for run in (1, 2):
+        _record(ops, (task, session, repo), run, OLD, blockers=0, at=now)
+    judged = review_carry.Judged("patch", None, MB, MOVED)
+    assert _records_carried(ops, repo, now, judged) == [1, 2]
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), BOTH, now)
+    assert found is not None
+    assert (found[0].carry_on, found[0].carriable, found[0].comparing) == (False, frozenset(), frozenset())
+    assert [review and review.carried_from for review in (found[0].review1, found[0].review2)] == [None, None]
+    assert found[0].review1 is not None
+    _set(ops, repo, state="merged", merged_at=now - timedelta(minutes=1), read_at=now)
+    assert _state(ops, task).carry == ()
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert obligations.observe_core(connection, (UUID(repo), NUMBER), now) is None
 
 
 def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:
