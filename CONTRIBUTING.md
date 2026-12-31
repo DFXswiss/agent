@@ -1108,8 +1108,13 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
-For such a failure it writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the pull request's text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
-The text alone does not prove that this head was made: a later job leaves out another one only when the branch has a commit after the named SHA.
+For such a failure it looks first whether the pull request's text names the same cause already.
+When it does not, the session writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
+The message of that commit names the failed SHA.
+When the text names the cause already, its SHA stays and is never replaced by that of a later head.
+The text alone does not prove that the new head was made: with the named SHA still the current head it was not, and the session makes it now.
+A later job leaves out another one only when the named SHA is an earlier commit of the branch, or when a commit of the branch names it in its message.
+A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well.
 The clean reviews carry over to that head when the merge conflicted in nothing or in nothing but Markdown and CSV files and no other file was edited (ADR-2930, ADR-3588).
 After a conflict in or an edit of any other file they do not: the reduced review is due where it applies ([ADR-3099](docs/platform/adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit, or a proven failure of a runner or of GitHub, ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.

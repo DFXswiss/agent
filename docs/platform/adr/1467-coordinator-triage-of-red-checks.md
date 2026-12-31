@@ -58,7 +58,10 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 - A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read are no proof: the head gets `fix_checks` as before.
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
 - For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
-  A later job leaves out another head only when the branch has a commit after the named SHA, because a session can stop between the text and its push.
+  The job looks for the cause in the text before it writes, and a SHA named there stays: a later one in its place would allow a further head each time.
+  A later job makes the head when the named SHA is still the current head, because a session can stop between the text and its push.
+  It leaves out another head only when the named SHA is an earlier commit of the branch, or when a commit of the branch names it in its message, as the commit of the new head does.
+  A named SHA that is gone from the branch proves nothing alone, because a reset removes it as well.
   Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV, or such a file was edited as well ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   Then the reduced review is due where it applies ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)), else the full one.
 

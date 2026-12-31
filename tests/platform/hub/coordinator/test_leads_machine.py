@@ -277,16 +277,52 @@ def test_a_red_check_the_change_did_not_cause_has_a_way_that_ends(repo: str) -> 
     assert "in nothing or in nothing but Markdown and CSV files and you edited no other file" in prompt
     assert "After a conflict in or an edit of any other file they are not: the reduced review is due where it" in prompt
     assert "where it applies (topic reduced-review), else the full one." in prompt
-    # red before: a cause written before a push that never came passed for the new head
-    assert "write the failed check, the full SHA of this failed head, its cause" in prompt
-    assert "read the commits with github.list_commits" in prompt
-    made = "When the named SHA is an earlier commit than this head, or no longer among them, it was made:"
-    assert f"{made} make no second one, but repair the cause itself on the branch." in prompt
-    assert "When the named SHA is this head, an earlier job stopped before its push: make the new head now." in prompt
-    assert "When the text names no SHA, add this head's and make the new head once." in prompt
     other = texts.text(fix, "DFXswiss/app", 7)
     assert "make no second one" not in other
     assert "github.rerun" in other
+
+
+def in_order(prompt: str, *parts: str) -> None:
+    """Every part stands in the prompt, each after the one before."""
+    at = 0
+    for part in parts:
+        found = prompt.find(part, at)
+        assert found >= 0, part
+        at = found + len(part)
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/backend"])
+def test_a_cause_named_already_keeps_the_sha_that_failed_first(repo: str) -> None:
+    """Red on the old state: the job wrote this head's SHA before it looked for the cause, so a second failed head
+    took the place of the first and allowed a third."""
+    prompt = texts.text(order_of(step(replace(waits_for(ci="failure"), repo=repo), State())), repo, 7)
+    in_order(
+        prompt,
+        "look first whether the pull request's text names the same cause already, and write nothing before that.",
+        "When it does not, write the failed check, the full SHA of this failed head, its cause",
+        "When it does, keep the SHA it names and never replace it by this head's;",
+        "When the text names the cause without a SHA, add this head's and make the new head once.",
+    )
+    assert prompt.count("write the failed check") == 1
+
+
+@pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/backend"])
+def test_a_named_sha_that_is_gone_proves_no_new_head(repo: str) -> None:
+    """Red on the old state: a SHA missing from the commits passed for a pushed new head, also after a mere reset."""
+    prompt = texts.text(order_of(step(replace(waits_for(ci="failure"), repo=repo), State())), repo, 7)
+    in_order(
+        prompt,
+        "Compare the named SHA with the current head first: when they are the same, an earlier job stopped before its"
+        " push: make the new head now.",
+        "Else read the commits with github.list_commits.",
+        "When the named SHA is an earlier commit than this head, the new head was made: make no second one, but repair"
+        " the cause itself on the branch.",
+        "When the named SHA is not among them, that alone proves no push, because a reset removes it as well: only a"
+        " commit among them whose message names that SHA proves the new head.",
+        "With such a commit make no second one either and repair the cause itself; without one make the new head once.",
+        "the commit message names the full SHA that the text names for this cause.",
+    )
+    assert "or no longer among them" not in prompt
 
 
 @pytest.mark.parametrize(
