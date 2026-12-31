@@ -30,7 +30,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   earlier such notification is unread (`ref` = `<category>:<reason>:wg`). A task that stands still because the provider
   refused a login (`needs_decision/model_refused` with the task's reason `model_authentication_failed`) notifies the
   person who can renew that login once, however many tasks wait for it (`subscription.attention`,
-  `agent_hub.models.refused_login`, ADR-4686); without a subscription record the owner is told once per workgroup. A
+  `agent_hub.models.refused_login`, ADR-4686); without a subscription record the owner is told once per workgroup. Of a
+  subagent that waits for a model access that does not exist (`blocked/model_access_missing`, a deleted credential) the
+  owner is told once per wait, however often its order is renewed or the record changes, and also while the main session
+  of the task works on (`access_rule`). A
   `blocked` record of a failed task is covered by `task.failed` and notifies nothing; `created_at` = the hub time of the
   rule.
 - `operator.request` (`request_rule`, ADR-079 section 4, rule E-05): when a task's attention record enters an occasion
@@ -114,6 +117,7 @@ import psycopg
 
 from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import (
+    ACCESS_MISSING,
     ASSIGNED,
     BLOCKED,
     MODEL_REFUSED,
@@ -127,6 +131,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
+from agent_hub.sessions.derive import unserved_subagents_sql
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
@@ -389,6 +394,33 @@ class Occasion:
     task_state: str
 
 
+_ACCESS_MISSING = (
+    "SELECT t.org_id, t.wg_id, t.owner_id, COALESCE(a.seq, 1), u.missing_since FROM hub.task t"
+    " LEFT JOIN hub.task_attention a ON a.task_id = t.id"
+    f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u WHERE t.id = %s AND u.missing_since IS NOT NULL"
+)
+_ACCESS_TOLD = (
+    "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND task_id = %s AND ref LIKE %s"
+    " AND created_at >= %s LIMIT 1"
+)
+
+
+def access_rule(connection: Connection, task_id: UUID, now: datetime) -> list[Notification]:
+    """`task.attention` to the owner of a task of which a subagent waits for a model access that does not exist, once
+    per wait (module docstring): from its record, and from the order itself while its main session works on
+    (`agent_hub.models.access.decide`)."""
+    found = connection.execute(_ACCESS_MISSING, (task_id,)).fetchone()
+    if found is None or not _wg_reader(connection, found[1], found[2]):
+        return []
+    org_id, wg_id, owner_id, seq, since = found
+    occasion = ":".join(ACCESS_MISSING)
+    told = connection.execute(_ACCESS_TOLD, (owner_id, TASK_ATTENTION, task_id, f"{occasion}:%", since)).fetchone()
+    if told is not None:
+        return []
+    ref = f"{occasion}:{seq}"
+    return _write(connection, owner_id, TASK_ATTENTION, now, org_id=org_id, wg_id=wg_id, task_id=task_id, ref=ref)
+
+
 def attention_rule(connection: Connection, occasion: Occasion, now: datetime) -> list[Notification]:
     """`task.attention` for a task whose record entered an occasion (module docstring)."""
     if occasion.category == BLOCKED and occasion.task_state == "failed":
@@ -402,6 +434,8 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
+    if occasion.reason == ACCESS_MISSING[1]:
+        return access_rule(connection, occasion.task_id, now)
     # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
     # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
     # unread one holds back only its own kind

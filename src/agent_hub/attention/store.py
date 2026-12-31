@@ -24,7 +24,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581) or `blocked/model_retry` (ADR-4686). A new row starts with `seq` 1 and `since` = the task's last state
+   ADR-4581) or `blocked/model_retry` (ADR-4686), and of `blocked/model_access_missing` for a subagent the beginning
+   of its wait (`Attention.since`). A new row starts with `seq` 1 and `since` = the task's last state
    change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived
    again and a step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits
    for (rule 1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
@@ -84,7 +85,13 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
+from agent_hub.sessions.derive import (
+    RESUMING,
+    STARTUP,
+    instruction_waits_sql,
+    retry_until_sql,
+    unserved_subagents_sql,
+)
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -164,9 +171,11 @@ worked."""
 _RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
 _RUNNING = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
+    f" AND o.state IN ({_RUNNING_LIST}) AND NOT {instruction_waits_sql('o')}"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
 )
-"""The task has a running operation (`operation_task_running`, whose predicate names the same literal states)."""
+"""The task has a running operation (`operation_task_running`, whose predicate names the same literal states); an
+instruction that waits behind a subagent that stands still is none (ADR-4686)."""
 _LINK_OPEN = (
     "(SELECT true FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL"
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
@@ -213,7 +222,9 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rules 3d and 6 (ADR-4686): the subagents that stand still without a model access
+    " u.missing_since, u.instruction_until"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -230,6 +241,7 @@ _INPUTS = (
     # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until"
     " FROM hub.session WHERE task_id = t.id) s"
+    f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u"
     " WHERE t.id = %(task)s"
 )
 # Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
@@ -479,7 +491,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    pulls_unfinished, order_waits, step_of, created_at, missing_since, instruction_until = row[25:31]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -508,6 +520,8 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        access_missing_since=missing_since,
+        instruction_until=instruction_until,
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -557,16 +571,17 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     """The record to store (module docstring, step 3)."""
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
-    stopped = (derived.category, derived.reason) in (MODEL_REFUSED, MODEL_RETRY)
+    began = read.state_at if derived.since is None else derived.since
+    stopped = derived.since is not None or (derived.category, derived.reason) in (MODEL_REFUSED, MODEL_RETRY)
     if new:
-        seq, since = 1, captured if step else read.state_at
+        seq, since = 1, captured if step else began
     elif stopped and (derived.category, derived.reason) != (current.category, current.reason):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation began or ended or the task came back to it after a pause
-        seq, since = current.seq + 1, captured if step else read.state_at
+        # continuation began or ended or the task came back to it after a pause; a missing access with its first order
+        seq, since = current.seq + 1, captured if step else began
     elif stopped and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
-        seq, since = current.seq, read.state_at
+        seq, since = current.seq, began
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

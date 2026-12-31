@@ -77,7 +77,8 @@ idle until a person wrote again, although the instruction was not done.
   tells (`agent_hub.models.refused_login`), not one that ends by itself.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
   session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
-  that moves; once the order waits no more it is due at its own backoff time again.
+  that moves; once the order waits no more it is due at its own backoff time again. An order that waits because no
+  access exists names no time of a next try, so none is reported (KONZEPT E-106): the hub shows the missing access.
 """
 
 from __future__ import annotations
@@ -321,8 +322,9 @@ async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: da
         _reported(env)[session_id] = due
 
 
-def _reported(env: Any) -> dict[str, datetime]:
-    """The time this daemon named to the hub last, per session with a continuation (`report_hold`)."""
+def _reported(env: Any) -> dict[str, datetime | None]:
+    """The time this daemon named to the hub last, per session with a continuation (`report_hold`); None while no time
+    is known because no access exists (`align`)."""
     found = getattr(env, REPORTED, None)
     if not isinstance(found, dict):
         found = {}
@@ -344,14 +346,24 @@ async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at:
 
 
 async def align(
-    env: Any, conn: AsyncConnection[Any], session_id: str, until: float | None, seq: int | None = None
+    env: Any,
+    conn: AsyncConnection[Any],
+    session_id: str,
+    until: float | None,
+    seq: int | None = None,
+    *,
+    missing: bool = False,
 ) -> None:
     """The time of a waiting continuation follows the session's access order `seq` (module docstring): its own
     backoff time, or `until` (Unix time of the end of the wait the order names) when that is later; with `until` None
     it is back at its backoff time, so an order that waits no more continues the turn at once. Never before the
     provider's `not_before` while the session stays on the access it was observed on; only a known, newer order
     without a wait (the hub moved the session to another access, also in place) releases it (`_released`). A time
-    that moves is reported to the hub (`_report`)."""
+    that moves is reported to the hub (`_report`).
+
+    While the order waits because no access exists (`missing`, `orders.Order.missing`) its end is only the hub's next
+    look and no try follows it: the hub is told once that no time is known, and nothing with the renewals of the order.
+    The next order that is no such wait names the time again."""
     cursor = await conn.execute(
         "SELECT stop_error, attempts, failed_at, not_before, due_at, not_before_seq, attempts_before"
         " FROM runner.turn_retry"
@@ -382,10 +394,17 @@ async def align(
     if until is not None and until > due.timestamp():
         due = datetime.fromtimestamp(until, UTC)
     due += timedelta(seconds=spread)
-    if due == found[4]:
-        return
-    await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
-    await _report(env, conn, session_id, due)
+    if due != found[4]:
+        await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
+    named = _reported(env)
+    withheld = session_id in named and named[session_id] is None
+    if missing:
+        if not withheld:
+            await _report(env, conn, session_id, None)
+            named[session_id] = None
+    # a restarted daemon does not know whether it withheld the time, so it names one that is ahead once more
+    elif due != found[4] or withheld or (session_id not in named and due.timestamp() > env.wall()):
+        await _report(env, conn, session_id, due)
 
 
 def _released(observed_seq: int | None, seq: int | None, until: float | None) -> bool:
@@ -548,8 +567,10 @@ async def held(env: Any, session_id: str, key: str | None = None) -> datetime | 
 async def report_hold(env: Any, session_id: str, until: datetime) -> None:
     """Tell the hub until when a due continuation is held (`held`), once per end: its named time has passed, and without
     a new one the hub would take the turn for one nobody continues (KONZEPT E-106). `due_at` stays, because the longest
-    hold counts from it. A restarted daemon names the end once more."""
-    if _reported(env).get(session_id) == until:
+    hold counts from it. A restarted daemon names the end once more. Nothing is named while no access exists (`align`):
+    no try follows the hold then."""
+    named = _reported(env)
+    if session_id in named and named[session_id] in (None, until):
         return
     async with env.transaction() as conn:
         found = await _row(conn, session_id)

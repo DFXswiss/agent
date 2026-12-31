@@ -58,8 +58,12 @@ that an open question (rule 3a) comes before the record of every other rule but 
    planned, `agent_hub.sessions.model_wake`) → `blocked/model_retry` with the earliest such time and `since` the
    beginning of the wait: nobody needs to write to it, and nothing works either, so it is "Paused" and never "In
    progress" (KONZEPT E-106, ADR-4686; before `working/model_retry`); a time that passed longer ago than the start of
-   the turn may take (`agent_hub.sessions.derive.RETRY_STARTS_S`) counts as no wait, as in 3c. A task `working` shows
-   its work: one part of it that really works is enough;
+   the turn may take (`agent_hub.sessions.derive.RETRY_STARTS_S`) counts as no wait, as in 3c. Before it: a subagent
+   with something left to do waits for a model access that does not exist - a deleted credential, a refused sign-in -
+   (`Inputs.access_missing_since`) → `blocked/model_access_missing` (ref: the main session) with `since` the beginning
+   of that wait and no time: it goes on by itself only once an access serves it, which a person must provide. A task
+   `working` shows its work: one part of it that really works is enough; an instruction that waits behind a subagent
+   that stands still is no work (`agent_hub.sessions.derive.instruction_waits_sql`);
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
@@ -72,8 +76,11 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
    (`agent_hub.sessions.derive.MODEL_STOP_REASONS`, ADR-4581: a live session of it ended its last turn because the
    provider refused the request, and rule 3d found no continuation due) → `needs_decision/model_refused` (ref:
-   the main session): the platform does not go on, so it waits for a person, who signs in again or looks at it
-   (KONZEPT E-106, ADR-4686; before `blocked/model_refused`); a task with a link in a stored conflict that no session
+   the main session): no continuation is known - after a refused sign-in or once the platform gave up none is planned,
+   from a device that fell silent the hub does not know -, so it waits for a person, who signs in again or looks at it
+   (KONZEPT E-106, ADR-4686; before `blocked/model_refused`); a task whose instruction waits for a suspended subagent
+   until a used-up model quota is free (`Inputs.instruction_until`) → `blocked/quota_wait` (ref: the main session) with
+   that time; a task with a link in a stored conflict that no session
    was told of past the bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a
    link nobody read claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main session, if
    any); a task the hub's supervision escalated under the newest input of a person (`Inputs.pulls_unfinished`, ADR-1490:
@@ -309,9 +316,12 @@ ready to be merged."""
 MODEL_REFUSED: Outcome = (NEEDS_DECISION, "model_refused")
 """Rule 6 (ADR-4581): an idle task of which a live session ended its last turn because the model provider refused the
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
-platform is due (rule 3d comes first): nothing goes on by itself, so it waits for a person - who signs in again after a
-refused sign-in, or looks at a refusal the platform gave up on (KONZEPT E-106). It comes before the pull requests of the
-task: what they lack waits for the agent that stands still."""
+platform is known (rule 3d comes first), so it waits for a person - who signs in again after a refused sign-in, or looks
+at a refusal the platform gave up on or whose device fell silent: whether that device goes on, the hub does not know
+(KONZEPT E-106). It comes before the pull requests of the task: what they lack waits for the agent that stands
+still."""
+ACCESS_MISSING: Outcome = (BLOCKED, "model_access_missing")
+"""Rules 2 and 3d: the main session failed, or a subagent stands still, because no model access exists for it."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -645,6 +655,12 @@ class Inputs:
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
+    access_missing_since: datetime | None = None
+    """Since when a subagent of the task that has something left to do waits for a model access that does not exist
+    (rule 3d, `agent_hub.sessions.derive.unserved_subagents_sql`), else None."""
+    instruction_until: datetime | None = None
+    """Until when a suspended subagent waits for a used-up access with an instruction of its parent that waits for it
+    (rule 6, the same read), else None."""
 
 
 @dataclass(frozen=True)
@@ -658,6 +674,8 @@ class Attention:
     ref_id: UUID | None = None
     wait_until: datetime | None = None
     need: str | None = None
+    since: datetime | None = None
+    """When what the record names began, where the inputs say so (`model_access_missing` of a subagent)."""
 
 
 def _session(outcome: Outcome, main_id: UUID | None) -> Attention:
@@ -766,6 +784,15 @@ def _idle(inputs: Inputs) -> Attention:
     return Attention(DONE, IDLE)
 
 
+def _instruction_waits(inputs: Inputs) -> Attention | None:
+    """Rule 6: an instruction waits for a subagent whose model quota is used up. What a person must do comes first."""
+    if inputs.main_reason in IDLE_REASONS or inputs.task_reason in MODEL_STOP_REASONS:
+        return None
+    if inputs.instruction_until is None:
+        return None
+    return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.instruction_until)
+
+
 def _by_state(inputs: Inputs) -> Attention:
     """Rules 4-6."""
     if inputs.task_state == "scheduling":
@@ -774,7 +801,7 @@ def _by_state(inputs: Inputs) -> Attention:
         return Attention(WORKING, "starting")
     if inputs.task_state == WORKING:
         return _working(inputs)
-    return _idle(inputs)
+    return _instruction_waits(inputs) or _idle(inputs)
 
 
 CONTINUED_STOPS = frozenset({"model_rate_limit", "model_overloaded", "model_server_error"})
@@ -798,11 +825,14 @@ def continuation_expected(state: str, reason: str | None, stopped_at: datetime, 
 
 
 def _timed(inputs: Inputs) -> Attention | None:
-    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time."""
+    """Rules 3c and 3d: the task is checked again (3c) or goes on by itself (3d) at a time, or no time is known
+    because a subagent has no model access."""
     if inputs.task_state not in ("working", "idle"):
         return None
     if inputs.github_wait_until is not None:
         return Attention(*GITHUB_WAIT, wait_until=inputs.github_wait_until)
+    if inputs.access_missing_since is not None and inputs.task_state == "idle":
+        return Attention(*ACCESS_MISSING, "session", inputs.main_id, since=inputs.access_missing_since)
     if inputs.retry_until is not None and inputs.task_state == "idle":
         return Attention(*MODEL_RETRY, wait_until=inputs.retry_until)
     return None

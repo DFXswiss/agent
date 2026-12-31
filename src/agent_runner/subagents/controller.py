@@ -117,7 +117,7 @@ from typing import Any
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import orders
+from agent_runner.model import ordered, orders
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.db import session as store_session
 from agent_runner.pings import note
@@ -836,8 +836,9 @@ class Subagents:
         full = await self.turns.view(row) if await self.turns.current(row) else None
         answer = full if full is not None else await self._former_view(row)
         if answer.get("state") == "working" and row.state in retries.RESTING:
+            order = ordered.current(self.env, desired_of(self.env, row))
             async with store_session(reader(self.env.db)) as conn:
-                answer = await retries.turn_refused(conn, caller, answer, row)
+                answer = await retries.turn_refused(conn, caller, answer, row, order)
         if answer.get("state") == "failed":
             single = retries.alone(row, self.env.desired)  # the hub decided no attempt: no other device can take it
             async with store_session(reader(self.env.db)) as conn:

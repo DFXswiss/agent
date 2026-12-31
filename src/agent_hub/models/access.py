@@ -178,11 +178,11 @@ time of its next try after
 for a released subscription that only needs a login, for the owner's own one that is refused, and for a credential it
 ran on that was deleted (`_awaits_login`, ADR-4686). What the runner makes of such an order is unchanged: a running
 child keeps its gateway and its continuation waits until that time (`agent_runner.model.gateways._without_access`
-`KEEP`, `agent_runner.model.retry.align`); a child that has not started yet fails at its start with `model_quota_exhausted`,
-like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main session waits on a used-up one;
-and a new main session whose only access is blocked or refused by the runner gets an order without a kind that waits,
-and fails at its start with `model_access_unavailable` - a running one is suspended until that time. Every wait is
-moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
+`KEEP`, `agent_runner.model.retry.align`); a child that has not started yet fails at its start with
+`model_quota_exhausted`, like every new child whose order waits (`agent_runner.model.ordered.attempt`); a main
+session waits on a used-up one; and a new main session whose only access is blocked or refused by the runner gets an
+order without a kind that waits, and fails at its start with `model_access_unavailable` - a running one is
+suspended until that time. Every wait is moved by the session's own offset of at most `SPREAD` (`spread`), so the sessions of one account resume one after the
 other; the release an order names for the access it leaves stays the true one. When a wait comes while every
 subscription of the organization, of any agent program, is used up as a whole or exhausted or blocked by a limit the
 hub keeps (`org_outage`, decided from the organization's state alone, never from one session's model, family or device),
@@ -2529,8 +2529,11 @@ RECORD = (
     " placed_at) VALUES (%(session)s, 1, %(kind)s, %(source)s, %(key)s, %(wait)s, %(cause)s, %(applied)s, %(at)s,"
     " %(placed)s)"
     " ON CONFLICT (session_id) DO UPDATE SET seq = a.seq + 1, kind = EXCLUDED.kind, source = EXCLUDED.source,"
-    " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = EXCLUDED.cause, applied = EXCLUDED.applied,"
-    " decided_at = EXCLUDED.decided_at, placed_at = CASE WHEN a.applied AND a.key IS NOT DISTINCT FROM EXCLUDED.key"
+    " key = EXCLUDED.key, wait = EXCLUDED.wait, cause = CASE WHEN EXCLUDED.cause ->> 'since' IS NOT NULL"
+    " AND a.cause ->> 'since' IS NOT NULL AND a.cause ->> 'reason' = EXCLUDED.cause ->> 'reason'"
+    " THEN EXCLUDED.cause || jsonb_build_object('since', a.cause -> 'since') ELSE EXCLUDED.cause END,"
+    " applied = EXCLUDED.applied, decided_at = EXCLUDED.decided_at,"
+    " placed_at = CASE WHEN a.applied AND a.key IS NOT DISTINCT FROM EXCLUDED.key"
     " THEN COALESCE(a.placed_at, a.decided_at) ELSE EXCLUDED.placed_at END,"
     " crossed = a.crossed AND a.key IS NOT DISTINCT FROM EXCLUDED.key RETURNING a.seq"
 )
@@ -2538,7 +2541,8 @@ RECORD = (
 names) is kept while a runner carried the former order out and the subscription stays the same, so a new order for
 it is no new placement in the count of the starts in flight (`PLACED_SINCE`, ADR-818 section 4). The time of an order no
 runner carried out is no placement time: the new one brings its own (`record`, `since`). The mark `crossed` of a running
-session (`CROSSED_AT`) stays as long as its order names the same subscription."""
+session (`CROSSED_AT`) stays as long as its order names the same subscription. The beginning of a subagent's wait
+without an access (`SINCE`) is kept while each new order is such a wait for the same reason."""
 LOGGED = (
     "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
     " reason, candidates, applied, decided_at) VALUES (%(id)s, %(session)s, %(seq)s, %(org)s, %(device)s,"
@@ -2558,9 +2562,17 @@ def applies(facts: Facts, order: Order) -> bool:
     return facts.obeys and order.kind is not None
 
 
+def unserved(facts: Facts, order: Order) -> bool:
+    """The order keeps a subagent waiting without an access (`_walked`, `order_of`)."""
+    return facts.depth > 0 and order.kind is None and order.wait_until is not None
+
+
 POOL = "pool_org"
 """The key of `hub.session_access.cause` that names the organization whose subscriptions serve the hosted orchestrator
 (`agent_hub.sessions.rows` tells it as `serving_org_id` of a task that failed for want of an access)."""
+SINCE = "since"
+"""The key of `hub.session_access.cause` with the beginning of a subagent's wait without an access (ADR-4686): the time
+of the first order that named none for its reason, which the renewals of the order do not move (`RECORD`)."""
 
 
 def cause_of(trigger: str, order: Order, former: moves.Former | None, pool: UUID | None = None) -> dict[str, Any]:
@@ -2622,6 +2634,9 @@ def record(
     that is earlier than this order (a session adopted from a runner that chose itself); a subscription the session
     was ordered onto before keeps its time anyway (`RECORD`). `pool`: `cause_of`."""
     wait = order.wait()
+    cause = cause_of(trigger, order, former, pool)
+    if unserved(facts, order):
+        cause[SINCE] = format_time(facts.now)
     values = {
         "session": facts.session,
         "org": facts.org,
@@ -2631,7 +2646,7 @@ def record(
         "source": order.source,
         "key": order.key,
         "wait": None if wait is None else Jsonb(wait),
-        "cause": Jsonb(cause_of(trigger, order, former, pool)),
+        "cause": Jsonb(cause),
         "reason": order.reason,
         "candidates": Jsonb([candidate.as_json() for candidate in found]),
         "applied": applies(facts, order),
@@ -2763,10 +2778,15 @@ def decide(
         # the hold before the wait: the derivation of the task that `_written` runs reads the hold as it is now
         _held(connection, task, judged)
         held = judged.verdict is not None and judged.verdict.differs
+        # what a subagent waits for decides its task's record too (`agent_hub.attention.store`, ADR-4686)
+        held = held or (facts.depth > 0 and current is not None and None in (order.kind, current[0]))
         label = reader.label(order.source, order.key, order.kind)
         found = _written(
             connection, facts, order, former, label=label, catalog=catalog, task=task, effects=effects, held=held
         )
+        if task is not None and facts.obeys and order.reason == UNAVAILABLE and unserved(facts, order):
+            # its main session may go on working, and then no record of the task tells the owner
+            found += rules.access_rule(connection, task.id, facts.now)
         if former is None and current is None and placing is not None:
             found += _first_wait(connection, facts, order, reader.refusing(order), catalog=catalog, task=placing)
     # also for an order that stays as it is, when a decision is made for it all the same; a waiting order the periodic
@@ -3469,7 +3489,9 @@ def _written(
       or when a hold by urgency began or ended with the order (`held`, ADR-1148 section 6 point 4) - a hold that takes
       over the time of a quota wait still ahead keeps the wait as it is (`recheck`), and so does a release that the
       quota wait takes over, yet the task's attention record changes with the hold. Once per decision, never twice.
-      The placement of a session derives its task itself, after the decision.
+      The placement of a session derives its task itself, after the decision. An order of a subagent that names no
+      access, or ends such a wait, derives the task as well (`held`): its record shows what a subagent that stands
+      still waits for (ADR-4686).
     - A session that ran on an access before (`former`): another access label is a switch (`moves.switched`); a
       subscription of the organization that does not cover the session's model is `model_unavailable` while the
       session has to wait for one that does, and `renewed` when another subscription of the organization takes it

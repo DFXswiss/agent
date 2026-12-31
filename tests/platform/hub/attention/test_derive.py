@@ -602,6 +602,28 @@ def test_a_stop_by_the_model_provider_is_its_own_reason_and_never_a_plain_idle()
     assert derive.derive(_inputs("idle", main_state="idle")) == Attention("done", "idle")
 
 
+def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause() -> None:
+    """Rules 3d and 6 (ADR-4686, KONZEPT E-106): a missing access has its cause and its beginning and no time, an
+    instruction that waits for a used-up one has that time; what a person must do first and real work come before."""
+    since = datetime(2026, 12, 31, 9, 0, tzinfo=UTC)
+    until = datetime(2026, 12, 31, 12, 0, tzinfo=UTC)
+    missing = Attention("blocked", "model_access_missing", "session", MAIN, since=since)
+    for more in ({}, {"task_reason": "model_rate_limit"}, {"retry_until": until}, {"instruction_until": until}):
+        assert derive.derive(_inputs("idle", main_state="idle", access_missing_since=since, **more)) == missing
+    works = _inputs("working", main_state="working", main_working=True, access_missing_since=since)
+    assert derive.derive(works) == Attention("working", "working")
+    assert derive.derive(_inputs("closed", access_missing_since=since)) == Attention("done", "closed")
+    waits = Attention("blocked", "quota_wait", "session", MAIN, until)
+    assert derive.derive(_inputs("idle", main_state="idle", instruction_until=until)) == waits
+    login = _inputs("idle", main_state="idle", task_reason="model_authentication_failed", instruction_until=until)
+    assert derive.derive(login) == Attention("needs_decision", "model_refused", "session", MAIN)
+    credit = _inputs("idle", main_state="idle", main_reason="credit_exhausted", instruction_until=until)
+    assert derive.derive(credit) == Attention("needs_decision", "credit_empty", "session", MAIN)
+    assert derive.derive(_inputs("working", main_state="working", main_working=True, instruction_until=until)) == (
+        Attention("working", "working")
+    )
+
+
 def test_a_task_that_works_for_a_subagent_on_its_way_names_its_subagents() -> None:
     """ADR-4581, rule 5: a task whose main session ended its turn works while a subagent of it works or starts
     (`subagent_working` counts both) or an operation of it runs."""

@@ -51,8 +51,8 @@ locks, with the work every task needs done once for all of them - ADR-1191): the
 2. it opened at least one pull request (a link with a session) and every one of them is `merged` or `closed`
    (`pulls_open` otherwise);
 3. no agent works on it: its attention record is `done` or `blocked` - the overview's "No agent"
-   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, and no session of it is in a
-   running state (`RUNNING`); `agent` otherwise;
+   (`agent_hub.attention.derive.OVERVIEW`) -, or a question recorded before ADR-2911, no session of it is in a
+   running state (`RUNNING`) and no instruction waits for a subagent of it (ADR-4686); `agent` otherwise;
 4. nobody reopened it since its last outcome arrived: a task reopened (a transition out of `closed`, by a prompt or its
    status) at or after the newest `outcome_seen_at` stays open until a pull request ends again (`reopened`).
 
@@ -149,7 +149,7 @@ from agent_hub.device.access import DeviceView
 from agent_hub.features import TASK_TODOS, Switches
 from agent_hub.github.identities import is_member
 from agent_hub.sessions import prompts, rows
-from agent_hub.sessions.derive import CLOSED
+from agent_hub.sessions.derive import CLOSED, INSTRUCT
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import (
     HUB,
@@ -516,8 +516,19 @@ _CALM = (
     f" AND (category = ANY(%s) OR {_OLD_QUESTION})"
 )
 """The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`)."""
-_RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
-"""The tasks with a session in a running state (`_busy_all`)."""
+_INSTRUCTED = (
+    "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
+    f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
+    " AND r.state NOT IN ('stopped', 'failed')) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
+)
+"""An instruction to a subagent of the task is not handed over yet: while the subagent waits for the model provider it
+is no work (`agent_hub.sessions.derive.instruction_waits_sql`), but the task is not finished either (ADR-4686). One row
+of the partial index `operation_task_running`."""
+_RUNNING = (
+    "SELECT k.id FROM unnest(%b::uuid[]) AS k(id) WHERE EXISTS (SELECT 1 FROM hub.session s"
+    f" WHERE s.task_id = k.id AND s.state = ANY(%s)) OR {_INSTRUCTED.format(task='k.id')}"
+)
+"""The tasks with a session in a running state or an instruction that waits (`_busy_all`)."""
 _PULLS = (
     "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
     " WHERE task_id = ANY(%b::uuid[]) AND session_id IS NOT NULL"
@@ -1139,6 +1150,7 @@ _ENDED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
     " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
+    f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
     f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"

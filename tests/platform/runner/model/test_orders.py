@@ -161,6 +161,14 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
     assert (orders.parse(on_entry("a")).label, orders.parse(on_entry("a")).entry) == ("operator", ENTRY_A)
     assert (orders.parse(on_file("a")).label, orders.parse(on_file("a")).entry) == ("operator", "a")
     assert (nothing.label, nothing.entry, orders.parse(order()).entry) == (None, None, None)
+    # a subagent that waits without an access: since when, and whether one exists at all (ADR-4686)
+    wait = {"wait": waiting(AT)}
+    begun = {"trigger": "timer", "reason": "model_access_unavailable", "since": time_text(T0)}
+    missing = orders.parse({**order(7, None, None), **wait, "cause": begun})
+    assert (missing.since, missing.unserved, missing.missing) == (T0, True, True)
+    used_up = orders.parse({**order(8, None, None, reason="model_quota_exhausted"), **wait})
+    assert (used_up.since, used_up.unserved, used_up.missing) == (None, True, False)
+    assert [(item.unserved, item.missing) for item in (nothing, held)] == [(False, False)] * 2
     # what the session ran on before the order, why it leaves it and until when that is used up (ADR-818 section 6)
     first = orders.parse(order())
     assert (first.former, first.why, first.former_until) == (None, None, None)
@@ -187,6 +195,8 @@ def test_an_order_is_parsed_strictly_in_the_fields_the_runner_uses() -> None:
         {**order(), "cause": None},
         {**order(), "cause": {"trigger": "start", "reason": 5}},
         {**order(), "cause": {"trigger": "start", "reason": "No Reason"}},
+        {**order(), "cause": {**begun, "since": "soon"}},
+        {**order(), "cause": {**begun, "since": 5}},
         {**order(), "wait": {"until": "soon", "dfx_choice": False}},
         {**order(), "wait": {"until": time_text(AT)}},
         {**order(), "wait": []},

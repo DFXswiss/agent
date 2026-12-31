@@ -59,6 +59,8 @@ API = 6
 FEATURE = "model.access_order"
 MISSING = "access_order_missing"
 """The session failure reason of a session the hub sent no order for (ADR-818 section 7)."""
+UNAVAILABLE = "model_access_unavailable"
+"""The reason of an order that names no access because none exists."""
 KINDS = ("subscription", "api_key", "platform")
 OWN, SHARED, FILE = "own", "shared", "file"
 OPERATOR = "operator"
@@ -112,6 +114,20 @@ class Order:
     """Why the session leaves it (`cause.former.why`, `WHYS`)."""
     former_until: float | None = None
     """Until when the former access is used up (wall time; only with `why` `exhausted`)."""
+    since: float | None = None
+    """Since when a subagent waits without an access for the order's `reason` (`cause.since`, wall time): the hub keeps
+    it over its renewals of the order. None for every other order, and from a hub that does not name it."""
+
+    @property
+    def unserved(self) -> bool:
+        """The order names no access and waits: nothing serves the session now, and the hub looks again."""
+        return self.kind is None and self.until is not None
+
+    @property
+    def missing(self) -> bool:
+        """The session waits for an access that does not exist (a deleted credential, a refused sign-in), not for one
+        that is used up: the end of the order is only the time of the hub's next look (ADR-4686)."""
+        return self.unserved and self.reason == UNAVAILABLE
 
     @property
     def label(self) -> str | None:
@@ -152,6 +168,15 @@ def _former(value: object) -> tuple[str | None, str | None, float | None]:
     return label, why, None if until is None else _time(until)
 
 
+def _since(value: object) -> float | None:
+    """`cause.since`, None without one."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not _TIME_RE.fullmatch(value):
+        raise ValueError("access")
+    return _time(value)
+
+
 def _named(source: object, data: Mapping[str, Any]) -> tuple[str | None, str | None]:
     """`(subscription_id, file)` of a subscription order by its source."""
     record, name = data.get("subscription_id"), data.get("file")
@@ -177,12 +202,13 @@ def parse(value: object) -> Order:
         raise ValueError("access")
     until, choice = _wait(value.get("wait"))
     former = _former(cause.get("former") if isinstance(cause, Mapping) else None)
+    since = _since(cause.get("since") if isinstance(cause, Mapping) else None)
     record = name = None
     if kind == "subscription":
         record, name = _named(source, value)
     elif (kind, source) not in (("api_key", OWN), ("platform", None), (None, None)):
         raise ValueError("access")
-    return Order(seq, kind, source, record, name, until, choice, reason, *former)
+    return Order(seq, kind, source, record, name, until, choice, reason, *former, since=since)
 
 
 def obeys(desired: Mapping[str, Any] | None) -> bool:
@@ -211,7 +237,7 @@ class ChildModel:
 
 SUBAGENT_SETTING = "subagent_setting"
 """`source` of `child_model`: the model of the task owner's setting for subagents (the only source the hub names)."""
-MODEL_REASONS = frozenset({"model_access_unavailable", "model_quota_exhausted", "combination_unavailable"})
+MODEL_REASONS = frozenset({UNAVAILABLE, "model_quota_exhausted", "combination_unavailable"})
 """The session failure reasons of a start without a model access the hub's order names (ADR-818 section 5);
 `combination_unavailable`: the task is pinned to a combination of agent program and provider family whose access
 does not serve the model (ADR-1027)."""

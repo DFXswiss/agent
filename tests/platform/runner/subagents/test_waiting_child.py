@@ -14,6 +14,8 @@ import pytest
 
 from agent_runner.model import access, fallback, ordered, retry
 from agent_runner.prompts.resume import PLATFORM_WAKE
+from agent_runner.sessions.records import time_text
+from agent_runner.subagents import retries
 from agent_runner.subagents.controller import Subagents, install
 from agent_runner.subagents.query_tools import TOOLS
 from agent_runner.terminal import attached
@@ -23,7 +25,7 @@ from ..sessions.kit import PLATFORM
 from ..settle import until
 from .kit import SKit, run
 from .test_restart import instructed
-from .test_turns import controls, failed_at, full_child, guest, settle_turn, setup, turn_ends
+from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, setup, turn_ends
 
 HOUR = 3600.0
 SCHEDULE = {
@@ -216,7 +218,9 @@ def test_a_suspended_child_whose_order_waits_takes_an_instruction_once_it_names_
         found.env.clock.now += 60
         await found.tick()
         assert (await found.stored(child)).state == "suspended"
-        order = [replace(PLATFORM, seq=2, kind=None, until=found.ops.kit.session_env.wall() - 1)]
+        began = found.ops.kit.session_env.wall() - 1800
+        until_ = began + 1799
+        order = [replace(PLATFORM, seq=2, kind=None, until=until_, reason="model_access_unavailable", since=began)]
         current = ordered.current
         monkeypatch.setattr(
             ordered, "current", lambda env, wanted: order[0] if wanted.session_id == child else current(env, wanted)
@@ -226,9 +230,75 @@ def test_a_suspended_child_whose_order_waits_takes_an_instruction_once_it_names_
         turns = found.controller.turns
         assert await turns._hand_over(op, parent, child, "Go on.") is None
         assert ((await found.stored(child)).state, prompts(found)) == ("suspended", [])
-        order[0] = replace(PLATFORM, seq=3)
+        # the parent reads that the child waits, for what and since when, not that it works
+        for reason, cause in (
+            ("model_access_unavailable", retries.CAUSE_MISSING),
+            ("model_quota_exhausted", retries.CAUSE_USED_UP),
+        ):
+            order[0] = replace(order[0], seq=order[0].seq + 1, until=began + 2700, reason=reason)
+            assert await result(found, parent, child) == {
+                "session_id": child,
+                "state": "idle",
+                "instruction_id": given,
+                "cause": cause.format(code=reason, since=time_text(began)),
+            }
+        order[0] = replace(PLATFORM, seq=5)
         assert await turns._hand_over(op, parent, child, "Go on.") == {"session_id": child, "instruction_id": given}
         assert ((await found.stored(child)).state, prompts(found)) == ("resuming", [given])
+        assert "cause" not in await result(found, parent, child)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_a_child_without_a_credential_names_no_next_try(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, restarted: bool
+) -> None:
+    """Its credential is deleted while its refused turn waits, and the hub renews the waiting order every 15 minutes.
+    The end of an order is no next try: the hub is told once that no time is known, and the parent reads the missing
+    access with the beginning of that wait. The time is named again with the next access."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        scene = Scene(found)
+        parent, child, _first = await full_child(found)
+        await scene.created(child, 0)
+        order = [PLATFORM]
+        current = ordered.current
+        monkeypatch.setattr(
+            ordered, "current", lambda env, wanted: order[0] if wanted.session_id == child else current(env, wanted)
+        )
+
+        async def named() -> list[Any]:
+            return [item["wait_until"] for item in await found.ops.kit.of_kind("session_wait")]
+
+        await scene.refused(child, "rate_limit")
+        (first_time,) = await named()
+        assert first_time is not None
+        await access.keep_held(scene.env, child, access.HELD_NONE)
+        began = scene.now
+        missing = replace(PLATFORM, kind=None, reason="model_access_unavailable", since=began)
+        for renewal in range(4):
+            order[0] = replace(missing, seq=2 + renewal, until=scene.now + 900)
+            await scene.pass_()
+            assert await named() == [first_time, None]
+            answer = await result(found, parent, child)
+            expected = retries.CAUSE_MISSING.format(code="model_access_unavailable", since=time_text(began))
+            assert (answer["state"], answer["cause"]) == ("idle", expected)
+            scene.now += 901  # past the end of this order, before the next one
+            await scene.pass_()
+        assert (await named(), prompts(found)) == ([first_time, None], [])
+        if restarted:
+            scene.restart()
+
+        # another access serves the child, but it is used up until a known time
+        until_ = scene.now + 600
+        order[0] = replace(PLATFORM, seq=6, kind=None, until=until_, reason="model_quota_exhausted", since=scene.now)
+        await scene.pass_()
+        await scene.pass_()
+        assert await named() == [first_time, None, time_text(until_)]
+        answer = await result(found, parent, child)
+        assert answer["cause"].startswith("The model provider refused the subagent's last request (rate_limit)")
 
     run(rig, body)
 

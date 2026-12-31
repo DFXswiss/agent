@@ -30,6 +30,8 @@ from tests.platform.hub.models.test_own_new_login import _new_version, _stored
 from tests.platform.kind_cases import each_kind
 
 LOGIN = refused_login.REASON
+BELOW = "UPDATE hub.session SET depth = 1, parent_session_id = %s, agent_path = '1' WHERE id = %s"
+"""A session becomes a subagent of another one."""
 
 
 @pytest.fixture(autouse=True)
@@ -307,7 +309,7 @@ def test_the_refused_login_of_a_subagent_alone_is_told_once(keys: Keys, subscrip
     drained(keys)
     model_wake.tell_child(context, UUID(child))  # still a main session
     assert _told(keys) == []
-    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+    keys.execute(BELOW, main, child)
     with real_decisions(context):
         for _refusal in range(2):
             model_wake.on_refused("session.login_refused", {"session_id": child})
@@ -324,7 +326,7 @@ def test_a_held_notice_lock_neither_holds_the_worker_nor_loses_the_notice(keys: 
     context = keys.hub.app.state.hub
     assert _observe(keys, child, "401") == ("ok", None)
     drained(keys)
-    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+    keys.execute(BELOW, main, child)
     _stopped(keys, main)
     ref = f"manual:{_record_id(keys, writer)}:provider_refused"
     with transaction(keys.hub.pool) as connection:
@@ -357,7 +359,7 @@ def test_a_failing_notice_of_a_subagent_is_logged(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     main, child = _on_own(keys, keys.kind)
-    keys.execute("UPDATE hub.session SET depth = 1, parent_id = %s WHERE id = %s", main, child)
+    keys.execute(BELOW, main, child)
 
     def failing(*_args: Any, **_options: Any) -> None:
         raise RuntimeError("planned to fail")

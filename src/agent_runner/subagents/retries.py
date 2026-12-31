@@ -32,7 +32,7 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
   detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
   older guest gets its answer as before (it would refuse the fields);
 - `turn_refused`: a child whose last turn the model provider refused, while the platform still continues it, is answered
-  `idle` with the `cause` of its wait (ADR-4686).
+  `idle` with the `cause` of its wait (ADR-4686), and so is a child without a model access.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.model.orders import Order
 from agent_runner.sessions.records import LocalSession, time_text
 from agent_runner.subagents import guest_features
 
@@ -89,6 +90,15 @@ CAUSE_REFUSED = (
 CAUSE_LOGIN = (
     "The model provider refused the subagent's sign-in ({code}), so it waits since {since} until a person signs in"
     " again; the platform then continues its turn by itself. Its instructions stay in the queue."
+)
+CAUSE_MISSING = (
+    "No model access serves the subagent ({code}) since {since}: its credential is gone or its sign-in was refused, and"
+    " no other access is allowed for it. The platform goes on with it by itself once an access serves it again. Its"
+    " instructions stay in the queue."
+)
+CAUSE_USED_UP = (
+    "Every model access the subagent may use is used up ({code}) since {since}; the platform hands it its next"
+    " instruction once one is free again. Its instructions stay in the queue."
 )
 WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
 
@@ -222,24 +232,43 @@ async def explained(
 
 
 async def turn_refused(
-    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession
+    conn: Any, caller: LocalSession, answer: Mapping[str, Any], child: LocalSession, order: Order | None
 ) -> dict[str, Any]:
     """`answer` about a live child between two turns: when the model provider refused its last one and the platform
     still continues it (`model.retry`), the child waits and does not work, so the answer says `idle` and names what it
-    waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done."""
+    waits for since when (ADR-4686, KONZEPT E-106). It has no `final_text`: the instruction is not done. The same for
+    a suspended child whose next instruction waits because its access order `order` names no access
+    (`turns.Turns._hand_over`), and a child whose order waits for an access that does not exist waits for that one, not
+    for a next try."""
     cursor = await conn.execute(
         "SELECT stop_error, failed_at, due_at FROM runner.turn_retry WHERE session_id = %s AND continued_at IS NULL",
         (child.id,),
     )
     row = await cursor.fetchone()
-    if row is None:
+    unserved = order is not None and order.unserved
+    if row is None and not (unserved and child.state == "suspended"):
         return dict(answer)
     out = {**answer, "state": "idle"}
     if await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
-        template = CAUSE_LOGIN if row[0] == LOGIN else CAUSE_REFUSED
-        since, due = (time_text(at.timestamp()) for at in (row[1], row[2]))
-        out["cause"] = template.format(code=row[0], since=since, due=due)
+        cause = _waits_for(row, order if unserved else None)
+        if cause is not None:
+            out["cause"] = cause
     return out
+
+
+def _waits_for(row: Any, order: Order | None) -> str | None:
+    """What a child between two turns waits for (`turn_refused`): `row` its refused turn (error, failure, next try),
+    `order` its order when that names no access; None when an older hub names no beginning of a wait without a refused
+    turn."""
+    refused_at = None if row is None else row[1].timestamp()
+    began = refused_at if order is None or order.since is None else order.since
+    if row is not None and row[0] == LOGIN:
+        return CAUSE_LOGIN.format(code=row[0], since=time_text(refused_at))
+    if order is not None and began is not None and order.missing:
+        return CAUSE_MISSING.format(code=order.reason, since=time_text(began))
+    if row is not None:
+        return CAUSE_REFUSED.format(code=row[0], since=time_text(refused_at), due=time_text(row[2].timestamp()))
+    return None if order is None or began is None else CAUSE_USED_UP.format(code=order.reason, since=time_text(began))
 
 
 async def root_of(conn: AsyncConnection[Any], child_id: str) -> str:

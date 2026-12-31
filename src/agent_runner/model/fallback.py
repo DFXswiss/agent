@@ -243,10 +243,10 @@ async def check(deliverer: Any, session: LocalSession) -> bool:
     if session.depth > 0:
         # a subagent is never paused: its turn ends on the provider's refusal and is continued (`model.retry`), not
         # before the end of the wait its order names
+        until, seq = (None, None) if order is None else (order.until, order.seq)
+        missing = order is not None and order.missing
         async with env.transaction() as conn:
-            await retry.align(
-                env, conn, session.id, None if order is None else order.until, None if order is None else order.seq
-            )
+            await retry.align(env, conn, session.id, until, seq, missing=missing)
         return False
     if order is None or not ordered.away(env, session.model_access, wanted):
         if order is not None:
