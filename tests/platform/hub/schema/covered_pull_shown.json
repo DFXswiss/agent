@@ -19,7 +19,8 @@
     ["wgs", "ARRAY"],
     ["work", "jsonb"],
     ["outside", "jsonb"],
-    ["stored_at", "timestamp with time zone"]
+    ["stored_at", "timestamp with time zone"],
+    ["merge_hold", "jsonb"]
   ],
   "primary_key": ["pull_id"],
   "indexes": [
@@ -31,7 +32,8 @@
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "what a list shows of an open pull request of a covered repository, as hub.core_pull_shown (ADR-4518, migration 20261230120622_covered_pulls)"
+      "what a list shows of an open pull request of a covered repository, as hub.core_pull_shown (ADR-4518, migration 20261230120622_covered_pulls)",
+      "merge_hold is always null: the hub decides no merge there (migration 20261231000500_core_pull_shown_merge_hold)"
     ],
     "plaintext_allowed": [
       "the repository's row ID, never a name"
