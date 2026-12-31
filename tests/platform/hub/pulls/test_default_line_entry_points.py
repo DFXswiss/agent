@@ -783,6 +783,7 @@ def test_follow_up_of_4589_a_failed_default_branch_never_writes_an_older_branch_
     key: Any,
     frames: Any,
     migrated_db: HubDatabase,
+    *,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Review 1 of #4589, follow-up (MEDIUM): a reader whose first page GitHub failed on the default branch, without a
