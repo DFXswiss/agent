@@ -12,6 +12,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from datetime import datetime
 from typing import Any, cast
 
 import httpx
@@ -134,13 +135,17 @@ def test_receive_loop_stops_when_the_socket_is_closed_meanwhile() -> None:
 
     device = DeviceSocket(USER, Socket(), FIXED_NOW)  # type: ignore[arg-type]
 
-    async def on_heartbeat(_capacity: dict[str, int]) -> bool:
+    named: list[tuple[dict[str, str] | None, datetime]] = []
+
+    async def on_heartbeat(_capacity: dict[str, int], states: dict[str, str] | None, arrived: datetime) -> bool:
+        named.append((states, arrived))
         device.close(1012)
         return True
 
+    device.clock = lambda: FIXED_NOW
     asyncio.run(device.receive_loop(1.0, on_heartbeat))
     assert device.close_code == 1012
-    assert device.states == {str(SESSION): "working"}  # what the frame named, for the watchdog
+    assert named == [({str(SESSION): "working"}, FIXED_NOW)]  # what the frame named, for the watchdog
 
 
 def test_sender_batches(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -44,7 +44,8 @@
     "(repo_id, number) WHERE (state = 'open'::text)",
     "(org_id, due_at, id) WHERE ((state = 'open'::text) AND (due_at IS NOT NULL))",
     "(repo_id, head_sha) WHERE (state = 'open'::text)",
-    "(org_id, repo_id, number) WHERE (platform AND (state = 'open'::text))"
+    "(org_id, repo_id, number) WHERE (platform AND (state = 'open'::text))",
+    "(org_id, closed_at) WHERE (platform AND (state = 'closed'::text))"
   ],
   "closed": [
     ["state", ["open", "merged", "closed"]],

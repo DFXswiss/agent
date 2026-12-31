@@ -82,10 +82,11 @@ UNREADABLE_MAX = 500
 """The repositories `unreadable` names at most: `maxItems` of `unreadable` in the contracts of `open-counts` and
 `states`."""
 NOT_READ: LiteralString = (
-    "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s) AND "
-    + UNLISTED
-    + " ORDER BY c.full_name LIMIT %(limit)s"
+    "SELECT c.full_name, c.state FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = ANY(%(states)s)"
+    " AND c.read_failure IS DISTINCT FROM 'not_configured' AND " + UNLISTED + " ORDER BY c.full_name LIMIT %(limit)s"
 )
+"""Without one that lacks no installation but a reader of this hub (`created.READERLESS`): `not_installed` would be
+wrong, and the repository says so itself among those of `GET /v1/orgs/{org}/pulls/states`."""
 NOT_READ_YET, READ_FAILING, BUDGET_PAUSE = "not_read_yet", "read_failing", "budget_pause"
 PENDING_MAX = 1000
 """The repositories `pending` names at most: `maxItems` of `pending` in the same contracts."""
@@ -96,7 +97,7 @@ PENDING: LiteralString = (
     " AND NOT c.only_created AND " + UNLISTED + " ORDER BY c.full_name LIMIT %(limit)s"
 )
 TOTALS: LiteralString = (
-    "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s)),"
+    "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s) AND c.read_failure IS DISTINCT FROM 'not_configured'),"
     " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL AND NOT c.only_created)"
     " FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND c.state <> 'retired' AND " + UNLISTED
@@ -185,7 +186,7 @@ class Cover:
     without an installation as well (ADR-4675)."""
     read: bool = True
     """Whether the reader reads for this organization, the one of the hub's scope. In any other one a repository of
-    `created` is `not_installed`: nothing would ever read it."""
+    `created` is `not_installed`: nothing would ever read it (`created.READERLESS` says why)."""
 
 
 # ------------------------------------------------------------------------------------------- the names of deliveries

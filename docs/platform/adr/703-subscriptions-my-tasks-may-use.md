@@ -85,8 +85,8 @@ The user decided (2026-12-03):
    The user's model access setting (`own` first, fallbacks) is not part of the scope: it decides the
    order, not what may be used.
    (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2 to §5,
-   2026-12-08: the hub applies that order and chooses, among the subscriptions of the scope, the one with the most
-   free quota; the runner's check stays what the sentences above say - whether one session may use one opened
+   2026-12-08: the hub applies that order and chooses among the subscriptions of the scope by the rule of
+   [KONZEPT E-73](../KONZEPT.md#e-73); the runner's check stays what the sentences above say - whether one session may use one opened
    record, by the sealed use - and no longer includes a choice.)
    The answer lists them, the newest changes first (amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l, 2026-12-08: every one, no longer at most

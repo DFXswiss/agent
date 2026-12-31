@@ -1,0 +1,7 @@
+{
+  "summary": "The result of github.release_rules: the stored release of a pull request that changes rules documents, at one head (ADR-4767).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_github_release_rules"
+  ]
+}
