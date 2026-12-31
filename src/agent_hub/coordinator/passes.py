@@ -8,8 +8,8 @@
   nor one of a task whose row another transaction held.
 - `agent_hub_coordinator_pass_pulls_total`: the pull requests whose facts they read for it, by `job`.
 
-A pass that tried no task is not counted. Each counted pass also writes one line to the hub's log. The counts stand in the
-memory of the hub process since its start; the job `storage.textfile` writes them every minute. They decide nothing.
+A pass that tried no task is not counted. Each counted pass also writes one line to the hub's log. The counts stand in
+the memory of the hub process since its start; the job `storage.textfile` writes them every minute. They decide nothing.
 """
 
 from __future__ import annotations
