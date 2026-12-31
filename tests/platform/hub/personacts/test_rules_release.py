@@ -222,6 +222,8 @@ def test_a_release_of_one_pull_request_never_counts_for_another(checkpoints: Che
     run(checkpoints, engine, writer)
     assert refused(checkpoints, ident)[2] == ["rules_release"]
     assert writer.calls == []
+    # nor for whose pull request it is and its class, which the same fact lifts (`conditions.released`)
+    assert (core(checkpoints), core(checkpoints, OTHER)) == (True, False)
 
 
 def held(checkpoints: Checkpoints, head: str = HEAD) -> str | None:
@@ -232,13 +234,13 @@ def held(checkpoints: Checkpoints, head: str = HEAD) -> str | None:
         )
 
 
-def core(checkpoints: Checkpoints) -> bool:
-    """What the deciding statement reads of the release (`rulesrelease.CORE`)."""
+def core(checkpoints: Checkpoints, number: int = NUMBER) -> bool:
+    """What the deciding statement reads of the release of the pull request `number` (`rulesrelease.CORE`)."""
     [(found,)] = checkpoints.outbox.desk.rows(
         f"SELECT {rulesrelease.CORE} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
         " WHERE r.full_name = %s AND p.number = %s",
         NAME,
-        NUMBER,
+        number,
     )
     return bool(found)
 

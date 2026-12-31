@@ -147,7 +147,7 @@
   "tree.asked.release_gate": "Das Release-Gate ist am neuesten Commit bestanden.",
   "tree.asked.migrations": "Geänderte Migrationen haben eine freie Nummer und lassen bestehende unberührt.",
   "tree.asked.protected_paths": "Der Pull Request ändert keine Datei, die nur auf Anweisung einer Person gemergt wird.",
-  "tree.asked.rules_alone": "Der Pull Request ändert kein Regeldokument zusammen mit einer anderen Datei: rules/, CONTRIBUTING.md, REVIEW.md oder AGENTS.md.",
+  "tree.asked.rules_alone": "Der Pull Request ändert kein Regeldokument (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) zusammen mit einer Datei, die keines ist.",
   "tree.asked.rules_released": "Ein Admin des Repositorys hat genau diesen Commit freigegeben, falls er Regeldokumente ändert.",
   "tree.asked.change_class": "Die Änderung ist von einer Art, die der Hub von selbst mergt, oder eine Person hat den Merge beauftragt.",
   "tree.asked.criteria_kept": "Die Merge-Kriterien, die der Hub für die Arbeitsgruppe führt, sind gültig und erfüllt.",

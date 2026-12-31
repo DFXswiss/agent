@@ -18,7 +18,7 @@ Rules documents (`rules/`, root `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) cha
 - When a task of an admin of the organization created the pull request, or an admin's merge order covers it, the hub
   takes it out of draft and merges it as soon as it is finished, also while your session still works.
   So push every commit of the change before the last review; request no `github.merge` and ask nobody to merge it.
-- Every other pull request waits with the reason `not_admin`, and a person merges it.
+- Every other pull request, except a released one of rules documents, waits `not_admin`, and a person merges it.
   Take it out of draft yourself once its reviews hold, unless an instruction says draft only.
 - Where the hub lets Review 2 follow the merge (entry of `github.merge`), Review 1 and green checks decide Ready and,
   where reviews are records, the merge; a blocking defect of any review at the head holds both.

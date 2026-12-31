@@ -1416,7 +1416,7 @@ The hub computes the figures in the background and keeps them for five minutes: 
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
-An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
+An admin's pull request is one that a task of an admin of the organization created; every other one, except a rules pull request an admin of the repository released (`pr release-rules`), waits `not_admin`, and a person asks for its merge with the commands below.
 A merge owner's pull request (`repo merge-owner`, ADR-695 addendum of 2026-12-28) the hub merges at once also with a protected path and without a class; in a core repository also without a link to a task, which it orders itself with the origin `owner`.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; outside the core repositories only a pull request a platform task created counts.
 The commands below then serve what the hub does not merge by itself, and show what it does.
@@ -1432,7 +1432,7 @@ It reads the pull request as the hub keeps it, asks for exactly that head and ba
 It answers `merged` with the merge commit, or `blocked` with one line per blocker (`lines`), or `pending` while the request still waits.
 It answers `unclear` when the hub did not answer as expected (a request may exist and still merge: check with `merge list` or `merge show --follow` before asking again).
 A request that ended `cancelled` (by its requester or an admin) or `failed` (the hub could not complete the write) is answered with that outcome and the hub's reason; `--all` lists them under `ended`.
-The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, the repository's and the workgroup's merge rules - and merges nothing while one fails.
+The hub checks every condition at the current head itself - not a draft, the reviews this merge needs without an open merge blocker (`docs/a38.md` of DFXswiss/agent, "Which reviews Ready and a merge need"), the required checks green, no conflict, no protected path, no rules documents mixed with other files or without their release (`pr release-rules`), the repository's and the workgroup's merge rules - and merges nothing while one fails.
 It never merges into `staging` or `main`: such a pull request is reported `release_pull` and never asked.
 A failure of one pull request is its own line and the others go on: `task_unreadable` is blocked; a request the hub did not answer as expected is followed when the hub lists it, else `unclear` (it may exist and still merge: check `merge list` before asking again), never blocked.
 An admin of the organization needs neither write rights in the workgroup nor, into a base that is no release branch, a merge grant; anybody else needs write rights in the workgroup and a merge grant of the repository and base (`merge grant-set`, by an admin or a merge manager); without them the hub refuses (`no_grant`, `forbidden`) and nothing is queued.
@@ -1637,7 +1637,7 @@ stays off on staging and production -, whatever the pull request's setting or th
 (`task create --auto-merge`) say.
 Since the owner's decision of 2026-12-26 (ADR-695) it merges by itself, and takes out of draft for that, only a pull
 request that a task of an admin of the organization created; every other one waits `not_admin`, also with `on`, and a
-person merges it.
+person merges it, except a rules pull request an admin of the repository released (`pr release-rules`).
 Since the owner's decision of 2026-12-28 a merge owner's pull request (`repo merge-owner`) waits for neither
 `not_admin`, `not_eligible` nor `protected_path`; `off`, the draft hold, the freeze, a fork, `rules_mixed` and
 `rules_release` still hold it.
@@ -1673,6 +1673,7 @@ It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
 with a person.
+Nor one that mixes rules documents with other files, or changes them without the release of its head (`pr release-rules`).
 `pr show` and `pr list` carry each link's `auto_merge` as the hub decided it (`setting`, `conditions`,
 `effective`, `state`: `waiting`, `merging`, `merged`, `stopped`; `reason`: the first condition missing, such as `guard`,
 `review2`, `checks`, `release_base`, `protected_path`, for a draft what keeps the hub from marking it ready, also

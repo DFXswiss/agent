@@ -5,7 +5,7 @@ It amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) sections 3 and 
 It also amends [ADR-1822](1822-an-authorized-agent-tells-the-hub-to-merge-now.md) and [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md).
 Two more conditions hold every merge of the hub, and nothing those decisions grant covers them.
 
-- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93), [E-102](../KONZEPT.md#e-102)
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-88](../KONZEPT.md#e-88), [E-91](../KONZEPT.md#e-91), [E-93](../KONZEPT.md#e-93), [E-102](../KONZEPT.md#e-102), [E-108](../KONZEPT.md#e-108)
 - Deviates from DESIGN.md: no
 - Summary: a pull request changes the rules documents of its repository alone or not at all, and the hub merges such a change only after an admin of the repository released exactly this pull request at exactly this head.
 
@@ -20,6 +20,7 @@ A reader of a large change easily misses the changed rule, and nobody with a say
 ## The rule
 
 It holds for every repository, and no organization, repository or person can set it differently.
+Its text is [docs/a38.md, "Rules documents"](../../a38.md#rules-documents) ([E-108](../KONZEPT.md#e-108)); this record says how the hub enforces it.
 
 1. The rules documents are every file below the top-level directory `rules/` and the root files `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`, and nothing else.
 2. A pull request changes rules documents alone, or it changes none.
