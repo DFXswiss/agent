@@ -499,6 +499,38 @@ def test_a_restore_brings_a_subscription_back_with_its_address_or_its_mark(
         assert admin.execute(kept, ("claude_subscription",)).fetchall() == marked
 
 
+TWO_RECORDS = (UUID("01930028-0000-7000-8000-0000000007f1"), UUID("01930028-0000-7000-8000-0000000007f2"))
+"""Two `merged` rollout records of one merge, as hub code from before the follow-up of #4452 could write them."""
+_MERGED_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+    " idempotency_key, state, merge_sha, created_at, updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 4464,"
+    " 'main', %s, 'hub', 'release', %s, 'merged', %s, %s, %s, %s)"
+)
+_RECORDS = (
+    "SELECT id::text FROM hub.merge_request WHERE org_id = %s AND repo = 'dfxswiss/agent' AND number = 4464"
+    " AND head_sha = %s AND state = 'merged' AND origin = 'release' ORDER BY id"
+)
+
+
+def test_two_records_of_one_merge_from_before_the_trigger_restore(estate: Estate, target: HubDatabase) -> None:
+    """Migration `20261230215100_merge_request_one_rollout_record`: the trigger refuses a second `merged` rollout
+    record of one head, but rows of earlier hub code may hold two (ADR-1660 notes 8, 13 and 15). A restore inserts the
+    exported rows themselves under `agent_hub.restoring`, so both rows arrive and the restore does not fail on them.
+    Red without the trigger's branch for `agent_hub.restoring`: the restore's insert of the second row is refused."""
+    head, now = "e" * 40, estate.hub.clock()
+    with estate.hub.pool.connection() as connection, connection.transaction():
+        # stored as the earlier hub code wrote them, past the trigger that came later
+        connection.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        for ident in TWO_RECORDS:
+            key = f"rollout-{str(ident)[-4:]}"
+            connection.execute(_MERGED_RECORD, (ident, estate.org, estate.scene.wg, head, key, "f" * 40, now, now, now))
+    expected = [(str(ident),) for ident in TWO_RECORDS]
+    assert estate.rows(_RECORDS, estate.org, head) == expected
+    assert run(target, [estate.export(), estate.export(estate.other_org)]).startswith("restored ")
+    with target.admin() as admin:
+        assert admin.execute(_RECORDS, (estate.org, head)).fetchall() == expected
+
+
 RECORD = UUID("01930028-0000-7000-8000-0000000007e1")
 
 

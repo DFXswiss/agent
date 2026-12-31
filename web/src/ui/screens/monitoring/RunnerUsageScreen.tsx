@@ -16,7 +16,7 @@ import {
 } from '../../../core/monitoring/capacity';
 import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
-import { useWholeList } from '../../calm/orders';
+import { ofWhole, useWholeList } from '../../calm/orders';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
@@ -79,7 +79,7 @@ export function RunnerUsageScreen() {
       {
         id: 'name',
         label: t('monitoring.runners.sort.name'),
-        compare: (a, b) => a.name.localeCompare(b.name, locale) || byOrder(a, b),
+        compare: ofWhole((a, b) => a.name.localeCompare(b.name, locale) || byOrder(a, b)),
       },
     ],
     [t, locale],

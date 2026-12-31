@@ -79,6 +79,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -172,29 +173,29 @@ MARK = (
 )
 """The auto-merge state of every link of the task's pull request names the head readied, under whatever epoch each was
 tagged (`core_pull_task_pull`, the involvement's primary key and the state's), as auto-merge's own Ready marks it."""
-_UNSENT = (
+_PASSED = (
     "count(*) FILTER (WHERE EXISTS (SELECT 1 FROM hub.core_pull_intent_run u WHERE u.org_id = i.org_id"
-    " AND u.key = i.key AND u.outcome LIKE 'refused:unsent%%'))"
+    f" AND u.key = i.key AND u.outcome ~ '{pull_store.READY_PASSES}'))"
 )
-"""Of the hub Readies `i` those whose write provably never left the hub (`prflow.store.UNSENT`), by the run's key."""
+"""Of the hub Readies `i` those that failed for a reason that passes by itself (`passes`), by the run's key."""
 COUNT = (
-    f"SELECT count(*), {_UNSENT} FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
+    f"SELECT count(*), {_PASSED} FROM hub.core_pull_intent i WHERE i.repo_id = %s AND i.number = %s"
     " AND i.head_sha = %s AND i.kind = 'ready' AND i.mode = 'hub'"
 )
 """The hub Ready intents of a head so far (`core_pull_intent_pull`), the number in the key of auto-merge's next one, and
-how many of them never left the hub, which are no attempt (`MAX_ATTEMPTS`)."""
+how many of them failed for a reason that passes by itself, which are no attempt (`MAX_ATTEMPTS`)."""
 _HEADS = "unnest(%s::uuid[], %s::int[], %s::text[]) AS k(repo, number, head)"
 """The heads of one report's links (`Looks`): repository, number and head SHA in three arrays of one order."""
 COUNTS = (
     f"SELECT k.repo, k.number, k.head, c.n FROM {_HEADS} CROSS JOIN LATERAL"
-    f" (SELECT count(*) - {_UNSENT} AS n FROM hub.core_pull_intent i"
+    f" (SELECT count(*) - {_PASSED} AS n FROM hub.core_pull_intent i"
     " WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head AND i.kind = 'ready'"
     " AND i.mode = 'hub') c"
 )
 """The attempts of every given head by `COUNT` in one statement (`attempts_many`, one probe of `core_pull_intent_pull`
 each)."""
 NEWEST = (
-    f"SELECT k.repo, k.number, k.head, n.recorded_at, n.outcome, n.claimed_at, n.written, n.unsent FROM {_HEADS}"
+    f"SELECT k.repo, k.number, k.head, n.recorded_at, n.outcome, n.claimed_at, n.written, n.passed FROM {_HEADS}"
     " CROSS JOIN LATERAL (SELECT i.recorded_at AS recorded_at,"
     " (SELECT r.outcome FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key"
     "   AND r.outcome <> 'claimed' LIMIT 1) AS outcome,"
@@ -204,15 +205,16 @@ NEWEST = (
     "   AND w.key = d.key AND w.outcome = 'done' WHERE d.repo_id = i.repo_id AND d.number = i.number"
     "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS written,"
     " (SELECT count(*) FROM hub.core_pull_intent d JOIN hub.core_pull_intent_run w ON w.org_id = d.org_id"
-    "   AND w.key = d.key AND w.outcome LIKE 'refused:unsent%%' WHERE d.repo_id = i.repo_id AND d.number = i.number"
-    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS unsent"
+    f"   AND w.key = d.key AND w.outcome ~ '{pull_store.READY_PASSES}' WHERE d.repo_id = i.repo_id"
+    "   AND d.number = i.number"
+    "   AND d.head_sha = i.head_sha AND d.kind = 'ready' AND d.mode = 'hub') AS passed"
     " FROM hub.core_pull_intent i WHERE i.repo_id = k.repo AND i.number = k.number AND i.head_sha = k.head"
     " AND i.kind = 'ready' AND i.mode = 'hub' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1) n"
 )
 """The newest hub Ready of each given head with its outcome and the time of its newest run row, if it ran at all,
-whether any hub Ready of the head was written and how many never left the hub (`failed_many`): one statement for all
-heads of a report, a head without a hub Ready absent (ADR-1191, #1939: per link it was one round trip of the report
-each)."""
+whether any hub Ready of the head was written and how many failed for a reason that passes by itself (`failed_many`):
+one statement for all heads of a report, a head without a hub Ready absent (ADR-1191, #1939: per link it was one round
+trip of the report each)."""
 SHOWN = (
     "SELECT p.repo_id, p.number, p.org_id, r.full_name, p.head_sha, p.state, p.draft"
     " FROM unnest(%s::uuid[], %s::int[]) AS k(repo, number)"
@@ -238,8 +240,8 @@ Review 2 of #1939."""
 MAX_ATTEMPTS = 3
 """The most hub Ready intents auto-merge records for one head (as `automerge.store.MAX_REFUSALS` bounds merges): after
 that many ended without the write, it wants no further one for the head and tells the task once
-(`automerge.store._ready_failed`); a session may still ask with H3e. A Ready whose write provably never left the hub
-(`prflow.store.UNSENT`) is none of them: the next one waits after it as in `prflow.live` (`plan.unsent_wait`)."""
+(`automerge.store._ready_failed`); a session may still ask with H3e. A Ready that failed for a reason that passes by
+itself (`passes`) is none of them: the next one waits after it as in `prflow.live` (`plan.unsent_wait`)."""
 RECORDED, NO_WRITER, NOT_NOW, EXHAUSTED, HELD = "recorded", "no_writer", "not_now", "exhausted", "held"
 """The outcomes of `ordered`: the intent recorded; nothing recorded because the hub cannot write for the organization
 now; nothing recorded because the reader's row or the hub's facts do not allow Ready of that head now; nothing recorded
@@ -350,7 +352,7 @@ READIED_BEFORE = (
     f" runs.unclear, runs.recorded FROM {_HEADS} CROSS JOIN LATERAL (SELECT i.head_sha, i.key,"
     " max(i.recorded_at) AS recorded, min(r.ran_at) AS start,"
     " max(r.ran_at) AS ran, coalesce(bool_or(r.outcome = 'done'), false) AS done,"
-    " coalesce(bool_or(r.outcome = 'failed' OR r.outcome LIKE 'refused:github_5%%'), false) AS unclear,"
+    f" coalesce(bool_or(r.outcome ~ '{pull_store.READY_UNCLEAR}'), false) AS unclear,"
     " coalesce(bool_or(r.outcome <> 'claimed'), false) AS ended"
     " FROM hub.core_pull_intent i LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
     " WHERE i.repo_id = k.repo AND i.number = k.number AND i.kind = 'ready' AND i.mode = 'hub'"
@@ -366,11 +368,12 @@ reads the pull request's whole history; `core_pull_intent_pull`, the run's uniqu
 takes the head the link marks readied (Review 1 of 72ab7f8: never another head's Ready) and of its Readies the one
 `_judged` names (Review 1 of 3a898eb: a later Ready of the same head after a settled one is judged on its own). The
 rank of each head: the Ready that wrote (`done`), else one that may have written (Review 1 of 72ab7f8, ADR-1298:
-`failed` - an error the writer did not name -, `refused:github_5xx` - a gateway status after the mutation -, or a claim
-older than `CLAIM_WINDOW` without an outcome, `stuck` - the hub stopped after the write), else one still
-in flight (a younger claim), else the newest other (a clear refusal, `stale`, or an intent not yet claimed). Its head,
-the time of its claim, the time of its newest row, whether it wrote, whether it has an outcome at all, its key (the
-compensation's `detail.readied_key`), whether its outcome is unclear, and when it was recorded."""
+`failed` - an error the writer did not name -, `refused:github_5xx` - a gateway status after the mutation -, no answer
+or none the hub could read (`prflow.store.READY_UNCLEAR`), or a claim older than `CLAIM_WINDOW` without an outcome,
+`stuck` - the hub stopped after the write), else one still in flight (a younger claim), else the newest other (a clear
+refusal, `stale`, or an intent not yet claimed). Its head, the time of its claim, the time of its newest row, whether
+it wrote, whether it has an outcome at all, its key (the compensation's `detail.readied_key`), whether its outcome is
+unclear, and when it was recorded."""
 REVERT_RECORDED = (
     "SELECT i.key, bool_or(r.outcome = 'done'), bool_or(r.outcome <> 'claimed'),"
     " max(r.ran_at) FILTER (WHERE r.outcome <> 'claimed')"
@@ -434,14 +437,14 @@ def revert(
     ended `stale`, are told once as `REVERTED`).
 
     - `SETTLED` (conclusive): the pull request is closed or not in the reader's row, no hub Ready of the marked head is
-      recorded within the window, it ended clearly without the write (`stale`, a refusal other than a gateway status),
+      recorded within the window, it ended clearly without the write (`stale`, a refusal that is not unclear),
       the reader saw someone else's Ready (`SEEN_READY`), or the compensation ended without its write (`stale`,
-      `refused:<code>`, `failed`); a Ready the job closed (`done`, `failed`, `refused:github_5xx`) whose compensation
+      `refused:<code>`, `failed`); a Ready the job closed (`done`, `store.READY_UNCLEAR`) whose compensation
       `REVERT_RECORDED` finds under neither key (the job records it in the outcome's transaction for every answer with
       another head or none and every unclear outcome, so GitHub answered exactly the readied head: no race, Review 1 of
       c8ead03); also once the newest row of that Ready, or its record while it is not claimed yet, is older than
       `store.LIVE_WINDOW` while it still cannot be told.
-    - A Ready that may have written (`failed`, `refused:github_5xx`, a claim older than `CLAIM_WINDOW` without an
+    - A Ready that may have written (`store.READY_UNCLEAR`, a claim older than `CLAIM_WINDOW` without an
       outcome) counts as one that wrote without naming the head (Review 1 of 72ab7f8): it goes through the reader's
       checks below like `done`.
     - `REVERTED`: the compensation of that Ready and `head_sha` (`REVERT_RECORDED`) was written back to draft (`done`,
@@ -572,7 +575,7 @@ def _looked(  # noqa: PLR0911 - one fallback, its answers in their order
             return REVERTED  # written back to draft: told now
         return SETTLED if recorded[1] else waiting  # it ended without the write, or waits for its run
     if ended:
-        # the job closed that Ready (`done`, `failed`, `refused:github_5xx`) and records in the outcome's transaction
+        # the job closed that Ready (`done`, `store.READY_UNCLEAR`) and records in the outcome's transaction
         # the compensation of every answer with another head or none and of every unclear outcome (Review 1 of
         # 3879e59): none under either key proves GitHub answered exactly the readied head - no race (Review 1 of
         # c8ead03)
@@ -858,9 +861,9 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     if refused is not None:
         return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
-    # `MAX_ATTEMPTS` per head; one that never left the hub is no attempt, but has its number in the key
-    recorded, unsent = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
-    if recorded - unsent >= MAX_ATTEMPTS:
+    # `MAX_ATTEMPTS` per head; one whose failure passes by itself is no attempt, but has its number in the key
+    recorded, passed = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
+    if recorded - passed >= MAX_ATTEMPTS:
         return dropped(EXHAUSTED, "attempts_exhausted")
     key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{recorded}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
@@ -942,9 +945,10 @@ def failed_many(connection: Connection, heads: Sequence[Head], now: datetime) ->
     return {head: _failed(newest.get(head), shown.get((head[0], head[1])), head[2], now) for head in wanted}
 
 
-def never_left(outcome: str) -> bool:
-    """The outcome of a hub Ready whose write provably never left the hub (`prflow.store.UNSENT`)."""
-    return outcome.startswith(pull_store.UNSENT)
+def passes(outcome: str) -> bool:
+    """The outcome of a hub Ready that failed for a reason that passes by itself: its write never left the hub, GitHub
+    held it with a rate limit, failed itself or gave no answer (`prflow.store.READY_PASSES`)."""
+    return re.search(pull_store.READY_PASSES, outcome) is not None
 
 
 def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: datetime) -> str | None:
@@ -952,7 +956,7 @@ def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: d
     drafted = pull is not None and pull.state == "open" and pull.draft and pull.head_sha == head_sha
     if row is None:
         return ORPHANED if pull is not None and drafted and writes_for(pull.org_id) else None
-    recorded_at, outcome, claimed_at, written, unsent = row
+    recorded_at, outcome, claimed_at, written, passed = row
     if written or outcome == "done":
         return None  # a hub Ready of the head was written: a later one that ended without the write is no failure
     found: str | None
@@ -960,7 +964,7 @@ def _failed(row: Sequence[Any] | None, pull: Shown | None, head_sha: str, now: d
         found = EXPIRED if recorded_at <= now - pull_store.LIVE_WINDOW else None
     elif outcome is None:
         found = UNSETTLED if claimed_at <= now - CLAIM_WINDOW else None
-    elif never_left(outcome) and now < claimed_at + plan.unsent_wait(unsent):
+    elif passes(outcome) and now < claimed_at + plan.unsent_wait(passed):
         found = None  # the next one waits (`MAX_ATTEMPTS`)
     else:
         found = str(outcome)
@@ -977,8 +981,8 @@ def failed(
     that happened is never told as failed (Review 1 of #1939):
 
     - the newest hub Ready's run outcome - `stale` (the pull request or the facts no longer allowed it), `failed` or
-      `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`; one that never left the hub
-      (`never_left`) only once its wait ended (`plan.unsent_wait`);
+      `refused:<code>` -, or `EXPIRED` when it never ran within `store.LIVE_WINDOW`; one whose failure passes by itself
+      (`passes`) only once its wait ended (`plan.unsent_wait`);
     - `UNSETTLED` when it was claimed and has no outcome after `CLAIM_WINDOW` (the hub stopped between the claim and the
       write, or the transaction of the outcome failed);
     - `ORPHANED` when there is no hub Ready of the head at all while the reader's row shows the draft at that head and
