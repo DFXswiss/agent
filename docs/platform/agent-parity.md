@@ -536,7 +536,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: release-overview-show
   - Screen: screens/github-pull (what the release brings, its checks and the one reason that locks the approval in the card "Production release", ADR-1821 section 12)
-  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception is part of the approval, a defect to be opened by group B, ADR-4749 B1)
+  - Command: `release overview --wg --pull` (the pull requests, commit, checks, migrations and feature switches as the hub answers them, the one reason that locks the click, the open checks and whether your user may except them; giving the exception belongs to release-approve, a defect to be opened by group B, ADR-4749 B1)
   - State: done
 - Action: release-rollout-show
   - Screen: screens/github-pull (the rollout steps in the card "Production release" once a request is ordered: the records in the newest signed status of the bound target's device, ADR-1821 section 11)
@@ -576,7 +576,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: deploy-pending
   - Screen: screens/home (the open deploy requests that wait for the person's approval, each with the link to its approval page, and their full list `/o/:org/deploys`, ADR-849 section 7)
-  - Command: `deploy pending --wg` (`asked`: the hub's list, each request with its approval page; `requests`: the open requests of the targets the person reads)
+  - Command: `deploy pending --wg` (its field "asked" is the hub's list, each request with its page, and "requests" the open requests of the targets the person reads)
   - State: done
 - Action: passkey-forget-browser
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
@@ -2600,6 +2600,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: outside
 - Step: next:no_write_access
   - Way without a person: `wg grant` (an admin of the organization, person or agent)
+  - Kind: built
+- Step: next:mention_not_reader
+  - Way without a person: `wg grant` (an admin of the organization, person or agent, gives the access), then `task mention --event` again
   - Kind: built
 - Step: next:worklog_not_yours
   - Way without a person: `task log-work --task --user`, `task worklogs --task --void` (another person's work: an admin of the organization, person or agent, logs, corrects or voids it; ADR-906 section 9)
