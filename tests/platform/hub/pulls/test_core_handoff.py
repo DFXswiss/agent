@@ -13,13 +13,16 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
-from agent_hub.pulls import device_pull, handoff, sync, told
+from agent_hub.pulls import device_pull, handoff, leftovers, sync, told
+from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
+from agent_hub.pulls.graphql import Branch, Check
 from agent_hub.pulls.handoff import Read
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.webhooks import store
@@ -610,6 +613,97 @@ def test_a_run_whose_app_contradicts_itself_takes_no_other_app_s_row(
     assert (found["ci"], found["ci_counts"]) == ("failure", {"failure": 1, "success": 1})
 
 
+def kept_facts(writer: Connection, repo: UUID, number: int, heavy: list[str] | None, head: str = HEAD) -> None:
+    """The kept facts of `head` with the heavy checks the base's definition names, None for a build that read none."""
+    writer.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, %s) ON CONFLICT (repo_id, number)"
+        " DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts",
+        (repo, number, ORG, head, Jsonb({} if heavy is None else {leftovers.KEY: heavy}), FIXED_NOW, FIXED_NOW),
+    )
+
+
+def test_what_a_heavy_check_left_does_not_count_in_the_ci(writer: Connection) -> None:
+    """ADR-4552: a red status of a heavy check of the base's definition is no check of the head. It counts while the
+    hub does not know that it is one: without facts of exactly this head, or without the definition."""
+    repo = listed(writer)
+    opened(writer)
+    stored_check(writer, repo, ("CI", "lint", "success", 1))
+    stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
+    red = ("failure", {"success": 1, "error": 1})
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, ["agent/coverage"], NEW_HEAD)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, None)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+    # another open pull request of the same head has no facts yet: its CI is written with the same state
+    opened(writer, 13, seq=2)
+    assert handoff.head_ci(writer, repo, HEAD) == red
+    kept_facts(writer, repo, 13, ["agent/coverage", "agent/test"])
+    assert handoff.head_ci(writer, repo, HEAD) == ("success", {"success": 1})
+
+
+@pytest.mark.parametrize("name", ["agent/format", "agent/ci", "agent/unknown", "heavy test rows"])
+def test_every_other_red_status_still_counts_in_the_ci(writer: Connection, name: str) -> None:
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("", "agent/coverage", "failure", 1), "status")
+    stored_check(writer, repo, ("", name, "failure", 2), "status")
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+
+
+def test_a_check_run_of_a_heavy_check_s_name_still_counts(writer: Connection) -> None:
+    """The CI controller may report check runs as well (ADR-4550), so a run of that name is its leftover or another
+    App's check; the stored checks do not say which App posted it, so it counts."""
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("CI", "agent/coverage", "failure", 1))
+    assert handoff.head_ci(writer, repo, HEAD) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("event", ["check", "push"])
+def test_a_listed_branch_at_the_head_of_a_pull_request_counts_what_the_reader_counts(
+    writer: Connection, event: str
+) -> None:
+    """Review 2 of #4599: a branch has no base that names a heavy check, so its CI counts every status, from a webhook
+    as from the reader's reconciliation; the pull request of the same commit leaves the leftover out. Red before: the
+    webhooks wrote the CI of the pull request to the branch, and the next reconciliation wrote the other one."""
+    repo = listed(writer)
+    opened(writer)
+    kept_facts(writer, repo, 12, ["agent/coverage"])
+    stored_check(writer, repo, ("", "agent/coverage", "error", 2), "status")
+    before = HEAD if event == "check" else DEVELOP
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s, ci = 'none' WHERE name = 'develop'", (before,))
+    if event == "check":
+        green = CheckRun(1, "test", HEAD, "completed", "success")
+        hand(writer, "check_run", gh.check_run(double(), green, "completed", 1100), 2)
+        assert (row(writer)["ci"], row(writer)["ci_counts"]) == ("success", {"success": 1})
+    else:
+        hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, HEAD, 1100), 2)
+
+    def branch() -> tuple[Any, ...] | None:
+        return writer.execute("SELECT head_sha, ci, ci_counts FROM hub.core_branch WHERE name = 'develop'").fetchone()
+
+    told = branch()
+    assert told == (HEAD, "failure", {"error": 1, **({"success": 1} if event == "check" else {})})
+    found = writer.execute(
+        "SELECT kind, name, workflow, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", (HEAD,)
+    ).fetchall()
+    checks = tuple(
+        Check(kind, name, workflow, status, conclusion, github_id, None, None)
+        for kind, name, workflow, status, conclusion, github_id in found
+    )
+    read = Branch("develop", HEAD, None, checks)
+    [of_reader] = [one for one in pull_store.listed(writer) if one.id == repo]
+    with writer.transaction():
+        pull_store.write_branch(writer, of_reader, read, FIXED_NOW)
+    assert branch() == told
+
+
 def test_a_check_that_leaves_the_rollup_reads_and_locks_no_pull_request(
     writer: Connection, migrated_db: HubDatabase
 ) -> None:
@@ -894,6 +988,33 @@ def test_a_second_push_to_the_base_outdates_the_facts_where_the_platform_runs_th
     }
     assert row(writer, 13)["changed_at"] == FIXED_NOW
     assert asked == ["invented-org/core"]
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_listed_base(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """#4601: the merge state and the definition of the checks are those of the base's tip, whether the hub lists the
+    branch or not. Before, the push to a base outside the list left both as they were, so facts judged under the old
+    definition stayed fresh. The branch itself has no row, so there is no read of it."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    repo = listed(writer)
+    opened(writer, base="release/next")
+    opened(writer, 13, seq=2)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    pushed = gh.push(double(), "refs/heads/release/next", DEVELOP, DEVELOP_NEXT, 1100)
+    assert hand(writer, "push", pushed, 3, at=60) == [Read(Key.pull(repo, 12), "base_moved")]
+    assert row(writer, columns="mergeable_current, read_at, delivery_seq") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "delivery_seq": 1,
+    }
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
+    assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
+    assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
+    # the merge state is not current any more: only the outdating itself is left to do, and only where it decides
+    hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
+    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:

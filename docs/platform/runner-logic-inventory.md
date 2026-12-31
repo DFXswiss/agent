@@ -124,6 +124,7 @@ On 2026-12-30 #4476 added the module lines of `src/agent_runner/queries/todo_wor
 On 2026-12-30 #4528 added the module lines of `src/agent_runner/ci/keep.py` and `src/agent_runner/workvm/checkkeep.py` (ADR-1929), neither of which names an item: 605 items, 1072 module lines, of which 552 name no item.
 On 2026-12-30 #4534 added the module lines of `src/agent_runner/ci/hub_checks.py` (ADR-1316), `src/agent_runner/operations/review_pull.py`, `src/agent_runner/orgs/pull_tags.py` and `src/agent_runner/quota/ahead.py`, none of which names an item: 605 items, 1076 module lines, of which 556 name no item.
 On 2026-12-30 #4550 added the module line of `src/agent_runner/ci/check_runs.py` (ADR-4550), which names no item: 605 items, 1077 module lines, of which 557 name no item.
+On 2026-12-31 #4629 added the module line of `src/agent_runner/ci/reports.py` (ADR-4550), which names no item: 605 items, 1078 module lines, of which 558 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -2481,7 +2482,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command (the hub sends no `heavy` part any more, ADR-1929).
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a rerun or a person's new command, a heavy one never (ADR-4552).
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -5379,12 +5380,14 @@ covers that.
   - Items: none - signs an image's digest and verifies the signature read back in the simple signing form of `cosign` (format, crypto); the central executor calls it on the hub's order, nothing is chosen
 - Module: `src/agent_runner/ci/reconcile.py`
   - Items: none - registers the reconcile step of the checks the hub placed on this device (ML-20)
+- Module: `src/agent_runner/ci/reports.py`
+  - Items: none - asks the hub for the check runs and statuses the App reported on a commit (ADR-4550, transport); `OFF_S`, the rest after an answer of an older hub, is transport
 - Module: `src/agent_runner/ci/repos.py`
   - Items: ED-02, MQ-01, MQ-02
 - Module: `src/agent_runner/ci/setup.py`
   - Items: MQ-17
 - Module: `src/agent_runner/ci/starts.py`
-  - Items: none - relays the hub's starts of heavy checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
+  - Items: none - relays the hub's starts of light checks to the CI controller and their ends back; the hub decides who may start and which head (`agent_hub.cistart`)
 - Module: `src/agent_runner/ci/tail.py`
   - Items: none - masks the known forms of a secret and cuts the last 8 KiB of a red check's output for its sealed event (format; owner decision of 2026-12-16, ADR-080)
 - Module: `src/agent_runner/ci/tasks.py`

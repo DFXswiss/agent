@@ -813,7 +813,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
-        # a start of heavy checks as a platform action (20261223180000_ci_start): ended once, never deleted
+        # a start of checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),
         # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
         "workflow_run_request": (Kept(ORG, ("id",)),),
@@ -1450,7 +1450,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "covered_cursor": (
             "cursor",
-            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518)",
+            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518), and"
+            " what that job last worked out of the repositories outside the figures, derived from covered_repo and"
+            " core_repo, which keep their own history (20261231013000_covered_follow_up)",
         ),
         "core_pull_counted": (
             "3c",

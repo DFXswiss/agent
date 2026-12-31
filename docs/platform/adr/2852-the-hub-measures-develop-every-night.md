@@ -8,6 +8,8 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 Amended on 2026-12-30 ([#4486](https://github.com/DFXswiss/agent/pull/4486)): a value of production stays only until its row would hold something back (point 18), the hub resolves a conflict of its open pull request itself (point 15), it builds the facts its light checks start on (point 17), and an entry can name the fewest cores of some test runs (point 10).
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): the pull request also carries a line that gives a row nobody measured its value of production back (points 8 and 18), and a refresh of the open pull request that broke off is finished later (point 15).
 Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
+Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
+Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -112,7 +114,13 @@ Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a 
     It also keeps the finished text of the new commit before the branch moves, until GitHub took that text: a pass that broke off in between is finished within the same limits, also when the conflict is gone by then.
     That later pass reads nothing at GitHub ([E-93](../KONZEPT.md#e-93), amendment of 2026-12-31, [#4596](https://github.com/DFXswiss/agent/pull/4596)): the pull request and its head are those the central synchronizer read, the commit and the text those the hub kept.
     It sends two writes: the branch to the kept commit, never by force, which changes nothing when it is there already, so the checks of that head stay, and then the text.
-    GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent (`agent_hub.dfx_app.results.Seen.kept`).
+    GitHub refuses the first when somebody added a commit the hub did not read yet or the branch is gone, and then no text is sent.
+    The provider of the App finds the commit and the pull request in the hub's record by itself and refuses any other (`agent_hub.dfx_app.pending`, amendment of 2026-12-31, [#4631](https://github.com/DFXswiss/agent/pull/4631)).
+    It looks again before each of the two writes, also for a refresh that did not break off, so a pass that another one overtook before that look sends no further write (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
+    Between the look and the request to GitHub a short moment remains: a pass overtaken in it can still write its older text, but it cannot take the branch back, because GitHub moves that only forward.
+    Of two passes that write a new commit on the same head at once, the run keeps only the first commit, and the other pass ends before it moves the branch.
+    A pull request that somebody pointed at another branch than develop is not refreshed, and a refresh of it that broke off is not finished: neither sends it a commit or a text.
+    That holds for the refresh and its recovery alone: the next night's run still moves `measuring/results`, so the head of that pull request moves with it, and opens a pull request of its own into develop (amendment of 2026-12-31, [#4652](https://github.com/DFXswiss/agent/pull/4652)).
     The text is not made again, because a row renewed on develop since could take a line out of it that the commit holds.
     A refresh that a version of the hub before this one left open has no kept text: its text comes with the next commit, at the latest that of the next night.
 16. A person merges the pull request.

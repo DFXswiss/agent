@@ -46,7 +46,7 @@ from agent_runner.supervisor import Supervisor, SupervisorPolicy
 from agent_runner.vm import building, lima
 
 # Runner data below the home that `uninstall` deletes (the identity files are handled separately).
-DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", building.LOCK_NAME, service.PLIST_NAME)
+DATA_ENTRIES = ("pg", "golden", "log", "tmp", "vm", building.LOCK_NAME, building.GATE_NAME, service.PLIST_NAME)
 FORMER_ENTRIES = ("github-archives",)
 """Entries of the home an earlier version kept and this one does not (`prepare_home` removes them): the GitHub archives
 of HOT-52 (`github.archives.FORMER_DIRECTORY`; named here, because the daemon's start imports no GitHub module)."""

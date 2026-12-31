@@ -39,12 +39,14 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, model_validator
 
+from agent_hub.cicontrol import STATUSES_JOB
 from agent_hub.ciplace import store
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.stream.publish import hint
 
 router = HubRouter()
@@ -188,6 +190,9 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: Cancel) -
 
 @router.post(BASE + "/report", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: Report) -> dict[str, Any]:
-    """The target's report of a check placed on it (module docstring)."""
+    """The target's report of a check placed on it (module docstring). The hub's CI controller shows on GitHub that the
+    check began or ended: its pass begins after the commit and never in this request (KONZEPT E-105)."""
     now = context.clock()
-    return await _run(context, lambda db: store.report(db, device_id(principal), body.model_dump(), now))
+    answer = await _run(context, lambda db: store.report(db, device_id(principal), body.model_dump(), now))
+    wake(STATUSES_JOB)
+    return answer

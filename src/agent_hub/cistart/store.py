@@ -4,8 +4,10 @@
 A member with write rights in the workgroup asks the hub to start the light checks `checks`, at least one, of exactly
 `head_sha` of pull request `number` of `repo`, as the comment `/agent-ci run <head sha> <check> ...` of a person with
 write access starts them (ADR-889). No start runs a heavy check (ADR-4552): a request without names is `400
-request_invalid` (`models.StartRequest`), and the controller, which alone knows the definition, ends one that names a
-heavy check `unknown_check`. The rules of the comment
+request_invalid` (`models.StartRequest`), and one that names a heavy check is refused `unknown_check`: by the hub where
+the kept facts of exactly the head name it heavy (`Pull.heavy`, `agent_hub.pulls.leftovers`), else by the controller,
+which reads the definition itself. A controller from before ADR-4552 would take such a start, so where the facts are
+missing it still may (runbook ci-controller, "Mixed versions"). The rules of the comment
 hold: write rights, the current head of the open pull request, never before the head's Review 1, and a newer commit
 cancels (the controller ends the checks of a head that is pushed over, `_end_head`). The hub judges what its own
 records show (ADR-1137, no GitHub read) and answers at once:
@@ -64,7 +66,8 @@ head by the same workgroup that names one of its checks. The device reads the re
 never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 
 A session's rerun (`BySession`) starts no check for the first time: it is refused `not_ended` when the hub keeps no end
-of a named check on the head (`ENDED`). The hub answers so at once from the results it keeps. Such a result only shows
+of a named check on the head (`ENDED`), or when the facts name the check heavy: what an earlier controller left there is
+no result (ADR-4552). The hub answers so at once from the results it keeps. Such a result only shows
 that something reported under the check's name; the controller refuses every rerun, a member's too, that names a heavy
 check (`unknown_check`, `agent_runner.ci.controller`). A controller from before that rule would start the
 check, so the device reads the sessions' reruns in a list of their own (`session_reruns`) and never in `reruns`: such a
@@ -130,7 +133,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
-from agent_hub.pulls import review_source
+from agent_hub.pulls import leftovers, review_source
 from agent_hub.records import outside
 
 from .models import EndRequest
@@ -170,15 +173,17 @@ HUB_REASONS = (
     "not_open",
     "not_the_head",
     "review1_missing",
+    "unknown_check",
     "duplicate",
 )
 """The reasons the hub judges from its own records (`409 conflict`), in their order; a session's rerun has `not_ended`
-as well, and for it the first three stay `404 not_found`: its task's own pull requests alone concern it."""
+as well, also in place of `unknown_check`, and for it the first three stay `404 not_found`: its task's own pull requests
+alone concern it."""
 PULL_LEFT = "pull_request_left"
 """The controller saw the pull request of a start past the review rule closed, or with another head, or restarted before
 the start was confirmed to it (`END_LEFT`)."""
 CONTROLLER_REASONS = ("unknown_check", "other_workgroup", "not_from_session", PULL_LEFT)
-"""The reasons only the controller judges and ends a start with (`EndRequest.reason`, the table's `CHECK`)."""
+"""The reasons the controller judges and ends a start with (`EndRequest.reason`, the table's `CHECK`)."""
 NOT_SERVED = "repository_not_served"
 """What a controller reports of a start whose repository it does not serve; it ends nothing (`UNSERVED`)."""
 WAITING = ("head_not_synced",)
@@ -232,6 +237,7 @@ PULL = {
     + ", EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id = r.id AND ct.number = p.number)"
     + ", (SELECT t.wg_id FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id"
     " AND ct.number = p.number ORDER BY ct.role = 'created' DESC, t.id LIMIT 1)"
+    + f", CASE WHEN f.head_sha = p.head_sha THEN f.facts -> '{leftovers.KEY}' END"
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
@@ -241,9 +247,9 @@ PULL = {
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137), as `merging.requests.PULL`
 reads them, with the head's Review 1 and whether a review row of the source the switch `records_decide` names holds it
 (`review_source.held`: a review record while on, a comment while off) and whether it is a release (`RELEASE`)
-and linked to a task of any workgroup, and the workgroup of such a task, first of one that created it: no row
-for a repository of another organization, one the hub reads only for the overview (`coordinated` false) or an unknown
-number."""
+and linked to a task of any workgroup, the workgroup of such a task, first of one that created it, and the heavy checks
+the facts of exactly this head name (`leftovers.KEY`): no row for a repository of another organization, one the hub
+reads only for the overview (`coordinated` false) or an unknown number."""
 PULL_OUTSIDE = {
     records: f"SELECT {OUTSIDE_STATE}, q.head_sha, "
     + (f"(SELECT {outside.BLOCKERS_1} FROM (SELECT q.id, q.head_sha) p) = 0" if records else "false")
@@ -392,6 +398,9 @@ class Pull:
     """Whether a task of any workgroup is linked to it: a release a task leads belongs to that task's workgroups."""
     wg: UUID | None = None
     """The workgroup its checks are started in, as far as the hub knows it; None while no task is linked."""
+    heavy: frozenset[str] = frozenset()
+    """The contexts `agent/<name>` of the checks the kept facts of the head name heavy (`leftovers.KEY`); empty while
+    the hub does not know them, and always outside the core repositories."""
 
 
 @dataclass(frozen=True)
@@ -445,7 +454,8 @@ def pull(
     row = connection.execute(PULL[records], asked).fetchone()
     if row is not None:
         linked, held, release, led = (bool(fact) for fact in row[4:8])
-        return Pull(str(row[0]), str(row[1]), row[2], row[3], linked, held, release, led, row[8])
+        heavy = leftovers.of_facts({leftovers.KEY: row[9]})
+        return Pull(str(row[0]), str(row[1]), row[2], row[3], linked, held, release, led, row[8], heavy)
     kept = connection.execute(PULL_OUTSIDE[records], asked).fetchone() if beyond else None
     if kept is None:
         return None
@@ -671,17 +681,17 @@ def create(
     missing = not (held or found.release or rerun)
     if missing and not past_review:
         raise refuse("review1_missing")
+    contexts = {f"{leftovers.PREFIX}{check}" for check in names}
+    if contexts & found.heavy:  # a controller from before ADR-4552 would run it
+        raise refuse("unknown_check" if by is None else "not_ended")
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
     asked: tuple[Any, ...] = (org, name, number, head_sha, since)
-    if rerun:
-        double = connection.execute(OPEN_RERUN, (*asked, names, wg, by_admin)).fetchone()
-    else:
-        double = connection.execute(OPEN_HEAD, (*asked, missing, missing or by_admin)).fetchone()
+    asked += (names, wg, by_admin) if rerun else (missing, missing or by_admin)
+    double = connection.execute(OPEN_RERUN if rerun else OPEN_HEAD, asked).fetchone()
     if double is not None:
         raise refuse("duplicate", _readable(connection, user, org, cast(UUID, double[0])))
     if by is not None:
-        contexts = {f"agent/{check}" for check in names}
         asked_of = {"org": org, "repo": name, "head": head_sha, "contexts": sorted(contexts)}
         if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
             raise refuse("not_ended")

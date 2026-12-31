@@ -34,6 +34,8 @@ def test_it_sends_each_phase_of_a_check_of_the_controller(name: str) -> None:
         assert ci_checks.refusal("POST", {**body, "name": name}, APPROVAL) is None
     for conclusion in ("success", "failure", "cancelled"):
         assert ci_checks.refusal("PATCH", {**CHANGED, "name": name, "conclusion": conclusion}, APPROVAL) is None
+    removed = ci_checks.refusal("PATCH", {**CHANGED, "name": name, "conclusion": "neutral"}, APPROVAL)
+    assert removed == ("body_refused" if name == "agent/ci" else None)  # the aggregate is always a check of the head
     end = without({**CHANGED, "name": name, "conclusion": "cancelled"}, "external_id", "details_url")
     assert ci_checks.refusal("PATCH", end, APPROVAL) is None  # the end of one a device's controller left
 
@@ -67,6 +69,14 @@ def test_it_refuses_every_name_the_controller_does_not_report(method: str, name:
     assert ci_checks.refusal(method, {**body, "name": name}, APPROVAL) == code
 
 
+def test_of_the_migrations_it_sends_only_the_end_without_a_verdict() -> None:
+    end = without({**CHANGED, "name": "agent/migrations", "conclusion": "neutral"}, "external_id", "details_url")
+    assert ci_checks.refusal("PATCH", end, APPROVAL) is None
+    assert ci_checks.refusal("POST", {**CREATED, **end}, APPROVAL) == "verdict_forgery"
+    for conclusion in ("success", "failure", "cancelled"):
+        assert ci_checks.refusal("PATCH", {**end, "conclusion": conclusion}, APPROVAL) == "verdict_forgery"
+
+
 def test_a_change_names_the_check_run_again() -> None:
     """Else a check run of another verdict, addressed by its ID, would keep its name and turn green."""
     assert ci_checks.refusal("PATCH", without(CHANGED, "name"), APPROVAL) == "body_refused"
@@ -86,7 +96,7 @@ def test_a_change_names_the_check_run_again() -> None:
         ("PATCH", without(WAITS | {"status": "in_progress"}, "external_id")),
         ("PATCH", {**CHANGED, "external_id": "0123456789AB"}),
         ("PATCH", {**CHANGED, "external_id": 7}),
-        ("PATCH", {**CHANGED, "conclusion": "neutral"}),
+        ("PATCH", without({**CHANGED, "conclusion": "neutral"}, "external_id")),
         ("PATCH", {**CHANGED, "conclusion": "skipped"}),
         ("PATCH", without(CHANGED, "conclusion")),
         ("PATCH", {**CHANGED, "details_url": "http://agent.invented.example"}),

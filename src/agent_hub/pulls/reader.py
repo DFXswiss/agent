@@ -432,6 +432,7 @@ class Reader:
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
+        outdated: frozenset[int] = frozenset()
         known: dict[str, str | None] = {}
 
         def models(base: str) -> str | None:
@@ -468,11 +469,14 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
+                changed, outdated = self._write_first(context, repo, page, now, ask=ask, answers=answers)
                 counting_base = derive.counting_base(repo.branches, page.default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, models, records=records):
+                # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
+                if listed.number in outdated or _differs(
+                    stored.get(listed.number), listed, counting_base, models, records=records
+                ):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -625,9 +629,11 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> bool:
+    ) -> tuple[bool, frozenset[int]]:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
-        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub."""
+        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Whether
+        an answer changed, and the open pull requests into a branch found at another head (`store.write_branch`),
+        which this reconciliation reads again."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
@@ -644,8 +650,10 @@ class Reader:
                 one_review_authors=page.guard,
                 now=now,
             )
+            outdated: frozenset[int] = frozenset()
             for branch in page.branches:
-                changed = store.write_branch(connection, repo, branch, now) or changed
+                wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
+                changed, outdated = wrote or changed, outdated | moved
             files = lists.specs(repo.full_name, repo.branches)
             unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
             objects = {
@@ -662,7 +670,7 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        return changed or seen
+        return changed or seen, outdated
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
         """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
@@ -842,15 +850,17 @@ def _differs(
     a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
     is compared only for a Review 2 record of the current head (`_review2_of_model`). In both states review columns
     that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read.
-    The hub's own statuses alone never do: GitHub's rollup counts them and the stored CI does not, so the stored one is
-    compared together with them (`derive.with_own`); a CI an older hub counted from them alone is read once
+    The hub's own statuses and those a heavy check left (`agent_hub.pulls.leftovers`) alone never do: GitHub's rollup
+    counts them and the stored CI does not, so the stored one is compared together with them (`derive.with_own`); a CI
+    that counts them, of an older hub or of before the facts named the heavy check, is read once
     (`Stored.miscounted`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
     healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
     # `stale_source`: review columns of the source the switch does not count (the activation, the way back), read and
-    # count again; `miscounted`: a CI that counts the hub's own statuses alone, as an older hub wrote it
+    # count again; `miscounted`: a CI that rests on entries the stored one leaves out, as an older hub wrote it or a
+    # write before the facts named a heavy check
     if stored is None or stored.state != "open" or healing or stored.stale_source or stored.miscounted:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
@@ -860,7 +870,7 @@ def _differs(
     derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
-    # GitHub's rollup counts the hub's own entries on the head, the stored CI does not (`derive.with_own`)
+    # GitHub's rollup counts the entries the stored CI leaves out (`Stored.own`, `derive.with_own`)
     ci = derive.with_own(stored.ci, stored.own)
     if (stored.updated_at, stored.head_sha, ci, stored.comments) != (
         listed.updated_at,

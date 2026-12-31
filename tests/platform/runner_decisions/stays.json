@@ -219,7 +219,8 @@
       "PLANNED_WAIT_S": "MI-42",
       "PROBE_S": "MI-42",
       "RESTART_AFTER_S": "MI-42",
-      "SelfCheck._decide": "MI-42"
+      "SelfCheck._decide": "MI-42",
+      "WAIT_LEFT_S": "MI-42"
     },
     "agent_runner.selfcheck.tasks": {
       "SAVE_TIMEOUT_S": "MI-42"

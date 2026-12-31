@@ -58,7 +58,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(head.releases.map(\.share), [61, 62.5])
         let small = OverviewModel(store: store, now: now)
         XCTAssertEqual(small.status, "Paused by urgency: Normal")
-        XCTAssertEqual(small.runsAgain, "Low runs again Wed 09:00, without further use.")
+        XCTAssertEqual(small.runsAgain, "Low runs again: Wed 09:00, without further use.")
         XCTAssertEqual(small.count, "9")
         XCTAssertEqual(HistogramModel(store.summary).columns, [7, 0, 0, 1, 0, 0, 0, 0, 0, 2])
         let hours = TokenUse(hours: [now], tokens: ["one": [5], "two": [6]])
@@ -104,7 +104,17 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(page.histogram.message, "The distribution is not known right now.")
         XCTAssertEqual(page.tokens.line, "The use of today and the average are not known right now.")
         XCTAssertTrue(page.tokens.hours.isEmpty && page.tokens.dateLabels(width: 759).isEmpty)
-        XCTAssertNil(page.tokens.note)
+        XCTAssertEqual(page.tokens.note, "The token use per hour is not known right now.")
+    }
+
+    /// The hub names a day of its own zone. This Mac may stand where that day begins at another time.
+    func testTheDayOfTheHubBeginsAtItsMidnightWhereverThisMacStands() throws {
+        for zone in ["Asia/Tokyo", "America/New_York"] {
+            read(as: .en, zone: zone)
+            let tokens = try XCTUnwrap(summary().overview).tokens
+            XCTAssertEqual(tokens.today, HubTime.parse("2026-12-27T23:00:00Z"), zone)
+            XCTAssertEqual(tokens.first, HubTime.parse("2026-12-21T23:00:00Z"), zone)
+        }
     }
 
     /// The answers the contract of the hub allows (`contracts/fixtures`, SUB-OVERVIEW) are the ones the app reads: a

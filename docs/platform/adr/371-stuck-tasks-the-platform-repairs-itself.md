@@ -472,7 +472,7 @@ smallest ID, so mostly on the device it had just failed on.
 - A start that hangs in the state both sides name is ended as before.
 - A device whose outbox never empties again keeps a session it names `working`, which works; any other one ends 30 min after its limit (60 min since the second addendum below).
 - While the audit lock is busy without a pause, a stalled session is ended later than its limit; the log names it (`watchdog.held`).
-- Of a heartbeat split into several frames the hub keeps the last frame's share; a session it does not name is judged by the addendum before alone (since the second addendum below only once no frame named it `working` for 45 s).
+- Of a heartbeat split into several frames the hub keeps the last frame's share; a session it does not name is judged by the addendum before alone (since the second addendum below only once no frame named it `working` for 45 s; since the third every frame counts).
 
 ### Alternatives
 - **The age by the device's own time of the transition**: it needs a bound against a wrong clock, and a start that hangs and a report that is late still look the same.
@@ -494,11 +494,11 @@ smallest ID, so mostly on the device it had just failed on.
   When that is later than the prompt's arrival and than the end of the last turn the hub knows, a turn the hub holds no report of took the prompt (`Judged.prompt_behind`), and the limit runs out later.
   That end counts by the device's own time of its report, because the report may be late itself and arrive after the next turn; a clock that runs behind holds the limit back by the bound below at most.
   The first 10 s after that end prove nothing, since a heartbeat and the report of a turn's end may cross.
-  The column holds the 2,000 sessions named last at most (`WORKED_KEPT_SESSIONS`), because the device names them itself and the hub does not check them there.
+  The column holds the 2,000 sessions named last at most (`KEPT_SESSIONS`), because the device names them itself and the hub does not check them there.
 - **What the heartbeat proves holds a limit back 60 min** (`HELD_SECONDS`), for this turn and for a session that moved on; it replaces the 30 min of the addendum before there.
   The measured delay keeps its bound of 30 min, because it rests on the device's own clock.
   A prompt that came to a session at its terminal gets the 60 min from its own arrival (`Judged.delivering`).
-- **A session the newest frame does not name works while a frame named it `working` within 45 s** (`HEARD_SECONDS`, three heartbeats), and a device that connected within that time and sent no heartbeat yet is not judged (`Heard.works`).
+- **A session the newest frame does not name works while a frame named it `working` within 45 s** (`HEARD_SECONDS`, three heartbeats), and a device that connected within that time and sent no heartbeat yet is not judged (`Heard.works`; widened by the third addendum).
 - **What the heartbeat says is read again in the statement that locks the session row**; when it says something else than the evidence, the next pass judges the session.
   No statement was added under the audit lock.
 
@@ -507,6 +507,26 @@ smallest ID, so mostly on the device it had just failed on.
 - A prompt lost after such a turn, on a device whose reports are late, is given to a new session up to 60 min later than its limit.
 - A start that hangs behind late reports, in a later state than the hub reads, ends up to 60 min later than its limit.
 - A turn that began and ended between two heartbeats, under 15 s, is not seen; only the measured delay covers it.
+
+## Third addendum (2026-12-31): every frame of a heartbeat counts
+
+### Finding
+- The runner splits a long heartbeat into several frames, the sessions before the VMs, and each frame replaced what the hub kept: after a last frame with VMs only, a start that had moved on looked as if its device said nothing of it.
+  Behind reports 38 min late, and with room on another device, it was placed again and its prompt carried out twice.
+- The first frame of a new connection ended the protection of every session, also of those only the second frame names.
+- The 10 s in which a heartbeat and the report of a turn's end may cross counted from the prompt's arrival too, so a turn of a few seconds in a session that had waited for hours was not seen.
+
+### Decision
+- **`reported_states` keeps what each frame names for 45 s** (`NAMED_KEPT_SECONDS`, three heartbeats), as `[state, time]` by the hub's clock, until a later frame names the session again; it holds the 2,000 sessions named last at most, as `worked_at` does (`KEPT_SESSIONS`).
+  The frames carry no mark that says which of them belong together, and a new one would need a new runner; the time needs neither a runner nor a contract nor a migration.
+- **A session no frame of a connection named yet is not judged for the first 45 s of that connection** (`Heard.works`); one a frame names is judged at once.
+- **The 10 s count from the end of the last known turn alone** (`Judged.prompt_behind`): the prompt's arrival and the heartbeat's time are both the hub's own.
+- A device's clock that runs ahead dates that end later than it was; it counts at the hub's time of its report at the latest, as before the second addendum.
+
+### Consequences
+- A session its device has no more is judged by what a frame last named of it for up to 45 s.
+- A device that connects anew again and again within 45 s holds back the sessions it does not name for as long.
+- While two releases of the hub run side by side, the one before reads an entry of the new form as a state other than its own, so it holds a limit back and ends nothing early; the new one reads the entries of the one before and replaces them with the next frame.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

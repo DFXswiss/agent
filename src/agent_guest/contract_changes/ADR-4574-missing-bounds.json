@@ -1,0 +1,6 @@
+{
+  "summary": "The description of missing in the result of workvm_sync names both bounds of the list, 100 paths and 16 KiB (ADR-4574); no field changes.",
+  "parts": [
+    "contracts/mcp/objects.json"
+  ]
+}

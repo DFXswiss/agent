@@ -291,7 +291,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    A handled command starts nothing again, and nothing runs again by itself except below.
    A light check of that kind also runs again by itself when the hub's retry schedule (`ci_retry` of
    the device state) lists its reason, visibly (`pending` "retry 2/3 after vm_lost") and at most as often as the
-   schedule says; a heavy check does so only by a new command (ADR-902), whatever ended it ([ADR-1929, last amendment](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
+   schedule says; a heavy check runs again in no way ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)).
    A light check the command names runs
    also on a draft without the label `ci`, also one that already waits there (queued, or stopped as below): the command
    queues it to start again; an unordered light check that runs when its pull request becomes such a draft again is
@@ -443,7 +443,7 @@ Until now a check that failed or passed never ran again on its head: only an `er
    A session never starts a heavy suite itself, so the hub refuses its rerun at once (`not_ended`) unless it keeps a final result of every named check, `agent/<name>`, on the head, and the controller judges the run itself (point 4).
    The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
    A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
-6. A heavy check the restart of a runner cut does not run again by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), last amendment of 2026-12-30); this addendum changes nothing there.
+6. A heavy check the restart of a runner cut does not run again, neither by itself nor on an order ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)).
 7. A plain start or the comment command that orders a heavy check whose run ended `failure` runs it again under its next key, in the same run of the controller too.
    Before, that worked only after a restart of the controller; until then the hub showed the start as `taken` and nothing ran, as for the check `test` of DFXswiss/backend#7169 on 2026-12-29.
    It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.

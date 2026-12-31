@@ -156,6 +156,8 @@ class Rules:
     ready_hold: Any = field(default_factory=lambda: {"state": "none", "holder": None, "else": "none"})
     reading: dict[str, Any] = field(default_factory=lambda: {"carried_review": False})
     """What the guard's reading says beyond the facts above."""
+    guard_named: list[dict[str, Any]] = field(default_factory=list)
+    """The keyword arguments of every `guarded` call (empty: a build that names nothing)."""
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -173,7 +175,7 @@ class Rules:
         async def guard_of(read: Any, repo: str, head: str, base_ref: str) -> tuple[str, str]:
             return "success", "approval"
 
-        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any) -> str:
+        async def state(read: Any, repo: str, base_ref: str, statuses: Any, files: Any, *, proven: Any) -> str:
             rules.judged = files
             if isinstance(rules.migrations, Exception):
                 raise rules.migrations
@@ -193,7 +195,8 @@ class Rules:
             rules.named.append(named)
             return rules.light
 
-        async def guarded(*_: Any) -> Any:
+        async def guarded(*_: Any, **named: Any) -> Any:
+            rules.guard_named.append(named)
             return SimpleNamespace(
                 draft_hold="none",
                 review1="clean",

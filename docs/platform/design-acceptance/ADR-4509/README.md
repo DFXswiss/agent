@@ -2,6 +2,7 @@
 
 The pictures of the overview and the three pages of the app; the decision is [ADR-4509](../../adr/4509-native-macos-menu-bar-app.md).
 A record of its time: they show the app as pull request #4509 built it at `4226a89f44c48e31124bb831fc92675b1d024967`, with the dates below the chart centred as in the commit that brought the pictures, and are not kept up to date afterwards.
+The page "Tasks" is newer: pull request #4637 rendered it at `dc192258c39aa2602cb82b7006ccbd1583f12096`.
 
 **How they were made.**
 The views of the app were rendered on a Mac with macOS 27.3.1, in English and at two pixels per point.

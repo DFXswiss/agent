@@ -97,3 +97,6 @@ def test_only_main_of_this_repository_is_the_release() -> None:
     assert text.governs("dfxswiss/agent", "MAIN")
     assert not text.governs("dfxswiss/agent", "staging")
     assert not text.governs("dfxswiss/app", "main")
+    assert text.opens("DFXswiss/agent", "main", "staging")
+    assert not text.opens("dfxswiss/agent", "main", "hotfix")
+    assert not text.opens("dfxswiss/app", "main", "staging")
