@@ -681,7 +681,7 @@ def test_the_read_shows_the_state_of_the_kept_constraints(
     found = shown()
     assert found["state"] == "disputed"
     assert SAVE_AGAIN in found["next"]
-    kept.rows[wg]["disputed"] = False
+    # the dispute was one of its own event: a newer save makes it stale
     own_event(hub, account, wg, wgsettings.DEFAULTS)
     found = shown()
     assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("stale", seq, seq + 1)

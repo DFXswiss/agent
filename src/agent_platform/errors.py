@@ -316,8 +316,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "--wg <wg_id> --pr-draft-default <true|false>` with the present value changes nothing else."
     ),
     ("constraints_unpublished", "not_settings_author"): (
-        "The hub takes the merge constraints of a save (event `seq`) only from its author, and merges nothing for this "
-        "workgroup until they are published. The author runs `agent-platform wg settings publish --wg <wg_id>`; or "
+        "The hub takes the merge constraints of a save (event `seq`) only from the person who made it, also through "
+        "their connected agent, and merges nothing for this workgroup until they are published. That person or their "
+        "agent runs `agent-platform wg settings publish --wg <wg_id>`; or "
         "save the settings again as your own: `agent-platform wg settings --wg <wg_id> --pr-draft-default "
         "<true|false>` with the present value changes nothing else."
     ),

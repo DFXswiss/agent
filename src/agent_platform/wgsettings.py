@@ -291,8 +291,9 @@ def publish_constraints(account: Account, shown: dict[str, Any]) -> dict[str, An
 
 
 def _kept_state(answer: dict[str, Any]) -> str | None:
-    """The state the hub names, else (a hub from before the field) the one its other fields say, by the rule of the web
-    client (`parseConstraints`); None for an answer that says neither."""
+    """The state the hub names, else (a hub from before the field) the one its other fields say, by the hub's own
+    rule (`agent_hub.mergepolicy.kept.state_of`): a dispute is one of its own event, so constraints of an older event
+    are stale whatever they were. None for an answer that says neither."""
     named, kept, newest = answer.get("state"), answer.get("constraints"), answer.get("newest_seq")
     if named in KEPT_STATES:
         return str(named)
@@ -302,9 +303,9 @@ def _kept_state(answer: dict[str, Any]) -> str | None:
         return NONE_KEPT if newest == 0 else STALE
     if not isinstance(kept, dict) or not _count(kept.get("scope_seq")):
         return None
-    if kept.get("disputed") is True:
-        return DISPUTED
-    return CURRENT if kept["scope_seq"] == newest else STALE
+    if kept["scope_seq"] != newest:
+        return STALE
+    return DISPUTED if kept.get("disputed") is True else CURRENT
 
 
 def constraints_state(account: Account, wg: str, *, needed: bool = False) -> dict[str, Any]:
