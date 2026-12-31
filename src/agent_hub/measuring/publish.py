@@ -16,9 +16,10 @@ stays. It does so only while the hub's own commit is the head of the open pull r
 a run younger than `SERVES`, and asks GitHub about one run at most every `AGAIN`. The conflict and the head it comes
 from are what the central synchronization read, and the run keeps what tells the hub's own heads (`store.refreshed`).
 
-A refresh that broke off is finished by a later pass, also when the conflict is gone by then: until the text of the pull
-request says what the new commit holds, the run keeps that it is open. When the commit is the head already only the text
-is written (`writer.Repository.tell`), so the checks of the head stay.
+A refresh that broke off is finished by a later pass, also when the conflict is gone by then. The run keeps the text of
+the new commit before the branch moves to it, and until GitHub took this text it is open. The later pass sends exactly
+that commit and that text (`writer.Repository.finish`) and reads nothing at GitHub: the head and the pull request are
+what the central synchronization read, and what changed on develop or in its lists since changes no word of the text.
 """
 
 from __future__ import annotations
@@ -62,17 +63,22 @@ _RUN = (
 )
 _FROM = " FROM hub.measuring_run m JOIN hub.core_repo r ON r.id = m.repo_id"
 _RUNS = f"{_RUN}{_FROM} WHERE m.ended_at IS NULL AND m.state = %s ORDER BY m.created_at, m.id"
-_IN_CONFLICT = "p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha"
+_IN_CONFLICT = (
+    "(p.head_sha = m.commit_sha AND p.mergeable = 'conflict' AND p.mergeable_current"
+    " AND p.mergeable_head_sha = p.head_sha)"
+)
+_OPEN = "(m.text_base IS NOT NULL AND m.text_sha = m.commit_sha)"
 _CONFLICTS = (
-    f"{_RUN}, m.follows_sha, m.text_base, CASE WHEN {_IN_CONFLICT} THEN p.head_sha END{_FROM}"
+    f"{_RUN}, CASE WHEN {_OPEN} THEN m.open_text END, {_IN_CONFLICT} IS TRUE{_FROM}"
     " JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
     " WHERE m.state = 'done' AND m.ended_at > %s AND p.state = 'open' AND p.head_sha IN (m.commit_sha, m.follows_sha)"
-    f" AND (({_IN_CONFLICT}) OR m.text_base IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
+    f" AND ({_IN_CONFLICT} OR {_OPEN}) AND NOT EXISTS (SELECT 1 FROM hub.measuring_run n"
     " WHERE n.repo_id = m.repo_id AND n.number = m.number AND n.state = 'done'"
     " AND (n.created_at, n.id) > (m.created_at, m.id)) ORDER BY m.created_at DESC, m.id DESC"
 )
-"""The newest run of each open pull request with a head of the hub's own that GitHub reports in conflict or whose
-refresh broke off (`text_base`), all as the central synchronization read it."""
+"""The newest run of each open pull request whose head is the run's commit and in conflict, or whose refresh broke off
+with a kept text (`_OPEN`); its head is then that commit or still the one before it. All of it is what the central
+synchronization read. A text of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
@@ -102,8 +108,8 @@ Connection = store.Connection
 @dataclass(frozen=True)
 class Run:
     """A run that waits for its pull request, or has it (`number`); `ended_at` is the end of its last VM, `commit` what
-    an earlier pass wrote for it. `follows` and `text_base` are what a refresh kept (`store.refreshed`), and `conflict`
-    the head GitHub reports in conflict."""
+    an earlier pass wrote for it. `text` is the text of this commit while its pull request does not have it yet
+    (`store.refreshed`), and `conflict` whether GitHub reports the commit in conflict."""
 
     id: UUID
     org_id: UUID
@@ -115,9 +121,8 @@ class Run:
     ended_at: datetime
     commit: str | None = None
     number: int | None = None
-    follows: str | None = None
-    text_base: str | None = None
-    conflict: str | None = None
+    text: str | None = None
+    conflict: bool = False
 
 
 def parsed(name: str, line: str) -> lists.Row | None:
@@ -183,8 +188,9 @@ def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> b
 
 
 def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bool:
-    """Whether the VM was not slower than `value`, a duration over the bound."""
-    return verdict == "pass" or (milliseconds is not None and milliseconds <= value)
+    """Whether the VM was not slower than `value`, a duration over the bound: by the duration it reported, and only by
+    its verdict when it reported none."""
+    return verdict == "pass" if milliseconds is None else milliseconds <= value
 
 
 def returned(
@@ -311,32 +317,29 @@ def _repository(run: Run) -> writer.Repository:
     return found
 
 
-def _said(context: Any, run: Run, number: int | None) -> tuple[dict[str, list[store.Change]], writer.Text]:
-    """What the pull request `number` with this run changes, and its text."""
+def _title(run: Run) -> str:
+    return text.title(run.head, run.night, run.created_at)
+
+
+def _write(
+    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str, str], None]
+) -> writer.Written:
+    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` as in
+    `writer.Proposal`."""
     with transaction(context.pool) as connection:
-        changed, earlier = changes(connection, run, number)
+        changed, earlier = changes(connection, run, standing.number)
         said = facts(run, connection.execute(_ROWS, (run.repo_id, BASE, run.id)).fetchall(), earlier)
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
     def words(newer: Mapping[str, tuple[str, ...]]) -> tuple[str, str]:
-        rows = [entry for entries in newer.values() for entry in entries]
-        return text.title(run.head, run.night, run.created_at), text.body(said, rows)
+        return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
-    return changed, words
-
-
-def _write(
-    context: Any, run: Run, repository: writer.Repository, standing: writer.Standing, keep: Callable[[str], None]
-) -> writer.Written:
-    """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` as in
-    `writer.Proposal`."""
-    changed, words = _said(context, run, standing.number)
     return repository.write(standing, changed, writer.Proposal(text.message(run.head), words, run.commit, keep))
 
 
 def _publish(context: Any, run: Run) -> writer.Written:
-    def keep(commit: str) -> None:
+    def keep(commit: str, _text: str) -> None:
         with transaction(context.pool) as connection:
             store.wrote(connection, run.id, commit)
 
@@ -344,32 +347,32 @@ def _publish(context: Any, run: Run) -> writer.Written:
     return _write(context, run, repository, repository.standing(), keep)
 
 
-def _refresh(context: Any, run: Run) -> bool:
-    """Write the commit of an ended run anew on the newest develop, into its own open pull request, or finish an earlier
-    refresh that broke off (module docstring). False when nothing is to do: the pull request is merged, closed or has
-    another head by now, or GitHub's conflict is that of an earlier head. The hub's own head is the commit the run
-    keeps, or the one before it when a pass broke off before the branch moved."""
-    repository = _repository(run)
-    standing = repository.standing()
-    head, number = standing.branch, standing.number
-    if head is None or number is None or number != run.number or head not in (run.commit, run.follows):
-        return False
-
-    def keep(commit: str) -> None:
-        with transaction(context.pool) as connection:
-            store.refreshed(connection, run.id, commit, follows=head, base=standing.base)
-
-    if head == run.conflict or (run.text_base is not None and head != run.commit):
-        # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
-        commit = _write(context, replace(run, commit=None), repository, standing, keep).commit
-    elif run.text_base is not None:
-        changed, words = _said(context, run, number)
-        repository.tell(number, run.text_base, changed, words)
-        commit = head
-    else:
-        return False
+def _told(context: Any, run: Run, commit: str) -> None:
     with transaction(context.pool) as connection:
         store.told(connection, run.id, commit)
+
+
+def _refresh(context: Any, run: Run) -> bool:
+    """Finish an earlier refresh of the run's own open pull request that broke off, and write the commit of the run anew
+    on the newest develop when that commit is in conflict (module docstring). False when nothing is to do: the pull
+    request is merged, closed or has another head by now."""
+    repository = _repository(run)
+    if run.text is not None and run.commit is not None and run.number is not None:
+        repository.finish(run.number, run.commit, _title(run), run.text)
+        _told(context, run, run.commit)
+        if not run.conflict:
+            return True
+    standing = repository.standing()
+    head = standing.branch
+    if head is None or head != run.commit or standing.number is None or standing.number != run.number:
+        return False
+
+    def keep(commit: str, said: str) -> None:
+        with transaction(context.pool) as connection:
+            store.refreshed(connection, run.id, commit, said, follows=head, base=standing.base)
+
+    # a commit in conflict is never the one to write, so the writer does not read it to compare (`Proposal.commit`)
+    _told(context, run, _write(context, replace(run, commit=None), repository, standing, keep).commit)
     return True
 
 
