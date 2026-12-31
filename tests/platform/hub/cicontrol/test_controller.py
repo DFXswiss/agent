@@ -378,7 +378,10 @@ def lock_held(database: HubDatabase, key: int) -> Iterator[None]:
             queued.join(30)
 
 
-WAITERS = "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND objid = %s::bigint AND NOT granted"
+WAITERS = (
+    "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND objid = %s::bigint AND NOT granted"
+    " AND database = (SELECT oid FROM pg_catalog.pg_database WHERE datname = current_database())"
+)
 FULL = {**ROOM, "memory_free_mib": 1000}
 """A device whose free RAM holds no check."""
 
