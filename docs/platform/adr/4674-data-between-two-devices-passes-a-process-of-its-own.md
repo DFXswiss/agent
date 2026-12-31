@@ -51,12 +51,16 @@ Faster handling of a frame moves that point but does not remove it, because the 
 ## Addendum of 2026-12-31: an end waits behind no other device call
 
 The two ends of a stream of calls are admitted one after the other, because the target opens its end only when the hub has admitted the source.
-Each admission took a thread of the device calls and held up every later frame and heartbeat of its device socket, so with a crowded device lane the tickets came after the runner had given up.
+Each admission took a thread of the device calls and held up every later frame and heartbeat of its device socket, so with a crowded device lane the two waits added up.
 
 - The hub judges the ends that wait, of all devices, together: one thread and one connection of the general lane at a time.
+  When that fails each end is judged alone, so an error of one end ends no other device's socket.
+- The end of a device that may no longer be used is refused with the admission itself, because the heartbeat that ends its socket may still wait.
 - A device socket handles different streams and its heartbeats side by side, and the frames of one stream in their order.
+- A heartbeat that waits keeps the time it arrived at and what its own frame named, and it is given up when its socket ends.
 - The audit rows of the streams are written in their order by one task, soon after the frame and with the frame's time.
-  It waits 80 ms for the audit lock, lets the connection go and tries again with a longer wait, at most 320 ms, so it gets its turn also while other writers queue for the lock without a gap.
+  It waits 80 ms for the audit lock, lets the connection go and tries again with a longer wait, at most 320 ms, so it gets its turn also while other writers queue for the lock, as long as that queue takes less than 320 ms.
+  While it takes longer, the rows go on waiting.
 - Rows that wait are lost when the process is killed; an orderly stop writes them, and names in the log what it could not write.
 - No connection is added to either pool.
 

@@ -332,6 +332,8 @@ TOLD = (
     "pr_text",
     "merge_criteria",
     "protected_path",
+    "rules_mixed",
+    "rules_release",
     "merge_method",
     NOT_ADMIN,
 )
@@ -487,7 +489,8 @@ class Link:
     carries it out, and its outcome is the executor's (`_executed`)."""
     moved: bool = False
     """The hub stopped auto-merge of the link at an older head than the pull request has now
-    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`done`)."""
+    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`lapsed`). Read with the
+    stored state, so it says nothing about a state a decision set since (`decide`)."""
 
     @property
     def wanted(self) -> bool:
@@ -504,11 +507,17 @@ class Link:
         return None if self.account else "no_merge_account"
 
     @property
+    def lapsed(self) -> bool:
+        """The state still is the stop of an older head (`moved`): it says nothing about the present one. Not any more
+        once a decision set another state for the present head."""
+        return self.moved and self.state is not None and self.state.state == STOPPED
+
+    @property
     def done(self) -> bool:
         """The hub ended auto-merge of the link: `merged`, or `stopped` at the head the pull request still has. The hub
-        stops a link for the refusals of one head, so a new head is decided anew (`moved`); a person's `off` is a
+        stops a link for the refusals of one head, so a new head is decided anew (`lapsed`); a person's `off` is a
         setting (`setting`), which no head changes."""
-        if self.state is None or (self.state.state == STOPPED and self.moved):
+        if self.state is None or self.lapsed:
             return False
         return self.state.state in ENDED
 
@@ -684,9 +693,10 @@ def links(connection: Connection, keys: Iterable[Key]) -> dict[Key, Link]:
 
 def view(link: Link) -> dict[str, Any]:
     """The `auto_merge` of a link answer (`api/objects.json#/$defs/pr_link_auto_merge`, module docstring)."""
-    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.done`), which
-    # waits for its first decision
-    state = None if link.moved else link.state
+    # the hub stopped an older head: nothing of that state says anything about the present one (`Link.lapsed`), which
+    # waits for its first decision; the state that decision sets is shown, since the hub's pass keeps its order only
+    # when the answer says `merging` (`hubdecide._ordered_only`)
+    state = None if link.lapsed else link.state
     shown: dict[str, Any] = {
         "state": None if state is None else state.state,
         "reason": None if state is None else state.reason,

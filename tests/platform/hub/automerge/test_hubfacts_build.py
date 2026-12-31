@@ -252,6 +252,7 @@ EXPECTED = {
     "approvals": 1,
     "protected": False,
     "changes_workflows": False,
+    "rules_files": "none",
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
     "class_check": None,
@@ -402,6 +403,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "approvals": 0,
         "protected": True,
         "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
+        "rules_files": None,  # nor what it changes of the rules documents, which holds the merge (ADR-4767)
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,

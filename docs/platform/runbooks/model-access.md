@@ -129,8 +129,8 @@ then answer `402` and their sessions wait for model access.
   In the web the own subscription's
   windows are in its row of "All subscriptions" (`/subscriptions/all`), as are those of the shared subscriptions; its last observed limit, the permission to use the operator's pool and DFX
   access are in the section "Model access and quotas" of the page "Model access" (`/subscriptions/access`, ADR-642).
-- A used-up operator subscription: the hub orders the session onto the organization's subscription with the most
-  free quota, and its runner provisions it within one reconcile (about 5 s) after the order; with every
+- A used-up operator subscription: the hub orders the session onto the organization's subscription
+  [KONZEPT E-73](../KONZEPT.md#e-73) names, and its runner provisions it within one reconcile (about 5 s) after the order; with every
   subscription used up and `operator_to_platform` on, the hub orders DFX access; the task view shows "Model switched".
 - A used-up own subscription without the setting: the situation view shows "Your subscription is used up until
   14:05 – continue with DFX access?" (or "Waiting for model quota – continues at 14:05" without DFX access); the task
@@ -146,7 +146,7 @@ then answer `402` and their sessions wait for model access.
   Every decision is a row of
   `hub.access_decision` with all candidates and the hub's log line `access.chosen`; no runner log names a choice.
   People read it on the session: one line on the session's page of the web client ("Runs on <name> – 72.5% free,
-  the most of the subscriptions it may use.", with a link to "My subscriptions") and `subscriptions.decision` of
+  other sessions counted: 2.", what decided, and a link to "My subscriptions") and `subscriptions.decision` of
   `agent-platform session show --session <id>`, both from `GET /v1/sessions/{session}` (ADR-818 §8 and §14 step 6).
 - A session that fails with `access_order_missing`: its runner got no access order for it - the hub is older than
   the runner (`subscriptions.api` below 6) or sent the session without `access`.

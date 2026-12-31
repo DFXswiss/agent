@@ -93,5 +93,16 @@
   "filter.state": "State",
   "code": "Show the code",
   "setting.no-task": "The organization has no such task, or the task has no session yet.",
-  "reason.github": "The pull request with the values could not be written on GitHub."
+  "reason.github": "The pull request with the values could not be written on GitHub.",
+  "stands.since": "No progress since",
+  "stands.at": "Noticed",
+  "stands.reason.not_planned": "The hub had not planned the VMs.",
+  "stands.reason.not_published": "The hub had not been able to write the pull request yet.",
+  "stands.reason.no_task": "The task the VMs belong to was not named, or it had no session.",
+  "stands.reason.no_device": "No online device took VMs of the measuring runs.",
+  "stands.reason.not_started": "Devices had got VMs from the hub but had not started them.",
+  "stands.reason.not_placed": "Devices were online, but the hub had placed no VM on them.",
+  "stands.reason.vm_silent": "A VM had started and reported nothing since.",
+  "stands.reason.unknown": "The hub could not find out why.",
+  "stands.reason.other": "The reason has no sentence on this page."
 }

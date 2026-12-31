@@ -34,6 +34,22 @@ The registration carries an opaque tag, and two tables say its repository and nu
 - A listed core repository keeps its pull requests with its own reader, those of the hub's releases among them.
 - A pull request known by its tag alone cannot be kept, since the hub cannot read which one it is.
 
+A release pull request is opened by the CI controller of a device and not by an operation.
+The controller hands it to the runner (op `release`), which registers it for the repository's fixed task with the role `created`, its head and the field `release` (`src/agent_runner/contexts/involvement.py`).
+
+- The controller keeps what is not registered yet in its ledger and asks again with a growing wait, from 5 seconds up to an hour; a restart asks at once.
+- The registration stores the pull request in `hub.covered_pull` and its repository in `hub.covered_repo` at once, and nothing else but its audit row (`pr.involved`).
+  It writes no row of `hub.pr_involvement`, `hub.pr_link_pull` or `hub.pull_record_pull`, no link and no task link.
+- The reason is that merge, auto-merge, the review records and the start of checks read those rows as the work of a task's operation.
+  A creation row would make a pull request count as one of an admin (`from_admin`, `src/agent_hub/automerge/admins.py`) and would name the workgroup that bears its checks (`PULL_OUTSIDE`, `src/agent_hub/cistart/store.py`).
+  Without such a row these readers need no exception, and neither does a reader that is written later.
+- A repetition finds the kept pull request and changes nothing.
+- While `pull_records_all_repositories` is off, the hub refuses the registration with `400` at `/release`.
+  The device may have read the switch before it went off, and it then asks again instead of taking the pull request for registered.
+- It registers only what it opened itself.
+  After an opening whose answer was lost, the open one of the same two branches in the next list counts as its own.
+- One of a listed core repository is not registered, since the core reader keeps it.
+
 ### 2. Taking them in
 
 The job `pulls.covered_created` (`src/agent_hub/pulls/covered/created.py`) is woken by three events:
@@ -43,6 +59,7 @@ The job `pulls.covered_created` (`src/agent_hub/pulls/covered/created.py`) is wo
 - the hub can no longer read a repository, so that a stored outcome counts from then on (section 4).
 
 It wakes the reader for what it took in, so a new pull request is read at once and not at the reader's next turn.
+A release pull request is taken in by its registration itself (section 1), which wakes this job and the reader.
 Every 5 seconds it also runs as the safety net ([E-105](../KONZEPT.md#e-105)).
 What such a pass takes in or ends without a wake is logged as a loss of the event path (`metric pulls_covered_created_lost`).
 It walks over both tables from the oldest row on after every start of the hub, 500 rows a statement, so the open pull requests from before are taken in without a step of a person.
@@ -51,6 +68,7 @@ One the platform already knows as ended is left out: it has a link, and none of 
 
 A new row of `hub.covered_pull` has `platform` set and says what the hub knows without GitHub: repository, number, responsible task, the time of the registration and, where it is registered, the head.
 Its title says that it is not read yet.
+A release pull request has no responsible task, unless its title names one.
 It is due at once, and every answer of GitHub is newer than it.
 
 ### 3. A repository without an owner webhook
@@ -73,6 +91,23 @@ Once the relay hands such deliveries on, `delivery.py` stores them for these pul
 - With a new webhook the repository is covered as every other one, and without its webhook it becomes `only_created`.
 - It is `retired` when its last pull request of the platform ended, or when it becomes a core repository.
 - A renamed repository keeps its pull requests under GitHub's ID.
+  Registrations under the old and the new name are one pull request, and where a delivery stored it under the new name first, that row is kept and becomes the platform's.
+
+**Opened again.**
+For the same lack of an event the reader asks GitHub for each closed pull request again, also in a `retired` repository.
+It does so for 7 days after the close and every 1,800 seconds, the quiet lane.
+One that is open again brings its repository back.
+
+| Bound | Value |
+| --- | --- |
+| a pass | one closed pull request, after every other read |
+| budget | only with at least 2,000 points left on its installation |
+| cost of one | at most two asks an hour: about 3 points, about 504 in the 7 days |
+| cost of all | that for each closed one of the 7 days, and none below the 2,000 points |
+
+A pull request is mostly opened again within days, and without the 7 days the number of closed ones to ask for would only grow.
+A merged one is never asked for, because GitHub cannot open it again.
+A failed ask moves only `asked_at`, which is written before GitHub is asked; everything else stored stays.
 
 ### 4. What cannot be read is shown
 
@@ -89,6 +124,21 @@ Once the relay hands such deliveries on, `delivery.py` stores them for these pul
   Any other unreadable repository stays named to admins only ([ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md)).
 - Such a pull request counts by itself, and its repository makes no total incomplete.
 
+**Another organization.**
+One hub process reads GitHub for one organization, the one of `AGENT_HUB_CORE_REPOS_ORG`.
+In any other one the repository is `not_installed`.
+Where that organization named an installation of its own on its company record, `read_failure` is `not_configured` beside it, and `pulls/states` answers the reader `not_configured` without a read error.
+So a missing reader is told from a missing installation; whether that installation reaches the repository is not known.
+
+Reading it with that installation and its own budget is not possible in this process:
+
+- `src/agent_hub/dfx_app/shared.py` holds one provider for the process, bound to one organization by its provisioning record;
+- `src/agent_hub/dfx_app/provider.py` refuses every other organization (`cross_tenant`);
+- `src/agent_hub/github_access.py` holds one scope, and `hub.installation_reach` is written for its organization alone.
+
+It would be solved there, by a provider, a scope and a reach for each organization.
+That changes who may use which installation, so it is a decision of its own and no part of this one.
+
 ### 5. The state of a link
 
 The row of `hub.covered_pull` is a further source of a link's state (`src/agent_hub/contexts/linkstates.py`).
@@ -98,13 +148,15 @@ In a repository without an owner webhook only the row of a pull request the plat
 ### 6. Display only
 
 No merge, auto-merge, Ready, review record or start of a check reads these rows, and the meaning of a core repository stays.
+The registration of a release pull request writes these rows alone, so those parts do not see it (section 1).
 
 ## Consequences
 
 - There is no feature switch, no list and no manual step.
-- A pull request that is closed and opened again in a repository without a webhook is not noticed by itself.
-- The CI controller of a device registers no release pull request it opens (`src/agent_runner/ci/controller.py`, `_releases`).
-  Outside the core repositories the hub therefore knows such a one only by an owner webhook.
-- The reader reads the organization of the hub's own installation.
-  For another organization the repository is `not_installed`, also where an installation of that organization reaches it, and the pull request is shown as not reached with the step `read_failed`.
+- In a repository without a webhook a pull request opened again more than 7 days after its close is not noticed.
+  Neither is one whose repository was renamed after its close, nor one that had ended already when it was registered.
+- A release pull request has no link, so no device reports its end.
+  In a repository the hub cannot read it stays shown as open with the step `read_failed`.
+- The hub is released before the runners: an older hub refuses the field `release`, and the controller then asks again at most an hour later.
+- The hub reads no repository with the installation of another organization (section 4).
 - The chart counts such a pull request only while its repository has a current count.
