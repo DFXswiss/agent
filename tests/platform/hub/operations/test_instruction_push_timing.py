@@ -1,8 +1,8 @@
 """U-HUB-operations-timing (ADR-1191): `POST /v1/device/outbox` with the instructions of children on another device
 between events (#4906), beside the sessions of `test_remote_children_timing.py`.
 
-Each scene is a queue the device drains as its runner does (`agent_runner.sync.push`, `_fit`): it pushes up to 500 items,
-and after an answer that left some over the next batch holds four times what the hub stored, at least 32. A queue holds
+Each scene is a queue the device drains as its runner does (`agent_runner.sync.push`, `_fit`): it pushes up to 500
+items, and after an answer that left some over the next batch holds four times what the hub stored, at least 32. A queue holds
 `QUEUE` items, every second one an event:
 
 - `accepted`: the first answers of `ANSWERS` instructions. Behind #4906 one push stores the whole queue in
