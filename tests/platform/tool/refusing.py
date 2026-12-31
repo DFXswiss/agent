@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 
 import pytest
 
-from agent_platform import claude, cli, hub, state
+from agent_platform import claude, cli, coordinatorfigures, hub, state
 from agent_platform.errors import PlatformError
 from agent_runner.sync.codes import HUB_ERROR_CODES
 from agent_runner.sync.http import encode_body
@@ -309,6 +309,8 @@ def installed(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
         (time, "sleep", clock.sleep),
         (time, "monotonic", clock.monotonic),
         (time, "time", clock.time),
+        (coordinatorfigures, "SLEEP", clock.sleep),  # bound at its import, before this patch
+        (coordinatorfigures, "CLOCK", clock.monotonic),
     )
     for target, name, value in patched:
         monkeypatch.setattr(target, name, value)

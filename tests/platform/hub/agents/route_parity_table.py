@@ -493,6 +493,7 @@ BASELINE = frozenset(
         "POST /v1/tasks/{task}/todos/{todo}/done",
         "POST /v1/tasks/{task}/watchers",
         "POST /v1/workgroups/{wg}/attachments/{object}/commit",
+        "POST /v1/workgroups/{wg}/coordinator-figures",
         "POST /v1/workgroups/{wg}/logs/search",
         "POST /v1/workgroups/{wg}/mac-booking",
         "POST /v1/workgroups/{wg}/mac-booking/end",

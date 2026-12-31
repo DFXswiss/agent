@@ -206,6 +206,7 @@ WRITES: dict[str, Case] = {
     "wg auto-merge": "--wg {wg} --on",
     "wg hub-leads": "--wg {wg} --on",
     "wg placement": "--wg {wg} --vm-per-task on",
+    "wg coordinator-figures": "--wg {wg} --task {task} --since 2026-12-01T00:00:00Z --until 2026-12-02T00:00:00Z",
     "device assign": "--wg {private_wg}",
     "device retire": "--device {device} --reason 'broken for good'",
     "task handling": "--task {task} --handling orchestrator",
