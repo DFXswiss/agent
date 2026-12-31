@@ -38,7 +38,7 @@ from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs as openpulls
 from agent_hub.sessions.effects import Effects
 
-from . import enrol, nextstore, noted, passes, store, withdraw, writes
+from . import enrol, figurestore, nextstore, noted, passes, store, withdraw, writes
 
 LOG = logging.getLogger("agent_hub.coordinator")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -211,7 +211,9 @@ JOBS = (
     nextstore.JOB,
     *writes.JOBS,
     *withdraw.JOBS,
+    figurestore.JOB,
 )
 """The decisions of the machine, all of them and those an event noted, the next step of every open pull request
-(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21), and the way back when
-the hub stops leading a workgroup (`withdraw`); the hub discovers jobs only here."""
+(`nextstore`), the hub's own GitHub writes of the mode (`writes`, owner decision of 2026-12-21), the way back when the
+hub stops leading a workgroup (`withdraw`), and the figures somebody asked for (`figurestore`); the hub discovers jobs
+only here."""

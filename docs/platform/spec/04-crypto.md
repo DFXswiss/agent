@@ -2497,6 +2497,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: A pull request a person named outside the kept repositories (`hub.person_pull`, ADR-3819): who named it, the repository, number, state, draft, base and head branch, head commit, GitHub's node ID, conflict, its word on the merge,
   the author's account number, the role of the person's account, the allowed merge methods and those a rule excludes, and when it was asked and read; never a title, a text or a file name
   - Purpose: judging that person's act there; shown to that person alone
+- Data: A question for the figures of the pull request process (`hub.coordinator_figures`): who asked when, the tasks and the period, and the answer - numbers, durations, repositories with numbers of pull requests, commit IDs and codes of what the hub already keeps; never a title or a text
+  - Purpose: showing how the working mode `coordinator` does; shown to who may read the workgroup
 - Data: An act on GitHub an agent asks its person for (`act` and `envelope` of `hub.step_confirmation`, ADR-3819): the act as the person sees it, and the HPKE request the person signed for it
   - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
