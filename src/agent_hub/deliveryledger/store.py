@@ -19,10 +19,14 @@ them.
   A new `signature` gap clears the hook's `armed_through` in the same statement, so the next arm
   makes it due through an accepted delivery the hook already knows (a delivery GitHub lists late,
   sent before the arm's accepted delivery).
+- `settle_listed`: close as `settled` the open gaps whose delivery the route refused for good in a later attempt
+  (`SETTLED`), with that refusal's reason, which the table's CHECK asks of `settled`; it returns the reasons they had
+  while open, by which the hook's counts move.
 - `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
   cursor `stored_seq` in the order they arrived, with the listing and the arrival of each one that was asked for;
   `set_stored` moves the cursor.
-- The redelivery's statements (S1c) are `agent_hub.deliveryledger.askstore`'s.
+- The statements of the redelivery (S1c) and of the read of a lost delivery's content are
+  `agent_hub.deliveryledger.askstore`'s.
 - `close_expired`, `close_for_import`, `close_signature_for_import`: close what GitHub no longer lists or what an import
   replaces.
 - `save_walk`, `end_walk`, `import_done`, `failed`, `count_open`: the hook's row.
@@ -210,6 +214,39 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
         },
     ).fetchall()
     return [str(row[0]) for row in rows]
+
+
+SETTLE_LISTED = (
+    "WITH o AS (SELECT g.id, g.reason AS was, t.re FROM unnest(%(ids)s::text[], %(reasons)s::text[],"
+    " %(attempts)s::bigint[], %(ats)s::timestamptz[]) AS t(d, re, at, da)"
+    " JOIN hub.gh_delivery_gap g ON g.hook = %(hook)s AND g.delivery_id = t.d"
+    " WHERE g.closed_at IS NULL AND t.at IS DISTINCT FROM g.attempt_id AND t.da >= g.delivered_at"
+    " AND NOT EXISTS (SELECT 1 FROM hub.github_delivery_raw r WHERE r.delivery_id = t.d))"
+    " UPDATE hub.gh_delivery_gap g SET reason = o.re, closed_at = %(now)s, closed_by = 'settled' FROM o"
+    " WHERE g.id = o.id AND g.closed_at IS NULL RETURNING o.was"
+)
+
+
+def settle_listed(connection: Any, hook: str, attempts: Iterable[Attempt], now: datetime) -> list[str]:
+    """Close as `settled`, with the reason of the refusal, the open gaps of the hook whose delivery the route refused
+    for good in one of the listed `attempts` after the one the gap opened with (module docstring); the reasons the gaps
+    had while they were open. A delivery the hub stored meanwhile is `close_stored`'s."""
+    refused: dict[str, Attempt] = {}
+    for attempt in attempts:  # newest first: a delivery keeps its newest refusal
+        if attempt.status_code in SETTLED:
+            refused.setdefault(attempt.delivery_id, attempt)
+    if not refused:
+        return []
+    found = list(refused.values())
+    params = {
+        "hook": hook,
+        "now": now,
+        "ids": [a.delivery_id for a in found],
+        "reasons": [SETTLED[a.status_code] for a in found],
+        "attempts": [a.id for a in found],
+        "ats": [a.delivered_at for a in found],
+    }
+    return [str(row[0]) for row in connection.execute(SETTLE_LISTED, params).fetchall()]
 
 
 CLOSE_STORED = (

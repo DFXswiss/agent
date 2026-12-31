@@ -378,6 +378,49 @@ def test_a_hub_that_compares_no_webhook_or_misses_one_proves_nothing(
     assert scene.load() is None  # more than are looked through
 
 
+@pytest.mark.parametrize(
+    "event", ["check_run", "status", "workflow_run", "pull_request_review", "push", "pull_request", None]
+)
+def test_an_open_gap_holds_the_pull_requests_of_its_repository_alone(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch, event: str | None
+) -> None:
+    """A lost check run, review or push of repository A, and of any other fact of a merge, holds the builds of A until
+    its gap is closed and none of another repository on the same webhook. Red before 2026-12-31: every open gap held
+    every build of the hub."""
+    other = checks.REPO_ID + 1
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, event, repository=other)
+    assert scene.held().whole  # the pull request of the scene is of another repository than the gap
+    scene.execute("UPDATE hub.gh_delivery_gap SET repository_id = %s", checks.REPO_ID)
+    assert scene.load() is None  # and here of the same one
+    scene.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored'")
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 0")
+    assert scene.held().whole
+
+
+def test_an_open_gap_that_names_no_repository_holds_every_pull_request(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "check_run", repository=None)
+    assert scene.load() is None
+    with scene.stored.desk.hub.pool.connection() as connection:
+        for repository in (checks.REPO_ID, checks.REPO_ID + 1):
+            assert mirrored.gapless(connection, (HOOK,), repository, scene.clock()) is None
+
+
+def test_more_open_gaps_than_are_looked_through_hold_every_repository(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when every gap known names another repository: above the bound nobody looks at which ones they are."""
+    scene = Scene(stored, monkeypatch, State())
+    gap(scene, "check_run", repository=checks.REPO_ID + 1)
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = %s", ledger.MAX_MISSING)
+    assert isinstance(scene.load(), mirrored.Mirrored)
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = %s", ledger.MAX_MISSING + 1)
+    assert scene.load() is None
+
+
 def test_an_open_reason_of_the_pull_request_proves_nothing(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     scene = Scene(stored, monkeypatch, State())
     # two deliveries of one second that contradict each other: the mirror cannot say which one holds

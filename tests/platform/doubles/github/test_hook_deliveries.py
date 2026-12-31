@@ -85,6 +85,24 @@ def test_the_list_pages_with_a_cursor_and_keeps_three_days() -> None:
     assert hooks.page(999, None, 2, now) == ([], None)
 
 
+def test_the_content_of_a_listed_attempt() -> None:
+    hooks = HookLedger()
+    hooks.configure(APP_ID, "https://hub.invalid/hook", SECRET)
+    _seen, sink = recorder(502)
+    sent = hooks.send(APP_ID, "ping", ping(), sink=sink, now=NOW)
+    late = hooks.send(APP_ID, "ping", ping(), sink=sink, now=NOW, listed=False)
+    assert sent is not None
+    assert late is not None
+    found = hooks.content(APP_ID, sent.id, NOW)
+    assert found is not None
+    assert {**found, **sent.item()} == found  # the fields of the list are all there
+    assert found["request"] == {"headers": sent.delivery.headers, "payload": ping()}
+    assert found["url"] == "https://hub.invalid/hook"
+    assert hooks.content(APP_ID, late.id, NOW) is None
+    assert hooks.content(APP_ID, sent.id, NOW + hookdeliveries.WINDOW_SECONDS + 1) is None
+    assert hooks.content(999, sent.id, NOW) is None
+
+
 def test_a_dropped_delivery_a_late_one_and_a_deactivated_hook() -> None:
     hooks = HookLedger()
     seen, sink = recorder()

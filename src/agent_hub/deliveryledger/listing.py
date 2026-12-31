@@ -14,7 +14,8 @@ permission "Webhooks", the credential of an exception from E-62 and KM-36 that i
 
 - `Source`: one webhook the hub may list - its key (`hook`), its `kind`, the `identity` GitHub counts its requests
   against (`app:<App ID>`, the App's JWT), `page(cursor)`, `redeliver(attempt_id)` (GitHub's `Answered` to the
-  redelivery of one attempt), `address()` (the URL the webhook posts to) and `budget(now)`, the points of the App's own
+  redelivery of one attempt), `content(attempt_id)` (GitHub's `Answered` and the body of its answer to the read of one
+  attempt), `address()` (the URL the webhook posts to) and `budget(now)`, the points of the App's own
   limit its last answer left (0 while a rate limit holds the source, None while unknown). A source sends through a
   counted client of the hub
   (`agent_hub.github_calls`, ADR-2032 S0), turns every failure to send into `Failed` with a code, never an exception of
@@ -24,6 +25,9 @@ permission "Webhooks", the credential of an exception from E-62 and KM-36 that i
   (`hook_missing` for `404`, `unauthorized` for `401`, `rate_limited` for `403`/`429`, `cursor_refused` for
   `400`/`422`, GitHub's answer to a cursor it no longer takes, `invalid_answer` otherwise).
   An attempt whose fields are not GitHub's forms is left out; a field that is no event or action name is None.
+- `content_of`: the content of one attempt (`GET /app/hook/deliveries/{id}`, `delivery_path`, with the App's JWT; the
+  amendment of ADR-2032 of 2026-12-31): the delivery ID (`guid`), the headers GitHub sent and the payload, which GitHub
+  answers as parsed JSON and not as the bytes it signed; None when the answer holds no payload.
 - `answered`: GitHub's answer to a redelivery as the ledger needs it (`Answered`): the status, when GitHub says to try
   again (`Retry-After` in seconds, or the reset of a limit whose `x-ratelimit-remaining` is 0) and whether it is a rate
   limit (every `429`, and a `403` naming a wait or no points left; the header names are lower case).
@@ -41,7 +45,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
 
 PER_PAGE = 100
@@ -81,6 +85,35 @@ class Answered:
 def attempts_path(attempt_id: int) -> str:
     """The redelivery of the App webhook's attempt `attempt_id`."""
     return f"{DELIVERIES_PATH}/{attempt_id}/attempts"
+
+
+def delivery_path(attempt_id: int) -> str:
+    """The App webhook's attempt `attempt_id` with its content."""
+    return f"{DELIVERIES_PATH}/{attempt_id}"
+
+
+@dataclass(frozen=True)
+class Content:
+    """The content of one attempt (`content_of`): its delivery ID, the headers GitHub sent, names in lower case, and
+    the payload."""
+
+    delivery_id: str
+    headers: dict[str, str]
+    payload: dict[str, Any]
+
+
+def content_of(body: bytes) -> Content | None:
+    """The content of GitHub's answer to the read of one attempt, None when it holds none (module docstring)."""
+    try:
+        found = json.loads(body)
+    except (ValueError, RecursionError):
+        return None
+    request = found.get("request") if isinstance(found, dict) else None
+    headers, payload = (request.get("headers"), request.get("payload")) if isinstance(request, dict) else (None, None)
+    if not isinstance(headers, dict) or not isinstance(payload, dict) or not isinstance(found.get("guid"), str):
+        return None
+    sent = {name.lower(): value for name, value in headers.items() if isinstance(value, str)}
+    return Content(found["guid"], sent, payload)
 
 
 def _digits(value: str | None) -> int | None:
@@ -170,6 +203,10 @@ class Source(Protocol):
 
     def redeliver(self, attempt_id: int) -> Answered:
         """GitHub's answer to the redelivery of attempt `attempt_id` (module docstring)."""
+        ...
+
+    def content(self, attempt_id: int) -> tuple[Answered, bytes]:
+        """GitHub's answer to the read of attempt `attempt_id` and its body (`content_of`)."""
         ...
 
     def address(self) -> str | None:

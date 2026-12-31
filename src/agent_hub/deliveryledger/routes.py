@@ -12,15 +12,14 @@ and its open gaps by reason, and since S1c its redelivery state (`redelivery`: `
 GitHub last named the hook's address, and `held_until` while a rate limit, refusal or GitHub error holds its asks); the
 newest open gaps of every hook (`gaps`, at most `store.MAX_GAPS`, `truncated` when older ones were left out), each with
 GitHub's recorded answer of the route (`http_status`), the redeliveries asked for it (`asks`) and when the next one is
-due (`ask_at`, absent when none will be asked); and the redelivery budget of each identity (`budgets`: its hour and the
-asks of this and the last hour). A hook is healthy when its list was compared within
-`ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and no
-import was asked for within `ledger.IMPORT_SECONDS`; the reasons are
-`not_compared`, `list_failed`, `missing` (open `failed` gaps), `signature` (open `signature` gaps: the hook's secret is
-wrong), `unstored` (open gaps of deliveries GitHub lists as answered `2XX` that the hub does not hold) and `import`
-(`budget_unknown` in the contract is an older hub's: a missing reading of the App's budget slows nothing, `ledger`'s
-module docstring). The other signals of section 5.1 (the lag by event time, the echo of own writes) come with later
-packages and are not part of it.
+due, or after the last of them the read of its content (`ask_at`, absent when neither is); and the redelivery budget of
+each identity (`budgets`: its hour and the asks of this and the last hour). A hook is healthy when its list was compared
+within `ledger.COMPARED_SECONDS` (signal 1 of the plan's section 5.1), no list request failed since, no gap is open and
+no import was asked for within `ledger.IMPORT_SECONDS`; the reasons are `not_compared`, `list_failed`, `missing` (open
+`failed` gaps), `signature` (open `signature` gaps: the hook's secret is wrong), `unstored` (open gaps of deliveries
+GitHub lists as answered `2XX` that the hub does not hold) and `import` (`budget_unknown` in the contract is an older
+hub's: a missing reading of the App's budget slows nothing, `ledger`'s module docstring). The other signals of section
+5.1 (the lag by event time, the echo of own writes) come with later packages and are not part of it.
 
 While the switch `github_mirror` is on as well, the answer carries the figures of the mirror's projector and comparison
 as `mirror` (ADR-2032 S3a, `agent_hub.ghmirror.figures.Figures.as_dict`, two more statements: the projector's
@@ -32,8 +31,9 @@ state of a rebuild. While `github_mirror` is off the key is absent and no statem
 leaves out every value it does not have (`newest_delivery_at`).
 
 An open gap closes `stored` when its delivery arrives: through the hub's own redelivery while the switch
-`github_delivery_redelivery` is on (S1c, `agent_hub.deliveryledger.redelivery`), or a person's redelivery from
-GitHub's list (GitHub sends a failed delivery once and does not retry it); else `expired` after GitHub's three days.
+`github_delivery_redelivery` is on (S1c, `agent_hub.deliveryledger.redelivery`), after the last of them through the read
+of its content, or through a person's redelivery from GitHub's list (GitHub sends a failed delivery once and does not
+retry it); `settled` when the route refuses it for good; else `expired`, once GitHub has it no more.
 """
 
 from __future__ import annotations

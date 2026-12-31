@@ -19,6 +19,8 @@ sends one again on request (`POST /app/hook/deliveries/{id}/attempts`). The doub
   or `404` for an attempt the hook does not list (unknown, or older than the three days) and `422` while the hook is
   not active. `refuse` makes the next redeliveries answer that status instead (a test's refusal), `requests` counts
   every redelivery asked.
+- `content`: one listed attempt with the request GitHub sent (`GET /app/hook/deliveries/{id}`, ADR-2032 amendment of
+  2026-12-31): the fields of the list, the headers and the payload as JSON; `404` for an attempt the hook does not list.
 
 The sink is a function `(url, headers, body) -> status` (`http_sink` posts with the standard library; a test passes
 one that posts to the hub it runs in process).
@@ -153,6 +155,22 @@ class HookLedger:
         status = 0 if drop else sink(hook.url, delivery.headers, delivery.body)
         return self._record(hook, self._attempt(delivery, payload, now, status, listed=listed))
 
+    def _listed(self, hook: AppHook | None, attempt_id: int, now: int) -> Attempt | None:
+        """The attempt `attempt_id` while the hook lists it; the caller holds the lock."""
+        attempts = [] if hook is None else hook.attempts
+        since = now - WINDOW_SECONDS
+        return next((a for a in attempts if a.id == attempt_id and a.listed and a.delivered_at >= since), None)
+
+    def content(self, app_id: int, attempt_id: int, now: int) -> dict[str, Any] | None:
+        """The listed attempt `attempt_id` with its content (module docstring), None for `404`."""
+        hook = self.hook(app_id)
+        with self._lock:
+            found = self._listed(hook, attempt_id, now)
+        if hook is None or found is None:
+            return None
+        sent = {"headers": dict(found.delivery.headers), "payload": json.loads(found.delivery.body)}
+        return {**found.item(), "url": hook.url, "request": sent, "response": {"headers": {}, "payload": ""}}
+
     def redeliver(self, app_id: int, attempt_id: int, *, sink: Sink, now: int, drop: bool = False) -> int:
         """Send the delivery of the listed attempt `attempt_id` again (module docstring); GitHub's status. `drop`
         records the new attempt as failed without posting."""
@@ -160,14 +178,7 @@ class HookLedger:
         with self._lock:
             self.requests += 1
             refused = self.refuse
-            found = next(
-                (
-                    a
-                    for a in ([] if hook is None else hook.attempts)
-                    if a.id == attempt_id and a.listed and a.delivered_at >= now - WINDOW_SECONDS
-                ),
-                None,
-            )
+            found = self._listed(hook, attempt_id, now)
         if refused is not None:
             return refused
         if hook is None or found is None:

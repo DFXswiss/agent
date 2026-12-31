@@ -63,7 +63,8 @@
     "writer": [
       "a gap is appended once and closed once, never deleted (E-66, ADR-2032 S1a): the writer updates only",
       "closed_at and closed_by and, since S1c, the redelivery's cursor asks, asked_at, ask_at and ask_pending, whose every",
-      "answer gh_redelivery keeps, by column grants, which has_table_privilege does not count as UPDATE"
+      "answer gh_redelivery keeps, and since 20261231101500_github_delivery_gap_reason the reason with the closing of a",
+      "gap whose delivery the hub refused later, by column grants, which has_table_privilege does not count as UPDATE"
     ]
   }
 }

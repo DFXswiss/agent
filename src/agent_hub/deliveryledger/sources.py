@@ -1,13 +1,14 @@
 """The webhooks whose list of deliveries this hub compares (ADR-2032 S1, decision O-3 of the plan).
 
 The hub lists only the webhook of a GitHub App it holds the key of, with that App's JWT, which needs no permission (plan
-section 7), and asks its redelivery and reads its address the same way (S1c):
+section 7), and asks its redelivery, reads its address (S1c) and reads the content of a lost delivery (amendment of
+2026-12-31) the same way:
 
 - the App of the installation this hub reads with (`github_access.installation_of`, the reader App of the provisioning
   record), through `github_access.AppHookDeliveries` (counted as `github_calls.INSTALLATION`);
 - the one App of DFX Agent while its provider is verified (`dfx_app.shared.current()`, `ready`), through
-  `DfxAppProvider.hook_page`, `hook_redeliver` and `hook_address` (counted as `github_calls.DFX_APP`), under the
-  provider's rate guard.
+  `DfxAppProvider.hook_page`, `hook_redeliver`, `hook_content` and `hook_address` (counted as `github_calls.DFX_APP`),
+  under the provider's rate guard.
 
 **The kinds of a hook, in this one place.** A hook's key is `<kind>:<key>` and its kind is the key's prefix (the
 tables' CHECK holds both together): `app` for the webhook of a GitHub App (`app:<App ID>`; each App has one webhook,
@@ -19,8 +20,9 @@ bounds are per identity).
 `organization_hooks` is the one place for the owners' webhooks. It holds none: their list and redelivery need the
 organization permission "Webhooks" at write, the credential of an exception from E-62 and KM-36 that is not granted
 (ADR-2032 decision O-3 as amended on 2026-12-23, ADR-1759 section 3); until KONZEPT E-62 names that exception the
-permission is not set and nothing that needs it is built. The job, the tables and the route take an `owner:` hook as
-they take an `app:` hook.
+permission is not set and nothing that needs it is built, the read of a delivery's content
+(`GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`) included. The job, the tables and the route take an
+`owner:` hook as they take an `app:` hook.
 """
 
 from __future__ import annotations
@@ -63,6 +65,9 @@ class ProviderHook:
 
     def redeliver(self, attempt_id: int) -> listing.Answered:
         return _provider_call(lambda: self._provider.hook_redeliver(attempt_id))
+
+    def content(self, attempt_id: int) -> tuple[listing.Answered, bytes]:
+        return _provider_call(lambda: self._provider.hook_content(attempt_id))
 
     def address(self) -> str | None:
         return _provider_call(self._provider.hook_address)
