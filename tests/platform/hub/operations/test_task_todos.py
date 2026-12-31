@@ -676,13 +676,15 @@ def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> N
     _finish_running(ops, session)
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
+    # the next turn settles the to-do and reports again: at rest the first report would book the task at once
+    ops.hub.clock.advance(1)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     _done(ops, session, todo["id"])
     _finish_running(ops, session)
     body, booked = _register(ops, session, "task.complete", task_todo={})
     assert "todo" not in booked
     ops.finish(body["operation_id"])
-    seq = ops.outbox.position() + 1
-    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     _end_turn(ops, session)
     assert _state(ops, task) == "closed"
 

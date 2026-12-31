@@ -155,10 +155,11 @@ def test_a_task_reopened_after_its_last_merge_closes_after_its_next_turn(ops: Op
     client = ops.fleet.client(ops.device)
     link = client.post("/v1/device/pr-links", json={"session_id": session, "epoch": 1, "tag": TAG})
     assert link.status_code == 200, link.text
+    _turn(ops, session)
     outcome = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": "merged", "at": format_time(ops.hub.clock())}
     assert client.post("/v1/device/pr-outcomes", json={"items": [outcome]}).status_code == 200
-    _turn(ops, session)
-    assert _pass(ops) == 1  # the rule of the ended pull requests, at once
+    assert _closed(ops, task)  # the rule of the ended pull requests, with the report itself
+    ops.desk.transition(session, "stopped")
     browser = ops.scene.writer.browser
     ops.hub.clock.advance(1)
     assert browser.put(f"/v1/tasks/{task}/fields", json={"status": "inProgress"}).status_code == 200
