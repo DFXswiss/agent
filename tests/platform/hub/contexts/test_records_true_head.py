@@ -517,8 +517,8 @@ def test_a_task_of_an_admin_waits_for_the_true_head_as_well(ops: Ops) -> None:
 
 
 def core(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str, DirtyQueue]:
-    """Core pull request #7 at `HEAD`, reconciled and read a minute ago by the hub's clock (a later read of the row would
-    keep the reader's next one out, `pulls.store.write_pull`); its session and the reader's queue."""
+    """Core pull request #7 at `HEAD`, reconciled and read a minute ago by the hub's clock (a later read of the row
+    would keep the reader's next one out, `pulls.store.write_pull`); its session and the reader's queue."""
     task, session = ops.session()
     repo = seed(ops, task)
     ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock() - timedelta(minutes=1))
