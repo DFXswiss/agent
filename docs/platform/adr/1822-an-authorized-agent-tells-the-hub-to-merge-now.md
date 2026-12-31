@@ -7,6 +7,7 @@ It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): `pr merge` of a draft names its step out of draft, `pr ready`, which hands it to the pull request's task; a platform session asks for its own task's merge with `github.merge`, while `pr merge` itself stays refused to an agent acting as a session.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): after a refusal the person can merge past the named blockers on the pull request's page, through their own GitHub account; `pr merge` itself never does and keeps every condition.
 Amended on 2026-12-29: an admin needs no grant for a base that is no release branch, and a refused `no_grant` names one step ([amendment](#amendment-of-2026-12-29-one-step-after-no_grant)).
+Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): the order to merge is no release of a change of rules documents; `pr release-rules` passes that on, for an admin of the repository and one head.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

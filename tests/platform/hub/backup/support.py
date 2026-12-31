@@ -1489,6 +1489,14 @@ class Estate:
                 (new_id(), org, self.task, core_repo, now),
             ),
             (
+                # a release of a pull request that changes rules documents, passed on by an agent of a session, every
+                # column filled (20261231140500_rules_release, ADR-4767)
+                "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id,"
+                " role_read_at, agent_id, session_id, released_at) VALUES (%s, %s, %s, 7, repeat('b', 40), %s, 101,"
+                " %s, %s, %s, %s)",
+                (new_id(), org, core_repo, writer.id, now, new_id(), new_id(), now),
+            ),
+            (
                 # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of
                 # 2026-12-29), numbered by its sequence, which the restore continues after the highest ID
                 "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked,"

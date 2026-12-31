@@ -19,6 +19,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 The executor also checks that the session's workgroup or the asking person may write to the repository.
 Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
 Amended on 2026-12-31 (#4680, section 4, "The base is taken in"): beside the merge the executor sends one more write, GitHub's merge of the base into the head of a finished pull request that is only behind.
+Amended by [ADR-4767](4767-rules-documents-change-alone-and-with-an-admins-release.md) (2026-12-31): no grant covers a change of rules documents, and the executor asks for the two conditions on them by itself before every write.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -162,7 +163,7 @@ What existed before this decision:
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After an unclear answer the request waits longer with every attempt before it is taken again: 1, 2 and 4 minutes (`executor._LONGER`, amended by #4697), so an outage of some minutes does not use up its attempts within seconds.
-- After three attempts, and only after that read found no merge, the request ends `failed`: with `unclear` when GitHub gave the last write no clear answer, else with `attempts_exhausted`.
+- After three attempts, and only after that read found no merge, the request ends `failed`: with `unclear` when GitHub gave the last write no clear answer, with `read_failed` when the reads after that write failed until the last one, else with `attempts_exhausted`.
 - When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after the same wait, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
 - An end with `unclear` or `read_failed` says nothing about the head, so auto-merge does not count it and orders the head again (`requests.PASSING_ENDS`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10 point 6).
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
@@ -353,7 +354,7 @@ What existed before this decision:
   What the hub keeps says which those are (`basestate.COVERED`), so no account and no branch is named in the code and nobody fills in a setting for it:
   - a task created the pull request (its row of the role `created`), whatever GitHub account its session acted with, so another account changes nothing;
     the row counts only while it is proven to be the creation of the present pull request (`admins.creation_counts`), so a foreign author stays foreign when the repository was replaced under the same name;
-  - or its author is the platform's own App (`dfx_app.json`), or the confirmed account of a merge owner ([ADR-695](695-auto-merge-per-task-and-pull-request.md), `owners.ACCOUNT`);
+  - or its author is the platform's own App (`dfx_app.json`), or the confirmed account of a merge owner ([ADR-695](695-auto-merge-per-task-and-pull-request.md), `owners.AUTHOR`);
   - and its base is no release branch of the organization (`hub.org_release_branches`; without that row the rule reaches nothing).
 
   Other authors and the repositories outside the core list keep the rule of before.
@@ -413,7 +414,7 @@ What existed before this decision:
 - **Nobody waits for one that waits**: after a request that only waits here the same pass takes the next one of the base, six at most.
 - **It goes on at once**: the end of an operation or of a conflict order, new facts of a head and a place that becomes free begin the executor's next pass while a request waited within the last 30 minutes (`merging.basewait`, in memory).
   Without a waiting request nothing begins, and after a restart the pass every 10 seconds finds what is due.
-- **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10).
+- **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).
 - **Audit**: each base merge is a row `pr.merge_request` with its reason, the head, the base tip and its count (`head_sha`, `base_tip`, `base_round`).
 
   | Reason | The request | What the hub does |

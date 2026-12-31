@@ -161,6 +161,13 @@ def review2_too_early(work: Work, repo: Repo) -> list[str]:
 # --- steps ---
 
 
+def longest_idle(work: Work) -> float:
+    """The longest stretch in which nobody did the work the hub names, in seconds; 0 when it was from its begin to its
+    end the wait for ended checks, whose own and lower bound judges it, so that one cause breaks one limit."""
+    missed = (work.longest_missed, work.began.get("missed"))
+    return 0 if missed == (work.longest_idle, work.began.get("idle")) else work.longest_idle
+
+
 def steps(work: Work, repo: Repo) -> list[str]:
     """The limits one pull request broke."""
     name = f"{work.name} #{work.number}"
@@ -173,8 +180,8 @@ def steps(work: Work, repo: Repo) -> list[str]:
         found.append(f"merged without what it needs: {name}: {why}")
     if work.longest_unnamed > UNNAMED_MINUTES * 60:
         found.append(f"waits without a named reason: {name}: {work.longest_unnamed / 60:.0f} minutes")
-    if work.longest_idle > IDLE_MINUTES * 60:
-        found.append(f"nobody does the work the hub names: {name}: {work.longest_idle / 60:.0f} minutes")
+    if (idle := longest_idle(work)) > IDLE_MINUTES * 60:
+        found.append(f"nobody does the work the hub names: {name}: {idle / 60:.0f} minutes")
     if work.longest_missed > MISSED_MINUTES * 60:
         found.append(f"waits for ended checks: {name}: {work.longest_missed / 60:.0f} minutes")
     for (run, _head), count in Counter((one[1], one[2]) for one in work.reviewed).items():
@@ -286,7 +293,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     its times are shown and not judged (`slow`)."""
     own = [line for work in works for line in steps(work, repo)]
     unnamed = max((work.longest_unnamed for work in works), default=0) / 60
-    idle = max((work.longest_idle for work in works), default=0) / 60
+    idle = max((longest_idle(work) for work in works), default=0) / 60
     missed = max((work.longest_missed for work in works), default=0) / 60
     missed_lines = tuple(line for line in own if line.startswith("waits for ended checks"))
     unnamed_lines = tuple(line for line in own if line.startswith("waits without "))
@@ -329,7 +336,7 @@ def first_cause(result: Mapping[str, Any], works: Sequence[Work], lines: Sequenc
         name = f"{work.name} #{work.number}"
         if work.longest_unnamed > UNNAMED_MINUTES * 60:
             timed.append((work.began.get("unnamed", 0), f"{name} begins to wait without a named reason"))
-        if work.longest_idle > IDLE_MINUTES * 60:
+        if longest_idle(work) > IDLE_MINUTES * 60:
             timed.append((work.began.get("idle", 0), f"{name} begins to wait for named work nobody does"))
         if work.longest_missed > MISSED_MINUTES * 60:
             timed.append((work.began.get("missed", 0), f"{name} begins to wait for ended checks"))

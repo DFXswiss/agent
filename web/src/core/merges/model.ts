@@ -331,6 +331,8 @@ export const RULES = [
   'pr_text',
   'merge_criteria',
   'protected_path',
+  'rules_mixed',
+  'rules_release',
   'merge_method',
   'approvals',
   'named_checks',

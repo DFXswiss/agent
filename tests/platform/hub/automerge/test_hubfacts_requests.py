@@ -21,10 +21,14 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import heldchecks, hubfacts
+from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import migrations
 from agent_hub.automerge.store import PROTECTED_PATHS
-from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, Switches
+from agent_hub.features import GITHUB_MIRROR, GITHUB_MIRROR_CHECKS_MODEL, HUB_PR_ORCHESTRATION, Switches
 from agent_hub.ghmirror import ci
+from agent_hub.prflow import facts as assessments
+from agent_hub.prflow import jobs, store
+from agent_hub.prflow.routes import Chain
 from agent_hub.pulls import derive
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer, carries_code
 from tests.platform.hub.automerge import support
@@ -34,6 +38,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.ghmirror import test_checks as mirror
 from tests.platform.hub.ghmirror.support import Sent
+from tests.platform.hub.prflow.test_live import Assessing
 from tests.platform.hub.seeding import storing
 
 REPO, HEAD, BASE = parity.REPO, parity.HEAD, parity.BASE
@@ -250,6 +255,73 @@ def test_the_counted_requests_of_a_build(stored: Desk) -> None:
     # the workflow runs alone: without the ledger nothing shows a lost one
     assert step(DONE, FLOWED) == [f"/repos/{REPO}/actions/runs"]
     assert (tuple(before), tuple(after)) == (BEFORE, AFTER)
+
+
+# the triage of a pull request no task leads
+
+PLANNED = Switches("dev", frozenset({HUB_PR_ORCHESTRATION}))
+"""The switch of the hub's planner, which decides on every pull request."""
+FAILED = [{"title": None, "message": "Process completed with exit code 1."}]
+CANCELLED = [{"message": "The run was canceled by @dev-one."}, {"message": "The operation was canceled."}]
+
+
+def red_world(conclusion: str, notes: list[dict[str, Any]]) -> parity.World:
+    """GitHub with the draft whose one light run ended red, with these annotations."""
+    run = mirror.run(1, "completed", 4, conclusion=conclusion)
+    flow = mirror.workflow_run(1, "completed", 4, conclusion=conclusion, suite=500, pulls=(NUMBER,))
+    found = world(run, flows=(flow,))
+    found.answers[f"/repos/{REPO}/check-runs/1/annotations"] = notes
+    return found
+
+
+def without_a_task(stored: Desk, commit: str) -> None:
+    """No open task is linked to the pull request, and a finished measuring run wrote it at `commit`."""
+    stored.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now()")
+    stored.desk.execute(
+        "UPDATE hub.core_pull SET created_at = now() - interval '1 day' WHERE repo_id = %s", str(stored.repo)
+    )
+    stored.desk.execute(
+        "INSERT INTO hub.measuring_run (id, org_id, repo_id, head, lists, night, state, commit_sha, number, created_at,"
+        " ended_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, '2026-12-27', 'done', %s, %s, now(), now())",
+        stored.desk.org, str(stored.repo), "d" * 40, ["e" * 40, "f" * 40], commit, NUMBER,
+    )  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "notes", "rerun"), [("failure", FAILED, [[900, 1]]), ("cancelled", CANCELLED, [])]
+)
+@pytest.mark.parametrize("whose", ["measured", "unled"])
+def test_the_planner_re_runs_a_red_run_of_a_pull_request_without_a_task_on_its_built_triage(
+    stored: Desk, whose: str, conclusion: str, notes: list[dict[str, Any]], rerun: list[list[int]]
+) -> None:
+    """From GitHub's answers over the build to the planned intent, for the pull request of a measuring run and, once
+    somebody moved its head, for one no task leads (ADR-1921). Red before: only the pull request of a task in the mode
+    `coordinator` got a triage, so the planner never re-ran either; one a person cancelled stays as it is."""
+    without_a_task(stored, HEAD if whose == "measured" else OTHER)
+    stored.context.config = SimpleNamespace(features=PLANNED)
+    _spent, kept = stored.build(GitHub(red_world(conclusion, notes)))
+    assert kept["triage"] == {"stale": 0, "red": True, "checks": "failure", "rerun": rerun, "going": False}
+    now = datetime.now(UTC)
+    found = assessments.assessment_of(
+        hubfacts.facts_of(hubfacts.Kept(stored.repo, NUMBER, HEAD, kept, True, ()), Conditions()), now, kept
+    )
+    assert (found.light, found.light_rerunnable) == ("failed", bool(rerun))
+    known = {STORED: Chain.of(("develop", "staging", "main"))}
+    with stored.desk.hub.pool.connection() as connection:
+        pull = store.read_pull(connection, stored.repo, NUMBER)
+        assert pull is not None
+        assert (pull.measured, pull.unled) == (whose == "measured", True)
+        assessor = Assessing(found)
+        jobs.decide(connection, stored.repo, NUMBER, now=now, known=known, budget=10, assessor=assessor)
+    planned = stored.desk.rows("SELECT kind FROM hub.core_pull_intent WHERE kind <> 'status'")
+    assert planned == ([("ci_rerun",)] if rerun else [])
+
+
+def test_no_triage_is_read_for_a_pull_request_nothing_decides_on(stored: Desk) -> None:
+    """Without the planner only the coordinator reads the triage, and no task of this one is in its mode."""
+    _spent, kept = stored.build(GitHub(red_world("failure", FAILED)))
+    assert kept["red_checks"] is True
+    assert "triage" not in kept
 
 
 # a file a repository does not have
