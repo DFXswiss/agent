@@ -9,6 +9,7 @@ prints them."""
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -19,7 +20,10 @@ from agent_hub.attention import store
 from agent_hub.attention.derive import (
     AGENT_STATES,
     CATEGORIES,
+    OVERVIEW,
     SINCE_KINDS,
+    SITUATIONS,
+    WORK_STATES,
     agent_state,
     next_action,
     waiting_action,
@@ -28,6 +32,8 @@ from agent_hub.attention.derive import (
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from agent_platform import diagnose
+from agent_platform import tasks as tool_tasks
 from tests.platform.hub.attention.support import Situation, attention_frames
 
 SHARED = Path(__file__).resolve().parents[4] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
@@ -229,6 +235,79 @@ def test_every_row_of_a_task_list_carries_its_record(situation: Situation) -> No
     assert listed.json()["items"][0]["attention"]["situation"] == "answer"
     task = situation.scene.writer.browser.get(f"/v1/tasks/{asked}").json()
     assert task["attention"]["overview"] == "waiting"
+
+
+def _told(situation: Situation, task: str) -> dict[str, Any]:
+    """What every surface says of the only task of the org: its page and `task show`, the lists it stands in, the
+    counters it counts in and the finding of `diagnose --task`."""
+    browser, org = situation.scene.writer.browser, situation.desk.org
+
+    def get(path: str, **params: str) -> dict[str, Any]:
+        response = browser.get(path, params=params)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    answer = get(f"/v1/tasks/{task}")
+    row, record = answer["task"], answer["attention"]
+    [listed] = _tasks(situation)
+    assert listed["attention"] == record
+    counts, summary = get(f"/v1/orgs/{org}/tasks/counts"), get(f"/v1/orgs/{org}/attention/summary")
+    overviews = [name for name in OVERVIEW if get(f"/v1/orgs/{org}/attention", overview=name)["items"]]
+    situations = [name for name in SITUATIONS if get(f"/v1/orgs/{org}/attention", situation=name)["items"]]
+    named = {f"open_{name}" for name in (*overviews, *situations)}
+    assert {name for name, number in summary.items() if number and name.startswith("open_")} == {*named, "open_total"}
+    states = [name for name in WORK_STATES if _tasks(situation, work_state=name)]
+    for group, names in (("by_work_state", states), ("by_overview", overviews), ("by_situation", situations)):
+        assert [name for name, number in counts[group].items() if number] == names, group
+    finding = diagnose.WAKE_RECORDS.get(record["reason"]) or diagnose.STANDS.get(str(diagnose.hub_next(answer)))
+    return {
+        "page": (record["work_state"], record["overview"], record["situation"]),
+        "lists": (*states, *overviews, *situations),
+        "state": tool_tasks.record_field(row, record, "agent_state"),
+        "next": tool_tasks.standstill(row, record)["hub_next"],
+        "finding": finding or "task_running",
+    }
+
+
+WAITS = ("noagent", "no_agent", "paused")
+WORKS = ("working", "working", "working")
+
+
+@pytest.mark.parametrize("column", ["github_wait_until", "retry_until"])
+def test_every_surface_tells_the_same_of_a_wait_and_of_the_work_beside_it(situation: Situation, column: str) -> None:
+    """KONZEPT E-106: one stored derivation, so the page, the lists, the counters, the tool and diagnose agree."""
+    task, session = situation.working()
+    until = situation.hub.clock() + timedelta(hours=1)
+    write = f"UPDATE hub.session SET {column} = %s WHERE id = %s"
+    situation.desk.execute(write, until, session)
+    situation.refresh(task)
+    works = {"page": WORKS, "lists": WORKS, "state": "working", "next": "works", "finding": "task_running"}
+    assert _told(situation, task) == works
+    situation.step(session, "idle")
+    situation.desk.execute(write, until, session)
+    situation.refresh(task)
+    waits = {"page": WAITS, "lists": WAITS, "state": "paused", "next": "continues", "finding": "task_continues"}
+    assert _told(situation, task) == waits
+
+
+@pytest.mark.parametrize(
+    ("reason", "step", "finding"),
+    [
+        ("quota_wait", "continues", "task_continues"),
+        ("urgency_hold", "continues", "task_continues"),
+        ("wake_pending", "continues", "task_waking"),
+        ("wake_unknown", "unknown", "task_wake_unknown"),
+    ],
+)
+def test_every_surface_tells_the_same_of_the_other_waits(
+    situation: Situation, reason: str, step: str, finding: str
+) -> None:
+    wg, owner = situation.desk.wg, situation.scene.writer.id
+    task = situation.insert_task(wg, owner, state="idle")
+    situation.insert_record(task, wg, owner, ("blocked", reason), situation.hub.clock())
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = %s WHERE task_id = %s", step, task)
+    waits = {"page": WAITS, "lists": WAITS, "state": "paused", "next": step, "finding": finding}
+    assert _told(situation, task) == waits
 
 
 def test_a_choice_of_device_sends_the_record_again(situation: Situation, published: MemoryPublisher) -> None:
