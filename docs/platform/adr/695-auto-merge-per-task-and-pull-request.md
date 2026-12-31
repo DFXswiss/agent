@@ -362,6 +362,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
    again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
    owner sees it on the task.
+   Amended by #4697: that end is the head's, so a new head is decided anew (`store.Link.moved`); an `off` a person set stays.
+   Attempts GitHub gave no clear answer to (a server error, a timeout, a rate limit) say nothing about the head and count nothing: the hub orders the same facts again, and its executor waits between its writes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4).
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
    So is every new head or new first missing condition of a waiting
@@ -406,7 +408,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
-   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped until a person sets it again (section 7).
+   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped for that head until a person sets it again; a new head is decided anew (point 6).
    Since #4209 finding and order are two things.
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
    The cursor always moves past the window, whatever a pass decides; a short window ends the round and the next one begins at the start.
@@ -639,7 +641,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
    (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
    A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
-   third told with the reason `stopped`).
+   third told with the reason `stopped`); one that failed for a reason that passes by itself is none of the three ([ADR-1939](1939-the-hub-decides-and-writes-ready.md) section 2).
    Where the hub has no writer for the organization, a runner of version 7 or later without `ready.hub` still gets the order of before and judges it with its own rule, which takes the hub's Review 2 model.
    A runner with `ready.hub` writes nothing, and a runner below 7 or of an unknown version gets no order (ADR-1932 as amended by #2104, `automerge.store.orders_ready`).
    For both the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head (told only to a device with `ready.hub`): a person marks it ready, or the hub writes it once it can.
@@ -655,7 +657,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 - pull requests from a fork (D3);
 - every pull request that changes a protected path of §4, this addendum's own files included;
 - a link a person set `off`, and every link while the workgroup's switch is off or no merge account is named;
-- a pull request whose merge GitHub refused three times on one head (`stopped`), until a person sets its auto-merge again.
+- a head whose merge GitHub refused three times (`stopped`), until a person sets its auto-merge again or a new head comes.
 
 ### Not built
 
@@ -729,6 +731,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    The read right after such a call decides only a merge: when it finds none, the attempt's row keeps no outcome (`UNSETTLED`), because GitHub may complete the merge moments later.
    A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated` with the code `upstream_error`, and the hub decides the head again.
    The hub counts such an `outdated` against the head like a refusal, so a GitHub that keeps failing the merge call stops the link after three attempts (`stopped`, the task told) instead of an order every round.
+   That holds for a device's attempt alone; one the hub's executor carries out waits between its writes and is not counted (section 10 point 6).
    A merge settled `merged` on a later round writes its `merged` row, but the device posts no class comment of the addendum on Markdown-only and tests-only pull requests for it, because the facts the merge call was made on are gone by then.
    Its row carries `change_class` only when that round's report still carries facts with the class.
    The later round is the device's next report on the hub's next order, so the hub and the pull request decide, never a timer of the device (ADR-820).
@@ -868,6 +871,7 @@ A pull request of a core repository such a person opened on github.com, or whose
 The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
+A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.

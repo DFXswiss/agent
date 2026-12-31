@@ -14,9 +14,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   working mode `auto_merge` of its task (owner decision of 2026-12-14, "merge by default": "du musst sicherstellen dass
   das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"); the workgroup switch is on and names a
   merge account that is still a company GitHub record of the organization enabled for the workgroup (ADR-681); the
-  task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`,
-  `stopped`). Only a candidate's assignment item, and that of a link whose outcome is pending, carries `auto_merge`
-  (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
+  task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`, or
+  `stopped` at the head the pull request still has: a new head is decided anew, `Link.moved`). Only a candidate's
+  assignment item, and that of a link whose outcome is pending, carries `auto_merge` (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
 - **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15 and its correction of
   2026-12-16): only a head in a class of its repository merges automatically (`conditions.CLASSES`: tests only and the
   Markdown records of tests, a bug fix, and a feature behind a switch that stays off on staging and production),
@@ -124,7 +124,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   audited when the head or the reason is new, and the link is decided again at its next report. The answer names no
   attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
-  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head; `refused`
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, or after attempts
+  GitHub gave no clear answer to; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
@@ -467,6 +468,9 @@ class Link:
     handed: bool = False
     """The open attempt went to the hub's merge executor (module docstring, "Executed by the hub"): the device never
     carries it out, and its outcome is the executor's (`_executed`)."""
+    moved: bool = False
+    """The hub stopped auto-merge of the link at an older head than the pull request has now
+    (`merging.requests.HEAD_MOVED`; only with the state `stopped`): that end is the old head's (`done`)."""
 
     @property
     def wanted(self) -> bool:
@@ -484,8 +488,12 @@ class Link:
 
     @property
     def done(self) -> bool:
-        """The hub ended auto-merge of the link (`merged`, `stopped`)."""
-        return self.state is not None and self.state.state in ENDED
+        """The hub ended auto-merge of the link: `merged`, or `stopped` at the head the pull request still has. The hub
+        stops a link for the refusals of one head, so a new head is decided anew (`moved`); a person's `off` is a
+        setting (`setting`), which no head changes."""
+        if self.state is None or (self.state.state == STOPPED and self.moved):
+            return False
+        return self.state.state in ENDED
 
     @property
     def by_class(self) -> bool:
@@ -541,7 +549,11 @@ _LINKS = (
     + orders.COVERING.format(link="l", task="t")
     + ", "
     + PULL_OFF.format(link="l")
-    + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    + ", CASE WHEN a.state = 'stopped' THEN EXISTS (SELECT 1 FROM ("
+    + merge_requests.NEWEST_ROW.format(alias="h", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
+    + ") hn WHERE "
+    + merge_requests.HEAD_MOVED.format(repo="hn.repo_id", number="hn.number", state="a")
+    + ") ELSE false END FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
@@ -582,9 +594,10 @@ def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
      method, readied, told_key, ordered, head_sha, detail, why, handed, untold,
-     merge_order, pull_off) = row  # fmt: skip
+     merge_order, pull_off, moved) = row  # fmt: skip
     own = INHERIT if setting is None else cast(str, setting)
     return Link(
+        moved=bool(moved),
         merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -848,9 +861,10 @@ def _merged(decision: Decision, outcome: Outcome, *, ordered: bool) -> bool:
 
 
 def _against_head(decision: Decision, state: State, outcome: Outcome) -> bool:
-    """A refusal, or an `outdated` after a merge call without a clear answer (`UNCLEAR`: GitHub answered 5xx or nothing
-    and then reported no merge of the head), counted against the head (`_outcome`): after `MAX_REFUSALS` of one head the
-    link is `stopped` and the task told, so a GitHub that keeps failing gets no order every round; True when it stops.
+    """A refusal, or an `outdated` with the code `UNCLEAR` (a device's merge call without a clear answer, or an end of
+    the hub's executor that is neither a refusal of the head nor GitHub's missing answer, `_executed`), counted against
+    the head (`_outcome`): after `MAX_REFUSALS` of one head the link is `stopped` for that head and the task told, so
+    a head that keeps failing gets no order every round; True when it stops.
     The facts of a refused attempt stay - the hub orders again only on new facts (ADR-695 section 7) -, while the same
     facts may be ordered again after an unclear answer: GitHub refused nothing about the head. A refusal for the missing
     permission `workflows` (`Outcome.workflows`) is not counted: it says something about the installation, not the head,
@@ -1385,7 +1399,9 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or counted against the head after its attempts ran out or for another stop of the hub's side (`UNCLEAR`); `refused`
+    or after attempts GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate
+    limit); `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
+    side (`UNCLEAR`); `refused`
     (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
     (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
     went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
@@ -1403,6 +1419,9 @@ def _executed(
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
     if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
+        return Outcome(attempt, "outdated", None)
+    if ended == "failed" and reason in merge_requests.PASSING_ENDS:
+        # GitHub did not answer: the executor waited between its writes, and the next request does so again
         return Outcome(attempt, "outdated", None)
     if ended == "cancelled" or reason in HEAD_REFUSALS:
         # waiting for the grant only where the hub watches it (`merging_policy.grant_watched`): elsewhere nothing would
@@ -2105,8 +2124,8 @@ def _ready_failed(
       auto-merge. The hub's own decision without a device (`hubdecide`) has nobody who tells the task: before the
       bound it wants the Ready again at once, but only while the facts still want it (`conditions.ready_wanted`;
       otherwise the mark stays and a later pass looks again), and its audited `READIED` names the code of the attempt
-      before; the last failure it leaves to a device's report. A Ready whose write provably never left the hub
-      (`readying.never_left`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
+      before; the last failure it leaves to a device's report. A Ready that failed for a reason that passes by itself
+      (`readying.passes`) is no attempt: once its wait ended it is wanted again in the same way, also in a device's
       report, whose task is told of the new attempt but of no failure, unless the facts no longer want it;
     - no hub Ready of the head at all while the reader's row still shows the open draft at that head and the hub can
       write it now (`orphaned`: an older hub's order to a device of WP-29b, which writes no Ready, or a Ready the hub
@@ -2141,7 +2160,7 @@ def _ready_failed(
     attempted = readying.attempts(connection, kept.repo_id, kept.number, state.head_sha, looks=looks)
     exhausted = attempted >= readying.MAX_ATTEMPTS
     code = READY_CODES.get(found, "upstream_error")
-    if not exhausted and (device is None or readying.never_left(found)):
+    if not exhausted and (device is None or readying.passes(found)):
         wanted = facts is not None and ready_wanted(facts, conditions, now, state.reason)
         if wanted:
             decision.ready = state.head_key
