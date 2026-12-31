@@ -10,7 +10,8 @@ from typing import Any
 from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
-from tests.platform.trial.github import OUTSIDE, GitHub
+from tests.platform.trial.github import GitHub
+from tests.platform.trial.invariants import outside, unexplained
 from tests.platform.trial.process import HubProcess
 
 
@@ -30,9 +31,13 @@ def _minutes(values: Iterable[float]) -> dict[str, float | int] | None:
     return spread(value / 60 for value in values)
 
 
-def _last_change(work: Work) -> float | None:
-    """The last push before the merge, the publication without one."""
-    return work.pushed[-1][0] if work.pushed else work.published
+NO_FIX = ("conflict", "a person")
+"""The pushes that repair nothing a review or a check found."""
+
+
+def _last_fix(work: Work) -> float | None:
+    """The last fix before the end; None for a pull request without one."""
+    return next((at for at, why, _sha in reversed(work.pushed) if why not in NO_FIX), None)
 
 
 def times(works: Sequence[Work]) -> dict[str, Any]:
@@ -40,10 +45,11 @@ def times(works: Sequence[Work]) -> dict[str, Any]:
     merged = [work for work in works if (work.outcome or "").startswith("merged") and work.ended is not None]
     first = [(work, next((one[0] for one in work.reviewed if one[1] == 1), None)) for work in works]
     begun = [(work, work.started.get(1)) for work in works]
+    fixed = [(work, _last_fix(work)) for work in merged]
     return {
         "published_to_review1_begins": _minutes(at - (w.published or 0) for w, at in begun if at is not None),
         "published_to_review1_recorded": _minutes(at - (w.published or 0) for w, at in first if at is not None),
-        "last_change_to_merge": _minutes((w.ended or 0) - (_last_change(w) or 0) for w in merged),
+        "last_fix_to_merge": _minutes((w.ended or 0) - at for w, at in fixed if at is not None),
         "published_to_merge": _minutes((w.ended or 0) - (w.published or 0) for w in merged),
     }
 
@@ -57,13 +63,19 @@ def waits(works: Sequence[Work]) -> dict[str, float]:
 
 
 def repeated(works: Sequence[Work]) -> list[str]:
-    """The jobs a session got more than once for one head: right after a lost session, else a job too many."""
-    return [
-        f"{work.name} #{work.number}: {kind} for {head[:8]} {count} times"
-        for work in works
-        for (kind, head), count in work.given.items()
-        if count > 1
-    ]
+    """The jobs sessions got more than once for one head, with why the earlier deliveries came to nothing; one without a
+    cause is a doubled step (`actors.Work.give`)."""
+    found = []
+    for work in works:
+        jobs: dict[tuple[str, str | None, str], list[str | None]] = {}
+        for one in work.given:
+            jobs.setdefault((one.kind, one.reason, one.head), []).append(one.lost)
+        for (kind, reason, head), lost in jobs.items():
+            if len(lost) > 1:
+                why = "; ".join(sorted({one or "no cause" for one in lost[:-1]}))
+                name = kind if reason is None else f"{kind} ({reason})"
+                found.append(f"{work.name} #{work.number}: {name} for {head[:8]} {len(lost)} times: {why}")
+    return found
 
 
 def doubled(github: GitHub) -> list[str]:
@@ -71,22 +83,42 @@ def doubled(github: GitHub) -> list[str]:
     return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in github.writes if not w.effect]
 
 
+def untimed(process: HubProcess, timed: Iterable[str]) -> list[str]:
+    """The routes for devices and for the working mode no actor of the trial called, so nothing is said of them."""
+    found: set[str] = set()
+    for route in process.hub.app.router.routes:
+        path = str(getattr(route, "path", ""))
+        if path.startswith("/v1/device/") or "/modes" in path or "coordinator" in path:
+            found |= {f"{method} {path}" for method in getattr(route, "methods", None) or () if method != "HEAD"}
+    return sorted(found - set(timed))
+
+
 def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
-    """What the hub's work cost in real time."""
-    jobs = {
-        name: {**(spread(s * 1000 for s in one.seconds) or {}), "failed": one.failed, "woken": one.woken}
-        for name, one in driver.passes.items()
-        if one.seconds
-    }
-    order = sorted(jobs, key=lambda name: -float(jobs[name].get("max", 0)))
+    """What the hub's work cost in real time; the calls by the hub's own measurement, each one from the first on."""
+    jobs: dict[str, dict[str, float]] = {}
+    for name, one in driver.passes.items():
+        taken = spread(s * 1000 for s in one.seconds)
+        if taken is not None:
+            jobs[name] = {**taken, "interval": one.interval * 1000, "failed": one.failed, "woken": one.woken}
+    order = sorted(jobs, key=lambda name: -jobs[name]["max"])
     published = max(1, len(crew.works))
     requests = crew.github.requests
-    statements = timing.TIMINGS.snapshot().statements
+    measured = timing.TIMINGS.snapshot()
+    statements = measured.statements
+    routes = {
+        f"{one.method} {one.route}": {
+            "count": one.count,
+            "mean": round(one.seconds * 1000 / max(1, one.count), 1),
+            "max": round(one.largest * 1000, 1),
+            "over": one.over,
+        }
+        for one in measured.routes
+    }
     counted: Counter[str] = Counter()
-    for one in statements:
-        counted[one.owner] += one.count
+    for statement in statements:
+        counted[statement.owner] += statement.count
     for name in order:
-        jobs[name]["statements_per_pass"] = round(counted[f"job {name}"] / jobs[name].get("count", 1), 1)
+        jobs[name]["statements_per_pass"] = round(counted[f"job {name}"] / jobs[name]["count"], 1)
     longest = sorted(statements, key=lambda one: -one.largest)[:8]
     held = process.audit_lock.seconds
     return {
@@ -97,9 +129,8 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "audit_lock_longest_ms": dict(
             sorted(((name, round(max(taken) * 1000, 1)) for name, taken in held.items()), key=lambda one: -one[1])[:8]
         ),
-        # the first call of a route in a fresh process loads what the later ones find: it stands apart
-        "routes_ms": {name: spread(s * 1000 for s in taken[1:]) for name, taken in crew.routes.items()},
-        "routes_first_ms": {name: round(taken[0] * 1000, 1) for name, taken in crew.routes.items()},
+        "routes_ms": routes,
+        "routes_not_timed": untimed(process, routes),
         "statements_over_100_ms": len(process.notes.slow),
         "slowest_statements": process.notes.slow[:10],
         "github_requests": sum(requests.values()),
@@ -125,19 +156,30 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "minutes": times(works),
         "waits_minutes": waits(works),
         "longest_unnamed_minutes": round(max((work.longest_unnamed for work in works), default=0) / 60, 1),
+        "longest_named_but_idle_minutes": round(max((work.longest_idle for work in works), default=0) / 60, 1),
         "in_parallel": {
-            "most": max(crew.samples, default=0),
-            "most_of_one_task": max((task.most_active for task in tasks), default=0),
+            "pull_requests_worked_on": max(crew.samples, default=0),
+            "of_one_task": max((task.most_active for task in tasks), default=0),
+            "reviews": max(crew.reviews, default=0),
+            "reviews_of_one_task": max((task.most_reviews for task in tasks), default=0),
         },
         "jobs": dict(sum((work.orders for work in works), Counter())),
         "jobs_given_again": repeated(works),
-        "jobs_refused": dict(crew.refused),
+        "refused": dict(Counter(text for _at, text in crew.refusals)),
+        "unexplained": [
+            *unexplained("refused", crew.refusals, crew.explained),
+            *unexplained("logged error", process.notes.errors, crew.explained),
+        ],
+        "expected": dict(crew.expected),
+        "effects": dict(crew.effects),
+        "mixed_up": sorted(crew.mixed),
+        "network": list(process.network),
         "other_notices": dict(crew.other_notices),
         "main_turns_per_pull": round(sum(task.turns for task in tasks) / count, 2),
         "sessions_per_pull": round(sum(task.helpers + task.sessions for task in tasks) / count, 2),
         "restarts": process.restarts,
         "deaths_inside_a_pass": driver.deaths,
-        "writes_outside": [f"{w.kind} {w.target}" for w in crew.github.writes if w.target.startswith(OUTSIDE)],
+        "writes_outside": [f"{w.kind} {w.target}" for w in crew.github.writes if outside(w.target)],
         "writes": dict(Counter(write.kind for write in crew.github.writes)),
         "doubled_writes": doubled(crew.github),
         "unknown_routes": dict(Counter(crew.github.unknown)),
@@ -147,3 +189,15 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "load": load(driver, process, crew),
         "simplified": list(SIMPLIFIED),
     }
+
+
+def scale(profile: str, disturbances: Sequence[str], tasks: int, hubs: int) -> str:
+    """How many tasks one hub had with which disturbances, said beside every figure of a trial."""
+    named = ", ".join(disturbances) or "no disturbance"
+    if hubs == 1:
+        return f"{tasks} tasks on one hub and one database with: {named} (profile {profile})"
+    most = -(-tasks // hubs)
+    return (
+        f"{tasks} tasks split over {hubs} hubs, at most {most} on one, never all on one hub, with: {named}"
+        f" (profile {profile})"
+    )

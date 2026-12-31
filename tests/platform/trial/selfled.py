@@ -80,10 +80,8 @@ class SelfLed(Crew):
         if sum(work.busy.values()) > 0:
             return
         if self.repo.conflicts(pull):
-            work.busy["conflict"] += 1
             session.open += 1
-            span = self.draw(f"{work.name}/conflict", self.times.conflict)
-            self.driver.after(span, "conflict", lambda: self.merged_base(session, work))
+            self.resolve(session, work)
             return
         head = self.repo.head_of(pull)
         newest = {one[1]: one[3] for one in work.reviewed if one[2] == head}

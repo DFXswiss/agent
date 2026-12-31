@@ -3,7 +3,8 @@
 `Driver.run` takes the earliest event, moves the clock to it and runs it, so nothing waits in real time. A job begins as
 in the hub's runner (`agent_hub.jobs.runner`): after its initial delay and its start offset, then its interval after
 each pass; a wakeable job also at once after `agent_hub.jobs.wake`, and a wake while it runs brings the next pass right
-after it. A pass takes no virtual time; its real duration is measured.
+after it. A pass takes no virtual time (`actors.SIMPLIFIED`); its real duration is measured and judged against the job's
+interval (`invariants`).
 
 With more than one worker the passes due within `TOGETHER` run at once on so many threads, as the hub's runner runs
 them, never two of one job; the devices' calls due in that span run beside them. The actors' own events still run one
@@ -52,6 +53,8 @@ class Passes:
     seconds: list[float] = field(default_factory=list)
     failed: int = 0
     woken: int = 0
+    interval: float = 0.0
+    """The seconds between two passes the job asks for."""
 
 
 @dataclass
@@ -198,7 +201,7 @@ class Driver:
         loop = _EventLoop(self)
         for job in found:
             self._loops[job.name] = _Loop(job)
-            self.passes.setdefault(job.name, Passes())
+            self.passes.setdefault(job.name, Passes()).interval = job.interval_seconds
             self._due(job.name, job.initial_delay_seconds + places.get(job.name, 0.0))
             if job.wakeable:
                 with job_runner._LOOPS_LOCK:

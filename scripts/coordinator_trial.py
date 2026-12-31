@@ -11,7 +11,8 @@ target or list of test runs starts it.
 `--serial` runs one pass after another, so one seed gives exactly one order; otherwise the passes due together run at
 once, and one seed gives the same plans and durations. `--shards N` splits the tasks over N processes, each with a hub
 and a database of its own: that shows more pull requests in less time, not the load of all of them on one hub.
-`--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only.
+`--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only. `--beside`
+says that other trials run on the same machine: the times are shown and not judged.
 
 The result is one JSON file and a short table.
 """
@@ -75,14 +76,18 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
 
         driver.run(options.hours * 3600, done)
         real = time.perf_counter() - ready
+        disturbances.end(crew)
         found = figures.result(driver, process, crew)
         found["cut_by_real_time"] = time.perf_counter() > limit
-        broken = invariants.broken(found, crew.planned, crew.repo)
+        broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
         if options.without:
             found["simplified"] += list(selfled.ASSUMED)
         found |= {
             "seed": options.seed,
             "profile": options.profile,
+            "scale": figures.scale(options.profile, disturbances.PROFILES[options.profile], options.tasks, 1),
+            "times_judged": not options.beside,
+            "not_reached": list(disturbances.NOT_REACHED),
             "led_by": "the sessions" if options.without else "the hub",
             "tasks": options.tasks,
             "job_threads": driver.workers,
@@ -133,6 +138,7 @@ def shards(options: argparse.Namespace) -> dict[str, Any]:
     real = max(part["real_seconds"] for part in parts)
     return {
         **{name: getattr(options, name) for name in ("seed", "profile", "tasks")},
+        "scale": figures.scale(options.profile, disturbances.PROFILES[options.profile], options.tasks, len(parts)),
         "led_by": parts[0]["led_by"],
         "pulls": {"planned": len(works)},
         "minutes": figures.times(works),
@@ -151,7 +157,7 @@ def table(found: dict[str, Any]) -> str:
         head = (
             f"all shards profile={found['profile']} seed={found['seed']} tasks={found['tasks']} pulls={found['pulls']}"
             f"\nverdict: {found['verdict']}   {found['real_seconds']} s, {found['real_seconds_per_pull']} s per pull"
-            f" request\n  waits (minutes): {found['waits_minutes']}"
+            f" request\n  scale: {found['scale']}\n  waits (minutes): {found['waits_minutes']}"
         )
         times = "\n".join(f"  {name}: {value}" for name, value in found["minutes"].items())
         return "\n\n".join([*(table(part) for part in found["shards"]), f"{head}\n{times}"])
@@ -163,15 +169,19 @@ def table(found: dict[str, Any]) -> str:
         f" {found['real_seconds_per_pull']} s per pull request, setup {found['setup_seconds']} s,"
         f" cut by real time: {found['cut_by_real_time']}, restarts {found['restarts']}"
         f" ({found['deaths_inside_a_pass']} inside a pass)",
+        f"  scale: {found['scale']}",
         *(f"  {name}: {value}" for name, value in found["minutes"].items()),
         f"  waits (minutes): {found['waits_minutes']}",
-        f"  longest unnamed: {found['longest_unnamed_minutes']} min; in parallel: {found['in_parallel']}",
-        f"  jobs: {found['jobs']}; refused: {found['jobs_refused']}; other notices: {found['other_notices']}",
+        f"  longest unnamed: {found['longest_unnamed_minutes']} min; longest wait for work the hub names and nobody"
+        f" does: {found['longest_named_but_idle_minutes']} min; in parallel: {found['in_parallel']}",
+        f"  effects of the disturbances: {found['effects']}",
+        f"  jobs: {found['jobs']}; refused: {found['refused']}; other notices: {found['other_notices']}",
         f"  jobs given again: {found['jobs_given_again'][:12]}",
         f"  per pull request: {found['main_turns_per_pull']} turns of the main session,"
         f" {found['sessions_per_pull']} sessions, {load['github_requests_per_pull']} requests to GitHub",
         f"  writes: {found['writes']}; outside the core repositories: {found['writes_outside'][:6]}",
-        f"  routes (ms): {load['routes_ms']}; the first call of each: {load['routes_first_ms']}",
+        f"  routes (ms{'' if found['times_judged'] else ', beside other trials and not judged'}): {load['routes_ms']}",
+        f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
         f"  longest statements (ms): {load['longest_statements_ms'][:4]}",
         f"  audit lock held (ms): {load['audit_lock_held_ms']}, longest by {load['audit_lock_longest_ms']}",
@@ -199,6 +209,7 @@ def main() -> int:
     parser.add_argument("--serial", action="store_true", help="one pass after another")
     parser.add_argument("--shards", type=int, default=1, help="the processes the tasks are split over")
     parser.add_argument("--without", action="store_true", help="the sessions lead themselves, for the comparison")
+    parser.add_argument("--beside", action="store_true", help="others run on the machine: show its times, judge none")
     parser.add_argument("--out", type=Path, help="the file of the JSON result")
     options = parser.parse_args()
     found = shards(options) if options.shards > 1 else trial(options)[0]
