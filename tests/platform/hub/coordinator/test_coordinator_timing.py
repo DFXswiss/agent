@@ -486,8 +486,7 @@ def test_a_task_with_several_open_pull_requests_stays_below_100_ms(
     # every older one was read, decided and given its first job in the same pass (ADR-3486)
     assert [item["order"]["kind"] for item in value[store.OTHERS].values()] == ["review_1"] * (OPEN - 1)
     # the state of a later pass: the newest one's job delivered and every older one kept with a delivered job of its own
-    delivered = {**value["order"], "delivered_at": value["order"]["at"], "session_id": session}
-    own = {**value, "order": delivered}
+    own = {**value, "order": {**value["order"], "delivered_at": value["order"]["at"], "session_id": session}}
     older = {
         store.key_of(REPO, number): {**own, "number": number, "head": f"{number:040x}"}
         for number in range(41, 40 + OPEN)

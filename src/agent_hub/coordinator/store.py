@@ -2130,6 +2130,32 @@ def failed(connection: Connection, task_id: UUID, now: datetime, error: Exceptio
         append_audits(connection, [audit_row(HUB, "task.mode_driver", task, now, detail=detail) for detail in rows])
 
 
+def _told(decisions: list[Decision]) -> tuple[list[dict[str, Any]], bool]:
+    """The details of the audit rows of the `decisions` of a pass (`_rows`), and whether a device is told of a job."""
+    rows: list[dict[str, Any]] = []
+    told = False
+    for item in decisions:
+        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
+        rows, told = rows + more, told or new
+    return rows, told
+
+
+def _others_after(
+    decisions: list[Decision], stored_others: Kept, raw: Kept, now: datetime, *, failures: failing.Failures
+) -> Kept:
+    """What the driver state's `others` keeps after the `decisions` of a pass: an unchanged state as it is stored, and
+    of the states before it (`raw`) those whose pull request or hand-back failed."""
+    found: Kept = {}
+    for item in decisions:
+        if item.key is not None:
+            unchanged = item.key in stored_others and not item.anew and item.after == item.before
+            found[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
+    for key, value in raw.items():  # one that failed keeps its old state, unless its decision stands (a failed wake)
+        if key in failures.found or (key.startswith(HANDED) and HANDED in failures.found):
+            found.setdefault(key, value)
+    return found
+
+
 def step(
     connection: Connection,
     task_id: UUID,
@@ -2195,7 +2221,9 @@ def step(
         newest=newest,
         running=running,
         states_of=partial(_states_of, connection, task_id),
-        close=partial(_closed, connection, task_id, switches=switches, now=now, leads=leads, once=once),
+        close=partial(
+            _closed, connection=connection, task_id=task_id, switches=switches, now=now, leads=leads, once=once
+        ),
     )
     holds = busy | {item.key for item in held} | _holding(failures, base, name, raw, running)
     # the keys the pass keeps after the swap (`_swapped` puts the pull request before into `kept`): a decision of one of
@@ -2204,18 +2232,8 @@ def step(
     decisions = _closing_records(connection, task.id, decisions, switches, now, name=name, failures=failures)
     _log_silent(task_id, decisions)
     decisions = _one_wake(connection, task, decisions, now, wakes, name=name, failures=failures)
-    rows: list[dict[str, Any]] = []
-    told = False
-    others_after: dict[str, Any] = {}
-    for item in decisions + ended + held:
-        more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
-        rows, told = rows + more, told or new
-        if item.key is not None:
-            unchanged = item.key in stored_others and not item.anew and item.after == item.before
-            others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
-    for key, value in raw.items():  # one that failed keeps its old state, unless its decision stands (a failed wake)
-        if key in failures.found or (key in handed and HANDED in failures.found):
-            others_after.setdefault(key, value)
+    rows, told = _told(decisions + ended + held)
+    others_after = _others_after(decisions + ended + held, stored_others, raw, now, failures=failures)
     own = next((item for item in decisions if item.key is None), None)
     moved = swapped or (own is not None and (own.anew or own.after != own.before))
     if not moved and others_after == stored_others and failures.found == failures.kept:
@@ -2590,13 +2608,13 @@ def readied(connection: Connection, task_id: UUID, since: datetime) -> frozenset
 
 
 def _closed(
-    connection: Connection,
-    task_id: UUID,
     key: str,
     was: machine.State | None,
     value: dict[str, Any],
     state: str | None,
     *,
+    connection: Connection,
+    task_id: UUID,
     switches: Switches | None,
     now: datetime,
     once: Once,
