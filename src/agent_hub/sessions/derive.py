@@ -144,6 +144,16 @@ def model_stop_sql(task: str) -> str:
     )
 
 
+def retry_until_sql(now: str) -> str:
+    """SQL, an aggregate over rows of `hub.session`: the earliest continuation of a turn a model error ended that the
+    runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) and
+    that has not passed at the SQL expression `now`, NULL without one. A runner restarted during the wait never reports
+    its end, so a time that passed is none. The one rule of the attention record's `working/model_retry`
+    (`agent_hub.attention.store`) and of `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.retry_at`), which
+    names it whatever record wins (ADR-4581)."""
+    return f"min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now})"
+
+
 def failover_cut_sql(failover_of: str) -> str:
     """SQL: the session whose `failover_of` column is `failover_of` (qualified, e.g. `s.failover_of`) continues a turn
     cut on a device short of room (ADR-631 section 6 step 4): the session it continues answered the release request

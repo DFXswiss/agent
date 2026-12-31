@@ -513,6 +513,41 @@ def test_a_pass_without_facts_never_ends_the_wait_of_a_fork_s_head() -> None:
     assert (moved.step, moved.head, moved.fork_wait) == ("review_1", "9" * 40, False)  # a new head starts over
 
 
+def test_a_hub_that_leads_names_the_person_once_nobody_started_the_checks_of_a_fork_s_head() -> None:
+    """Gap 25 of docs/platform/coordinator-investigation.md: the wait had no end and named nobody. Only a person may
+    start these checks, so no job comes, however long it lasts, and the head is never closed as if they were green."""
+    fork, second = _on_a_fork(records=True, leads=True), timedelta(seconds=1)
+    named = step(fork, State())
+    assert (named.step, named.wait_reason, named.wait_until) == ("checks", "fork_head", NOW + machine.LIGHT_WAIT)
+    assert step(fork, named, machine.LIGHT_WAIT) == named
+    over = step(fork, named, machine.LIGHT_WAIT + second)
+    assert (over.step, over.wait_reason, over.wait_until) == ("checks", "person_merge", None)
+    assert (over.order, over.fork_wait, over.closed_head, over.since) == (None, True, False, NOW)
+    assert State.of(over.json(NOW)) == over
+    assert step(fork, over, machine.CHECKS_WAIT * 9) == over  # said once, and never asked of a session
+    # without a hub that leads nothing changed
+    alone = step(replace(fork, leads=False), named, machine.LIGHT_WAIT + second)
+    assert (alone.wait_reason, alone.wait_until, alone.order) == ("fork_head", None, None)
+
+
+def test_the_person_named_for_a_fork_s_head_goes_with_the_first_run_of_its_checks() -> None:
+    fork, late = _on_a_fork(records=True, leads=True), machine.LIGHT_WAIT * 2
+    over = step(fork, step(fork, State()), late)
+    assert over.wait_reason == "person_merge"
+    # facts nobody can read name their own reason and prove no run; the time goes on
+    unread = step(replace(fork, wait=("read_throttled", None, ())), over, late)
+    assert (unread.wait_reason, unread.wait_until, unread.fork_wait) == ("read_throttled", None, True)
+    assert step(fork, unread, late).wait_reason == "person_merge"
+    # a run: the wait for its result starts with it, for as long as at every other head
+    running = replace(fork, wait=(machine.CHECKS_PENDING, None, ()))
+    began = step(running, over, late)
+    assert (began.wait_reason, began.since, began.fork_wait) == ("checks_pending", NOW + late, False)
+    assert cast(machine.Order, step(replace(fork, ci="failure"), over, late).order).kind == "fix_checks"
+    assert cast(machine.Order, step(replace(fork, ci="success"), over, late).order).kind == "closing"
+    moved = step(replace(fork, head="9" * 40, review1=None, review2=None), over, late)
+    assert cast(machine.Order, moved.order).kind == "review_1"  # a new head starts over
+
+
 @pytest.mark.parametrize("reason", ["read_throttled", machine.CHECKS_PENDING])
 def test_a_fork_s_wait_stored_before_its_field_is_kept(reason: str) -> None:
     """The first pass after the deployment asks nobody, whether it reads no facts or the first run."""

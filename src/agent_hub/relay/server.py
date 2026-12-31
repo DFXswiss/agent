@@ -136,8 +136,9 @@ class Relay:
         pair.ends[ticket.role] = connection
         pair.tickets[ticket.role] = ticket
         self.devices[ticket.device] = self.devices.get(ticket.device, 0) + 1
+        second = len(pair.ends) == 2  # decided here, before anything waits: only the second end tells both
         try:
-            await self._serve(connection, ticket, pair)
+            await self._serve(connection, ticket, pair, second=second)
         finally:
             pair.end(f"{ticket.role}_left")
             if self.pairs.get(key) is pair:
@@ -157,10 +158,10 @@ class Relay:
             return "busy"
         return None
 
-    async def _serve(self, connection: ServerConnection, ticket: Ticket, pair: Pair) -> None:
+    async def _serve(self, connection: ServerConnection, ticket: Ticket, pair: Pair, *, second: bool) -> None:
         """Pair the end and pump its messages until the pair ends or the end leaves."""
         work = [
-            asyncio.ensure_future(self._pump(connection, ticket, pair)),
+            asyncio.ensure_future(self._pump(connection, ticket, pair, second=second)),
             asyncio.ensure_future(self._expire(pair)),
             asyncio.ensure_future(pair.ended.wait()),
         ]
@@ -175,12 +176,13 @@ class Relay:
             if error is not None and not isinstance(error, ConnectionClosed):
                 raise error
 
-    async def _pump(self, connection: ServerConnection, ticket: Ticket, pair: Pair) -> None:
-        if len(pair.ends) == 2:
-            # both hear it before either is read, so no bytes of a peer come before it
-            for role, end in pair.ends.items():
+    async def _pump(self, connection: ServerConnection, ticket: Ticket, pair: Pair, *, second: bool) -> None:
+        if second:
+            # both hear it before either is read, so no bytes of a peer come before it; the source last: it reports the
+            # pairing to the hub, which must not record a stream whose target never heard of it
+            for role in ("target", "source"):
                 try:
-                    await end.send(PAIRED)
+                    await pair.ends[role].send(PAIRED)
                 except ConnectionClosed:
                     pair.end(f"{role}_left")
                     return
