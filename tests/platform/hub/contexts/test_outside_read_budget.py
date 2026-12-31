@@ -35,6 +35,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     TYPE,
     Installation,
     Lifecycle,
+    NoWayBack,
     Reader,
     accepted,
     carried,
@@ -47,6 +48,7 @@ from tests.platform.hub.contexts.test_ready_outside_hub import (
     ops,
     read,
     refusal,
+    refusals_audited,
     target,
     writer,
 )
@@ -283,6 +285,16 @@ def test_an_error_the_writer_does_not_name_is_compared_with_the_next_read(ops: O
     lifecycle = Lifecycle()
     assert carried(ops, lifecycle) == {"reverted": 1}
     assert [(write.kind, write.head_sha) for write in lifecycle.written] == [("draft_hold", NEWER)]
+
+
+def test_a_refused_way_back_to_draft_after_the_comparison_is_audited_once(ops: Ops) -> None:
+    """Before, the comparison kept the refusal on the row alone."""
+    _unconfirmed(ops)
+    assert _pass(ops, Reader(_answer(head=NEWER, draft=False, by="Bot"))) == 1
+    assert carried(ops, NoWayBack()) == {"refused:revert_github_403": 1}
+    assert [reason for reason, _merges in refusals_audited(ops)] == ["revert_refused:github_403"]
+    assert carried(ops, NoWayBack()) == {}
+    assert len(refusals_audited(ops)) == 1
 
 
 def _undecided(ops: Ops, scope: str) -> github_access.Scope | None:

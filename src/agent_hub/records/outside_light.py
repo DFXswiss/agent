@@ -25,12 +25,13 @@ Outside them the hub keeps no row of `hub.core_pull`, so the record marks its ro
    (`live.GitHubWriter`, kind `ci_dispatch`) through the provider's role `coordinator` and its existing operation
    `actions.dispatch` (`dfx_app.json`: `actions` write, `metadata` and `contents` read), only in a repository the
    installation reaches (`github_access.Scope.reaches`); the outcome is `done`, `refused:<code>`, which is audited once
-   and shown on the pull request's page (`outside_write.tell_refused`), or `failed`. When
+   and shown on the pull request's page (`outside_write.settle`), or `failed`. When
    GitHub's answer stopped deciding on the repository after the claim, nothing is sent and the row waits again without
    an outcome (`live.SCOPE_UNKNOWN`, ADR-2842).
 
 No device and no request reads or writes GitHub for it (KONZEPT E-88, E-93). Statements: `MARK` in the record's
-transaction; `SETTLE`, `PENDING`, `HELD`, `outside.LISTED` and `OUTCOME` in the job, none while GitHub is called.
+transaction; `SETTLE`, `PENDING`, `HELD`, `outside.LISTED`, `outside_write.OWNERS`, `OUTCOME`, for a refusal those of
+`outside_write.settle`, and `outside_hold.MOVED` in the job, none while GitHub is called.
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.jobs import Job
 from agent_hub.prflow import dispatch, live, store
 from agent_hub.pulls.unchanged import NO_CHANGE_YET
-from agent_hub.records import outside, outside_read, outside_ready, outside_write
+from agent_hub.records import outside, outside_hold, outside_read, outside_ready, outside_write
 from agent_hub.records import store as records
 
 LOG = logging.getLogger("agent_hub.records")
@@ -214,13 +215,15 @@ def _carried_out(row: Any, writer: Dispatches) -> str:
 def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
     """Steps 2 and 3 of the module docstring for one marked row; the name it is counted by."""
     try:
-        with transaction(pool) as connection:
+        with outside_hold.announced(pool) as connection:
             outcome, row = _claim(connection, pending, now, writer)
+            owner = () if row is None else outside_write.owner_of(connection, row[0])
         if row is not None:
             outcome = _carried_out(row, writer)
-            with transaction(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
-                connection.execute(OUTCOME, (None if outcome == WAIT else outcome, now, row[0], row[8]))
-                outside_write.tell_refused(connection, row[0], records.LIGHT_REFUSED, outcome, now)
+            key = (row[0], row[8])
+            with outside_hold.announced(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
+                kept = None if outcome == WAIT else outcome
+                outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now=now, owner=owner)
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"

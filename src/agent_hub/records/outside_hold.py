@@ -1,0 +1,43 @@
+"""The hold of a pull request outside the core repositories as its page shows it: kept in its row of
+`hub.pull_record_pull` by the trigger of migration `20261231183000_pull_record_pull_hold` in the write that changes it
+(KONZEPT E-101), and announced to the open pages right after the commit of that write (KONZEPT E-105).
+
+The trigger marks the rows whose hold a transaction changed with the start of that transaction (`hold_moved_at`). So
+every writer asks the same one question at the end of its transaction (`moved`), whatever statement changed the row and
+however many rows it changed, and sends the live frame `pulls` of the organizations after the commit
+(`agent_hub.pulls.frames`): the page reads the stored hold again. `announced` does both for a writer with a transaction
+of its own; a request hands the frames to its other effects (`tell`), which go out after its commit.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from typing import Any, LiteralString
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import frames
+
+MOVED: LiteralString = "SELECT DISTINCT org_id FROM hub.pull_record_pull WHERE hold_moved_at = transaction_timestamp()"
+"""The organizations of the rows whose hold this transaction changed (one range of `pull_record_pull_hold_moved`)."""
+
+
+def moved(connection: Any) -> list[UUID]:
+    """The organizations whose pages show another hold once this transaction commits."""
+    return [UUID(str(row[0])) for row in connection.execute(MOVED).fetchall()]
+
+
+def tell(connection: Any, effects: Any) -> None:
+    """Hand the frames of the holds this transaction changed to `effects` (`sessions.effects.Effects`)."""
+    for org in moved(connection):
+        effects.org_frame(org, frames.FRAME, {"org_id": str(org)})
+
+
+@contextmanager
+def announced(pool: Any) -> Iterator[Any]:
+    """A transaction of its own whose changes of a hold are announced after its commit; nothing after a rollback."""
+    with transaction(pool) as connection:
+        yield connection
+        orgs = moved(connection)
+    frames.send(orgs)

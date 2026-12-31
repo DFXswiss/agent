@@ -1000,7 +1000,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # (`read_at`, 20261224101011_pull_record_pull_hub) or of the time it names for the next one (`read_due_at`,
         # 20261224111500_pull_record_pull_light), nor one of the hub's build of its facts of auto-merge or of the head
         # it asked the merge executor for (20261224121328_pull_record_pull_merge), as `core_pull_facts` keeps none,
-        # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read)
+        # nor one of the times of the newest reads that named the kept head (20261229161742_pull_record_pull_head_read),
+        # nor the hold the page shows, which its trigger derives from the others, and who can merge
+        # (20261231183000_pull_record_pull_hold)
         "pull_record_pull": (
             Kept(
                 ORG,
@@ -1017,6 +1019,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "merge_asked",
                     "head_read_at",
                     "head_confirmed_at",
+                    "hold",
+                    "hold_at",
+                    "hold_by",
+                    "merge_by",
+                    "refused_by",
+                    "hold_moved_at",
                 ),
             ),
         ),

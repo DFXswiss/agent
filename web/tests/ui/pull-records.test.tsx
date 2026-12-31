@@ -14,6 +14,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { PullRef } from '../../src/core/pulls/address';
 import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
+import { frames } from '../../src/core/store/slices/repos';
 import { putTasks } from '../../src/core/store/slices/tasks';
 import { FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
@@ -240,8 +241,8 @@ describe('the records of the head', () => {
 
   it.each([
     ['not_admin', 'person', 'A person merges it', 'the hub could not confirm that a task of an admin created it'],
-    ['ready_refused', 'person', 'A person merges it', 'GitHub refused to let the hub mark it ready'],
-    ['light_refused', 'person', 'A person merges it', 'GitHub refused to let the hub start the light checks'],
+    ['ready_refused', 'hub', 'The hub merges it once nothing is missing', 'so a person marks it ready'],
+    ['light_refused', 'person', 'A person merges it', 'the hub could not start the light checks'],
     ['no_checks', 'hub', 'The hub merges it once nothing is missing', 'this head has no checks'],
     ['review2', 'hub', 'The hub merges it once nothing is missing', 'the second review is missing or found defects'],
     ['new_code', 'hub', 'The hub merges it once nothing is missing', 'a reason this page does not know yet: new_code'],
@@ -272,6 +273,69 @@ describe('the records of the head', () => {
     expect(hold).toHaveAttribute('data-merged-by', by);
     expect(within(hold).getByTestId('records.hold.merged_by')).toHaveTextContent(who);
     expect(within(hold).getByTestId('records.hold.reason')).toHaveTextContent(words);
+  });
+
+  describe('an open page follows the hold without a click', () => {
+    /** The page of a pull request outside the core repositories whose hold the test changes; how often it was read. */
+    async function opened() {
+      const t = await taskWorld();
+      let hold: unknown = null;
+      t.client.on(PULL_ROUTE(t), () => {
+        throw new HubError('not_found', 404);
+      });
+      t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+        records: [],
+        next: null,
+        pull: {
+          repo: REPO.toLowerCase(),
+          number: NUMBER,
+          head_sha: HEAD,
+          task_id: TASK,
+          counts: { open_blockers: 0, todos_left: 0 },
+          created_at: AT,
+          updated_at: AT,
+          hold,
+        },
+        head_records: [reviewRecord(R1, 1, {})],
+      }));
+      features(t, { pull_records: true, pull_records_all_repositories: true });
+      show(t);
+      await screen.findByTestId('records.reviews');
+      expect(screen.queryByTestId('records.hold')).toBeNull();
+      const becomes = (reason: string | null) => {
+        hold = reason === null ? null : { reason, merged_by: 'hub', at: AT };
+      };
+      return { t, becomes, reads: () => t.client.of(`${PULL_ROUTE(t)}/records`).length };
+    }
+
+    it('shows a new and an ended hold with the live frame', async () => {
+      const { t, becomes, reads } = await opened();
+      becomes('ready_refused');
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      // well within the second an event may take, and long before the page would ask by itself
+      expect(await screen.findByTestId('records.hold', {}, { timeout: 900 })).toHaveAttribute(
+        'data-reason',
+        'ready_refused',
+      );
+      expect(screen.queryByTestId('records.fresh')).toBeNull();
+      becomes(null);
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      await waitFor(() => expect(screen.queryByTestId('records.hold')).toBeNull(), { timeout: 900 });
+      expect(reads()).toBe(3);
+    });
+
+    it('reads again after a reconnect, whose frames are lost, and not for another organization', async () => {
+      const { t, becomes, reads } = await opened();
+      becomes('light_refused');
+      act(() => frames.pulls(t.store, { org_id: '0190f000-0000-7000-8000-0000000000f2' }));
+      expect(reads()).toBe(1);
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+      expect(await screen.findByTestId('records.hold', {}, { timeout: 900 })).toHaveAttribute(
+        'data-reason',
+        'light_refused',
+      );
+      expect(reads()).toBe(2);
+    });
   });
 
   it('keeps a pull request outside the core repositories as not kept while the switch is off', async () => {

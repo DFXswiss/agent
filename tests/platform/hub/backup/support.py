@@ -712,16 +712,20 @@ class Estate:
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
                 # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
-                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read)
+                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read); the hold its
+                # trigger derives from them needs a read of the head and the build's base
+                # (20261231183000_pull_record_pull_hold)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
                 " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
                 " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
-                " head_observed_at, registered_at, left_read_at)"
+                " head_observed_at, registered_at, left_read_at, merge_by, refused_by)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
-                " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " jsonb_build_object('draft', false, 'base_ref', 'develop', 'head_sha', repeat('d', 40)),"
+                " %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " 'hub', 'person')",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
                     *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record),

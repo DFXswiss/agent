@@ -60,7 +60,8 @@ The hub's own read of a head puts the time of the newest registration back into 
 The hub before ADR-4405 writes `facts` and `read_at` alone; both versions' reads that showed a head stand against every
 older read (`outside._OBSERVED`), and one that failed or showed none stands against nothing.
 
-One statement per row besides `DUE`: `WRITE` (the row by its primary key), each in a transaction of its own after the
+Two statements per row besides `DUE`: `WRITE` (the row by its primary key) and the question whether it changed the hold
+the page shows (`agent_hub.records.outside_hold`, announced after the commit), in a transaction of its own after the
 call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
 trigger).
 """
@@ -84,7 +85,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside
+from agent_hub.records import outside, outside_hold
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -430,6 +431,6 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
         budget.spend(now)
         began = context.clock()
         state, facts = await _read(client, scope, str(row[1]), int(row[2]))
-        with transaction(context.pool) as connection:
+        with outside_hold.announced(context.pool) as connection:
             connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
     return len(rows)

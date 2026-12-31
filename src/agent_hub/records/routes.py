@@ -96,11 +96,10 @@ of no listed coordinated core repository, `records` probes whether the organizat
 row of `hub.pull_record_pull` by key (`store.outside_of`, after the one row of `pull_of` that finds nothing) and one
 range of `pull_record_outside_by_pull`; the first page (no `before`) adds the row as `pull` (`store.Outside.api`:
 repository, number, head, task, the counts `open_blockers` and `todos_left`, its times, and in `hold` why the hub does
-not merge it and who can, while it merges such pull requests at all, from one more read of the row by key,
-`outside_merge.merger_of`) and the records of the row's head as
-`head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of every other
-kind, one statement of at most ten rows on `pull_record_outside_head`), so the page shows the reviews of the current
-head also when they lie beyond the first page. `findings` answers a record of such a pull request only
+not merge it and who can, as the row keeps it, while it merges such pull requests at all) and the records of the row's
+head as `head_records` (`store.head_records` with `outside`: the review record of each run and the newest record of
+every other kind, one statement of at most ten rows on `pull_record_outside_head`), so the page shows the reviews of the
+current head also when they lie beyond the first page. `findings` answers a record of such a pull request only
 while the switch is on and the organization does not list its repository at all (`_shown`: the record's row of
 `hub.pull_record_pull` by key and `outside.listed`, instead of `store.coordinated`), and the to-dos route reads the row
 the same way (`todos.pull_rows`, at most three rows by key) and one range of `task_todo_item_outside`. While the switch
@@ -134,7 +133,7 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
 from agent_hub.pulls import overview
 from agent_hub.pulls import routes as pull_routes
-from agent_hub.records import contained, lists, notes, operations, outside, outside_merge, outside_read, store, todos
+from agent_hub.records import contained, lists, notes, operations, outside, outside_read, store, todos
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.tasks import repairs
 from agent_hub.tasks.links import readable_task
@@ -461,8 +460,7 @@ async def get_records(
             return answer
         head = store.head_records(connection, org_id, row.id, wanted, row.head, outside=True)
         acting = outside_read.acting(context.config.features)
-        named = outside_merge.merger_of(connection, org_id, row) if acting else None
-        return {**answer, "pull": row.api(named), "head_records": [record.api() for record in head]}
+        return {**answer, "pull": row.api(holds=acting), "head_records": [record.api() for record in head]}
 
     return await pull_routes.read_route(context, principal, org, "records", work, one_state=True)
 
