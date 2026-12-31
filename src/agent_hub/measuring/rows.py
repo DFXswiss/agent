@@ -32,8 +32,8 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 @dataclass(frozen=True)
 class Carried:
     """The text of the list with the changes, the entries whose line is another one by now, the changes the list does
-    not take (`_fits`), and those of a row whose only line on develop, or the header above it, nobody can read: these rows stay as
-    they were."""
+    not take (`_fits`), and those of a row whose only line on develop, or the header above it, nobody can read: these
+    rows stay as they were."""
 
     text: str
     newer: tuple[str, ...]
