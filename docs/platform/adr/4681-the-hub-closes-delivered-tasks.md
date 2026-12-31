@@ -75,6 +75,7 @@ The job `supervision.todos` wakes the main session of a resting task that has op
 
 - The wake uses the rows, notices, bound and escalation of ADR-1490.
   Rows about to-dos and rows about pull requests are told apart and never decide each other.
+  The list of the devices and the attention record read the newest row of each kind, so neither hides a wake or an escalation of the other.
 - The prompt names each to-do by position, ID and pull request of origin, because its words are sealed, and asks for a follow-up pull request.
 - One state is woken once: the open to-dos and the number of ended pull requests.
 - At most two wakes follow one input of a person.

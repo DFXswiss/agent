@@ -3,7 +3,7 @@
 A to-do of a review is work of a follow-up pull request of the same task (docs/platform/pull-request-records.md, "After
 the merge"), and the task stays open for it. When its session rests at the end of a turn, nothing brings it back. The
 job `supervision.todos` wakes it with the rows, the bound and the notices of the supervision (ADR-1490): a wake names
-the open to-dos (`rules.Todo`) in the place of pull requests, and the rows of the two never mix (`store.OF_TODOS`). It
+the open to-dos (`rules.Todo`) in the place of pull requests, and the rows of the two never mix (`rules.OF_TODOS`). It
 needs the switch `task_todos`, without which no to-do holds a task, and not `pull_supervision`, which is the switch of
 the wakes for unreviewed heads.
 
@@ -62,6 +62,7 @@ from .rules import (
     ENDED,
     ESCALATED,
     GRACE,
+    OF_TODOS,
     RESOLVED,
     TURN_ENDED,
     WAIT,
@@ -81,8 +82,9 @@ MAX_TODOS = 100
 CALM = frozenset({("blocked", "pulls_unfinished"), *RESTING})
 """The attention records under which the task shows nothing else a person or the platform does."""
 _NEWEST = (
-    "(SELECT s.event IN ('woken', 'escalated') AND " + store.OF_TODOS.format(row="s") + " FROM hub.task_supervision s"
-    " WHERE s.task_id = t.id AND s.event <> 'delivered' ORDER BY s.at DESC, s.id DESC LIMIT 1)"
+    "(SELECT s.event IN ('woken', 'escalated') FROM hub.task_supervision s"
+    f" WHERE s.task_id = t.id AND s.event <> 'delivered' AND {OF_TODOS.format(row='s')}"
+    " ORDER BY s.at DESC, s.id DESC LIMIT 1)"
 )
 _UNDELIVERED = (
     "(SELECT max(u.at) FROM hub.task_supervision u WHERE u.task_id = t.id AND u.event = 'woken'"
@@ -102,8 +104,8 @@ written also once none is open; of both only the tasks a pass looks at now (modu
 planned by itself, as `delivered._CANDIDATES`."""
 _ROWS = (
     "SELECT s.id, s.event, s.key, s.person_at, s.session_id, s.at, s.wake_id, s.reason FROM hub.task_supervision s"
-    f" WHERE s.task_id = %s AND ({store.OF_TODOS.format(row='s')} OR EXISTS (SELECT 1 FROM hub.task_supervision w"
-    f" WHERE w.id = s.wake_id AND {store.OF_TODOS.format(row='w')})) ORDER BY s.at, s.id"
+    f" WHERE s.task_id = %s AND ({OF_TODOS.format(row='s')} OR EXISTS (SELECT 1 FROM hub.task_supervision w"
+    f" WHERE w.id = s.wake_id AND {OF_TODOS.format(row='w')})) ORDER BY s.at, s.id"
 )
 """The task's rows about its to-dos, a delivery by the wake it names."""
 _OPEN = "SELECT id FROM hub.task_todo_item WHERE task_id = %s AND state = 'open' ORDER BY position LIMIT %s"

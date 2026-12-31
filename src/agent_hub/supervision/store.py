@@ -2,6 +2,7 @@
 
 - `candidates`: the open tasks that changed a pull request of the hub's state within `LOOKBACK`, and the tasks whose
   newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
+  The newest row is that of its pull requests; the rows of its to-dos have one of their own (`rules.OF_TODOS`).
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
 - `step`: one decision of one task in the caller's transaction. The facts are read and decided without a lock first;
@@ -42,7 +43,7 @@ from agent_hub.sessions.taskstate import HUB, ROW_LOCK, Actor, TaskRow, audit, l
 
 from . import facts as reading
 from .facts import HEAD_ROLES
-from .rules import CLEARED, DELIVERED, ENDED, ESCALATED, WOKEN, Case, Decision, Row, decide, newest
+from .rules import CLEARED, DELIVERED, ENDED, ESCALATED, OF_TODOS, WOKEN, Case, Decision, Row, decide, newest
 
 Connection = psycopg.Connection[Any]
 AUDIT = "task.supervision"
@@ -51,9 +52,6 @@ LOOKBACK = timedelta(days=7)
 nothing the decision takes, unless it still has an open row."""
 FIRST = UUID(int=0)
 _COLUMNS = "id, event, key, person_at, session_id, at, wake_id, reason"
-OF_TODOS = "COALESCE({row}.heads -> 0, '{{}}'::jsonb) ? 'todo'"
-"""SQL: the row `row` of `hub.task_supervision` is one of the task's open to-dos (`rules.Todo.json`), decided by
-`agent_hub.supervision.todos` alone; every other row is one of its pull requests, decided here."""
 _ROWS = (
     f"SELECT {_COLUMNS} FROM hub.task_supervision s WHERE s.task_id = %s AND NOT {OF_TODOS.format(row='s')}"
     " ORDER BY s.at, s.id"
@@ -63,6 +61,7 @@ _CANDIDATES = (
     " EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.task_id = t.id AND ct.role = ANY(%(roles)s)"
     " AND ct.at > %(since)s)"
     " OR (SELECT s.event FROM hub.task_supervision s WHERE s.task_id = t.id AND s.event <> 'delivered'"
+    f" AND NOT {OF_TODOS.format(row='s')}"
     " ORDER BY s.at DESC, s.id DESC LIMIT 1) IN ('woken', 'escalated'))"
     " ORDER BY t.id LIMIT %(limit)s"
 )

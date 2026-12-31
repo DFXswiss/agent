@@ -89,6 +89,7 @@ from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP, open_below_sql, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
+from agent_hub.supervision.rules import OF_TODOS
 from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unsaved_sql
 
 Connection = psycopg.Connection[Any]
@@ -182,6 +183,13 @@ _RESTED = (
     f" - make_interval(secs => {int(REST.total_seconds())})"
 )
 """The task is idle and rested for `REST`: only then the end of its last turn is judged (rule 6, ADR-4681)."""
+_ESCALATED = (
+    "COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered' AND {kind}"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
+)
+"""The newest row of one kind is an escalation (`{person}`: `person_input`). A delivery a device reports after the
+escalation never takes its place, and neither does a row of the other kind."""
 _INPUTS = (
     "SELECT t.state, t.state_reason, t.state_at, m.id, m.state, m.state_reason, m.wait_until, m.dfx_choice,"
     " t.model_consent, t.org_id,"
@@ -211,11 +219,10 @@ _INPUTS = (
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
-    # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
-    # delivery a device reports after the escalation never takes its place)
-    " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
-    " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
-    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false),"
+    # rule 6 (ADR-1490, ADR-4681): the task's newest row of the hub's supervision about its pull requests, or the one
+    # about its to-dos, is an escalation under that newest input (`_ESCALATED`)
+    f" {_ESCALATED.replace('{kind}', 'NOT ' + OF_TODOS.format(row='v'))}"
+    f" OR {_ESCALATED.replace('{kind}', OF_TODOS.format(row='v'))},"
     # rule 2a b: the main session's current access order still waits (by the primary key of `hub.session_access`)
     " EXISTS (SELECT 1 FROM hub.session_access q WHERE q.session_id = m.id AND q.wait IS NOT NULL),"
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of

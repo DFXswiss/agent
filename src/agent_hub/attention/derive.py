@@ -670,7 +670,7 @@ class Inputs:
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
     pulls_unfinished: bool = False
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
-    a person (ADR-1490, rule 6)."""
+    a person (ADR-1490, rule 6): that about its pull requests or that about its to-dos (ADR-4681)."""
     ended_early: bool = False
     """The idle task rested `agent_hub.tasks.pending.REST` since a turn that stopped early (rule 6, ADR-4681)."""
     end_unchecked: bool = False

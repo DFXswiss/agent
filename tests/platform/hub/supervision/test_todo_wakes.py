@@ -17,9 +17,12 @@ import psycopg
 import pytest
 
 from agent_hub import features, signals
+from agent_hub.attention import store as attention
 from agent_hub.contexts import jobs as context_jobs
+from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications import signals as worker
+from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision import jobs, rules, store, texts, todos
 from agent_hub.tasks import delivered, looks
@@ -214,6 +217,47 @@ def test_an_escalation_is_cleared_once_the_todos_are_done(ops: Ops) -> None:
     assert _record(ops, task) == ("done", "idle")
     audited = [row[3] for row in audit_rows(ops.desk, "task.supervision")]
     assert audited[-1] == {"event": "cleared", "reason": None, "pulls": 0, "todos": 1}
+
+
+def _pull_row(ops: Ops, task: str, session: str, event: str) -> None:
+    """A newer row of the supervision about the task's pull requests."""
+    _wait(ops, 1)
+    ops.desk.execute(
+        "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, heads, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, '[]', %s)",
+        *(str(uuid7()), ops.desk.org, task, session, event, "a" * 64, ops.hub.clock()),
+    )
+
+
+@pytest.mark.parametrize("event", ["cleared", "resolved"])
+def test_a_row_about_pull_requests_hides_no_wake_for_todos(ops: Ops, event: str) -> None:
+    """Red before: the newest row of either kind counted, so the wake was listed to no device and later escalated."""
+    task, session, _found = _settled(ops)
+    _wait(ops)
+    assert _sweep(ops) == 1
+    _pull_row(ops, task, session, event)
+    [notice] = _notices(ops)
+    assert (notice["session_id"], notice["line"]) == (session, texts.TODOS_LINE)
+
+
+def test_a_cleared_escalation_of_pull_requests_hides_none_of_the_todos(ops: Ops) -> None:
+    """Red before: the task read `done/idle` again although its to-dos still waited for a person, and the end of that
+    escalation was never written."""
+    task, session, (todo,) = _settled(ops)
+    _wait(ops)
+    assert _sweep(ops) == 1
+    _woken_turn(ops, session)
+    assert _sweep(ops) == 0
+    assert _record(ops, task) == ("blocked", "pulls_unfinished")
+    _pull_row(ops, task, session, "cleared")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        attention.refresh(connection, UUID(task), ops.hub.clock(), Effects())
+    assert _record(ops, task) == ("blocked", "pulls_unfinished")
+    _done(ops, session, todo)
+    _finish_all(ops, session)
+    assert _sweep(ops) == 0
+    assert _events(ops, task)[-1] == ("cleared", None)
+    assert _record(ops, task) == ("done", "idle")
 
 
 def _open_pull(ops: Ops, _task: str, _session: str) -> None:

@@ -157,6 +157,12 @@ class Todo:
         return {"todo": str(self.todo_id)}
 
 
+OF_TODOS = "COALESCE(({row}.heads -> 0) ? 'todo', false)"
+"""SQL: the row `row` of `hub.task_supervision` is one of the task's open to-dos (`Todo.json`), decided by
+`agent_hub.supervision.todos` alone; every other row is one of its pull requests (`agent_hub.supervision.store`). Each
+kind has a newest row of its own: a reader that takes the newest row of either lets one kind hide the other."""
+
+
 @dataclass(frozen=True)
 class Case:
     """Unfinished pull requests of a task, by their key (`key_of`), or its open to-dos (`Todo`)."""
