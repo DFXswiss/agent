@@ -8,7 +8,8 @@ states alone, so a restart of the hub forgets none and one that ended is gone wi
 hub that leads names either state (`machine.decide`), so without one every count is 0.
 
 The job `storage.textfile` writes the gauge `agent_hub_coordinator_standstill`, a line per cause, also with 0; the alert
-rule `agent-hub-coordinator-standstill` fires while one of them is above 0 for 5 minutes.
+rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes. The one statement
+is measured by the row `WORK coordinator.standstill` of the response times (ADR-1191 section 6, `measured-work.csv`).
 """
 
 from __future__ import annotations

@@ -175,9 +175,13 @@
 # (light_late) have not started 15 minutes after nothing else was left to wait
 # for. The hub counts those times itself, so one such pull request is already an
 # error; the 5 minutes leave out one that the next passes of the coordinator,
-# one a minute, still repair. Its log line "coordinator task= pull=" names the
-# pull request, and so does the attention list of the task. While the hub leads
-# in no workgroup the count is 0.
+# one a minute, still repair. The rule reads the count of a cause, which stays
+# above 0 for those 5 minutes, not always for the same pull request. The hub's
+# log names each one once, when it begins: "coordinator task=... pull=... step=...
+# waits without a reason" for silent, "coordinator task=... pull=... review_late
+# cause=..." or "... light_late cause=..." for a late start. The attention list
+# of the task shows only the late starts, not silent. While the hub leads in no
+# workgroup the count is 0.
 #
 # agent-hub-database-growth (warning, 60m). The hub database grew by more than
 # 2 GiB within 24 hours (agent_hub_database_bytes against its own value of 24
@@ -1066,12 +1070,16 @@ groups:
         annotations:
           summary: "A pull request the hub leads stands still by a defect of the hub ({{ $labels.cause }})"
           description: >-
-            agent_hub_coordinator_standstill is above 0 for 5 minutes (ADR-1417):
-            a pull request the hub leads waits without a named reason (silent), or
-            its review job (review_late) or its light checks (light_late) have not
-            started 15 minutes after nothing else was left to wait for. The hub's
-            log line "coordinator task= pull=" names the pull request and the
-            cause; runbook hub-operation.md section 6.
+            The count agent_hub_coordinator_standstill of this cause stays above 0
+            for 5 minutes (ADR-1417), not always for the same pull request: one the
+            hub leads waits without a named reason (silent), or its review job
+            (review_late) or its light checks (light_late) have not started 15
+            minutes after nothing else was left to wait for. The hub's log names
+            the pull request: "coordinator task=... pull=... step=... waits without
+            a reason" for silent, "coordinator task=... pull=... review_late
+            cause=..." or "... light_late cause=..." for a late start. The
+            attention list of the task shows only the late starts; runbook
+            hub-operation.md section 6.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

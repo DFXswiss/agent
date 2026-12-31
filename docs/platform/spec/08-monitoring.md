@@ -973,8 +973,10 @@ The rules:
   - For: 0m
 - Rule: `agent-hub-coordinator-standstill` (warning, ADR-1417)
   - Expression (sketch): `max by (server, cause) (agent_hub_coordinator_standstill) > 0` - a pull request the hub leads waits without a named reason, or its review job or light checks start late, in `agent_hub.prom`; the hub counted 2 or 15 minutes before it names either, so one is an error
-  - The log line `coordinator task= pull=` names the pull request and the cause (runbook `hub-operation.md` section 6); while the hub leads in no workgroup every count is 0
-  - For: 5m (a few passes of the coordinator, one a minute, may still repair it)
+  - The hub's log names each one once, when it begins (runbook `hub-operation.md` section 6): `coordinator task=… pull=… step=… waits without a reason` for `silent`, `coordinator task=… pull=… review_late cause=…` or `… light_late cause=…` for a late start
+  - The attention list of the task shows only the late starts, not `silent`
+  - While the hub leads in no workgroup every count is 0
+  - For: 5m (a few passes of the coordinator, one a minute, may still repair it); the count of a cause stays above 0 for that time, not always for the same pull request
 - Rule: `agent-hub-database-growth` (warning, task 01a2699c)
   - Expression (sketch): `max by (server) (agent_hub_database_bytes - agent_hub_database_bytes offset 24h) > 2 GiB` - two samples of the hub's textfile 24 h apart; the expected rate and its basis: runbook `hub-storage.md` section 5
   - For: 60m
