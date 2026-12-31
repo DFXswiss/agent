@@ -33,7 +33,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.automerge import check_details, hubfacts, ignores, mergerules, review_columns
+from agent_hub.automerge import check_details, hubfacts, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.store import conditions_of
@@ -211,18 +211,6 @@ def _merge_check_changed(rows: Sequence[tuple[Any, ...]], head: str, decided_at:
     )
 
 
-def _details(kept: Any) -> tree.Details | None:
-    """The kept details of the checks (`check_details`); None for a build without them."""
-    if not isinstance(kept, dict):
-        return None
-    return tree.Details(
-        not_started=tuple((str(name), waits is True) for name, waits in kept["not_started"]),
-        helpers=frozenset(kept["helpers"]),
-        time_limit=frozenset(kept["time_limit"]),
-        ignores=tuple((str(row), str(reason)) for row, reason in kept.get(ignores.KEY, ())),
-    )
-
-
 def source(connection: Connection, wg: UUID, repo: str, number: int, now: datetime) -> tree.Source:
     """What the hub keeps of the pull request (module docstring); `404 not_found` for one the workgroup does not
     hold."""
@@ -277,7 +265,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
         assessed_at=assessed_at,
         checks_read=checks_read is True,
         checks=found,
-        details=_details(current.get(check_details.KEY)),
+        details=tree.details_of(current.get(check_details.KEY)),
         start=start,
         reviews=tuple(
             tree.Review(int(run), int(count), at, tuple((int(place), str(harm)) for place, harm in harms))

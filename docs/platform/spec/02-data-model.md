@@ -2844,11 +2844,12 @@ The backup exports none of them: a restored hub projects its audit again.
     Since `20261229140500_pull_figures` the hub neither writes nor reads it; it stays for the hub of the release before, during a deployment and after a rollback.
     Derived, so a replaced row is not kept (§2.10, class `3c`) and no export carries it: a restored hub works it out again.
 - Table: `core_pull_shown` **(new, ADR-1516 section 13)**
-  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `repo_id`, `number`, `counted`, `state`, `rank` (the place of `state` in `sort=state`), `blockers` text[], `next`, `age_hours` (0, 24, 72, 168 or 720), `release`, `task_id`, `wg_id`, `person_id` (all three or none), `created_at`, `changed_at`, `wgs` uuid[], `work` jsonb, `outside` jsonb, `stored_at`, `merge_hold` jsonb NULL
     The writer has the grants SELECT, INSERT, UPDATE.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
+    `merge_hold` (hub migration `20261231000500_core_pull_shown_merge_hold`) is the condition of the hub's merge that holds a `waiting` one whose reviews, checks and merge state are clean (ADR-1869 section 7), null for every other.
     `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
     This table and the next five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
@@ -2909,6 +2910,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `pull_id` PK → `covered_pull`, and the other columns of `core_pull_shown`; writer grants SELECT, INSERT, UPDATE
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`covered_pull_shown_counted`)
   - Notes: what the lists show of these pull requests, written by the job `coordinator.next_steps` as `core_pull_shown`; the next step is `not_core`, and `not_read_yet`, `read_throttled` or `read_failed` for one the platform created while its row is not GitHub's present answer (ADR-4675).
+    `merge_hold` is always null, since the hub decides no merge there.
     `core_pull_figure` counts the counted rows of both tables, and `core_pull_counted` marks such a repository with `covered`, one kept for the platform's own pull requests alone also with `only_created`.
     Derived (§2.10, class `3c`) and in no export: a restored hub works it out again.
 - Table: `covered_cursor` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
