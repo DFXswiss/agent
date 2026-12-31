@@ -1,8 +1,8 @@
 """U-HUB-personacts (timing, ADR-3726, ADR-3819, ADR-1191): every request of a person's acts on GitHub and every
 statement of its jobs stays within 100 ms on every single call, in the hub's process on a real PostgreSQL: the page's
-read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the central executor's question
-and its answer, the release page with what the person may do, the release approval that carries the act, and the
-approval that rolls out a release merged on GitHub.
+read, also of a release, the act itself, one act alone, the name of the account and the one GitHub named, the central
+executor's question and its answer, the release page with what the person may do, the release approval that carries the
+act, and the approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
