@@ -746,6 +746,20 @@ def _changes(before: dict[str, Any] | None, after: dict[str, Any]) -> list[tuple
     return found
 
 
+READS = ("read", "reconcile")
+"""The writers of a row of `hub.core_pull` that asked GitHub: `read_at` of such a row is when that read began."""
+
+
+def read_at(connection: Any, repo_id: UUID, number: int) -> datetime | None:
+    """When the read of GitHub began whose answer the pull request's row holds; None for a row a delivery wrote since
+    and without one. By the key of the row."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_pull WHERE repo_id = %s AND number = %s AND written_by = ANY(%s)",
+        (repo_id, number, list(READS)),
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def _before(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
     row = connection.execute(
         f"SELECT {_PULL_COLUMNS} FROM hub.core_pull WHERE repo_id = %s AND number = %s FOR UPDATE",
@@ -844,10 +858,14 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`), and before it the lock of its heads (`agent_hub.pulls.locks`), under
     which no push moves a base: the merge state of an answer the base moved under is not written (`Context.seen`).
-    Routes of the Agent API take the claim lock, so nobody waits for the heads while holding it."""
+    Routes of the Agent API take the claim lock, so nobody waits for the heads while holding it. `now` is when the read
+    began: a read that began before the one the row holds writes nothing, since the reader beside this one asked GitHub
+    later (`reader.Reader.beside`, ADR-4716)."""
     locks.lock_heads(connection, repo.id)
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
+    if before is not None and before["written_by"] in READS and before["read_at"] > now:
+        return Written(False, False)
     began = context.seen
     moved = began is not None and began.moved(seen(connection, repo, pull.number), pull.base)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now, moved=moved)

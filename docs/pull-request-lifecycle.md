@@ -303,7 +303,9 @@ Leaving draft is **Ready for review**, not pull-request completion.
 The workflow for a head that only refreshes screenshot baselines after both reviews passed ([ADR-1525](platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md), [a38.md](a38.md#visual-review-of-screenshot-baselines)):
 
 1. Both code reviews of the reviewed head are clean: a Review 1 and a Review 2 comment with `defects` 0 that name it; without both nothing is carried.
-2. The new baselines come from the repository's own baseline workflow on the pull request's branch, in a commit that changes nothing else (in `DFXswiss/app` `visual-update.yml`, started with `github.workflow_dispatch` where its contract lists it, else by a person).
+2. The new baselines come from the repository's own render script, run outside the CI (in `DFXswiss/app` `node scripts/visual/render.mjs`).
+   A session runs it with `test.run`, brings the images back with `workvm_sync` and the direction `from_run`, and commits them on the pull request's branch in a commit that changes nothing else.
+   `from_run` keeps files the run no longer has, so the session deletes those the script lists as removed in the same commit.
 3. A review session that did not author the change fetches the branch (`github.bundle`) and runs `agent a38 visual-record --repo <clone> --repository <owner/name> --reviewed <reviewed head> --head <new head> --images <dir>`.
    The command reads git alone, refuses a range the gates would not carry (exit 2 with the reason: code, Markdown or configuration beside the baselines, a mode, symlink or executable bit, a file that is no whole PNG, a head that does not contain the reviewed head), and writes the image of each changed baseline at both heads into `<dir>`.
 4. The reviewer looks at every image pair; no build and no test suite runs for it.

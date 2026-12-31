@@ -1127,6 +1127,18 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
 
+## Visual baselines come from no workflow
+
+[ADR-1259](adr/1259-sessions-start-allowed-workflows.md), amendment of 2026-12-31, replaced these statements.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `ci` | visual baselines come from the repository's workflow | topic `ci` | replaced: from the script the repository names, outside the CI; goldens still come from a workflow |
+| topic `run-order` | a workflow that only makes files, such as visual baselines | topic `run-order` | the example is goldens |
+| `github.workflow_dispatch` | for visual baselines and goldens | entry of `github.workflow_dispatch` | goldens alone |
+| topic `ci` | run the script, bring the images back and commit them | topics `ci`, `run-order` | with when it may run, and the deletion of the files it lists as removed |
+| topic `ci`, `github.rerun` | re-run a check when your change is not the cause | topic `ci`, entry of `github.rerun` | never a run that did heavy work ([ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md)) |
+
 ## Which reviews Ready and a merge need
 
 The rule stands in `docs/a38.md`, "Which reviews Ready and a merge need"; these statements left their place for it.

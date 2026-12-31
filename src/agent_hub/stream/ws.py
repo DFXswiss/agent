@@ -214,6 +214,8 @@ class DeviceSocket:
     self_pull: bool = False
     """The device announced `agent_hub.device.features.SELF_PULL` on this connection, kept in memory so a hint's
     delivery reads no statement (`UNCONSUMED`, `agent_hub.stream.publish`)."""
+    run_relay: bool = False
+    """The device announced `agent_hub.device.features.RUN_RELAY` on this connection (`agent_hub.relay.paths`)."""
     states: dict[str, str] = field(default_factory=dict)
     """The states of the device's sessions as its newest heartbeat frame names them (`receive_loop`)."""
     _hints: deque[str] = field(default_factory=deque)
@@ -223,11 +225,15 @@ class DeviceSocket:
     goes at the latest when the next lane is added, so a device that reads nothing gathers none."""
     _wake: asyncio.Event = field(default_factory=asyncio.Event)
 
+    def takes_data(self) -> bool:
+        """Whether `offer_data` would queue a frame without a lane now."""
+        return self.close_code is None and len(self._refusals) < REFUSAL_BUFFER
+
     def offer_data(self, text: str, lane: deque[str] | None = None) -> bool:
         """Queue a frame of a placed run's stream (`agent_hub.runplace.stream`; event-loop thread) in the lane of its
         end, which bounds and may empty it, or without one as a refusal. False when the socket is closing or
         `REFUSAL_BUFFER` refusals wait."""
-        if self.close_code is not None or (lane is None and len(self._refusals) >= REFUSAL_BUFFER):
+        if self.close_code is not None or (lane is None and not self.takes_data()):
             return False
         chosen = self._refusals if lane is None else lane
         chosen.append(text)
