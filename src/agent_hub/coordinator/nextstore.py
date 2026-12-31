@@ -33,7 +33,8 @@ After the core repositories a pass takes the open pull requests of the other rep
 (`agent_hub.pulls.covered`, `shown.COVERED`), which the page shows and the hub leads nowhere: their next step is
 `not_core` without a question to the machine (`keep_covered`). Nothing but their own facts, their task and the
 time changes such an answer, so it takes only those that changed or were last worked out `shown.AGE_SECONDS` ago
-(`shown.DUE`), at most `COVERED_MAX` of them a pass.
+(`shown.DUE`), at most `COVERED_MAX` of them a pass. The pull requests the platform created in any other repository are
+among them (ADR-4675), and one GitHub did not answer for has that as its step.
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ from agent_hub import features
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames, overview, shown
+from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
 
 from . import nextstep
@@ -103,18 +105,15 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
     """`keep` for pull requests of the covered repositories: each has the next step `NOT_CORE`, which names nobody and
-    no workgroup, so every caller sees the same."""
+    no workgroup, so every caller sees the same. One the platform created that GitHub did not answer for says so
+    instead (`covered.created.reasons`)."""
     facts = {row[0]: shown.facts_of(row) for row in covered_store.facts(connection, pulls)}
-    work = nextstep.Next(nextstep.IDLE, NOT_CORE).json(now)
-    steps = {
-        ident: shown.Step(
-            actor=nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None),
-            work=work,
-            outside=work,
-            wgs=(),
-        )
-        for ident, item in facts.items()
-    }
+    unread = covered_created.reasons(connection, pulls, now)
+    steps: dict[UUID, shown.Step] = {}
+    for ident, item in facts.items():
+        work = nextstep.Next(nextstep.IDLE, unread.get(ident, NOT_CORE)).json(now)
+        actor = nextstep.actor(work, ready=item.ready, release=item.release, task=item.task is not None)
+        steps[ident] = shown.Step(actor=actor, work=work, outside=work, wgs=())
     return shown.store(connection, facts, steps, now, shown.COVERED), set(facts)
 
 
