@@ -857,15 +857,18 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
         heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now)
 
 
-def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]]) -> None:
+def _not_current(hand: Hand, pulls: Sequence[Mapping[str, Any]], *, outdated: bool) -> None:
     """The merge state of `pulls`, locked and current until now, is not current any more: what `store_pull` with `read`
-    False writes for one of them, in three statements for all. A route that links or closes a task waits for these rows
-    (`agent_hub.pulls.locks`), so the time they are held must not grow by several statements with each pull request."""
+    False writes for one of them, in at most three statements for all. A route that links or closes a task waits for
+    these rows (`agent_hub.pulls.locks`), so the time they are held must not grow by several statements with each pull
+    request. With `outdated` the caller moves their `changed_at` beyond this one next (`_outdate`), so it is not
+    written twice."""
     connection, repo = hand.connection, hand.repo
     numbers = [old["number"] for old in pulls]
     found = [derived(_facts({**old, "mergeable_current": False}), repo) for old in pulls]
     connection.execute(NOT_CURRENT, (numbers, *([row[name] for row in found] for name in DERIVED), repo.id))
-    connection.execute(CHANGED, (hand.now, repo.id, numbers, hand.now))
+    if not outdated:
+        connection.execute(CHANGED, (hand.now, repo.id, numbers, hand.now))
     moved = [
         (new_id(hand.now), old["number"], derive.change_value(old["class"]), derive.change_value(row["class"]))
         for old, row in zip(pulls, found, strict=True)
@@ -906,7 +909,7 @@ def _push(hand: Hand) -> list[Read]:
     into = _pulls(connection, repo, "base = %s AND state = 'open'", (branch,))
     current = [old for old in into if old["mergeable_current"]]
     if current:
-        _not_current(hand, current)
+        _not_current(hand, current, outdated=judged)
     # judged: whatever changed above, the definition of the checks may have (module docstring); an unlisted base has no
     # row that tells a read under way of the push, so its pull requests do (`store.Seen`)
     outdated = [old["number"] for old in into if judged or not (listed or old["mergeable_current"])]
