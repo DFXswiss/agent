@@ -37,9 +37,8 @@ from tests.platform.trial import disturbances, figures, invariants, jobtext
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
-    CHECKED,
+    FOLLOWED,
     MOVED,
-    NEWEST_MAIN,
     TRIES,
     WORKED,
     Crew,
@@ -723,8 +722,8 @@ class _Hub:
         """The body of each post."""
         self.asked = 0
         """How many requests were made anew."""
-        self.newest = "s"
-        """The newest main session of the task."""
+        self.followed: tuple[str, bool] = ("idle", False)
+        """Its state of the main session, and whether the task has a newer one (`actors.FOLLOWED`)."""
         self.moved: list[tuple[Any, ...]] = []
         """What it says of the main session of a lost device (`actors.MOVED`)."""
         self.stored: list[tuple[str, tuple[object, ...]]] = []
@@ -741,8 +740,8 @@ class _Hub:
         self.stored.append(("offline", (device.id,)))
 
     def rows(self, query: str, *params: object) -> list[tuple[Any, ...]]:
-        if query == NEWEST_MAIN:
-            return [(self.newest,)]
+        if query == FOLLOWED:
+            return [self.followed]
         if query == MOVED:
             return self.moved
         if "('stopped', 'failed')" in query:
@@ -845,36 +844,51 @@ def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> N
     assert (work.waits["wait: checks_pending"], work.waits["work: review"]) == (3600, 3600)
 
 
-@pytest.mark.parametrize("reason", sorted(CHECKED))
-def test_a_wait_for_a_run_nobody_has_open_fails_after_its_bound(reason: str) -> None:
-    """Red before: a hub that missed the end of a run could wait six hours for it, and the trial took its word."""
+RUN_WAITS = [
+    (machine.CHECKS_PENDING, 10, "waits for ended checks: "),
+    (machine.RERUN_PENDING, 20, "nobody does the work the hub names: "),
+]
+"""Each reason that names a run of the head, with the minutes it may last without one and the begin of its breach."""
+
+
+@pytest.mark.parametrize(("reason", "bound", "begins"), RUN_WAITS, ids=["checks", "rerun"])
+def test_a_wait_for_a_run_nobody_has_open_fails_after_its_bound(reason: str, bound: int, begins: str) -> None:
+    """Red before: a hub that missed the end of a run could wait six hours for it, and the trial took its word; then
+    20 minutes held for both, so one that found a lost end after 11 to 19 minutes passed."""
     crew, work, repo = _led(reason)
     run = _tests_run(repo)
     run.status = "in_progress"
     crew.wait(180)
     repo.runs[77] = replace(run, id=77, sha="f" * 40, moved=True)  # an open run of another head explains nothing
     run.status = "completed"
-    crew.wait(20)
+    crew.wait(bound)
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
-    assert _judged(work, repo) == ["21 minutes"]
+    assert _judged(work, repo) == [f"{bound + 1} minutes"]
+    [line] = _verdict(work, repo)
+    assert line.startswith(begins)
+    cause = f"180.0m t1p1 #{work.number} begins to wait for "
+    assert (invariants.first_cause(_result(), [work], [line]) or "").startswith(cause)
 
 
-@pytest.mark.parametrize("reason", sorted(CHECKED))
-def test_a_refusal_of_github_explains_a_wait_for_an_ended_run_until_the_hub_can_read_again(reason: str) -> None:
+@pytest.mark.parametrize(("reason", "bound", "begins"), RUN_WAITS, ids=["checks", "rerun"])
+def test_a_refusal_of_github_explains_a_wait_for_an_ended_run_until_the_hub_can_read_again(
+    reason: str, bound: int, begins: str
+) -> None:
     crew, work, repo = _led(reason)
     crew.hub_refused = [(0.0, 60 * 60.0)]
-    crew.wait(60 + 4 + 20)
+    crew.wait(60 + 4 + bound)
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
-    assert _judged(work, repo) == ["21 minutes"]
+    [line] = _verdict(work, repo)[1:]  # after the line that it has not ended
+    assert line == f"{begins}t1p1 #{work.number}: {bound + 1} minutes"
 
 
 @pytest.mark.parametrize(
     ("reason", "lines"),
-    [(machine.RERUN_PENDING, []), (machine.CHECKS_PENDING, ["60 minutes"])],
+    [(machine.RERUN_PENDING, []), (machine.CHECKS_PENDING, ["60 minutes", "60 minutes"])],
     ids=["rerun", "checks"],
 )
 def test_a_lost_device_explains_a_missing_rerun_but_no_missed_end_of_a_run(reason: str, lines: list[str]) -> None:
@@ -1106,25 +1120,42 @@ def test_a_hub_that_never_takes_a_delivery_fails() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "kept", "newest", "refused"),
+    ("status", "kept", "followed", "refused"),
     [
-        (404, False, "s", False),
-        (404, True, "n", False),
-        (404, True, "s", True),
-        (409, False, "s", True),
-        (500, False, "s", True),
+        (404, False, ("idle", False), False),
+        (404, True, ("stopped", True), False),
+        (404, True, ("failed", True), False),
+        (404, True, ("stopping", True), False),
+        (404, True, ("idle", True), True),
+        (404, True, ("working", True), True),
+        (404, True, ("stopped", False), True),
+        (404, True, ("idle", False), True),
+        (409, False, ("idle", False), True),
+        (500, False, ("idle", False), True),
     ],
-    ids=["taken back", "a newer session", "still kept", "a conflict", "an error"],
+    ids=[
+        "taken back",
+        "replaced after a stop",
+        "replaced after a failure",
+        "replaced while it ends",
+        "a second one beside it at rest",
+        "a second one beside it at work",
+        "ended without another",
+        "still kept",
+        "a conflict",
+        "an error",
+    ],
 )
 def test_only_a_404_for_a_job_the_hub_no_longer_has_for_the_session_is_right(
-    status: int, kept: bool, newest: str, refused: bool
+    status: int, kept: bool, followed: tuple[str, bool], refused: bool
 ) -> None:
+    """Red before: any newer main session excused the 404, also a second one beside a session that still lived."""
     crew, work, _order, notice = _offered()
     crew.hub.answers = [BUSY, httpx.Response(status, json={"error": "x"})]
     crew.take(crew.sessions["s"].device, notice)
     if not kept:
         crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number)]
-    crew.hub.newest = newest
+    crew.hub.followed = followed
     crew.driver.run(AGAIN + 1, lambda: False)
     assert (work.given, len(crew.hub.sent), crew.driver.failures) == ([], 2, {})
     assert [text.partition(" {")[0] for _at, text in crew.refusals] == [f"delivery {status}"] * refused
@@ -1294,6 +1325,19 @@ def test_a_lost_device_demands_that_the_hub_moves_its_tasks(state: str, hub: tup
     effect = "the hub moved every task of the lost device"
     lines = [] if moved else [f"disturbance without effect: lost_device: {effect}"]
     assert invariants.unproven(expected, crew.effects) == lines
+
+
+@pytest.mark.parametrize(("minutes", "count"), [(5, 1), (9, 1), (11, 0), (25, 0)])
+def test_a_hub_that_moves_the_tasks_of_a_lost_device_too_late_fails(minutes: int, count: int) -> None:
+    """Red before: the trial looked only when the device came back after 30 minutes, so a move after 25 passed."""
+    crew, _github, _repo = _disturbed("lost_device")
+    crew.tasks["task"].works = [Work("t1p1", "task", Plan(), 5001, 0.0)]
+    crew.hub.moved = [(None, False)]
+    crew.driver.run((20 + minutes) * 60 - 1, lambda: False)
+    crew.hub.moved = [("device_failed", True)]
+    crew.driver.run(51 * 60, lambda: False)
+    assert crew.effects["the hub moved every task of the lost device"] == count
+    assert (crew.lost, dict(crew.driver.failures)) == (set(), {})
 
 
 def test_two_reviews_at_once_are_demanded_and_only_real_ones_beside_each_other_count() -> None:
@@ -1493,8 +1537,9 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     found = [str(one) for one in invariants.criteria(_result(), [work], repo, beside=True)]
     assert "longest unnamed wait: 11 min (max 10 min) BROKEN" in found
     assert "longest wait for work nobody does: 0 min (max 20 min)" in found
+    assert "longest wait for ended checks: 0 min (max 10 min)" in found
     assert "slowest call: 0 ms, no call (max 100 ms) NOT JUDGED" in found
-    assert (len(found), len({line.partition(":")[0] for line in found})) == (22, 22)
+    assert (len(found), len({line.partition(":")[0] for line in found})) == (23, 23)
 
 
 def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:
