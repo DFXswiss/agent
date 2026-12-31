@@ -128,11 +128,11 @@ class Asked[Q, A]:
 
 class Rows:
     """Audit rows written by one task: `write` gets all that wait, at most `TOGETHER`, in one worker thread and one
-    transaction. A failure keeps them for the next try, in their order. `write` bounds its wait for the audit lock by the
-    milliseconds it gets (`agent_hub.jobs.turns.bound`), so the connection is free for others between two tries; each
-    refusal lengthens the next wait (`WAITS_MS`), because a short one never gets its turn while other writers queue for
-    the lock without a gap. A connection that breaks during the commit leaves open whether it was made, and its rows are
-    then written again."""
+    transaction. A failure keeps them for the next try, in their order. `write` bounds its wait for the audit lock by
+    the milliseconds it gets (`agent_hub.jobs.turns.bound`), so the connection is free for others between two tries;
+    each refusal lengthens the next wait (`WAITS_MS`), because a short one never gets its turn while other writers queue
+    for the lock without a gap. A connection that breaks during the commit leaves open whether it was made, and its rows
+    are then written again."""
 
     def __init__(self, owner: str, write: Callable[[Sequence[AuditRow], int], None]) -> None:
         self._owner = owner
