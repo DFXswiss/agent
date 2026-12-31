@@ -1,0 +1,101 @@
+-- 20261231070500_core_branch_red: Since when a listed branch is red, why, and which heads it had (ADR-4679)
+-- requires: 20261226090000_core_lists
+-- requires: 20261228083000_merge_rule_verified_rows
+--
+-- The judge of the listed branches (`agent_hub.pulls.redbranch`) writes these rows from what the hub stores already.
+-- `core_branch.light_state` is its last verdict on the branch, null until there is one; a head whose checks still run
+-- leaves it as it is.
+--
+-- `core_branch_head` holds one row per head the hub saw on a listed branch: the head before it (`before_sha`, from a
+-- plain push alone; null where the hub does not know it) and the kinds of cause its last verdict named (`kinds`, null
+-- until there is one, empty for a green head).
+-- `core_branch_red` is one red phase of a branch, open while `ended_at` is null; `core_branch_red_cause` is one cause of
+-- it with its own begin and end, the commit that brought it and the last one without it. `unjudged` counts the heads
+-- between those two that never got a verdict; `pulls` is null where the hub does not know what lies between them, and
+-- `pulls_unnamed` counts the heads there whose pull request it does not know.
+--
+-- `core_branch_rule` says what the check names of a repository mean, as a setting and no constant: the two commit
+-- statuses that judge the lists of test runs and response times, the branches they are judged on, the checks that turn
+-- red with them, and how long a run may stay without a result. Without a row every failed check counts as itself.
+
+ALTER TABLE hub.core_branch
+  ADD COLUMN light_state text CHECK (light_state IN ('green', 'red')),
+  ADD COLUMN light_since timestamptz,
+  ADD CONSTRAINT core_branch_light CHECK ((light_state IS NULL) = (light_since IS NULL));
+
+CREATE TABLE hub.core_branch_head (
+  branch_id   uuid        NOT NULL REFERENCES hub.core_branch (id),
+  org_id      uuid        NOT NULL,
+  head_sha    text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  before_sha  text        CHECK (before_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  seen_at     timestamptz NOT NULL,
+  kinds       text[]      CHECK (kinds <@ ARRAY['code', 'rows', 'infrastructure', 'unclear']),
+  green_at    timestamptz,
+  PRIMARY KEY (branch_id, head_sha)
+);
+
+CREATE TABLE hub.core_branch_red (
+  id         uuid        PRIMARY KEY,
+  org_id     uuid        NOT NULL,
+  branch_id  uuid        NOT NULL REFERENCES hub.core_branch (id),
+  since      timestamptz NOT NULL,
+  head_sha   text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  checks     text[]      NOT NULL CHECK (cardinality(checks) <= 50),
+  ended_at   timestamptz,
+  green_sha  text        CHECK (green_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  CHECK (green_sha IS NULL OR ended_at IS NOT NULL)
+);
+CREATE UNIQUE INDEX core_branch_red_open ON hub.core_branch_red (branch_id) WHERE ended_at IS NULL;
+
+CREATE TABLE hub.core_branch_red_cause (
+  id             uuid        PRIMARY KEY,
+  org_id         uuid        NOT NULL,
+  red_id         uuid        NOT NULL REFERENCES hub.core_branch_red (id),
+  kind           text        NOT NULL CHECK (kind IN ('code', 'rows', 'infrastructure', 'unclear')),
+  reason         text        NOT NULL CHECK (reason ~ '^[a-z][a-z_]{{0,63}}$'),
+  since          timestamptz NOT NULL,
+  ended_at       timestamptz,
+  -- rows of the lists by their list and name, the first ones only; `entries_total` counts all of them
+  entries        jsonb       NOT NULL CHECK (jsonb_typeof(entries) = 'array'),
+  entries_total  integer     NOT NULL CHECK (entries_total >= 0),
+  first_red_sha  text        CHECK (first_red_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  last_good_sha  text        CHECK (last_good_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  unjudged       integer     NOT NULL CHECK (unjudged >= 0),
+  pulls          integer[]   CHECK (cardinality(pulls) <= 200),
+  pulls_unnamed  integer     NOT NULL CHECK (pulls_unnamed >= 0),
+  CHECK (pulls IS NULL OR last_good_sha IS NOT NULL)
+);
+CREATE UNIQUE INDEX core_branch_red_cause_open ON hub.core_branch_red_cause (red_id, kind) WHERE ended_at IS NULL;
+
+CREATE TABLE hub.core_branch_rule (
+  org_id         uuid        NOT NULL,
+  repo           text        NOT NULL CHECK (repo ~ '^[a-z0-9][a-z0-9-]{{0,38}}/[a-z0-9._-]{{1,100}}$'),
+  tests_check    text        CHECK (octet_length(tests_check) BETWEEN 1 AND 255),
+  times_check    text        CHECK (octet_length(times_check) BETWEEN 1 AND 255),
+  list_branches  text[]      NOT NULL,
+  carriers       text[]      NOT NULL,
+  stuck_minutes  integer     NOT NULL DEFAULT 120 CHECK (stuck_minutes BETWEEN 10 AND 1440),
+  set_at         timestamptz NOT NULL,
+  PRIMARY KEY (org_id, repo)
+);
+
+CREATE TRIGGER core_branch_head_history AFTER UPDATE OR DELETE ON hub.core_branch_head
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'branch_id,head_sha', '', '', '');
+CREATE TRIGGER core_branch_red_history AFTER UPDATE OR DELETE ON hub.core_branch_red
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
+CREATE TRIGGER core_branch_red_cause_history AFTER UPDATE OR DELETE ON hub.core_branch_red_cause
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', '', '');
+CREATE TRIGGER core_branch_rule_history AFTER UPDATE OR DELETE ON hub.core_branch_rule
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'org_id,repo', '', '', '');
+
+REVOKE ALL ON hub.core_branch_head, hub.core_branch_red, hub.core_branch_red_cause, hub.core_branch_rule FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.core_branch_head, hub.core_branch_red, hub.core_branch_red_cause,
+  hub.core_branch_rule TO {writer};
+
+-- the checks of this platform's own repository as `.github/workflows/platform-pr-check.yml` names them; its lists are
+-- judged by a check on develop alone
+INSERT INTO hub.core_branch_rule (org_id, repo, tests_check, times_check, list_branches, carriers, set_at)
+SELECT DISTINCT r.org_id, lower(r.full_name), 'heavy results check', 'response times check', ARRAY['develop'],
+  ARRAY['check', 'light checks of develop', 'platform tests'], now()
+FROM hub.core_repo r
+WHERE lower(r.full_name) = 'dfxswiss/agent';

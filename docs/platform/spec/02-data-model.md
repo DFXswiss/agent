@@ -2539,12 +2539,39 @@ The backup exports none of them: a restored hub projects its audit again.
     GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
     A repository removed from the list gets `unlisted_at` and keeps its rows (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
 - Table: `core_branch` **(new, ADR-1137)**
-  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL, `pushed_sha` NULL, `linear_since` NULL, `lists_sha` NULL (ADR-2852)
+  - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `name`, `listed_at`, `unlisted_at` NULL, `head_sha` NULL, `ci` (`success`, `failure`, `pending`, `none`), `ci_counts` jsonb (counts per conclusion), `read_at` NULL, `pushed_sha` NULL, `linear_since` NULL, `lists_sha` NULL (ADR-2852),
+    `light_state` NULL (`green`, `red`) and `light_since` NULL (both or neither, ADR-4679)
   - Keys: UNIQUE (`repo_id`, `name`)
   - Notes: a listed branch of a core repository; a branch removed from the repository's row gets `unlisted_at` (E-66); every overwrite is kept by `hub.keep_row()` (bump column `read_at`).
     Its head and CI are written by the reconciliation of the job `pulls.read`; a branch GitHub does not have keeps its last head.
     `pushed_sha` is the commit the newest delivered push left, and `linear_since` since when each delivered push followed the one before it without force (hub migration `20261226095417_core_branch_linear`, written by `agent_hub.pulls.handoff`); a forced push or a gap starts it anew.
     `lists_sha` is the head that reconciliation read together with the `seen_sha` of `core_list`; a push moves `head_sha` alone.
+    `light_state` is the last verdict of the job `pulls.red_branches` and stays while the checks of a newer head run; NULL until there is one.
+- Table: `core_branch_head` **(new, ADR-4679)**
+  - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
+    `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first)
+  - Keys: PK (`branch_id`, `head_sha`)
+  - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
+    The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.
+- Table: `core_branch_red` **(new, ADR-4679)**
+  - Columns: `id` PK, `org_id`, `branch_id` → `core_branch`, `since`, `head_sha` (the newest judged head), `checks` text[] (the names of its red checks, at most 50), `ended_at` NULL, `green_sha` NULL (the head that ended it)
+  - Keys: PK (`id`); UNIQUE (`branch_id`) WHERE `ended_at` IS NULL (`core_branch_red_open`)
+  - Notes: one red phase of a branch, open while `ended_at` is NULL; written by the job `pulls.red_branches` alone, and only when something changed.
+    An end without `green_sha` says that the hub no longer follows the branch.
+    `agent_hub.pulls.redbranch.store.episodes` reads the open ones of an organization with their causes.
+- Table: `core_branch_red_cause` **(new, ADR-4679)**
+  - Columns: `id` PK, `org_id`, `red_id` → `core_branch_red`, `kind` (`code`, `rows`, `infrastructure`, `unclear`), `reason`, `since`, `ended_at` NULL,
+    `entries` jsonb (at most 20 rows of the lists by `list` and `entry`), `entries_total`,
+    `first_red_sha` NULL (the commit that brought it; NULL when it began without one), `last_good_sha` NULL (the last commit without it), `unjudged`, `pulls` integer[] NULL, `pulls_unnamed`
+  - Keys: PK (`id`); UNIQUE (`red_id`, `kind`) WHERE `ended_at` IS NULL (`core_branch_red_cause_open`)
+  - Notes: one cause of a red phase with its own begin and end; several may be open at once.
+    `pulls` holds the pull requests merged after `last_good_sha` up to `first_red_sha`, and is NULL where the hub does not know what lies between.
+    `unjudged` counts the heads between the two that say nothing about the cause, `pulls_unnamed` those whose pull request the hub does not know.
+- Table: `core_branch_rule` **(new, ADR-4679)**
+  - Columns: `org_id`, `repo` (`owner/name` in lower case), `tests_check` NULL and `times_check` NULL (the commit statuses that judge the two lists), `list_branches` text[], `carriers` text[] (the checks that turn red with them), `stuck_minutes` (10 to 1440, default 120), `set_at`
+  - Keys: PK (`org_id`, `repo`)
+  - Notes: what the check names of a repository mean for that judge, a setting of the organization; without a row every failed check counts as itself.
+    The migration writes the row of dfxswiss/agent; there is no route to change one yet.
 - Table: `core_list` **(new, ADR-2784)**
   - Columns: `org_id`, `repo_id` → `core_repo`, `branch` (`develop`, `staging`), `list` (`test-results`, `response-times`), `path`, `seen_sha` NULL (the blob ID GitHub named last; NULL for a branch without the file), `seen_at` NULL (when it was named first; NULL while GitHub never answered this file), `failed_at` NULL (since when GitHub fails on this file; NULL while it answers),
     `blob_sha` NULL and `written_at` NULL (both or neither: the file whose rows `core_list_row` holds, and when they were written), `refused_sha` NULL and `refused` NULL (both or neither: a file the hub did not take over, `unreadable` or `too_large`; it says something about the file on the branch only while `refused_sha` = `seen_sha`),

@@ -7,6 +7,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { matchRoutes, MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
+import lightFixture from '../../../contracts/fixtures/api/pulls-summary.response/valid/light.json';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { frames } from '../../src/core/store/slices/repos';
@@ -1061,6 +1062,82 @@ describe('a repository', () => {
     await screen.findAllByTestId('repos.pull');
     expect(screen.queryByTestId('repos.repo.facts')).toBeNull();
     expect(screen.getByTestId('repos.repo.title')).toHaveTextContent('other/repo');
+  });
+});
+
+describe('the verdict of the hub on the branches (ADR-4679)', () => {
+  const [develop, staging, main] = lightFixture.repos[0]!.branches;
+  const [rows, code] = develop!.light!.red!.causes;
+  const branches = (causes: readonly unknown[]) => [
+    { ...develop, light: { ...develop!.light, red: { ...develop!.light!.red, causes } } },
+    staging,
+    main,
+  ];
+
+  it('names the causes of a red branch in the table', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([rows, code]) })]));
+    mount(t, `/o/${t.org}/repos`);
+    const words = await screen.findAllByTestId('repos.causes');
+    expect(words.map((found) => [found.dataset.branch, found.textContent])).toEqual([['develop', 'Row of a list, Code']]);
+  });
+
+  it('shows on the page of the repository since when and why a branch is red, with its commits and pull requests', async () => {
+    const t = await taskWorld();
+    t.clock.now = Date.parse(AT);
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([{ ...rows, entries_total: 3 }, code]) })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const card = await screen.findByTestId('repos.lights');
+    const lights = within(card).getAllByTestId('repos.light');
+    expect(lights.map((light) => light.dataset.branch)).toEqual(['develop', 'staging']);
+    expect(within(lights[0]!).getByTestId('repos.light.since')).toBeInTheDocument();
+    expect(within(lights[0]!).getByTestId('repos.light.checks')).toHaveTextContent('Red checks: heavy results check, types');
+    const [row, defect] = within(lights[0]!).getAllByTestId('repos.cause');
+    expect(row).toHaveTextContent('Row of a list – the check of the test runs or response times failed');
+    expect(within(row!).getByTestId('repos.cause.entries')).toHaveTextContent('repository/contracts and 2 more');
+    expect(within(row!).getByTestId('repos.cause.origin')).toHaveTextContent('It began without a new commit.');
+    expect(defect).toHaveTextContent('Code – a check of the code failed');
+    expect(within(defect!).queryByTestId('repos.cause.entries')).toBeNull();
+    const origin = within(defect!).getByTestId('repos.cause.origin');
+    expect(origin).toHaveTextContent('First red commit cccccccc');
+    expect(origin).toHaveTextContent('Last commit without it aaaaaaaa');
+    expect(origin).toHaveTextContent('Commits between them without a result: 1');
+    expect(within(origin).getByRole('link', { name: '#7' })).toHaveAttribute(
+      'href',
+      'https://github.com/dfxswiss/backend/pull/7',
+    );
+    expect(within(origin).getByRole('link', { name: 'cccccccc' })).toHaveAttribute(
+      'href',
+      `https://github.com/dfxswiss/backend/commit/${'c'.repeat(40)}`,
+    );
+    expect(within(lights[1]!).queryByTestId('repos.cause')).toBeNull();
+    expect(within(lights[1]!).queryByTestId('repos.light.checks')).toBeNull();
+  });
+
+  it('says what the hub does not know', async () => {
+    const t = await taskWorld();
+    const unknown = { ...code, reason: 'storm', last_good_sha: null, unjudged: 0, pulls: null };
+    const unnamed = { ...code, kind: 'unclear', pulls: [], pulls_unnamed: 2 };
+    serveSummary(t, () => summary([summaryRepo({ branches: branches([unknown, unnamed]) })]));
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    const [first, second] = await screen.findAllByTestId('repos.cause');
+    expect(first).not.toHaveTextContent('–');
+    expect(first).toHaveTextContent('The hub does not know the last commit without it.');
+    expect(within(first!).getByTestId('repos.cause.pulls')).toHaveTextContent(
+      'The hub does not know which pull requests are in question.',
+    );
+    expect(within(second!).getByTestId('repos.cause.pulls')).toHaveTextContent('Commits without a known pull request: 2');
+  });
+
+  it('shows no card before the hub judged a branch', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    servePulls(t);
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    await screen.findByTestId('repos.repo.facts');
+    expect(screen.queryByTestId('repos.lights')).toBeNull();
   });
 });
 

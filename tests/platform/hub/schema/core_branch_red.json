@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["branch_id", "uuid"],
+    ["since", "timestamp with time zone"],
+    ["head_sha", "text"],
+    ["checks", "ARRAY"],
+    ["ended_at", "timestamp with time zone"],
+    ["green_sha", "text"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "one red phase of a listed branch, open while `ended_at` is null, with the names of its red checks (ADR-4679,",
+      "migration 20261231070500_core_branch_red)"
+    ]
+  }
+}

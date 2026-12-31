@@ -69,7 +69,8 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
 - any other `check_run`, `check_suite` or `status`: an open pull request with that head only when its CI state changed,
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
-- `push` to a listed branch: the branch, `push`, and every open pull request into it, `base_moved`;
+- `push` to a listed branch: the branch, `push`, and every open pull request into it, `base_moved` (the push also keeps
+  the head before the new one, and like a result of a check there it wakes the judge of the red branches, ADR-4679);
 - `push` to any branch: every open pull request with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
@@ -101,6 +102,8 @@ from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, leftovers, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
+from agent_hub.pulls.redbranch import heads as red_heads
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
@@ -659,20 +662,24 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     return row is not None
 
 
-def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime) -> tuple[list[int], list[int]]:
+def recompute_head(
+    connection: Any, repo: Repo, head_sha: str, seq: int, now: datetime, *, branches: list[UUID] | None = None
+) -> tuple[list[int], list[int]]:
     """Compute the CI of every pull request and listed branch with `head_sha` again; the open pull requests whose CI
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
     ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
-    (`branch_ci`, `head_ci`)."""
+    (`branch_ci`, `head_ci`). `branches` takes the repository when a listed branch changed (`Reads.branches`)."""
     rows = _rows(connection, repo.id, head_sha)
     ci, counts = _rollup(rows)
-    connection.execute(
+    written = connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    if branches is not None and written.rowcount:
+        branches.append(repo.id)
     ci, counts = _pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
@@ -700,7 +707,8 @@ def _open_with_head(connection: Any, repo: Repo, head_sha: str) -> list[int]:
 class Hand:
     """One delivery handed to one listed repository: the transaction, the repository, the event, its payload, its
     `seq`, the hub's time and the switch `task_todos` (`write_pull`, `count_contained`); `unread` takes the pull
-    requests that changed without a read of GitHub (`Reads.unread`)."""
+    requests that changed without a read of GitHub (`Reads.unread`), `branches` the repository when a listed branch did
+    (`Reads.branches`)."""
 
     connection: Any
     repo: Repo
@@ -710,6 +718,7 @@ class Hand:
     now: datetime
     count_contained: bool = False
     unread: list[told.Key] = field(default_factory=list)
+    branches: list[UUID] = field(default_factory=list)
 
 
 Handler = Callable[[Hand], list[Read]]
@@ -790,7 +799,9 @@ def _check(hand: Hand) -> list[Read]:
         and (named or _known_head(connection, repo, check.head_sha))
         and write_check(connection, repo, check, hand.now)
     ):
-        changed, counted = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        changed, counted = recompute_head(
+            connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches
+        )
         if check.conclusion is not None:  # a check ended beside others that run: a merge may wait for this one alone
             hand.unread.extend((repo.id, number) for number in counted)
     if event == "check_suite" and hand.payload.get("action") == "completed":
@@ -847,6 +858,7 @@ def _push(hand: Hand) -> list[Read]:
         chain = {"after": after, "before": before, "plain": plain, "now": hand.now, "repo": repo.id, "name": branch}
         connection.execute(LINEAR, chain)
         if after is not None:
+            red_heads.pushed(connection, repo.id, branch, after, before if plain else None, hand.now)
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
             ci, counts = branch_ci(connection, repo.id, after)
@@ -856,6 +868,7 @@ def _push(hand: Hand) -> list[Read]:
                 " AND (head_sha IS NULL OR head_sha = %s)",
                 (after, ci, Jsonb(counts), hand.now, repo.id, branch, after, before),
             )
+        hand.branches.append(repo.id)
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
         judged = light.platform_runs(repo_of(hand.payload) or "")
         for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
@@ -897,20 +910,23 @@ def hand_off(
     count_contained: bool = False,
     effects: Effects | None = None,
     unread: list[told.Key] | None = None,
+    branches: list[UUID] | None = None,
 ) -> list[Read]:
     """Write what the delivery `seq` of `event` carries for every listed core repository it names, and for a
     `pull_request` the state of the linked pull request of any repository (`linked.from_delivery`), in the caller's
     transaction; the reads to queue after the commit (module docstring). `count_contained` as of `write_pull`.
     `effects` takes the `pr_watch` frame of every linked pull request's link whose cause of a failed read the delivery
-    cleared (`linked.cause_frames`), sent after the commit; `unread` the pull requests of `Reads.unread`."""
+    cleared (`linked.cause_frames`), sent after the commit; `unread` the pull requests of `Reads.unread` and `branches`
+    the repositories of `Reads.branches`."""
     handler = HANDLERS.get(event)
     full_name = repo_of(payload)
     if handler is None or full_name is None:
         return []
     reads: list[Read] = []
     alone: list[told.Key] = [] if unread is None else unread
+    moved: list[UUID] = [] if branches is None else branches
     for repo in listed_repos(connection, full_name):
-        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone)))
+        reads.extend(handler(Hand(connection, repo, event, payload, seq, now, count_contained, alone, moved)))
     if event == "pull_request":
         # the state of a linked pull request of any repository the installation reaches (ADR-1316 D-2), written only for
         # the organizations whose installation reaches it (the delivery's); after the listed repository's pull request,
@@ -925,16 +941,22 @@ def hand_off(
 
 class Reads(list[Read]):
     """The reads a hand-off asks for, with the live frames it queued (`frames`: the `pr_watch` frame of a linked pull
-    request whose cause of a failed read the delivery cleared) and the pull requests that changed without a read of
-    GitHub (`unread`: a check of the head ended and the CI state stayed); `enqueue` sends and announces them after the
-    commit, with the reads."""
+    request whose cause of a failed read the delivery cleared), the pull requests that changed without a read of
+    GitHub (`unread`: a check of the head ended and the CI state stayed) and the repositories of which a listed branch
+    got a push or a result of a check (`branches`, `agent_hub.pulls.redbranch`); `enqueue` sends and announces them
+    after the commit, with the reads."""
 
     def __init__(
-        self, reads: Sequence[Read] = (), frames: Effects | None = None, unread: Sequence[told.Key] = ()
+        self,
+        reads: Sequence[Read] = (),
+        frames: Effects | None = None,
+        unread: Sequence[told.Key] = (),
+        branches: Sequence[UUID] = (),
     ) -> None:
         super().__init__(reads)
         self.frames = Effects() if frames is None else frames
         self.unread = tuple(unread)
+        self.branches = tuple(branches)
 
 
 def hand_off_safely(
@@ -956,10 +978,19 @@ def hand_off_safely(
         with connection.transaction():
             frames = Effects()
             unread: list[told.Key] = []
+            branches: list[UUID] = []
             reads = hand_off(
-                connection, event, payload, seq, now, count_contained=count_contained, effects=frames, unread=unread
+                connection,
+                event,
+                payload,
+                seq,
+                now,
+                count_contained=count_contained,
+                effects=frames,
+                unread=unread,
+                branches=branches,
             )
-        return Reads(reads, frames, unread)
+        return Reads(reads, frames, unread, branches)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
@@ -1030,6 +1061,7 @@ def enqueue(
     if isinstance(reads, Reads):
         reads.frames.flush()
         unread = reads.unread
+        red_told.announce(reads.branches)
     for read in reads:
         if read.readied is not None:  # before the announcement: the build it begins finds the note
             told.TOLD.readied((read.key.repo_id, read.key.number), *read.readied)

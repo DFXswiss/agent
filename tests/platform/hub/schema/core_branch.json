@@ -12,7 +12,9 @@
     ["read_at", "timestamp with time zone"],
     ["pushed_sha", "text"],
     ["linear_since", "timestamp with time zone"],
-    ["lists_sha", "text"]
+    ["lists_sha", "text"],
+    ["light_state", "text"],
+    ["light_since", "timestamp with time zone"]
   ],
   "plaintext_allowed": [
     "repo_id"

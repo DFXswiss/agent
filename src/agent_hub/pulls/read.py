@@ -10,7 +10,9 @@ formats what it read: the hub answers from no copy in memory, and the client com
   pull requests: `open` (the counted ones), `draft`, `conflict`, `red`, `merge_ready`, `superseded` among the counted
   ones by class, `release` (the open release pull requests, never counted) and `open_issues`; the totals over the
   repositories and the number of blocked repositories. With a `Choice` (contracts/changes/LISTS-REPOSITORIES.md) the
-  repositories are filtered, ordered and cut; the totals stay those of every listed repository.
+  repositories are filtered, ordered and cut; the totals stay those of every listed repository. Each branch has the
+  stored verdict of the hub in `light`: green or red, since when and why (`agent_hub.pulls.redbranch`, ADR-4679), read
+  in a second statement.
 - `pulls`: the pull requests of the listed repositories with every stored field of section 4 and their task, filtered
   (`Filter`), at most `PULLS_MAX` per page, newest repository row and number first; `next` names the last one for the
   next page (`after`); `limit` makes a page shorter, and the first page can count the pull requests of the filter
@@ -54,6 +56,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview, owner, review_source, tasks
 from agent_hub.pulls.ignores import IGNORED, NOT_IGNORED
+from agent_hub.pulls.redbranch.store import Light, lights, shown
 
 PULLS_MAX = 1000
 CHANGES_MAX = 1000
@@ -457,8 +460,9 @@ def _pull(row: Sequence[Any], ci_counts: Any) -> dict[str, Any]:
     }
 
 
-def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
-    return {**item, "read_at": _json_time(item["read_at"])}
+def _branch(item: Mapping[str, Any], light: Light | None) -> dict[str, Any]:
+    """A branch of the summary; `light` is the hub's last verdict on it, null until there is one (ADR-4679)."""
+    return {**item, "read_at": _json_time(item["read_at"]), "light": None if light is None else shown(light)}
 
 
 def summary(
@@ -470,10 +474,11 @@ def summary(
     connection.execute(NO_JIT)
     params = {"org": org, "user": user, **review_source.params(records)}
     rows = connection.execute(SUMMARY, params, prepare=PREPARE).fetchall()
+    verdicts = {(light.repo_id, light.branch): light for light in lights(connection, org)}
     repos: list[dict[str, Any]] = []
     totals = dict.fromkeys((*COUNTS, "open_issues"), 0)
     for row in rows:
-        branches = [_branch(item) for item in row[20]]
+        branches = [_branch(item, verdicts.get((row[0], item["name"]))) for item in row[20]]
         counts: dict[str, Any] = {name: int(value) for name, value in zip(COUNTS, row[13:20], strict=True)}
         counts["open_issues"] = row[9]
         for name, value in counts.items():

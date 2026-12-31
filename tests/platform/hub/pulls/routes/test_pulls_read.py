@@ -232,6 +232,41 @@ def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) 
     assert body["blocked"] == 1
 
 
+def test_the_summary_says_since_when_and_why_a_branch_is_red(desk: Desk, seed: Seed) -> None:
+    """ADR-4679: the stored verdict of each branch with its open causes alone, none of another organization."""
+    now = seed.now
+    repo = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60)
+    develop = {"id": seed.id(), "head_sha": SHA_B, "ci": "pending", "light_state": "red", "light_since": now}
+    seed.branch(repo, "develop", **develop)
+    seed.branch(repo, "staging", head_sha=SHA_A, light_state="green", light_since=now)
+    seed.branch(repo, "main")
+    red = {"id": seed.id(), "org_id": desk.scene.org, "branch_id": develop["id"], "head_sha": SHA_B}
+    ended = {**red, "id": seed.id(), "since": now - timedelta(days=1), "ended_at": now, "green_sha": SHA_A}
+    seed.insert("core_branch_red", {**ended, "checks": ["old"]})
+    seed.insert("core_branch_red", {**red, "since": now, "checks": ["types"]})
+    cause = {"org_id": desk.scene.org, "red_id": red["id"], "entries": "[]", "entries_total": 0, "unjudged": 0}
+    code = {**cause, "kind": "code", "reason": "failed_check", "pulls_unnamed": 0}
+    origin = {"first_red_sha": SHA_B, "last_good_sha": SHA_A, "pulls": [7]}
+    seed.insert("core_branch_red_cause", {**code, "id": seed.id(), "since": now, "ended_at": now})
+    seed.insert("core_branch_red_cause", {**code, **origin, "id": seed.id(), "since": now + timedelta(seconds=1)})
+    rows = {**cause, "kind": "rows", "reason": "row_expired", "last_good_sha": SHA_A, "pulls": [], "pulls_unnamed": 0}
+    seed.insert("core_branch_red_cause", {**rows, "id": seed.id(), "since": now})
+    other = seed.id()
+    elsewhere = seed.repo("dfxswiss/elsewhere", org=other)
+    seed.branch(elsewhere, "develop", org_id=other, light_state="red", light_since=now)
+    (found,) = get(desk, "/summary")["repos"]
+    lights = {branch["name"]: branch["light"] for branch in found["branches"]}
+    at = "2026-11-21T12:00:00.123Z"
+    assert (lights["main"], lights["staging"]) == (None, {"state": "green", "since": at, "red": None})
+    assert (lights["develop"]["state"], lights["develop"]["since"]) == ("red", at)
+    assert (lights["develop"]["red"]["since"], lights["develop"]["red"]["checks"]) == (at, ["types"])
+    causes = lights["develop"]["red"]["causes"]
+    assert [(one["kind"], one["first_red_sha"], one["last_good_sha"], one["pulls"]) for one in causes] == [
+        ("rows", None, SHA_A, []),
+        ("code", SHA_B, SHA_A, [7]),
+    ]
+
+
 def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:
     """A listed repository without any open pull request is answered with zero counts (`read.SUMMARY` joins the grouped
     counts to the listed repositories), and the caller's ignore rows on pull requests of an unlisted repository and of

@@ -55,6 +55,7 @@ describe('the summary', () => {
       reader: { state: 'ok', resetAt: null },
       blocked: true,
       branches: { develop: 'failure', staging: 'success', main: null },
+      lights: [],
       counts: COUNTS,
       ignored: 0,
     });

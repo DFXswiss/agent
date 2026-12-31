@@ -3942,6 +3942,10 @@ where the hub names one) with the filters class, author and "without task", whic
 The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
 counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
 nor is the number of open ones in the facts, which leaves the ignored ones out.
+A red branch names its causes in a word each below its ring in the table, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
+The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
+Where the hub does not know a commit or the pull requests, the card says so.
+The ring shows the checks of the newest commit, the card the hub's last verdict, so a red branch stays red there while a new commit is still being checked.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.

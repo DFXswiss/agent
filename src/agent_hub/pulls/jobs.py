@@ -28,6 +28,9 @@ code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
 `pulls.covered_repos` keeps every minute which repositories of the owners of active webhooks are covered beside the core
 repositories, and `pulls.covered_read` reads their open pull requests, one pass every five seconds, in lanes and within
 the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
+
+`pulls.red_branches` judges the listed branches from the stored checks and lists, at once after an event and every
+minute behind it: which one is red, since when and why (ADR-4679, `agent_hub.pulls.redbranch`).
 """
 
 from __future__ import annotations
@@ -37,6 +40,7 @@ from agent_hub.pulls import history, linked, page_link, ready, skips
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
+from agent_hub.pulls.redbranch import jobs as redbranch
 from agent_hub.pulls.sync import sync_overview, sync_repos
 from agent_hub.tasks.obligations import sweep_job
 
@@ -73,4 +77,5 @@ JOBS = (
         covered_reader.run_job,
         initial_delay_seconds=covered_reader.PASS_SECONDS,
     ),
+    redbranch.JOB,
 )

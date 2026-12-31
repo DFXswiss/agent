@@ -3,7 +3,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
 
 - `repo overview --org ORG`: every core repository of the organization with its open pull requests, as the hub keeps
   them in the clear (ADR-1137): `GET /v1/orgs/{org}/pulls/summary` (per repository the counts, the CI of its listed
-  branches, `blocked`, its newest read and the reader's state `ok`, `throttled` with `reset_at` or `not_configured`)
+  branches and in `light` the hub's verdict on each - `state`, `since` and in `red` the causes with the first red commit
+  and the pull requests in question (ADR-4679) -, `blocked`, its newest read and the reader's state `ok`, `throttled`
+  with `reset_at` or `not_configured`)
   and `GET /v1/orgs/{org}/pulls` (every page after `next`, at most `PULL_PAGES`; `more` when it stopped before the
   end). No GitHub token and no key is needed: the hub counts (KONZEPT E-58), the tool prints.
   `--repo <owner/name>` or `--repo <alias>` (repeatable) only those repositories; `--summary` one object per repository
@@ -570,9 +572,9 @@ def register(tree: Tree) -> None:
         group,
         "overview",
         _overview,
-        "every core repository with its open pull requests, counts and CI of develop, staging and main, from the hub",
+        "every core repository with its open pull requests, counts and CI and why develop, staging or main is red",
         example="agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]",
-        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot core orchestrator",
+        words="overview repositories repos pull requests prs übersicht offene konflikte ci rot ursache cause branch core",
         then="agent-platform repo ignore list --org <org_id>",
     )
     sub.add_argument("--org", required=True)

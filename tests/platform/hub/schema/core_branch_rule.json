@@ -1,0 +1,27 @@
+{
+  "columns": [
+    ["org_id", "uuid"],
+    ["repo", "text"],
+    ["tests_check", "text"],
+    ["times_check", "text"],
+    ["list_branches", "ARRAY"],
+    ["carriers", "ARRAY"],
+    ["stuck_minutes", "integer"],
+    ["set_at", "timestamp with time zone"]
+  ],
+  "primary_key": ["org_id", "repo"],
+  "plaintext_allowed": [
+    "repo"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "what the check names of a repository mean for the judge of the red branches (ADR-4679, migration",
+      "20261231070500_core_branch_red)"
+    ],
+    "plaintext_allowed": [
+      "the repository the setting is for, `owner/name` in lower case, one of the listed core repositories the hub reads in",
+      "the clear (ADR-1137 section 8) - a name, never a file or a text of the repository"
+    ]
+  }
+}

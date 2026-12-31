@@ -23,6 +23,7 @@ import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import { BUTTON } from '../members/ActionDialog';
 import { usePulls, useSummary } from './hooks';
+import { Lights } from './light';
 import { BlockedNote, Branches, ReaderNote, ReadState, repoLabel, repoPath, repoPullsPath, Status } from './parts';
 import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
 
@@ -31,7 +32,8 @@ import { type Item, PullLine, Switches, useRepoFilters } from './repoPulls';
 const PULLS_SHOWN = 5;
 const MORE_LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline md:min-h-8';
 
-/** What the summary says about the repository: the notes, the link to GitHub, the figures, the CI and the read. */
+/** What the summary says about the repository: the notes, the link to GitHub, the figures, the CI, the read and the
+ *  hub's verdict on its branches (ADR-4679). */
 function Facts({
   org,
   repo,
@@ -72,6 +74,7 @@ function Facts({
         <Branches row={row} named />
         <ReadState row={row} />
       </p>
+      <Lights repo={repo} lights={row.lights} />
     </>
   );
 }

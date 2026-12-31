@@ -185,6 +185,190 @@
                       "type": "null"
                     }
                   ]
+                },
+                "light": {
+                  "description": "the hub's last verdict on the branch (ADR-4679), null until there is one; it stays while the checks of a newer head run",
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "green",
+                            "red"
+                          ]
+                        },
+                        "since": {
+                          "$ref": "../common.json#/$defs/time"
+                        },
+                        "red": {
+                          "description": "the open red phase, null for a green branch",
+                          "anyOf": [
+                            {
+                              "type": "null"
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "since": {
+                                  "$ref": "../common.json#/$defs/time"
+                                },
+                                "checks": {
+                                  "description": "the names of the red checks of the newest judged head, at most 50",
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "causes": {
+                                  "type": "array",
+                                  "minItems": 1,
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": [
+                                          "code",
+                                          "rows",
+                                          "infrastructure",
+                                          "unclear"
+                                        ]
+                                      },
+                                      "reason": {
+                                        "type": "string",
+                                        "enum": [
+                                          "failed_check",
+                                          "list_check_failed",
+                                          "row_expired",
+                                          "stopped_run",
+                                          "unfinished_run",
+                                          "cancelled",
+                                          "check_error",
+                                          "passed_before",
+                                          "rows_unjudged"
+                                        ]
+                                      },
+                                      "since": {
+                                        "$ref": "../common.json#/$defs/time"
+                                      },
+                                      "entries": {
+                                        "description": "rows of the lists of test runs and response times that do not pass, at most 20 of entries_total",
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "list": {
+                                              "type": "string",
+                                              "enum": [
+                                                "test-results",
+                                                "response-times"
+                                              ]
+                                            },
+                                            "entry": {
+                                              "type": "string",
+                                              "minLength": 1
+                                            }
+                                          },
+                                          "required": [
+                                            "list",
+                                            "entry"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      },
+                                      "entries_total": {
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "first_red_sha": {
+                                        "description": "the commit that brought the cause, null when it began without a new commit",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "last_good_sha": {
+                                        "description": "the last commit without the cause, null while the hub does not know it",
+                                        "anyOf": [
+                                          {
+                                            "type": "string",
+                                            "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "unjudged": {
+                                        "description": "the commits between the two that never got a verdict, each of which may have brought the cause",
+                                        "type": "integer",
+                                        "minimum": 0
+                                      },
+                                      "pulls": {
+                                        "description": "the pull requests merged between the two, null while the hub does not know them",
+                                        "anyOf": [
+                                          {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "integer",
+                                              "minimum": 1
+                                            }
+                                          },
+                                          {
+                                            "type": "null"
+                                          }
+                                        ]
+                                      },
+                                      "pulls_unnamed": {
+                                        "description": "the commits between the two whose pull request the hub does not know",
+                                        "type": "integer",
+                                        "minimum": 0
+                                      }
+                                    },
+                                    "required": [
+                                      "kind",
+                                      "reason",
+                                      "since",
+                                      "entries",
+                                      "entries_total",
+                                      "first_red_sha",
+                                      "last_good_sha",
+                                      "unjudged",
+                                      "pulls",
+                                      "pulls_unnamed"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                }
+                              },
+                              "required": [
+                                "since",
+                                "checks",
+                                "causes"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "since",
+                        "red"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
                 }
               },
               "required": [

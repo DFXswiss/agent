@@ -660,7 +660,17 @@ ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number hea
 ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
-  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code
+  ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
+  light_since:time
+core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
+  green_at:time
+core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
+  green_sha:code
+core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
+  entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:number
+  pulls_unnamed:number
+core_branch_rule: corepulls | org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
+  carriers:clear stuck_minutes:number set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number
