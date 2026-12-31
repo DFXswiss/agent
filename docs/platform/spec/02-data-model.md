@@ -961,12 +961,12 @@ A task works also while something of it runs whose end wakes it (ADR-4581, `agen
 A session whose device failed (`interrupted_at`) counts in neither, so its task shows the failure as before, also while an operation of it stays `executing`.
 An operation counts neither while the device of its session is offline or retired nor while a live main session of the task is interrupted.
 The hub derives the state at a write of a session or an operation of the task; a device that goes away, returns or is retired writes neither, so the subscriber of its signals (`device.presence`, `device.retired`; `agent_hub.sessions.signals`) derives the tasks with a running operation of a session on it at once.
-A heartbeat that clears the offline mark of a device whose connection lived emits `device.presence` too.
+A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` too; only a connect through a hub process of an older release leaves such a time.
 The job `operations.expire` compares beside that path every 30 seconds: it derives again at most ten tasks with a running operation whose stored state disagrees per pass and logs each one it corrected, once (`agent_hub.operations.jobs.settle_lagging`); more than ten take several passes.
 So `idle` without a reason means that no session of the task works and nothing pending on a device that is online wakes it.
 The one exception carries its reason: an `idle` task with a stop by the model provider may still be continued by the runner at a known time, which the attention record `working/model_retry` names with `wait_until`.
 `GET /v1/tasks/{task}` names that time as `retry_at` whichever record wins, since a quota wait or a blocking operation outranks `working/model_retry`.
-A session row keeps the stop as its `state_reason` when the session returns to `idle` without a reason and without a turn in between; its next `working` ends it.
+A session row keeps the stop as its `state_reason` while the session is `idle`, `suspended` or `resuming` without a reason of that state; its next `working` or its end ends it, and a pause or a resume with a reason of its own names that reason while it lasts.
 The supervision of unfinished pull requests (ADR-1490) takes such an `idle` for a turn end as it takes one without a reason.
 The hub writes the state where a session changes and where an operation is registered, changes its state or expires (`agent_hub.sessions.taskstate.settle`); no reader derives it again.
 An `idle` task whose newest turn the model provider refused carries the stop as `state_reason` (`model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`; `contracts/common.json#/$defs/model_stop_reason`) and its time as `state_at`.

@@ -549,14 +549,16 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
 
 def main_refused(answer: dict[str, Any]) -> bool:
     """Whether the last turn of the task's main session ended because the model provider refused the request: its row
-    carries the stop. The hub keeps the reason on the row through a pause and a resume without a turn
-    (`agent_hub.sessions.transitions`), over the session's whole history, so the answer does not depend on the newest
-    100 transitions the hub serves of a task.
+    carries the stop. The hub keeps the reason on the row while the session rests, is suspended or resumes without a
+    reason of that state (`agent_hub.sessions.transitions`), read over the session's whole history, so the answer does
+    not depend on the newest 100 transitions the hub serves of a session.
 
-    Only a row an older hub wrote lost the reason at such a resume: for it the newest of the served transitions that is
-    `working` or an `idle` with a stop decides, as the hub reads it for the task
-    (`agent_hub.sessions.derive.model_stop_sql`); a transition beyond the served ones is then not seen, and the next
-    transition of the session repairs the row."""
+    The served transitions decide in two cases only, in which the row names something else: a main session suspended
+    with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which the hub's
+    readers of that pause need on the row), and a row a hub before the kept reason wrote, which the session's next
+    transition repairs. There the newest of the served transitions that is `working` or an `idle` with a stop decides,
+    as the hub reads it for the task (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones
+    is then not seen, and `task wait` waits the grace of the turn's final message before it returns."""
     item = _main_item(answer)
     if item is None:
         return False

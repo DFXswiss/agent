@@ -88,9 +88,10 @@ def _offline_unseen(situation: Situation) -> None:
 def test_the_tasks_follow_a_device_socket_that_goes_away_returns_and_sends_a_heartbeat(
     situation: Situation, hub: HubHarness, bound: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real path of `device.presence`: the socket of the device closes, opens again and, after a sweep marked the
-    device offline while its connection lived, sends a heartbeat. Each change reaches the subscriber by its signal, and
-    more tasks than a batch are settled in several transactions."""
+    """The real path of `device.presence`: the socket of the device closes, opens again and, with an offline time left
+    on the device row while its connection lives (what a connect through a hub process of an older release leaves; the
+    sweep that marks a device offline ends the row of its connection as well), sends a heartbeat. Each change reaches
+    the subscriber by its signal, and more tasks than a batch are settled in several transactions."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
@@ -416,28 +417,34 @@ def _session(situation: Situation, session: str) -> tuple[str, str | None]:
 
 
 def test_a_session_row_keeps_the_stop_through_pauses_and_resumes_without_a_turn(situation: Situation) -> None:
-    """The row answers whether the session's last turn was refused, however long its history is: more cycles of a
-    pause and a resume than the 100 transitions the hub serves of a task change nothing, the next turn ends it."""
+    """The row answers whether the session's last turn was refused in every state between that turn and the next,
+    however long its history is: more cycles of a pause and a resume than the 100 transitions the hub serves of a
+    session change nothing, the next turn ends it."""
     task, session = situation.working()
     situation.hub.clock.advance(60)
     situation.step(session, "idle", "model_rate_limit")
     assert _session(situation, session) == ("idle", "model_rate_limit")
     for _ in range(40):  # 120 transitions after the stop
         situation.step(session, "suspended")
-        assert _session(situation, session) == ("suspended", None)
-        situation.step(session, "resuming", "platform_wake")
-        assert _session(situation, session) == ("resuming", "platform_wake")
+        assert _session(situation, session) == ("suspended", "model_rate_limit")
+        situation.step(session, "resuming")
+        assert _session(situation, session) == ("resuming", "model_rate_limit")
         situation.step(session, "idle")
         assert _session(situation, session) == ("idle", "model_rate_limit")
+    assert _state(situation, task) == ("idle", "model_rate_limit")
+    # suspended once more: the task is still `idle` with the stop, and the served row of its main session names it
+    situation.step(session, "suspended")
     assert _state(situation, task) == ("idle", "model_rate_limit")
     body = situation.scene.writer.browser.get(f"/v1/tasks/{task}").json()
     contracts_registry().validate("api/task-get.response.json", body)
     (item,) = body["sessions"]
-    assert (item["session"]["state"], item["session"]["state_reason"]) == ("idle", "model_rate_limit")
+    assert (item["session"]["state"], item["session"]["state_reason"]) == ("suspended", "model_rate_limit")
     # the served transitions no longer hold the refusal, and they stay as the runner reported them
-    assert all(move["reason"] != "model_rate_limit" for move in item["transitions"])
-    assert item["transitions"][-1]["state"] == "idle"
-    assert item["transitions"][-1]["reason"] is None
+    assert len(item["transitions"]) == 100
+    assert all(move["reason"] is None for move in item["transitions"])
+    assert item["transitions"][-1]["state"] == "suspended"
+    situation.step(session, "resuming")
+    situation.step(session, "idle")
     stored = situation.desk.rows(
         "SELECT count(*) FROM hub.session_transition WHERE session_id = %s AND state = 'idle' AND reason IS NOT NULL",
         session,
@@ -456,19 +463,30 @@ def test_a_session_row_keeps_the_stop_through_pauses_and_resumes_without_a_turn(
 
 
 def test_a_session_row_takes_the_reason_an_idle_reports_itself(situation: Situation) -> None:
-    """Only an `idle` without a reason reads the stop that holds: a newer refusal replaces an older one."""
-    _task, session = situation.working()
+    """Only a state reported without a reason reads the stop that holds: a pause or a resume with a reason of its own
+    names that reason while it lasts, the stop is back with the next state without one, and a newer refusal replaces
+    an older one."""
+    task, session = situation.working()
     situation.step(session, "idle", "model_overloaded")
-    situation.step(session, "suspended")
+    situation.step(session, "suspended", "credit_exhausted")
+    assert _session(situation, session) == ("suspended", "credit_exhausted")
+    assert _state(situation, task) == ("idle", "model_overloaded")  # the task reads the transitions, not the row
     situation.step(session, "resuming", "platform_wake")
+    assert _session(situation, session) == ("resuming", "platform_wake")
     situation.step(session, "idle")
     assert _session(situation, session) == ("idle", "model_overloaded")
     situation.step(session, "working")
     situation.step(session, "idle", "model_billing_error")
     assert _session(situation, session) == ("idle", "model_billing_error")
     situation.step(session, "suspended")
+    assert _session(situation, session) == ("suspended", "model_billing_error")
     situation.step(session, "idle")
     assert _session(situation, session) == ("idle", "model_billing_error")
+    # the end of the session names the reason of the end, here none
+    situation.step(session, "stopping")
+    assert _session(situation, session) == ("stopping", None)
+    situation.step(session, "stopped")
+    assert _session(situation, session) == ("stopped", None)
 
 
 # --- `retry_at` of GET /v1/tasks/{task} (agent_hub.tasks.read) ---
