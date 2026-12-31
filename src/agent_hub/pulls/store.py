@@ -44,7 +44,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, NamedTuple
@@ -54,7 +54,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, leftovers, review_source, rules, tasks
-from agent_hub.pulls.graphql import Branch, Check, Pull, one_per_row
+from agent_hub.pulls.graphql import Branch, Check, Pull, one_per_row, weight
 from agent_hub.pulls.sync import new_id
 from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
@@ -231,10 +231,9 @@ HELD = (
 def news(check: Check, held: Held | None) -> bool:
     """Whether a listing that holds only the first checks of a head says something new of the row `held` of `check`.
 
-    The same check with the same result is nothing new: its row keeps its `read_at`, else a run would pass for later
-    than one beyond the listing at each of them, and order a read each time (`derive.behind`). Another check run than
-    the one in the row is new when its GitHub ID is higher, whatever its times say: it may be the re-run that replaced
-    the one in the row, and no full read would bring it while the stored CI equals GitHub's rollup.
+    The same check with the same result is nothing new. Another check run than the one in the row is new when its GitHub
+    ID is higher, whatever its times say: it may be the re-run that replaced the one in the row, and no full read would
+    bring it while the stored CI equals GitHub's rollup.
 
     It may also stand beside a worse, lower run beyond the listing that shares its row and that a full read stores
     (`graphql.one_per_row`): the listing cannot tell the two apart, so there the row changes with each of them."""
@@ -245,19 +244,54 @@ def news(check: Check, held: Held | None) -> bool:
     return check.github_id > held.github_id
 
 
+def _key(check: Check) -> tuple[str, str, str]:
+    return check.kind, check.workflow, check.name
+
+
+def _covers(held: Held | None, check: Check) -> bool:
+    """Whether the row `held` keeps its run against the listed run `check`: a higher one with a worse result, which
+    stands beyond the listing and which a full read stored (`graphql.one_per_row`)."""
+    return (
+        held is not None
+        and held.github_id is not None
+        and held.github_id > check.github_id
+        and weight(held.conclusion) > weight(check.conclusion)
+    )
+
+
+def news_of(checks: Sequence[Check], stored: Mapping[tuple[str, str, str], Held]) -> list[Check]:
+    """What is written of `checks`, a listing that holds only the first checks of a head (one per row), over its rows
+    `stored`.
+
+    The check runs of one name are written all or not at all: all with one moment when one of them is new (`news`), else
+    none, so their rows keep their `read_at`. A single one written alone would pass for later than the others of its
+    name in the same listing and supersede them, and one renewed without news would supersede a run beyond the listing,
+    each time (`derive.behind`). Only a run whose row holds a higher, worse one keeps out (`_covers`): it would hide a
+    result that GitHub may still list. Of anything else each check is written when it is new itself."""
+    names = {check.name for check in checks if check.kind == "check_run" and news(check, stored.get(_key(check)))}
+    return [
+        check
+        for check in checks
+        if (
+            check.name in names and not _covers(stored.get(_key(check)), check)
+            if check.kind == "check_run"
+            else news(check, stored.get(_key(check)))
+        )
+    ]
+
+
 def _write_checks(
     connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime, truncated: bool = False
 ) -> bool:
     """The checks of a head (one row per kind, workflow and name, `graphql.one_per_row`); True when one is new or
-    changed. Of a `truncated` listing only what is new is written (`news`). The column `heavy` is written no more
+    changed. Of a `truncated` listing only what `news_of` names is written. The column `heavy` is written no more
     (ADR-4554: no heavy suite runs in the CI); a new row takes its default, false."""
     rows = connection.execute(HELD, (repo.id, head_sha)).fetchall()
     stored = {(kind, workflow, name): Held(*held) for kind, workflow, name, *held in rows}
     changed = False
-    for check in one_per_row(checks):
-        held = stored.get((check.kind, check.workflow, check.name))
-        if truncated and not news(check, held):
-            continue
+    found = one_per_row(checks)
+    for check in news_of(found, stored) if truncated else found:
+        held = stored.get(_key(check))
         connection.execute(
             "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"

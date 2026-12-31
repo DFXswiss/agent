@@ -109,10 +109,14 @@ def behind(ci: str, rows: Iterable[tuple[CheckRow, int]]) -> bool:
     Two writes are later. A delivery handed over after the read began orders the next read, also one that came while
     GitHub answered, when it has a row of its own; in a row the read writes as well, the answer from before the delivery
     replaces it, and that run waits for the next delivery or read. And the read of a listed branch at the same head: of
-    a head with more checks than it lists it writes only what is new (`store.news`), so it orders a read for a new run
-    and not for the same runs again. One case repeats: a passed run it lists and a failed, lower one beyond the listing
-    share a row. Then the read and the listing write that row in turn, and every second reconciliation orders a read;
-    the stored CI stays `failure`, as at GitHub."""
+    a head with more checks than it lists it writes the runs of a name all with one moment when one of them is new, else
+    none (`store.news_of`), so it orders a read for a new run and not for the same runs again, and no run it lists
+    supersedes another one it lists.
+
+    One case repeats: a run it lists shares its row with a lower, worse one beyond the listing. The read stores the
+    worse one and the listing the other, which it takes for new each time. Where no run it lists gives the stored state
+    and each one beyond it that does is superseded so, every second reconciliation orders a read; the stored CI stays
+    what GitHub's checks give."""
     by_name: dict[str, list[tuple[CheckRow, int]]] = {}
     for row, written in rows:
         by_name.setdefault(row.name, []).append((row, written))

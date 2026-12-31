@@ -380,9 +380,9 @@ def _keep(found: dict[tuple[str, str, str], Check], check: Check) -> None:
         found[key] = check
 
 
-def _weight(check: Check) -> int:
-    """How much a check's result weighs in the CI (`derive.rollup`): a failure most, a success least."""
-    return 2 if check.conclusion in FAILURE else 0 if check.conclusion in SUCCESS else 1
+def weight(conclusion: str | None) -> int:
+    """How much the result of a check weighs in the CI (`derive.rollup`): a failure most, a success least."""
+    return 2 if conclusion in FAILURE else 0 if conclusion in SUCCESS else 1
 
 
 def one_per_row(checks: Iterable[Check]) -> list[Check]:
@@ -398,7 +398,7 @@ def one_per_row(checks: Iterable[Check]) -> list[Check]:
             held is None
             or check.kind != "check_run"
             or held.github_id == check.github_id
-            or (_weight(held), held.github_id) < (_weight(check), check.github_id)
+            or (weight(held.conclusion), held.github_id) < (weight(check.conclusion), check.github_id)
         ):
             found[key] = check
     return list(found.values())
