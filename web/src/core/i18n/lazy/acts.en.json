@@ -96,7 +96,7 @@
   "reason.not_draft": "The pull request is no draft.",
   "reason.not_closed": "The pull request is not closed.",
   "reason.no_device": "The platform's central executor is not reachable right now.",
-  "reason.mode_needs_instruction": "Only a person does this, never an agent.",
+  "reason.mode_needs_instruction": "An agent acting as a session does not do this here.",
   "reason.checks_red": "Checks of this commit did not pass.",
   "reason.checks_unclear": "Checks of this commit did not pass, and the hub cannot name each one.",
   "reason.review1_missing": "This head has no clean Review 1.",

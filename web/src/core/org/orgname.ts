@@ -17,6 +17,7 @@ import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
+import { writesFor } from '../github/wrapper-keys';
 import { ORG } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -66,7 +67,8 @@ export function planNames(
   return { org: null, wg: org };
 }
 
-/** The user's own display names in `org` (verified `member.profile`), oldest first. */
+/** The user's own display names in `org` (verified `member.profile`), oldest first: the ones the user signed and the
+ *  ones the user's active, not revoked agent signed for the user (ADR-4749), nobody else's. */
 export const selectOwnNames =
   (org: string, user: string) =>
   (state: StoreState): string[] =>
@@ -76,7 +78,7 @@ export const selectOwnNames =
           entry.status === 'verified' &&
           entry.header?.kind === 'member.profile' &&
           entry.header.ref === user &&
-          entry.header.author === user,
+          writesFor(state, user, entry.header.author),
       )
       .sort((a, b) => a.scopeSeq - b.scopeSeq)
       .map((entry) => (isRecord(entry.body) ? entry.body.display_name : null))

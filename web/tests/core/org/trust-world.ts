@@ -9,7 +9,7 @@ import { orgWorld } from './world';
 
 /** The `agent_add` fields of `agent` for `user`, certified by the user in the form of ADR-082 (the entry replaces the
  *  user's other agents; ADR-432 keeps reading it). */
-async function agentAdd(user: Actor, agent: Actor, gen: number) {
+export async function agentAdd(user: Actor, agent: Actor, gen: number) {
   const pub = agent.identity.public();
   const fields = { agent: agent.id, pub, user: user.id, gen };
   const cert = await signCert(user.identity.sig.privateKey, fields, CERT_VERSION_REPLACING);

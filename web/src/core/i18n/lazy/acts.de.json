@@ -96,7 +96,7 @@
   "reason.not_draft": "Der Pull Request ist kein Entwurf.",
   "reason.not_closed": "Der Pull Request ist nicht geschlossen.",
   "reason.no_device": "Der zentrale Ausführer der Plattform ist gerade nicht erreichbar.",
-  "reason.mode_needs_instruction": "Das macht nur eine Person, nie ein Agent.",
+  "reason.mode_needs_instruction": "Ein Agent, der als Sitzung handelt, macht das hier nicht.",
   "reason.checks_red": "Prüfungen dieses Commits sind nicht bestanden.",
   "reason.checks_unclear": "Prüfungen dieses Commits sind nicht bestanden, und der Hub kann nicht jede nennen.",
   "reason.review1_missing": "Dieser Head hat kein sauberes Review 1.",

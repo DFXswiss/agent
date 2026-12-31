@@ -1305,7 +1305,7 @@ describe('the page of a rule', () => {
       'When the field "Priority" of a task changes.',
     );
     expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
-      'Only when a person caused the change.Only when the task matches the query: topic = Payments AND workflow_status = Review',
+      'Only when a person or their agent with full access caused the change.Only when the task matches the query: topic = Payments AND workflow_status = Review',
     );
     const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
     expect(actions.map((item) => item.textContent)).toEqual([
@@ -1507,7 +1507,9 @@ describe('the page of a rule', () => {
     });
     mount(u, rulePage(u));
     await ready('automation.rule.page');
-    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent('no person caused the change');
+    expect(screen.getByTestId('automation.rule.condition')).toHaveTextContent(
+      'Only when no person caused the change (the platform, the agent of a session or a rule did).',
+    );
     const actions = within(screen.getByTestId('automation.rule.actions')).getAllByRole('listitem');
     expect(actions[0]).toHaveTextContent(/^Add this person as a watcher: .+\.$/);
     expect(actions[1]).toHaveTextContent(/^Assign the task to this person: .+\.$/);
@@ -1862,7 +1864,7 @@ describe('the page of a rule', () => {
     const condition = screen.getByTestId('automation.rule.condition');
     const lines = within(condition).getAllByTestId('automation.rule.condition.line');
     // the actor's sentence as it is, the query as one line of at most the preview's characters, ended by "…"
-    expect(lines[0]).toHaveTextContent(/^Only when a person caused the change\.$/);
+    expect(lines[0]).toHaveTextContent(/^Only when a person or their agent with full access caused the change\.$/);
     expect([...lines[1]!.textContent!].length).toBeLessThanOrEqual(CONDITION_PREVIEW_CHARS + 1);
     expect(lines[1]!.textContent).toMatch(/^Only when the task matches the query: topic IN \(.*…$/);
     // the whole expression - about 10,000 characters - is not on the page while it is closed
@@ -1873,7 +1875,7 @@ describe('the page of a rule', () => {
     expect(within(condition).getByTestId('automation.rule.condition.more.panel')).toBeEmptyDOMElement();
     fireEvent.click(toggle);
     const panel = within(condition).getByTestId('automation.rule.condition.more.panel');
-    expect(panel).toHaveTextContent('Only when a person caused the change.');
+    expect(panel).toHaveTextContent('Only when a person or their agent with full access caused the change.');
     // a name with spaces is quoted, as the query field writes it
     expect(panel.textContent).toContain(`topic IN ("${'Topic with a long name '.repeat(4)}0", `);
     expect(panel.textContent).toContain(`"${'Topic with a long name '.repeat(4)}99")`);
