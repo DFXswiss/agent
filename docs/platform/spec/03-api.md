@@ -2198,7 +2198,8 @@ A VM without such a session takes any program, and one with two programs takes n
 The VM must have the size of the workgroup's session VM and real room by the runner's own formula (`agent_hub.scheduler.sessionroom.takes`, `05-runner.md` §3.3.1), judged from the newest samples of the VM and its sessions, at most 60 s old; no number of sessions decides.
 A VM younger than 60 s without a sample is judged by its size, any other VM without one takes nothing, and a VM whose device refused a session the hub named it for takes none for 120 s.
 A session that joins a VM is charged no CPU, RAM and disk of the device.
-Without such a VM a session waits for the one a session of its workgroup and program placed there within the last 30 s gets, while that VM holds one more; it is charged nothing either.
+Without such a VM a session waits for the one on its way to the sessions of its workgroup and program there, while the oldest of them waits for less than 30 s and that VM holds one more; it is charged nothing either.
+A session that joins such a VM does not prolong that wait (ADR-4588).
 Else it needs a stopped VM or a new one, and only then the device is asked for the room of a whole VM.
 A VM its device reports outdated (`vm.upgrade`) takes a session only where no new VM can be had.
 The devices are compared in this order: a VM to join, a VM on its way, a stopped VM, a new VM; the devices that offer less than the best are left out (`running_vm_elsewhere`), before the strain of point (7).
@@ -2703,6 +2704,9 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   An operation the session requested since its state began proves that the start or the resume has ended, so the time counts from the newest such operation (`watchdog.worked_since`; not for `stopping`).
   The time in `requested` and `vm_ready`, and of a state such an operation moved, counts later by what the reports of the session's device run behind: the hub's time less the device's time of the newest transition the device reported for one of its open sessions (`watchdog.report_lag`), none up to 10 s, 30 min at most, and only from a report received within the last 20 min.
   So a start that really hangs on a device whose reports are late is placed again or ended at most 30 min later than its maximum, and a device that reports nothing is judged by the hub's clock alone.
+  The same delay moves the 5 min a prompt may wait undelivered for an `idle` or `suspended` main session (`watchdog.lost_prompt`), because the report of `working` that shows the delivery is a transition of the device as well.
+  **A start that only waits for room (ADR-4588):** when the device of such a session has no room for its VM now, the session is ended `capacity_exhausted` instead of `stalled`, as after the device's own refusal, and its attempt goes to a device with room or waits in the queue; one in `requested` after 2 min also without another device with room.
+  A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).
   A subagent that never worked gets its next attempt after `stalled` in any state of the start chain, as after a refusal for capacity (`agent_hub.sessions.child_retry`), and leaves the device out while another one has room.
   A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
@@ -7392,6 +7396,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The orchestrator's prompt also carries the owner's open dead-man messages (ADR-1495 §2, `hub.monitor_message` channel `orchestrator`: the dead-man alert and the test message) with the notices, in the order of their time, one line each: `Pass this message to the user word for word, nothing else: «<text>»`; their IDs are in `covers`, and the newest listed item, notice or message, is `id`.
     A message is never superseded: a notice of its task never takes its place, nor it a notice's.
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each open pull request of a task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered.
+    A job `fix_checks` for the rows of the heavy runs is listed only while, besides, the facts the hub keeps of its head are fresh and say that the head waits for these rows alone (ADR-3478 point 9).
+    The hub checks that with every request: stale facts only hide the job until they are fresh again, and a head that waits for something else loses it with the next pass of the coordinator.
     While the hub leads, a session whose turn runs (`working`) gets them too, except a job that writes the head its turn is on ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
     All jobs of one session are one prompt with the hub's text: `id` the oldest job's ID, `covers` the IDs of all, `prompt_id` derived from the oldest and the session (as an auto-fix order's); what exceeds the longest `text` is a further prompt.
     The kind `coordinator` also lists the job `hand_back`: once for each open pull request the task takes part in and the hub gives no job for (ADR-1417, addendum "The hand-back").
@@ -9732,9 +9738,9 @@ Which calls are open and what a pull request that touches a call must show is st
 - Item: Guest journal long poll
   - Value: ≤ 25 s
 - Item: Session idle → suspend
-  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.session_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: VM idle → stop
-  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820)
+  - Value: 30 min (the hub's decision `idle.vm_s`, ADR-820); at most 5 min while sessions wait for room in a workgroup of the device (ADR-4588)
 - Item: Subagents
   - Value: settings of the hub, 0 = no limit (ADR-088 §2): `AGENT_HUB_SUBAGENT_MAX_DEPTH` (default 5), `…_MAX_RUNNING` per task (50; children not ended and not suspended), `…_MAX_TOTAL` per task (0), `…_MAX_RUNTIME_SECONDS` per child (0); published in `/v1/config` `limits` and the device state section `limits`
     (beside them `…_MAX_TASK_LIVE` per task: 20, 1 to 1000, no 0, the sessions not ended while a first child waits for a device, and `…_MAX_DEVICE_WAITING` per parent's device: 100, 1 to 1000, no 0, the first children waiting without a device, rule E-92, #2046; published there as the optional `subagent_max_task_live` and `subagent_max_device_waiting`)

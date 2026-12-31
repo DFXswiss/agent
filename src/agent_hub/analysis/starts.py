@@ -17,8 +17,8 @@ The two views of `GET /v1/device/workgroups/{wg}/operations` (`view`), read by t
   and the sizes its class offers. While the switch `placed_test_runs` is off a test VM starts only on its session's own
   device (`own_device_only`); while it is on, the devices are judged as a placement judges them, without their room:
   first who may take a placed run (`runplace.eligible_targets`), then, for each size among the devices whose class
-  offers it, who is weighed (`capacity.starts.run_open`). In a list that is cut a device with repeated start failures
-  that none of the devices read pushes out has null: whether a sound one follows behind the cut is not known.
+  offers it, who is weighed (`capacity.starts.run_open`). A device with repeated start failures takes one only while no
+  other device can, so it has null in a list that is cut: what the devices behind the cut can take is not known.
 
 A device's free figures appear only on a refused start, as its session was told them (`held_back`); the devices carry no
 load, since it would tell of the work of others there. What is read of a device as it is now - its name, class and
@@ -180,8 +180,7 @@ def _takers(
     connection: Connection, found: Collection[tuple[Any, ...]], org: UUID, source: str, now: datetime
 ) -> tuple[set[str], set[str]]:
     """The devices of `found` (`devices_sql`) a placed run of some size may go to now, whatever room they have (module
-    docstring), and those with repeated start failures it may go to only because `found` has no sound one of their size:
-    a device out of the question for a size never pushes out one that may take it."""
+    docstring), and those with repeated start failures, which it may go to after every other one of their size."""
     able = [row for row in found if row[9]]
     ids = [str(row[0]) for row in able]
     # ticket 0: no ticket, so no device is held back after its refusal

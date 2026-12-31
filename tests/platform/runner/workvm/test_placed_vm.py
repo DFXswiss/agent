@@ -1550,6 +1550,73 @@ def test_a_process_started_while_the_idle_pass_looks_keeps_its_vm(world: World) 
     world.run(body)
 
 
+def test_a_vm_stays_while_the_input_of_a_call_moves_on_and_stops_once_it_stands_still(world: World) -> None:
+    """No call runs in the VM while its input travels: every piece is a use, and the last one ages like any other."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        pieces: remote.Input = asyncio.Queue()
+        storing = asyncio.ensure_future(server._stored(pieces))
+        for _ in range(3):
+            world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+            pieces.put_nowait((b"piece", True))
+            await until(lambda: vms.last_call[vm.id] == world.now)
+            assert vm.id not in vms.calls
+            assert await vms.idle_pass() == []
+        world.now += timedelta(seconds=world.settings.idle_seconds)
+        assert await vms.idle_pass() == [vm.id]
+        pieces.put_nowait(None)
+        with pytest.raises(EOFError):
+            await storing
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+def test_a_vm_stays_while_the_output_of_a_call_moves_on(world: World) -> None:
+    """The call ended in the VM and its large answer travels for longer than the idle time."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        assert await version(shell) == jobs.HELPER_VERSION  # the stream brought the key
+        server = target.calls.server(PLACEMENT)
+        assert server is not None
+        answer, stopped = server._answer, list[list[str]]()
+
+        async def slowly(call: str, kept: Any, put: remote.Put) -> None:
+            async def late(name: str, number: int, plain: bytes) -> None:
+                world.now += timedelta(seconds=world.settings.idle_seconds - 1)
+                stopped.append(await vms.idle_pass())
+                await put(name, number, plain)
+
+            await answer(call, kept, late)
+
+        server._answer = slowly  # type: ignore[method-assign]
+        world.helper.pack = bytes(3 * remote.CHUNK)
+        argv = ["sudo", "-n", jobs.HELPER, "pack", "."]
+        packed = await shell(argv, stdin=None, timeout=10.0, limit=4 * remote.CHUNK)
+        assert packed.stdout == world.helper.pack
+        assert stopped == [[]] * 4  # three pieces and the close
+        target.follow([])
+        await over(target)
+        await shell.close()
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 @pytest.mark.parametrize("case", ["the-vm-does-not-start", "the-process-does-not-start"])
 def test_a_process_that_fails_to_start_on_the_target_leaves_no_use(world: World, case: str) -> None:
     """The source hears `SpawnFailed`; the target counts no process and no call, and the next start works."""

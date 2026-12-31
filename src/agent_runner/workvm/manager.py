@@ -7028,8 +7028,9 @@ class WorkVms:
         ended, the VM ends here and the tool error says so: of a command whether it ran (`CallFailed.ran`, marked from
         the moment its start is sent), of a job what `lost_jobs` keeps (`call`). A `workvm_sync` is not tied to that
         answer, as on this device: an export may outlast it and the stream's idle time, so its next call opens a stream
-        again, at most `remote.ATTEMPTS` times. While a stream holds it has its own time (`SYNC_TIMEOUT`), and it ends
-        once the hub said that the placement ended."""
+        again, at most `remote.ATTEMPTS` times. While a stream holds it has its own time (`SYNC_TIMEOUT`), which does
+        not count while its files travel on (`placed_source.TRAVEL_SECONDS` at most in all), and it ends once the hub
+        said that the placement ended."""
         placed = self.deps.placed
         if vm.remote_placement is None or placed is None:
             yield

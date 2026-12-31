@@ -1452,7 +1452,7 @@ machine-id at first boot (cloud-init new instance-id).
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
-  While a stream holds it has its own 600 s, and it ends as soon as the hub says that the placement ended.
+  While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.
   The VM of an ended placement is deleted with that call, not at the next pass; `workvm_exec` starts a new one once the hub took that end.
   The session hears once what became of a command whose call got no answer: it did not run, it ran, or it is not known whether it ran.
   "Did not run" is said only when its start was not sent whole or its device started no process for it; only such a command may be run again without a look at what it did.
@@ -1961,6 +1961,7 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
   The session's device tries as long for each of the three attempts of a call (`calls.BUSY_TRIES`), within the call's own time: a place comes free once another VM's stream was idle for 30 s.
   The time in which a call's input or output travels does not count as the call's own time while it moves on (`placed_source.PlacedShell`, at most an hour in all), so a large workspace reaches its VM over a slow line as well.
+  Every piece that arrives or leaves counts as a use of the VM on its device, so no idle stop takes the VM meanwhile; a transfer that stands still keeps no VM.
   A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
   No answer is a call that ran out of time, one that was not started, and a connection to the VM that failed (`VolumeFailed.silent`).
   The device of a placed VM hands on the code of its own call, also when the volume does not open at the start of a stopped VM (`placed_target.PlacedTarget._volume`), so the session's device tells the two apart as well.
