@@ -118,6 +118,10 @@ and the pass that begins after it sends the frame `pulls` of the organization on
 stored. A pass that fails or gets no lock leaves all of them to the next, and a workgroup that fails, or of which a link
 is left to the next pass, leaves its own: they wait for the next pass without waking one, so a lasting error sends no
 frame, and the first pass that stores the rows sends one.
+That list is memory of the process, so the stored row is the lasting mark beside it: a pass that writes a row with
+another auto-merge state or reason than the row had (`_reason_shown`) tells the pages of its organization in the same
+frame, whoever changed it. So a restart loses no reason, and of two processes the one that stores the rows tells its
+own pages. A pass that changes no reason and was asked by nobody sends none.
 
 **What a rename left** (`pulls.linked.LEFT`): an end the old name put on another link's watch row that another
 transaction held at that moment. A pass takes it back first (`_retake`), without waiting for a row either, works those
@@ -756,10 +760,11 @@ _KEEP = (
 )
 """Write the rows that changed, with `whole` every one of them; the links written."""
 _KEPT = (
-    "SELECT s.epoch, s.tag, s.xmin::text, s.task_id, s.watcher_id FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
+    "SELECT s.epoch, s.tag, s.xmin::text, s.task_id, s.watcher_id, s.shown->'auto_merge'"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[])"
     f" g(epoch, tag) JOIN hub.pr_link_state s ON s.epoch = g.epoch AND s.tag = g.tag WHERE s.wg_id = {_WG}"
 )
-"""The stored rows of the keys: their versions and the tasks whose totals count them."""
+"""The stored rows of the keys: their versions, the tasks whose totals count them and the auto-merge they show."""
 _TOTALS = (
     "INSERT INTO hub.pr_link_task_total AS f (task_id, links) SELECT t.id,"
     " (SELECT count(*) FILTER (WHERE l.wg_id = t.wg_id) FROM hub.pr_link l WHERE l.task_id = t.id)"
@@ -924,14 +929,27 @@ def _work_out(
     return groups, ends
 
 
+def _reason_shown(merge: Mapping[str, Any]) -> tuple[Any, ...]:
+    """What a list says of the wait of a link by its stored `auto_merge`; a change of it is told to the pages (module
+    docstring, "What the pages are told"), one of the other fields is not."""
+    return tuple(merge.get(name) for name in ("state", "reason", "class_reason"))
+
+
 def _keep(
-    connection: Connection, wg: UUID, groups: Sequence[Group], *, whole: bool, tasks: Iterable[UUID | None] = ()
+    connection: Connection,
+    wg: UUID,
+    groups: Sequence[Group],
+    *,
+    whole: bool,
+    tasks: Iterable[UUID | None] = (),
+    news: set[UUID] | None = None,
 ) -> int:
     """Write the rows of `groups` that changed and, when some did, the workgroup's figures and the totals of the tasks
     whose links they are or were, all under the caller's `hold`; the number of rows written. A pull request with a row
     another transaction wrote, or removed, since the facts were read is left out as a whole: what that one stored is
     newer. With `whole` (`renew`, whose facts are read under the lock) every row is written, and the figures and the
-    totals of `tasks` always."""
+    totals of `tasks` always. `news` gets the workgroup when a row that showed an auto-merge shows another reason
+    now."""
     keys = [row.key for group in groups for row, _version in group]
     found = connection.execute(_KEPT, _params(wg, keys), prepare=False).fetchall() if keys else []
     versions = {(row[0], row[1]): row[2] for row in found}
@@ -946,15 +964,24 @@ def _keep(
     if written or whole:
         counted = {task for key in written for task in (*before[key], rows[key].task_id, rows[key].watcher_id)}
         figures(connection, wg, counted.union(tasks))
+    if news is not None:
+        merges = {(row[0], row[1]): row[5] for row in found if row[5]}
+        shows = {key: json.loads(rows[key].shown or "{}").get("auto_merge") or {} for key in written if key in merges}
+        if any(_reason_shown(merges[key]) != _reason_shown(merge) for key, merge in shows.items()):
+            news.add(wg)
     return len(written)
 
 
-def _write(connection: Connection, wg: UUID, groups: Sequence[Group]) -> int:
-    """`_keep` in a transaction of its own, for the job."""
+def _write(connection: Connection, wg: UUID, groups: Sequence[Group], news: set[UUID] | None = None) -> int:
+    """`_keep` in a transaction of its own, for the job; `news` gets the workgroup after the commit."""
+    found: set[UUID] = set()
     with connection.transaction():
         connection.execute(_DERIVED)
         hold(connection, wg)
-        return _keep(connection, wg, groups, whole=False)
+        count = _keep(connection, wg, groups, whole=False, news=found)
+    if news is not None:
+        news |= found
+    return count
 
 
 def renew(
@@ -1227,11 +1254,17 @@ def store_report(pool: Any, reported: Mapping[UUID, Mapping[Key, bool]], *, now:
 
 
 def refresh(
-    connection: Connection, wg: UUID, keys: Sequence[Key], now: datetime, online: int
+    connection: Connection,
+    wg: UUID,
+    keys: Sequence[Key],
+    now: datetime,
+    online: int,
+    news: set[UUID] | None = None,
 ) -> tuple[int, dict[Key, str]]:
     """Work out the links `keys` of a workgroup with every link of their pull requests and write what changed with the
     workgroup's figures, `CHUNK` links at a time: the number of changed rows, and the links to settle. A pull request
-    whose links changed since the batches were planned is asked of the next pass. The caller has no transaction open."""
+    whose links changed since the batches were planned is asked of the next pass. The caller has no transaction open.
+    `news` gets the workgroup once a stored row shows another reason of its auto-merge (`_keep`)."""
     groups: list[Group] = []
     ends: dict[Key, str] = {}
     changed = 0
@@ -1250,10 +1283,10 @@ def refresh(
         groups += some
         ends.update(ended)
         if sum(len(group) for group in groups) >= CHUNK:
-            changed += _write(connection, wg, groups)
+            changed += _write(connection, wg, groups, news)
             groups = []
     if groups:
-        changed += _write(connection, wg, groups)
+        changed += _write(connection, wg, groups, news)
     if not changed:
         with connection.transaction():
             connection.execute(_DERIVED)
@@ -1337,7 +1370,7 @@ class LinkStates:
                 for wg in dict.fromkeys([*asked, *(row[0] for row in found), *walked]):
                     besides = asked.get(wg, []) + walked.get(wg, [])
                     try:
-                        changed += self._workgroup(context, connection, wg, besides, now)
+                        changed += self._workgroup(context, connection, wg, besides, now, tell)
                     except Exception:
                         connection.rollback()
                         failed.add(wg)
@@ -1388,19 +1421,39 @@ class LinkStates:
                 watch.link_frames(reading, frames, org, wg, back[wg], now=now, shown=shown)
         frames.flush()
 
-    def _workgroup(self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime) -> int:
+    def _workgroup(
+        self,
+        context: Any,
+        connection: Connection,
+        wg: UUID,
+        besides: list[Key],
+        now: datetime,
+        tell: set[tuple[UUID, UUID]],
+    ) -> int:
         """A pass over the workgroup's links that go on and the links `besides`; the number of changed rows. None for a
-        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`)."""
-        if connection.execute("SELECT 1 FROM hub.wg WHERE id = %s", (wg,)).fetchone() is None:
+        workgroup that is gone: nobody reads its links, and its figures stay deleted (`_GONE`). `tell` gets it with its
+        organization once a row it stored shows another reason, also when it fails after that."""
+        found = connection.execute("SELECT org_id FROM hub.wg WHERE id = %s", (wg,)).fetchone()
+        if found is None:
             connection.commit()
             return 0
+        news: set[UUID] = set()
+        try:
+            return self._pass(context, connection, wg, besides, now, news)
+        finally:
+            tell |= {(found[0], each) for each in news}
+
+    def _pass(
+        self, context: Any, connection: Connection, wg: UUID, besides: list[Key], now: datetime, news: set[UUID]
+    ) -> int:
+        """`_workgroup` for one that stands; `news` as `refresh`."""
         live = [(row[0], row[1]) for row in connection.execute(_LIVE, {"wg": wg}).fetchall()]
         connection.commit()
         online = context.config.device_online_seconds
-        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online)
+        changed, ends = refresh(connection, wg, list(dict.fromkeys(live + besides)), now, online, news)
         settled = settle(connection, wg, ends, now) if ends else []
         if settled:
-            refresh(connection, wg, settled, now, online)  # an ended row shows the end its watch row says now
+            refresh(connection, wg, settled, now, online, news)  # an ended row shows the end its watch row says now
             LOG.info("%s settled=%d", JOB, len(settled))
             frames = Effects()
             with transaction(context.pool) as reading:

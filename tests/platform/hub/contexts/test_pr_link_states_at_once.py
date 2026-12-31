@@ -791,6 +791,47 @@ def test_the_pages_of_a_workgroup_whose_rows_are_not_stored_are_told_by_the_firs
     assert (told(), woken) == ([*before, str(other[0]), str(org)], [])
 
 
+@pytest.mark.parametrize("ends", ["well", "with an error"])
+def test_a_pass_tells_the_pages_of_a_stored_reason_nobody_asked_it_to_tell(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch, ends: str
+) -> None:
+    """The process that changed the reason ended before its pass, so nothing in memory names the organization: the pass
+    that stores the row tells its pages once, or the next one when the workgroup fails after the row was stored. Red
+    before: the row changed and no page learned of it. A pass that changes no reason tells nobody."""
+    task, _session = checkpoints.outbox.session()
+    link, desk = linked(checkpoints, task, 1), checkpoints.outbox.desk
+    tied(checkpoints, link)
+    merge_account(checkpoints)
+    auto_state(checkpoints, link, "waiting", "checks")
+    link_pass(checkpoints)
+
+    def told() -> int:
+        return len([item for item in published.items() if item.frame == "pulls"])
+
+    def reason() -> Any:
+        return desk.rows("SELECT shown -> 'auto_merge' ->> 'reason' FROM hub.pr_link_state WHERE tag = %s", link)[0][0]
+
+    before, real = told(), linkstates.refresh
+    link_pass(checkpoints)
+    assert (reason(), told()) == ("checks", before)
+
+    def fails(connection: Any, *values: Any) -> Any:
+        real(connection, *values)
+        raise RuntimeError("invented")
+
+    desk.execute("UPDATE hub.auto_merge_state SET reason = 'heavy_rows' WHERE tag = %s", link)
+    if ends == "with an error":
+        with monkeypatch.context() as broken:
+            broken.setattr(linkstates, "refresh", fails)
+            link_pass(checkpoints)
+        assert (reason(), told()) == ("heavy_rows", before)
+    link_pass(checkpoints)
+    assert (reason(), told()) == ("heavy_rows", before + 1)
+    desk.execute("UPDATE hub.auto_merge_state SET refusals = 1 WHERE tag = %s", link)
+    assert link_pass(checkpoints) == 1  # the row changed, what the list says of the wait did not
+    assert told() == before + 1
+
+
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])
 def test_a_reported_close_of_a_link_the_watch_kept_as_merged_stores_the_merge(
     checkpoints: Checkpoints, grouped: bool

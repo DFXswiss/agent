@@ -1222,6 +1222,8 @@ What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`
 - After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
   The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
   While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
+  What is asked of the pass is memory of the process, so the stored row is the lasting mark: a pass that stores another state or reason than the row showed sends the frame also when nobody asked it, such as after a restart or for a device's report.
+  A pass that changes no reason and was asked by nobody sends none.
 - Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
 - The page and the agent tool add what comes next and who does it: the hub, the task or a person.
   A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again or a new head comes.
