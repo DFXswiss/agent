@@ -370,14 +370,17 @@ def _origin(
 
 def _again(connection: Any, red: Episode, facts: rules.Facts) -> dict[UUID, origin.Origin]:
     """Where each open cause came in that the hub does not know completely: the delivery of a push or of a merge may
-    come after the checks, and a list may be read later. A last good commit once known stays one."""
+    come after the checks, and a list may be read later. A last good commit once known stays one, and so do the pull
+    requests where the lookup cannot say any: the hub did not read the lists of this head."""
     found = {}
     for cause in red.causes:
         first = cause.came.first_red_sha
         if first is None or cause.came.complete(cause.kind):
             continue
         held = cause.held(here=False)
-        found[cause.id] = _origin(connection, red.branch_id, first, facts, held, without=cause.came.last_good_sha)
+        came = _origin(connection, red.branch_id, first, facts, held, without=cause.came.last_good_sha)
+        if came.pulls is not None or cause.came.pulls is None:
+            found[cause.id] = came
     return found
 
 

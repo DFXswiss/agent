@@ -906,7 +906,7 @@ def _check(hand: Hand) -> list[Read]:
     if _own(event, item):
         if event != "check_run" or check is None or not retire_check(connection, repo, check, hand.now):
             return []
-        moved, _ = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now)
+        moved, _ = recompute_head(connection, repo, check.head_sha, hand.seq, hand.now, branches=hand.branches)
         return [Read(Key.pull(repo.id, number), "check", throttled=True) for number in moved]
     pulls = item.get("pull_requests")
     named = isinstance(pulls, list) and any(_int(_obj(found).get("number"), NUMBER_MAX) is not None for found in pulls)

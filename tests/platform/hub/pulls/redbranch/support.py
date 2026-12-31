@@ -176,32 +176,40 @@ class World:
             (new_id(self.clock()), ORG),
         )
 
-    def lost(self) -> None:
-        """GitHub does not answer for the list of the test runs of the newest head."""
+    def lost(self, name: str = "test-results") -> None:
+        """GitHub does not answer for the list `name` of the newest head."""
         self.writer.execute(
-            "UPDATE hub.core_list SET failed_at = %s WHERE repo_id = %s AND branch = %s",
-            (self.clock(), self.repo, self.branch),
+            "UPDATE hub.core_list SET failed_at = %s WHERE repo_id = %s AND branch = %s AND list = %s",
+            (self.clock(), self.repo, self.branch, name),
         )
 
     def runs(self, ignored_until: datetime | None = None, /, **ages: timedelta | None) -> None:
         """The list of the test runs as the newest head has it: each run by its age, None for one never made."""
+        self._read("test-results", ages, ignored_until)
+
+    def times(self, **ages: timedelta | None) -> None:
+        """The list of the response times as the newest head has it, as `runs`."""
+        self._read("response-times", ages)
+
+    def _read(self, name: str, ages: Mapping[str, timedelta | None], ignored_until: datetime | None = None) -> None:
         now = self.clock()
         self.writer.execute(
             "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
-            " VALUES (%s, %s, %s, 'test-results', 'results.csv', %s, %s, %s, %s)"
-            " ON CONFLICT (repo_id, branch, list) DO NOTHING",
-            (ORG, self.repo, self.branch, "7" * 40, now, "7" * 40, now),
+            " VALUES (%s, %s, %s, %s, 'list.csv', %s, %s, %s, %s)"
+            " ON CONFLICT (repo_id, branch, list) DO UPDATE SET failed_at = NULL",
+            (ORG, self.repo, self.branch, name, "7" * 40, now, "7" * 40, now),
         )
         for entry, age in ages.items():
             self.writer.execute(
                 "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result, ignored_until)"
-                " VALUES (%s, %s, %s, 'test-results', %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list, entry)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, branch, list, entry)"
                 " DO UPDATE SET state = EXCLUDED.state, at = EXCLUDED.at, result = EXCLUDED.result,"
                 " ignored_until = EXCLUDED.ignored_until",
                 (
                     ORG,
                     self.repo,
                     self.branch,
+                    name,
                     entry,
                     "never" if age is None else "run",
                     None if age is None else now - age,

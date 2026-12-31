@@ -426,11 +426,33 @@ def test_a_read_list_tells_of_its_rows_where_its_check_has_no_result(reason: str
     found = judge(WEB, rule=RULE, held=[held])
     assert found is not None
     assert found.kept == (held,)
-    # a row of the cause may still hide in the other list
+    # the other list tells nothing about them, unless the hub does not know all rows that came with the cause
     both = held._replace(checks=("heavy results", "times"))
-    found = judge(WEB, rule=RULE, held=[both], known={ROW.list})
+    for more in (False, True):
+        found = judge(WEB, rule=RULE, held=[both._replace(more=more)], known={ROW.list})
+        assert found is not None
+        assert len(found.kept) == more
+
+
+@pytest.mark.parametrize("more", [False, True])
+def test_a_late_row_alone_keeps_no_cause_open_and_begins_its_own(more: bool) -> None:
+    late = Entry("response-times", "GET /v1/me", late=True)
+    held = Held("rows", "list_check_failed", ago(40), (Entry(ROW.list, ROW.entry), late), ("heavy results",), more=more)
+    # its list is not read, beside a failed check as on a head where all checks passed
+    for check in (WEB, run("types")):
+        found = judge(check, rule=RULE, held=[held], known={ROW.list})
+        assert found is not None
+        (rows,) = [cause for cause in found.causes if cause.kind == "rows"]
+        assert (rows.reason, rows.entries) == ("row_expired", (late._replace(late=False),))
+        assert (found.on, found.kept, found.unsure >= {"rows"}) == (frozenset(), (), True)
+    # its list says that it passes
+    found = judge(WEB, rule=RULE, held=[held], known=KNOWN)
     assert found is not None
-    assert [one.checks for one in found.kept] == [("heavy results", "times")]
+    assert (said(found), found.kept) == ([("code", "failed_check")], ())
+    # while the first row may fail it stays beside it
+    found = judge(WEB, rule=RULE, held=[held])
+    assert found is not None
+    assert found.kept == (held,)
 
 
 def test_a_head_that_names_rows_of_an_unread_list_leaves_the_others_open() -> None:

@@ -72,14 +72,17 @@ The orders for open pull requests start from pull requests alone, and the note a
 
    | The carriers on the new head | The cause |
    |---|---|
-   | one of them passed | is over, since a defect turns all of them red |
+   | one of those that named it passed | is over, since the defect turned that one red |
    | they fail, both list statuses stand, the cause is from before them | is over (point 6) |
    | they fail with a red list, the cause showed beside the statuses | goes on, since the list may hide it |
    | they fail before the lists, the cause showed beside the statuses | gives way to the defect that stops them now |
    | they fail with another check beside them | goes on where none of the rows above ends it |
 
+   Not every defect turns every carrier red: `platform-static / static (workflow_dispatch)` stands for the static checks and the steps before them, and passes when only the consistency tests fail.
+   So it names no defect of the consistency tests, and where it passes it ends only a cause it named itself.
+
    A failure on a commit that was green before (`passed_before`) counts by the first table on the next commits too, so it blames none of them; a check that fails beside it there is a cause `code` of its own.
-   A cause `rows` counts by the rows that came with it:
+   A cause `rows` counts by the rows that came with it alone:
 
    | The rows that came with the cause | The cause |
    |---|---|
@@ -87,6 +90,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
    | the check of their list passed after they failed | is over |
    | the check of their list has no result, and the list was read | is over once none of them fails there |
+   | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | they were never read, and a later head shows the rows | goes on, with the origin looked up again from that head |
 
@@ -116,6 +120,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 - While the check of a list is red, a failure hidden inside a check that turns red with it shows only once the row is renewed.
 - The list statuses do not prove the consistency tests of `platform tests`, because the lists are judged after a failed one as well.
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
+- On `develop` the check `web checks and release build` works only in a run started by hand; in the run of a push it has nothing to do and passes.
+  So a cause it named there ends at the next push without a proof that the defect is repaired, and an earlier pushed commit reads as free of it.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.
 - Two defects that fail the same checks one after the other read as one cause, with the origin of the first.
 - A defect that waits behind an open cause of its kind is not named until that one is over; the red checks of the head show it.

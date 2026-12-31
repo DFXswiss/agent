@@ -36,12 +36,14 @@ origin of its own; until then that one waits. For a defect of the code and a fai
 
 - still fails: it goes on, by the checks that still do;
 - passed: that check no longer names it, and with none left it is over. Of carriers alone one that passed is enough,
-  since the defect turns all of them red;
+  since a defect that one of them showed turns it red again (ADR-4679, point 8, names the limits);
 - has no result, or fails as a carrier beside a red list: it goes on where the head has something that hides a result
   (`_Judge.hides`), and is over on a complete head, which no longer has that check.
 
-Of the rows those that came with the cause count in the same way: failing or in a list the hub could not read, it goes
-on; it is over where the check of their list passed or the hub read the list and none of them fails. A cause no commit brought is over as well when a row fails beside it that did not expire: a commit brought that one.
+Of the rows only those that came with the cause count, in the same way: failing or in a list the hub could not read, it
+goes on; it is over where the check of their list passed or the hub read the list and none of them fails. A late row
+that is left then begins a cause of its own. A cause no commit brought is over as well when a row fails beside it that
+did not expire: a commit brought that one.
 A failure on a commit that was green before goes on on the next commits too, and a check failing beside it there is a
 defect of the code.
 
@@ -312,20 +314,29 @@ class _Judge:
     def rows_held(self) -> tuple[Entry, ...]:
         return self.held[ROWS].entries if ROWS in self.held else ()
 
+    @property
+    def rest(self) -> tuple[Entry, ...]:
+        """The rows of the open cause that may still fail here: of a list this head leaves open, and where the hub read
+        it, those that do."""
+        lists, known = self.open_lists, self.facts.known
+        failing = {entry.key for entry in self.facts.entries}
+        held = [entry for entry in self.rows_held if entry.list in lists]
+        return tuple(entry for entry in held if entry.list not in known or entry.key in failing)
+
     def rows(self) -> Cause | None:
         """The failing rows as a cause: those of a list whose check failed, those that fail beside it (`fails`), and
-        those the open cause names of a list this head leaves open."""
+        those of the open cause that may still fail. Late ones alone (`over`) are a cause too, a new one."""
         if not self.judged:
             return None
         failed = {name: check for name, check in self.statuses.items() if check in self.own and _red(check)}
         found = [entry for entry in self.facts.entries if entry.list in failed or self.fails(entry)]
-        if not failed and not found:
+        named = {entry.key for entry in found}
+        rest = [entry for entry in self.rest if entry.key not in named]
+        if not failed and not found and not (rest and self.over(self.held[ROWS])):
             return None
-        seen = self.facts.known | {entry.list for entry in found}
-        lost = [entry for entry in self.rows_held if entry.list in self.open_lists and entry.list not in seen]
         if failed:
-            return self.cause(ROWS, "list_check_failed", list(failed.values()), [*found, *lost])
-        return Cause(ROWS, ROW_EXPIRED, self.since(entry.expired_at for entry in found), (*found, *lost))
+            return self.cause(ROWS, "list_check_failed", list(failed.values()), [*found, *rest])
+        return Cause(ROWS, ROW_EXPIRED, self.since(entry.expired_at for entry in found), (*found, *rest))
 
     # --- the causes ---
 
@@ -442,19 +453,17 @@ class _Judge:
                 if left := self.left(held):
                     found.append(held._replace(checks=left))
             elif held.kind == ROWS and ROWS in unsure and not self.over(held):
-                entries = tuple(entry for entry in held.entries if entry.list in self.open_lists)
-                found.append(held._replace(entries=entries))
+                found.append(held._replace(entries=self.rest))
         return tuple(found)
 
     def over(self, held: Held) -> bool:
-        """Whether this open cause of the rows is over although the head leaves other rows open: its lists pass here, or
-        the hub read them and none of the rows that came with it fails."""
+        """Whether this open cause of the rows is over: none of those that came with it may still fail here. Where the
+        hub does not know all of these, their lists and those of the checks that named the cause tell."""
+        first = [entry for entry in held.entries if not entry.late]
+        if first and (not held.more or len(first) < len(held.entries)):  # the late ones are stored last
+            return all(entry.late for entry in self.rest)
         checked = self.rule.checked
-        lists = {*(entry.list for entry in held.entries), *(checked[name] for name in held.checks if name in checked)}
-        first = {entry.key for entry in held.entries if not entry.late}
-        failing = {entry.key for entry in self.facts.entries}
-        if first and not held.more and lists <= self.facts.known and not first & failing:
-            return True
+        lists = {*(entry.list for entry in first), *(checked[name] for name in held.checks if name in checked)}
         return not (lists or set(LISTS)) & set(self.open_lists)
 
     def follow(self, cause: Cause) -> tuple[Cause, bool]:
@@ -493,8 +502,8 @@ class _Judge:
 
     def has(self, kind: str, names: frozenset[str], before_lists: bool) -> bool | None:
         """Whether this head has the defect of the kind `kind` that the red checks `names` showed on a later one; None
-        where it says nothing about it. Of carriers alone one that passed rules it out, since the defect turns all of
-        them red, and they show it only where nothing else explains their failure."""
+        where it says nothing about it. Of carriers alone one that passed rules it out, as in `left`, and they show it
+        only where nothing else explains their failure."""
         failed: set[str] = {check.name for check in self.own if _red(check)} if kind == CODE else set()
         if not names <= self.rule.carriers:
             return False if names <= self.passed else bool(names & failed) or None
