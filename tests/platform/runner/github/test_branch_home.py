@@ -8,13 +8,20 @@ as before and says what will not run (`fork.notice`). A branch the task already 
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_runner.github import fork, identity
+from agent_runner.credentials.identities import Identity
+from agent_runner.github import branch_home, fork, gitdata, identity
+from agent_runner.github.branch_home import PULL_TYPE
+from agent_runner.github.client import GitHubError
+from agent_runner.operations.extensions import CheckFailed
 from agent_runner.subagents import guest_features
+from agent_runner.sync.http import HubTransportError
 
 from ..credentials.identity_kit import choose, identity_body
 from ..credentials.kit import ALICE
@@ -156,6 +163,217 @@ def test_a_branch_the_fork_only_copied_is_the_repositorys(store_dsn: str, start_
         assert acted(op) == company
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize(
+    "route", ["GET /app", "GET /repos/{owner}/{repo}/installation"], ids=["the account check", "the App's rights"]
+)
+def test_a_failure_of_the_moment_holds_the_operation_and_never_sends_it_to_the_fork(
+    store_dsn: str, start_github: Any, tmp_path: Path, route: str
+) -> None:
+    """GitHub fails while the pre-check asks whether the App may write: that is no answer. The operation waits, and
+    once GitHub answers again it goes to the repository."""
+    github = start_github(world=forked_world())
+    forks = refs(github, FORK)
+
+    async def body(r: R10) -> None:
+        _kit, company, sid = await started(r)
+        github.faults({"route": route, "kind": "error", "status": 502})
+        held = await r.run(sid, "github.create_branch", CREATE)
+        assert (held.state, held.held_reason, held.answer) == ("received", "github_unavailable", None)
+        assert writes(github) == []
+        github.faults()
+        op = await r.ok.gave_up(held)
+        assert "fork" not in ok(op, "github.create_branch")
+        assert acted(op) == company
+        assert WORK in refs(github, REPO)
+        assert refs(github, FORK) == forks
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_as_before(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """The branch is in the repository and not in the fork: no fork is involved, so the chosen account that may only
+    read the repository is not refused for the one that writes it."""
+    github = start_github(world=forked_world())
+    head = advance(github, REPO, "topic", {"later.txt": "later\n"})
+    there = github.double.world.repo("octo-user", FORK.partition("/")[2])
+    assert there is not None
+    del there.refs["refs/heads/topic"]
+
+    async def body(r: R10) -> None:
+        kit, company, sid = await started(r)
+        reader = kit.hub.add(identity_body(token=TOKEN, signing_key=user_signing_key()), owner=ALICE)
+        await choose(kit.env.pool, enabled=[(company, WG)], task_choice=reader, session_id=sid, task_id=TASK)
+        op = await r.run(sid, "github.create_pull_request", {**PULL, "head": "topic"})
+        assert "fork" not in ok(op, "github.create_pull_request")
+        assert acted(op) == reader
+        assert refs(github, REPO)["refs/heads/topic"] == head
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+BROKEN = GitHubError("server_error", status=502, retryable=True)
+REFUSED = GitHubError("not_found", status=404)
+IN_FORK = {"commit_sha": "f" * 40, "fork": FORK}
+
+
+@pytest.mark.parametrize("here", [None, "a" * 40], ids=["not in the repository", "in the repository"])
+@pytest.mark.parametrize(
+    "failure",
+    [fork.Unreachable(FORK, REFUSED), fork.LookupFailed("GET /user/repos", REFUSED), REFUSED, BROKEN],
+    ids=["unreachable", "lookup failed", "refused", "of the moment"],
+)
+def test_a_fork_that_cannot_be_read_holds_only_a_branch_the_repository_has_not(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, here: str | None
+) -> None:
+    """The way through the fork then names the failure; a failure of the moment is raised as it is (HOT-52)."""
+
+    async def find(*_args: Any) -> Any:
+        raise failure
+
+    def stays() -> bool:
+        return stays_with(monkeypatch, find=find, tips={REPO: here})
+
+    if failure is BROKEN:
+        with pytest.raises(GitHubError) as raised:
+            stays()
+        assert raised.value is BROKEN
+    else:
+        assert stays() is (here is None)
+
+
+@pytest.mark.parametrize(
+    ("tips", "made", "commit", "expected"),
+    [
+        ({REPO: None, FORK: "f" * 40}, None, None, True),
+        ({REPO: "a" * 40, FORK: "f" * 40}, IN_FORK, None, True),
+        ({REPO: "a" * 40, FORK: "f" * 40}, {"commit_sha": "f" * 40}, None, False),
+        ({REPO: "a" * 40, FORK: "f" * 40}, None, None, False),
+        ({REPO: None, FORK: None}, None, None, False),
+        ({REPO: None, FORK: None}, IN_FORK, "f" * 40, True),
+        ({REPO: None, FORK: "f" * 40}, {"commit_sha": "f" * 40}, "f" * 40, False),
+        ({REPO: None, FORK: "f" * 40}, None, "e" * 40, True),
+    ],
+    ids=[
+        "only in the fork",
+        "in both, made in the fork",
+        "in both, made in the repository",
+        "in both, made by nobody of the task",
+        "in none",
+        "the pushed commit was made in the fork",
+        "the pushed commit was made in the repository",
+        "a pushed commit nobody of the task made, the branch only in the fork",
+    ],
+)
+def test_where_a_branch_stays(
+    monkeypatch: pytest.MonkeyPatch,
+    tips: dict[str, str | None],
+    made: dict[str, Any] | None,
+    commit: str | None,
+    expected: bool,
+) -> None:
+    async def find(*_args: Any) -> Any:
+        return {"full_name": FORK}
+
+    assert stays_with(monkeypatch, find=find, tips=tips, made=made, commit=commit) is expected
+
+
+@pytest.mark.parametrize(("op_type", "chosen"), [(PULL_TYPE, True), (PULL_TYPE, False), ("github.push", True)])
+def test_only_a_pull_request_of_a_chosen_account_needs_no_writer(
+    monkeypatch: pytest.MonkeyPatch, op_type: str, chosen: bool
+) -> None:
+    async def find(*_args: Any) -> Any:
+        return None
+
+    found = stays_with(monkeypatch, find=find, tips={REPO: "a" * 40}, op_type=op_type, chosen=chosen)
+    assert found is (op_type == PULL_TYPE and chosen)
+
+
+def stays_with(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    find: Any,
+    tips: dict[str, str | None],
+    made: dict[str, Any] | None = None,
+    commit: str | None = None,
+    op_type: str = "github.push",
+    chosen: bool = False,
+) -> bool:
+    """`branch_home._stays` with GitHub's answers given: the search for the fork, the tips of the branch by repository
+    and the result of the task's `github.commit`."""
+
+    async def login(_client: Any) -> str:
+        return "octo-user"
+
+    async def tip(_client: Any, repo: str, _branch: str) -> str | None:
+        return tips[repo]
+
+    async def result(*_args: Any) -> dict[str, Any] | None:
+        return made
+
+    monkeypatch.setattr(fork, "login", login)
+    monkeypatch.setattr(fork, "find", find)
+    monkeypatch.setattr(gitdata, "tip", tip)
+    monkeypatch.setattr(branch_home, "_made", result)
+    monkeypatch.setattr(identity, "current", lambda: SimpleNamespace(chosen=chosen))
+    request: Any = SimpleNamespace(operation=SimpleNamespace(type=op_type))
+    client: Any = None
+    return asyncio.run(branch_home._stays(request, client, REPO, "work", commit))
+
+
+@pytest.mark.parametrize(
+    ("failure", "passes"),
+    [
+        (identity.AccountUnread("upstream_error"), True),
+        (BROKEN, True),
+        (REFUSED, False),
+        (CheckFailed("identity_unavailable"), False),
+    ],
+    ids=["the account unread", "of the moment", "refused", "another account"],
+)
+def test_whoever_must_be_sure_gets_the_failure_of_the_moment(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, passes: bool
+) -> None:
+    """`identity.may_write`: without `sure` every failure is no right to write, as before."""
+
+    async def check(*_args: Any) -> None:
+        raise failure
+
+    monkeypatch.setattr(identity, "check_account", check)
+    item: Any = identity.Keyed(Identity("w", ALICE, "org", False, 1, {}), identity.TASK_ORG, 103, "octo-bot")
+    operation: Any = SimpleNamespace(type="github.push")
+    monkeypatch.setattr(identity.acting, "identity_user", lambda _operation: ALICE)
+
+    def asked(*, sure: bool) -> bool:
+        return asyncio.run(identity.may_write(None, operation, item, REPO, sure=sure))
+
+    assert asked(sure=False) is False
+    if passes:
+        with pytest.raises(type(failure)) as raised:
+            asked(sure=True)
+        assert raised.value is failure
+    else:
+        assert asked(sure=True) is False
+
+
+def test_a_hub_that_cannot_be_reached_is_no_answer_either(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def loaded(_context: Any) -> None:
+        return None
+
+    async def keyed_writer(*_args: Any, **named: Any) -> Any:
+        assert named == {"skip": "own", "sure": True}
+        raise HubTransportError("hub_unreachable")
+
+    monkeypatch.setattr(identity, "loaded", loaded)
+    monkeypatch.setattr(identity, "keyed_writer", keyed_writer)
+    monkeypatch.setattr(identity, "current", lambda: SimpleNamespace(identity_id="own"))
+    request: Any = SimpleNamespace(context=None, operation=None, session=None)
+    with pytest.raises(CheckFailed) as refusal:
+        asyncio.run(identity.other_writer(request, REPO))
+    assert (refusal.value.code, refusal.value.message) == ("upstream_error", identity.HUB_FAILED)
 
 
 def test_a_guest_before_the_change_gets_the_results_without_the_notice() -> None:

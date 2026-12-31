@@ -1891,7 +1891,8 @@ FRAME = "pr_watch"
 """The live frame of a link whose kept state or `untold` a report or the job `contexts.pr_watch_untold` changed, or
 whose watch row the job `contexts.pr_watch_outcomes` wrote from the hub's reader (`reader_frames`) (module docstring,
 "Live"; contracts/changes/PR-LIST-OPEN.md, ADR-608): `{wg_id, epoch, tag, watch, untold}`, only to the readers of the
-link's workgroup."""
+link's workgroup. The job `contexts.link_states` sends it with `fork: true` for a link whose row says so since its pass
+(contracts/changes/PR-LINK-FORK.md)."""
 
 
 def _shown_anew(previous: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
@@ -1923,16 +1924,19 @@ def link_frames(
     *,
     now: datetime,
     shown: Mapping[tuple[int, str], Any],
+    fork: bool = False,
 ) -> None:
     """The `pr_watch` frame `{wg_id, epoch, tag, watch, untold}` of each link `(epoch, tag)` of the workgroup, in the
     order of `links`, with its `watch` as the list serves it and its `untold` (`shown`, null for a link it does not
     name: within the bound), sent after the commit (`effects`): a client sets or clears both from it, so the line never
     mixes a new state with an old reason. One read for all of them (`watches`), never one per link: a member's request
     sends 50 of them while it holds the audit lock and the names lock (`agent_hub.pulls.linked.named_by_member`), and
-    every writer that waits for one of them waits for each read (ADR-1191 section 2)."""
+    every writer that waits for one of them waits for each read (ADR-1191 section 2). With `fork` each frame says that
+    the pull request is from a fork; without it a frame says nothing of that, and a client keeps what it knows."""
     kept = watches(connection, wg_id, list(links), now=now)
     for epoch, tag in links:
-        _send(effects, org_id, (str(wg_id), epoch, tag), kept.get((epoch, tag)), shown.get((epoch, tag)))
+        link = (str(wg_id), epoch, tag)
+        _send(effects, org_id, link, kept.get((epoch, tag)), shown.get((epoch, tag)), fork=fork)
 
 
 READER_ENDED_MAX = 200
@@ -2006,10 +2010,14 @@ def reader_frames(connection: Connection, settled: Settled, *, now: datetime, ef
             _send(effects, org_id, (wg_id, epoch, tag), kept.get((epoch, tag)), None)
 
 
-def _send(effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any) -> None:
+def _send(
+    effects: Effects, org_id: UUID, link: tuple[str, int, str], kept: Any, shown: Any, *, fork: bool = False
+) -> None:
     """Queue the `pr_watch` frame of the link with its `watch` (`kept`) and `untold` (`shown`) (`link_frames`)."""
     wg_id, epoch, tag = link
     data = {"wg_id": wg_id, "epoch": epoch, "tag": tag, "watch": kept, "untold": shown}
+    if fork:
+        data["fork"] = True
     effects.org_frame(org_id, FRAME, data, wg_id=wg_id)
 
 

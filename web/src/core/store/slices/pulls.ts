@@ -535,6 +535,8 @@ function applyWatch(store: Store, data: unknown): void {
       ...rest,
       ...(watch === null ? {} : { watch: live ? { ...watch, live } : watch }),
       ...(untold === null ? {} : { untold }),
+      // a frame without it says nothing of the fork: the row keeps what it knows (PR-LINK-FORK)
+      ...(data.fork === true ? { fork: true as const } : {}),
     };
     return {
       ...state,

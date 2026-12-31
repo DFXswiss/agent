@@ -135,7 +135,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.credentials.identities import ORG, USER, Identity
 from agent_runner.crypto.log.platform import CERTIFIED
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.github import app, fork, merge_prep, ops, people, selection
+from agent_runner.github import app, fork, merge_prep, ops, people, quota, selection
 from agent_runner.github.client import TOKEN_RE, GitHubError, settings_for
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest, PrecheckResult
 from agent_runner.orgs.book import OrgBook, book_for, user_member
@@ -236,6 +236,11 @@ KEY_MISSING = (
 
 class Held(Exception):
     """A default that H may use but whose record cannot be read: the operation waits (module docstring)."""
+
+
+class AccountUnread(CheckFailed):
+    """The account check (`check_account`) failed for the moment (`GitHubError.retryable`): it says nothing about the
+    record."""
 
 
 class WriterNeeded(Exception):
@@ -633,13 +638,17 @@ async def keyed(context: Any, operation: Any, session: Any, book: OrgBook, *, li
     return out
 
 
-async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False) -> bool:
+async def may_write(
+    context: Any, operation: Any, item: Keyed, repo: str, *, through_fork: bool = False, sure: bool = False
+) -> bool:
     """The token is the record's account at GitHub (`check_account`, asked once per record version) and - for a
     company record's App - its installation of `repo` grants `contents: write` (`app_writes`), else `GET
     /repos/{repo}` with the token answers and leaves the push to it (`fork.may_push`, as the write types read it). With
     `through_fork` a write through the identity's fork counts as well, as the write types decide it (`fork.route`,
     HOT-33: `repo_read_only` when neither is possible). The answers are kept by the client's response cache (HOT-52:
-    asked again with `If-None-Match`, a `304` is not counted). Any failure is False."""
+    asked again with `If-None-Match`, a `304` is not counted). Any failure is False; with `sure` a failure of the
+    moment is raised instead, as it says nothing about the right: `GitHubError`, or `AccountUnread` with the step's
+    note marked (`quota.unavailable`), so the pipeline holds the operation and checks it again (HOT-52)."""
     data = item.data(str(acting.identity_user(operation)))
     try:
         await check_account(context, operation, data, item.found.version)
@@ -653,7 +662,16 @@ async def may_write(context: Any, operation: Any, item: Keyed, repo: str, *, thr
                 return fork.may_push(answer)  # only an explicit `push` false is no
             await fork.route(client, repo, answer)
             return True
-    except (CheckFailed, ops.NotConnected, GitHubError, app.NotInstalled):
+    except AccountUnread:
+        if sure:
+            quota.unavailable()
+            raise
+        return False
+    except GitHubError as error:
+        if sure and error.retryable:
+            raise
+        return False
+    except (CheckFailed, ops.NotConnected, app.NotInstalled):
         return False
 
 
@@ -692,27 +710,30 @@ async def keyed_writer(
     *,
     skip: str | None = None,
     through_fork: bool = False,
+    sure: bool = False,
 ) -> Keyed | None:
     """The first record the task owner may act with (`own` or `task_org`; the operator's account only stands in for
     a person without an own account) that holds a signing key and may write `repo` (`may_write`, with `through_fork`
     also through its fork); `skip`: a record ID left out. In a pre-check the first answer for `repo` is kept (`SCANS`)
-    and reused whenever it is not the record left out."""
+    and reused whenever it is not the record left out. `sure`: None only when no record writes it - a failure of the
+    moment is raised (`may_write`), and a kept None, which may stand for such a failure, is not reused."""
     key = (repo, through_fork)
     scans = SCANS.get()
     if scans is not None and key in scans:
         kept = scans[key]
-        if kept is None or kept.found.id != skip:
+        if (kept is None and not sure) or (kept is not None and kept.found.id != skip):
             return kept
     found = None
     for listed in (False, True):  # the cached records first; the owners' lists at the hub only when none qualifies
         for item in await keyed(context, operation, session, book, listed=listed):
             acts = item.source in (OWN, TASK_ORG) and item.found.id != skip
-            if acts and await may_write(context, operation, item, repo, through_fork=through_fork):
+            if acts and await may_write(context, operation, item, repo, through_fork=through_fork, sure=sure):
                 found = item
                 break
         if found is not None:
             break
-    if scans is not None and skip is None:
+    # a writer found beside `skip` takes the place of a kept None, so the step after it (`_writer`) finds it as well
+    if scans is not None and (skip is None or (found is not None and scans.get(key) is None)):
         scans[key] = found
     return found
 
@@ -766,9 +787,15 @@ def _acting_as(operation: Any, found: Keyed) -> Resolved:
 
 async def other_writer(request: PrecheckRequest, repo: str) -> Keyed | None:
     """The record that would act in place of the identity of the running pre-check because it writes `repo` itself
-    (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`)."""
+    (`keyed_writer`, as `_writer` takes it), None when no other one does (`branch_home.writes_here`). None sends the
+    branch to a fork for good, so a failure of the moment is none (`sure`), and a hub that cannot be reached is
+    `upstream_error` as in the resolution."""
     context, operation, session = request.context, request.operation, request.session
-    return await keyed_writer(context, operation, session, await loaded(context), repo, skip=current().identity_id)
+    skip = current().identity_id
+    try:
+        return await keyed_writer(context, operation, session, await loaded(context), repo, skip=skip, sure=True)
+    except HubTransportError:
+        raise CheckFailed("upstream_error", message=HUB_FAILED) from None
 
 
 async def _writer(request: PrecheckRequest, found: Resolved, needed: WriterNeeded) -> Resolved:
@@ -887,7 +914,8 @@ async def check_account(context: Any, operation: Any, data: Mapping[str, Any], v
     except GitHubError as error:
         if error.kind == "unauthorized":
             raise not_connected() from None
-        raise CheckFailed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
+        failed = AccountUnread if error.retryable else CheckFailed
+        raise failed("upstream_error", message=ops.SSO_REQUIRED if error.sso else ACCOUNT_FAILED) from None
     if not same_account(named, account):
         raise CheckFailed("identity_unavailable", message=OTHER_ACCOUNT if found is None else OTHER_APP)
     checked.add(key)

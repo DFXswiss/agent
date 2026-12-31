@@ -11,12 +11,18 @@ With one it raises `identity.WriterNeeded`, and the pre-check runs once more wit
 It decides nothing about rights: the record found is one the task could name itself as `github_identity`, and who may
 merge or change protected paths follows from the task and the paths, never from the account that wrote the branch.
 
-**A branch that is in the own fork already stays there** (`_in_fork`), so the open pull request of an earlier task
+A failure of the moment while it asks is no answer: the operation is held and checked again, never sent to a fork for
+it (`identity.other_writer`).
+
+**A branch that is in the own fork already stays there** (`_stays`), so the open pull request of an earlier task
 keeps getting its commits:
 
 - `github.push` of a commit the task made in the fork (its `github.commit` result names `fork`);
 - `github.commit`, `github.push` and `github.create_pull_request` for a branch only the fork holds, or whose tip in
   the fork is a commit the task made there (a fork copies the repository's branches, so the name alone proves nothing).
+
+A `github.create_pull_request` of a branch the repository holds and the fork does not goes nowhere near a fork: an
+account chosen for the task asks GitHub for it itself, as before; it is not refused.
 
 `github.create_branch` always makes a new branch, so it goes to the repository. The merge commit of a preparation is
 decided by where the head is (`commit._merge_here`, `push._merge_here`), not here.
@@ -31,6 +37,8 @@ from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import results
 from agent_runner.operations.extensions import PrecheckRequest
 from agent_runner.sync.runtime import SyncRuntime, runtime
+
+PULL_TYPE = "github.create_pull_request"
 
 
 async def writes_here(
@@ -49,16 +57,16 @@ async def writes_here(
         return
     if await identity.other_writer(request, repo) is None:
         return
-    if branch is not None and await _in_fork(request, client, repo, branch, commit):
+    if branch is not None and await _stays(request, client, repo, branch, commit):
         return
     values = {"login": await fork.login(client), "rights": fork.rights(answer)}
     raise identity.WriterNeeded(fork.read_only(client, repo, "branch_here", **values))
 
 
-async def _in_fork(request: PrecheckRequest, client: GitHubClient, repo: str, branch: str, commit: str | None) -> bool:
-    """The task goes on with `branch` in the own fork (module docstring). A fork that cannot be read counts as the
-    branch's place only where the repository does not hold the branch: the way through the fork then names the
-    failure."""
+async def _stays(request: PrecheckRequest, client: GitHubClient, repo: str, branch: str, commit: str | None) -> bool:
+    """The operation goes on with the resolved account: the task has `branch` in the own fork, or a pull request of the
+    repository's own branch needs none (module docstring). A fork that cannot be read counts as the branch's place
+    only where the repository does not hold the branch: the way through the fork then names the failure."""
     if commit is not None:
         made = await _made(request, commit)
         if made is not None:
@@ -75,7 +83,7 @@ async def _in_fork(request: PrecheckRequest, client: GitHubClient, repo: str, br
             raise
         return here is None
     if there is None:
-        return False
+        return here is not None and request.operation.type == PULL_TYPE and identity.current().chosen
     if here is None:
         return True
     made = await _made(request, there)

@@ -25,6 +25,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.pulls import linked as linked_pulls
 from agent_hub.pulls.linked import from_delivery
+from agent_hub.stream import publish
 from tests.platform.hub.commit_waits import watched_pool
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import (
@@ -291,6 +292,17 @@ def test_only_an_open_pull_request_from_a_fork_says_so() -> None:
 # --- the job against the database ------------------------------------------------------------------------------------
 
 
+def read_as(checkpoints: Checkpoints, listed: str, *, fork: bool) -> None:
+    """The facts the hub's reader built of the pull request of the repository `listed`."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+        " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, now(),"
+        " now() FROM hub.core_pull p WHERE p.repo_id = %s",
+        Jsonb({"fork": fork}),
+        listed,
+    )
+
+
 def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoints) -> None:
     """The facts of the hub's reader decide, only for a repository the platform coordinates; the read of one link says
     the same as the list."""
@@ -301,13 +313,7 @@ def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoin
         listed, _held = tied(checkpoints, link)
         desk.execute("UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", coordinated, listed)
         if fork is not None:
-            desk.execute(
-                "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-                " built_at, source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, now(),"
-                " now() FROM hub.core_pull p WHERE p.repo_id = %s",
-                Jsonb({"fork": fork}),
-                listed,
-            )
+            read_as(checkpoints, listed, fork=fork)
     link_pass(checkpoints)
     rows = {row["tag"]: row for row in page(checkpoints, state="open")["items"]}
     assert [rows[link].get("fork") for link in links] == [True, None, None, None]
@@ -317,6 +323,33 @@ def test_the_list_says_that_a_pull_request_is_from_a_fork(checkpoints: Checkpoin
     desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
     link_pass(checkpoints)
     assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None] * 4
+
+
+def test_an_open_page_learns_once_that_a_pull_request_is_from_a_fork(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """The pass that stores the mark first sends the link's `pr_watch` frame with `fork`; a later pass, and the pass of
+    a link without the mark, send none."""
+    task, _session = checkpoints.outbox.session()
+    forked, plain = (linked(checkpoints, task, number) for number in (1, 2))
+    repos = [tied(checkpoints, link)[0] for link in (forked, plain)]
+    link_pass(checkpoints)
+
+    def frames() -> list[dict[str, Any]]:
+        found = [dict(entry.data) for entry in published.items() if entry.frame == watch.FRAME]
+        published.clear()
+        return found
+
+    frames()
+    for listed, fork in zip(repos, (True, False), strict=True):
+        read_as(checkpoints, listed, fork=fork)
+    link_pass(checkpoints)
+    wg = str(checkpoints.scene.wg)
+    assert frames() == [{"wg_id": wg, "epoch": 1, "tag": forked, "watch": None, "untold": None, "fork": True}]
+    [row] = [row for row in page(checkpoints, state="open")["items"] if row["tag"] == forked]
+    assert row["fork"] is True
+    link_pass(checkpoints)
+    assert frames() == []
 
 
 def watched(checkpoints: Checkpoints, link: str, state: str) -> None:

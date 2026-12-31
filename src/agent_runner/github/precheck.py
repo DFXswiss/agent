@@ -61,7 +61,7 @@ def access_failed(error: GitHubError) -> CheckFailed:
     return CheckFailed("upstream_error", message=ACCESS_FAILED)
 
 
-PULL_TYPE = "github.create_pull_request"
+PULL_TYPE = branch_home.PULL_TYPE
 LABEL_TYPES = frozenset({"github.comment", "github.update_pull_request"})
 """The types whose executor may write labels: their pre-check data names whether the account may label
 (`labeller.MAY_LABEL`, from the `permissions` of the same `GET /repos/{r}`)."""

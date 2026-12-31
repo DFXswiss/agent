@@ -84,6 +84,8 @@ The App was used only where a session named it as `github_identity`.
     Before `fork.route` and `fork.pull_route`, `github.branch_home.writes_here` looks for another identity the task owner may act with that signs and writes the repository itself.
     With one, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with it, by the rules of ADR-078 (addendum of 2026-12-31).
     Without one, points 2 to 8 hold as before.
+    A failure of the moment at GitHub or the hub while it looks is no answer: the operation is not sent to a fork for it, and one GitHub did not answer is held and checked again (HOT-52).
+    A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch that is in the repository and not in the fork, which needs no fork.
 12. **A branch that is in the fork already stays there.**
     A pushed commit goes where the task made it.
     A branch only the fork holds, or whose tip in the fork is a commit the task made there, gets its next commits and its pull request there.
@@ -91,7 +93,7 @@ The App was used only where a session named it as `github_identity`.
     A new branch always goes to the repository.
 13. **No silent dead end.**
     The results of `github.create_branch` and `github.create_pull_request` carry `fork_notice` beside `fork`: what will not run for the branch, and what helps.
-    The hub marks the open pull request on its row (`fork: true`, `contracts/changes/PR-LINK-FORK.md`), which the page of the task shows.
+    The hub marks the open pull request on its row (`fork: true`, `contracts/changes/PR-LINK-FORK.md`), which the page of the task shows, an open one at once.
 14. **Rights stay as they are.**
     The identity taken is one the session could have named itself: a company record an admin enabled for the workgroup, or an own one.
     Whether the hub merges, and who may change protected paths, follows from the task, its owner and the changed files, never from the account that wrote the branch.

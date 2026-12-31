@@ -4001,6 +4001,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   The platform starts no action on a pull request the route marks `display_only`: its state names no head repository, so
   the row offers no "Fix conflicts" and says why (`pulls.fork`).
   A row the hub answers with `fork: true` says that the hub starts no checks for a branch in a fork and what to do (`pulls.fork-checks`, contracts/changes/PR-LINK-FORK.md), in every list of rows, the task's tab included.
+  An open page gets it with the live frame `pr_watch` (`fork: true`); a frame without it leaves the row's hint as it is.
   A pull request of a repository neither read names fails with `not_kept`, one of a repository the hub cannot read with
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
