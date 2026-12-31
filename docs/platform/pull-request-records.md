@@ -428,7 +428,8 @@ This part is built and active without a switch.
   One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
-  DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
+  In DFXswiss/agent the recovery needs facts built late enough after the start to prove a light workflow without a run (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
+  The question `ci_lost` after that recovery needs the same proof.
   When every attempt of the start was lost, the question needs no fresh facts of the head either.
   It is a record alone: no code sends it to a person.
   The workflow that listens for the comment ends with the comments, in the one activation.
@@ -1340,7 +1341,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
-  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
+  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit or a proven failure of a runner or of GitHub ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).

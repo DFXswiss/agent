@@ -991,8 +991,9 @@ def _may_work(working: Working, pull: str, main: Newest) -> tuple[bool, datetime
 def timed_out_of(
     connection: Connection, repo_id: UUID, head: str, base: str, found: dict[str, Any] | None
 ) -> tuple[int, ...]:
-    """The red check runs of the head that only their time limit ended (`machine.Facts.timed_out`), from the usable
-    facts of a red head (`agent_hub.prflow.facts.time_limited`); none without them."""
+    """The red check runs of the head that only their time limit or a proven failure of a runner or of GitHub ended
+    (`machine.Facts.timed_out`), from the usable facts of a red head (`agent_hub.prflow.facts.time_limited`); none
+    without them."""
     from agent_hub.prflow.facts import time_limited  # noqa: PLC0415 - the flow reads the coordinator's light checks
 
     return () if found is None else time_limited(connection, repo_id, head, base, found)
@@ -1290,8 +1291,19 @@ def _facts_of(
         # ADR-3419: a status of the controller alone is no start, it may wait or have stopped
         or (light.platform_runs(repo) and not light_begun.has_begun(connection, repo_id, number, now, records=records))
     ):
-        found = replace(found, light_absent=True)
+        found = _unstarted(connection, found, repo_id)
     return _held(connection, task_id, found, pull, kept), device
+
+
+def _unstarted(connection: Connection, found: machine.Facts, repo_id: Any) -> machine.Facts:
+    """The facts `found` of a head that lacks light checks the hub owes, with what the hub's own stored starts say about
+    them (`prflow.live.starts_of`), read only while the pull request waits for exactly that."""
+    if found.wait[0] != machine.LIGHT_MISSING:
+        return replace(found, light_absent=True)
+    from agent_hub.prflow import live  # noqa: PLC0415 - the flow reads the coordinator's light checks
+
+    lost, tried = live.starts_of(connection, repo_id, found.number, found.head)
+    return replace(found, light_absent=True, light_lost=lost, light_tried=tried)
 
 
 def _held(
