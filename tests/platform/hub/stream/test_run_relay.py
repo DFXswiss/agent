@@ -177,7 +177,7 @@ def test_a_revoked_device_loses_its_stream_because_the_other_end_is_told(
     for role, socket in sockets.items():
         _send(socket, "run.open", placement, role)
         assert _next(socket)["type"] == "run.relay"
-    hint(_key(scene, devices[revoked]).principal.principal_id, "decertified")
+    hint(UUID(devices[revoked].id), "decertified")
     told = _next(sockets[stream.PEER[revoked]])
     assert (told["type"], told["role"], told["reason"]) == ("run.closed", stream.PEER[revoked], "not_found")
 

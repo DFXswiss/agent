@@ -303,6 +303,9 @@ def test_a_stream_ends_with_its_ticket_and_a_fresh_one_lets_it_run_on() -> None:
             await source.send(here.ticket("source", phase="calls"))
             await source.send(older)  # an older one that still opens shortens nothing
             await target.send(here.ticket("target", phase="calls"))
+            for end, peer in ((source, target), (target, source)):
+                await end.send(b"behind the tickets")
+                assert await peer.recv() == b"behind the tickets"
             clock.ahead = ticket.RUN_SECONDS - 1.0
             await source.send(here.ticket("source", phase="calls"))
             await target.send(here.ticket("target", phase="calls"))
