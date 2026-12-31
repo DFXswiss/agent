@@ -91,6 +91,23 @@ def test_after_a_restart_the_first_renewal_names_both_ends(role: str) -> None:
     assert way.peers(device) == [(peer, PLACEMENT, "calls", "target" if role == "source" else "source")]
 
 
+def test_after_a_restart_a_renewal_of_the_target_alone_is_enough_for_the_report_of_the_source() -> None:
+    way, _ = made()
+    way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)
+    assert way.ended(SOURCE, PLACEMENT, "calls")
+    assert not way.ended(SOURCE, PLACEMENT, "calls")
+
+
+def test_after_a_restart_a_source_that_opens_before_it_renewed_begins_a_new_stream() -> None:
+    way, _ = made()
+    way.frame(TARGET, PLACEMENT, "calls", "target", renewing=SOURCE)
+    assert not _open(way, "source")
+    assert way.ended(SOURCE, PLACEMENT, "calls")  # the stream from before the restart
+    assert not way.ended(SOURCE, PLACEMENT, "calls")  # of the new one only one end came
+    assert _open(way, "target")
+    assert way.ended(SOURCE, PLACEMENT, "calls")
+
+
 def test_a_choice_holds_while_the_other_device_is_away_and_until_it_ends() -> None:
     way, clock = made()
     way.frame(SOURCE, PLACEMENT, "calls", "source")

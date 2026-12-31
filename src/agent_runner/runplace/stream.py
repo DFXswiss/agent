@@ -364,10 +364,12 @@ class Channel:
         if frame.get("type") == "run.relay" and self._older_hub:
             self._older_hub = False
             self._report_waiting()
-        if frame.get("type") in ("run.relay", "run.closed"):
+        end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
+        # a hub from before the relay closes streams on the device sockets too: only a word about a relayed one counts
+        relayed = end is not None and end.relaying is not None
+        if frame.get("type") == "run.relay" or (frame.get("type") == "run.closed" and relayed):
             self._told = None
             self._refused = False
-        end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
         if end is not None:
             end.take(frame)
 
@@ -384,11 +386,13 @@ class Channel:
         """Send a frame about a relayed stream, unless the hub does not know the relay any more (`detach`)."""
         if self._older_hub:
             raise StreamBroken("relay_unknown")
-        before, self._told = self._told, time.monotonic()  # the hub may refuse it before the sending returns
+        before, now = self._told, time.monotonic()
+        self._told = now  # the hub may refuse it before the sending returns
         try:
             await self.emit(frame)
         except StreamBroken:
-            self._told = before  # it was not sent, so nothing can answer or refuse it
+            if self._told == now:  # not sent, so nothing can answer or refuse it; `detach` already forgot both
+                self._told = before
             raise
 
     async def report(self, frame: dict[str, Any]) -> None:
