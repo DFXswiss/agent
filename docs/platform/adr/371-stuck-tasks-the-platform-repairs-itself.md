@@ -537,15 +537,18 @@ smallest ID, so mostly on the device it had just failed on.
 - Only a heartbeat dropped old entries from the row, so the watchdog still read one that was older than 45 s between two heartbeats.
 
 ### Decision
-- **A connect keeps `reported_states`** unless the device was offline before it, by the online window of 30 s.
-  Then it writes the time of the connect alone (`presence.BACK`), and a session no frame names is not judged for 45 s from there.
+- **Only a heartbeat frame is a word of the device, a connect is none.**
+  The hub stores a connect before any heartbeat arrives, also of a connection that ends without one, and `last_heartbeat_at` moves with it.
+  So `reported_states` keeps the time of the newest frame itself (`presence.FRAME`), and a connect keeps every entry.
+- **While a connected device sent no frame for 30 s, no session of it is judged**, only a stop as before (`presence.SILENT_SECONDS`, two heartbeats; `Heard.silent`).
+  A device that only connects and never sends a frame is silent for 60 min at most, from the first of these connects (`presence.MUTE`, `HELD_SECONDS`).
+- **After such a silence, a session no frame names is not judged for 45 s from the first frame** (`presence.BACK`), because that frame may name only a part of the sessions.
 - **A word from before the connection ends nothing** (`Heard.before`): the session is judged once the new connection names it or that word is 45 s old.
-  The online window and the 15 s to the first heartbeat are no longer than these 45 s.
 - **The watchdog judges the age of an entry itself**, before the locks and with the locked row (`Heard.of`).
 
 ### Consequences
-- A session its device has no more is judged 45 s after the last frame that named it, or after the device came back, however often it connects.
-- A device that is offline for 30 s before each connect gets the 45 s each time; while it is offline, the rules for devices that are away count.
+- A session its device has no more is judged 45 s after the last frame that named it, or after the first frame that followed a silence, however often the device connects.
+- A device that sends no frame for 30 s again and again gets the 45 s each time; once its connection ended, the rules for devices that are away count.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

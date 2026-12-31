@@ -248,7 +248,7 @@ def _watchdog(
         for state in ("working", "idle"):
             _beat(connection, device, desk.hub.clock.advance(1), {session: state})
         now = desk.hub.clock()
-        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS)
+        assert _held(connection, device) == (presence.KEPT_SESSIONS, presence.KEPT_SESSIONS + 2)
         assert watchdog.judged(connection, own, device, "idle", now, now=now).ended is not None
         figures["watchdog.ENDED_SQL"] = _slowest(lambda: connection.execute(watchdog.ENDED_SQL, (own,)).fetchone())
         figures["watchdog.judged (waiting session)"] = _slowest(
@@ -266,7 +266,8 @@ def _watchdog(
 
 
 def _held(connection: Any, device: UUID) -> Any:
-    """How many entries the row of the device holds in `worked_at` and in `reported_states`."""
+    """How many entries the row of the device holds in `worked_at` and in `reported_states`: there two beside the
+    sessions, `presence.FRAME` and `presence.BACK`."""
     return connection.execute(
         "SELECT (SELECT count(*) FROM jsonb_object_keys(worked_at)),"
         " (SELECT count(*) FROM jsonb_object_keys(reported_states)) FROM hub.device_presence WHERE device_id = %s",
@@ -304,7 +305,7 @@ def _first_trim(desk: Desk, owner: psycopg.Connection[Any], figures: dict[str, l
             started = time.perf_counter()
             _beat(connection, device, now, states)
             found.append(time.perf_counter() - started)
-            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS)
+            assert _held(connection, device) == (presence.KEPT_SESSIONS, NAMED_SESSIONS + 2)
     figures["presence.heartbeat (first trim)"] = found
 
 

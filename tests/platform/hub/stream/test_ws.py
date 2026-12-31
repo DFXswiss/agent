@@ -247,12 +247,12 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
     assert client.hint() == HELLO
 
     def named() -> Any:
-        """The state of each entry; the connect wrote one without a state (`presence.BACK`)."""
+        """The state of each session; the entries beside them (`presence.FRAME`, `BACK`, `MUTE`) are bare times."""
         with hub.pool.connection() as connection:
             row = connection.execute(
                 "SELECT reported_states FROM hub.device_presence WHERE device_id = %s", (key.principal.principal_id,)
             ).fetchone()
-        return {name: value[0] for name, value in row[0].items() if value[0] is not None} if row else None
+        return {name: value[0] for name, value in row[0].items() if isinstance(value, list)} if row else None
 
     client.heartbeat(sessions=[{"session_id": session, "state": "working"}])
     assert wait_for(lambda: named() == {session: "working"})

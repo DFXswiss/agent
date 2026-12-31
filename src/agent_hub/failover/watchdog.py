@@ -118,9 +118,10 @@ every hub process) ends a session that stays longer:
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
   holds until a later frame names it again, `HEARD_SECONDS` at most, because a heartbeat may be split into several
-  frames. A session no frame names is not judged within that time after its device came back from being offline, and
-  one last named over an earlier connection not until that word is as old; otherwise the rules above alone count.
-  Neither time moves when the device only connects again (`Heard.works`). What the heartbeat says is read again with the
+  frames. While a connected device sends no frame for `agent_hub.stream.presence.SILENT_SECONDS`, nothing is judged; a
+  session no frame names is not judged within `HEARD_SECONDS` after the first frame that follows such a silence, and one
+  last named over an earlier connection not until that word is as old; otherwise the rules above alone count. No connect
+  moves one of these times (`Heard.works`). What the heartbeat says is read again with the
   locked row (`Watched.heard`), and a session of which it says something else by then is left to the next pass. A prompt
   that came to a session at its terminal gets the later limit from its own arrival (`Judged.delivering`).
 
@@ -155,7 +156,7 @@ from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow
 from agent_hub.sessions.transitions import SessionRow, record
-from agent_hub.stream.presence import BACK
+from agent_hub.stream.presence import BACK, MUTE, SILENT_SECONDS, last_frame
 from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
@@ -368,20 +369,17 @@ of the statement that locks the session row (`_locked`), so an operation registe
 WORKING = "working"
 HEARD_SECONDS = 45
 """How long the word of a frame on a session holds (`presence.NAMED_KEPT_SECONDS`), and how long a session its device
-does not name counts as working after a frame named it `working` or after the device came back from being offline:
-three heartbeats. A new connection names nothing before its first heartbeat, and the first frame of a split one names
-only a part of the sessions."""
+does not name counts as working after a frame named it `working` or after the first frame that followed a silence:
+three heartbeats. The first frame of a split heartbeat names only a part of the sessions."""
 
 
 def _heard_sql(session: str, device: str) -> str:
     """SQL: what the heartbeats of the device's connection say of a session (`Heard.of`), by the primary key of the
-    row; NULL for a device without a connection. A connection without any `reported_states` counts as one of a device
-    that was offline before it."""
+    row; NULL for a device without a connection."""
     return (
         f"(SELECT jsonb_build_array(p.reported_states -> {session}, p.worked_at -> {session},"
-        " extract(epoch FROM p.connected_at), CASE WHEN p.reported_states IS NULL"
-        f" THEN to_jsonb(extract(epoch FROM p.connected_at)) ELSE p.reported_states -> '{BACK}' -> 1 END)"
-        " FROM hub.device_presence p"
+        f" extract(epoch FROM p.connected_at), {last_frame('p.')}, p.reported_states -> '{BACK}',"
+        f" p.reported_states -> '{MUTE}') FROM hub.device_presence p"
         f" WHERE p.device_id = {device} AND p.disconnected_at IS NULL)"
     )
 
@@ -397,38 +395,45 @@ class Heard:
     """What the heartbeats of a device say of a session (module docstring, "What the device's heartbeat names"): the
     state the last frame that named it gave (None: none did so within `HEARD_SECONDS`), whether that frame came over an
     earlier connection than the device's present one (`before`), when a frame last named it `working` (None: not
-    lately, `agent_hub.stream.presence.WORKED_KEPT_SECONDS`), and when the device came back from being offline (`back`,
-    `agent_hub.stream.presence.BACK`; None: not lately)."""
+    lately, `agent_hub.stream.presence.WORKED_KEPT_SECONDS`), when the device's first frame after a silence came
+    (`back`, `agent_hub.stream.presence.BACK`; None: not known), and whether it is silent now (`silent`): connected, but
+    without a frame for `agent_hub.stream.presence.SILENT_SECONDS`."""
 
     named: str | None = None
     before: bool = False
     worked: datetime | None = None
     back: datetime | None = None
+    silent: bool = False
 
     @classmethod
     def of(cls, found: Any, now: datetime) -> Heard:
         """`found`: the answer of `_heard_sql`. The row keeps a word until the next heartbeat writes it, so its age is
-        judged here, by `now`."""
+        judged here, by `now`. A device that only connects and never sends a frame counts as silent for `HELD_SECONDS`
+        from the first of these connects, so it hides a session it lost no longer than late reports do."""
         if found is None:
             return cls()
-        said, worked, connected, back = found
-        # a state alone has no time: a hub process from before the times wrote it with its newest frame
-        named, at = said if isinstance(said, list) else (said, connected)
-        if isinstance(said, list) and at <= now.timestamp() - HEARD_SECONDS:
+        said, worked, connected, frame, back, mute = found
+        at = now.timestamp()
+        named, named_at = said if isinstance(said, list) else (None, 0.0)  # a state without a time says nothing
+        if named_at <= at - HEARD_SECONDS:
             named = None
         return cls(
             named,
-            named is not None and at < connected,
+            named is not None and named_at < connected,
             None if worked is None else datetime.fromtimestamp(worked, UTC),
             None if back is None else datetime.fromtimestamp(back, UTC),
+            (frame is None or frame <= at - SILENT_SECONDS) and (mute is None or mute > at - HELD_SECONDS),
         )
 
     def works(self, now: datetime) -> bool:
-        """The session is not to be ended for what the hub reads of it: the last frame that named it says `working`, or
-        the device connected again since that frame, so its state may have changed unheard; or none names it, and one
-        said `working` within `HEARD_SECONDS` or its device came back within that time, so the frame that names it may
-        still come. A device that has the session no more ends each of them within `HEARD_SECONDS`, however often it
-        connects: none of these times moves without a frame that names the session."""
+        """The session is not to be ended for what the hub reads of it: its device is silent, so nothing says whether it
+        still has the session; the last frame that named it says `working`, or the device connected again since that
+        frame, so its state may have changed unheard; or none names it, and one said `working` within `HEARD_SECONDS` or
+        the device's first frame after a silence came within that time, so the frame that names it may still come. A
+        device whose heartbeats arrive and leave the session out ends each of them within `HEARD_SECONDS`, however often
+        it connects: a connect moves none of these times."""
+        if self.silent:
+            return True
         if self.named is not None:
             return self.before or self.named == WORKING
         since = now - timedelta(seconds=HEARD_SECONDS)
