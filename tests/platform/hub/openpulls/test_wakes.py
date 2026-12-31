@@ -38,6 +38,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _main_sessions,
     _notices,
     _now,
+    _post,
     _pull,
     _refused,
     _session,
@@ -187,10 +188,13 @@ def _moved(ops: Ops, scene: Scene, *blockers: str) -> None:
     _shown(ops, scene, *blockers)
 
 
-def _base_moved(ops: Ops, scene: Scene, at: datetime) -> None:
-    """A push to the base at `at`: the newest change of the pull request moves, and its stored next step is outdated
-    until the hub works it out again (`_shown`)."""
-    ops.desk.execute("UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s", at, scene.repo)
+def _base_moved(ops: Ops, scene: Scene) -> None:
+    """A push to the base: the newest change of the pull request moves, and its stored next step is outdated until the
+    hub works it out again (`_shown`). It moves on from the stored time, which is the database's own and later than the
+    test's clock: the trigger `core_pull_changed` never sets it back."""
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s", scene.repo
+    )
 
 
 def _waits(ops: Ops) -> tuple[Any, ...]:
@@ -509,8 +513,10 @@ def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
     _recheck(ops)
     assert _record(ops, scene) == UNHEARD
     at += AGAIN
+    [notice] = _notices(ops)  # the device takes it: a session that works is offered none
     _session(ops, scene.session, "working", at)
-    _delivered(ops, scene.session, at)
+    assert _post(ops, notice["id"], scene.session, covers=notice["covers"]).json() == {"state": "delivered"}
+    _session(ops, scene.session, "idle", at)
     _recheck(ops)
     assert _record(ops, scene) != UNHEARD
     assert _sweep(ops, at + LATER) == {"notice": 1}
@@ -641,7 +647,7 @@ def test_a_wait_that_hangs_ends_while_the_base_moves(  # noqa: PLR0917 - the cas
         _rows(ops, scene, rows)
 
     def moved(at: datetime) -> dict[str, int]:
-        _base_moved(ops, scene, at)
+        _base_moved(ops, scene)
         _shown(ops, scene, *blockers, actor=actor, kind=kind)
         return _sweep(ops, at)
 
@@ -668,7 +674,7 @@ def test_a_merge_that_hangs_ends_while_the_base_sends_it_back_to_its_merge_state
     scene = _idle(ops)
     for number in range(12):
         at = scene.ended + number * BASE_MOVES
-        _base_moved(ops, scene, at)
+        _base_moved(ops, scene)
         _shown(ops, scene, *(("merge_state",) if number % 2 else ()), actor="hub", kind="waiting")
         assert _sweep(ops, at) == {"left": 1}
     assert _sweep(ops, scene.ended + store.REPEAT_AFTER) == {"notice": 1}
@@ -689,7 +695,7 @@ def test_a_next_step_that_is_outdated_for_a_moment_orders_nothing(
     assert _sweep(ops, scene.ended) == {"left": 1}
     for minutes in (11, 25, 40):  # each time outdated anew, never for long
         at = scene.ended + timedelta(minutes=minutes)
-        _base_moved(ops, scene, at)
+        _base_moved(ops, scene)
         assert _sweep(ops, at) == {"left": 1}
         assert _sweep(ops, at + store.GUARD_AFTER - timedelta(minutes=1)) == {"left": 1}
         _shown(ops, scene, *blockers, actor=actor, kind=kind)
@@ -702,7 +708,7 @@ def test_an_outdated_next_step_records_no_limit_without_a_step(ops: Ops) -> None
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     at = _used_up(ops, scene)
-    _base_moved(ops, scene, at)
+    _base_moved(ops, scene)
     assert _sweep(ops, at) == {"left": 1}
     _shown(ops, scene, "draft")
     assert _sweep(ops, at + timedelta(minutes=1)) == {"limit": 1}
@@ -714,9 +720,9 @@ def test_a_check_run_is_lost_by_its_own_age(ops: Ops, began: timedelta) -> None:
     """Red before: its age was that of the task's last turn, so an old run was waited for too long and a run that had
     just begun woke the task."""
     scene = _idle(ops)
-    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     started = scene.ended + began
-    _check_runs(ops, scene, started)
+    _check_runs(ops, scene, started)  # before the next step: a new check is a change of the pull request
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     lost = started + store.REPEAT_AFTER
     if lost - timedelta(minutes=1) > scene.ended + LATER:
         assert _sweep(ops, lost - timedelta(minutes=1)) == {"left": 1}
@@ -917,7 +923,7 @@ def test_without_a_present_next_step_the_notice_keeps_its_text_and_the_limit_hol
     if stored == "outdated":
         _shown(ops, scene, "release", actor="person", kind="owner")
         for minutes in (0, 4, 9):
-            _base_moved(ops, scene, at + timedelta(minutes=minutes))
+            _base_moved(ops, scene)
             assert _sweep(ops, at + timedelta(minutes=minutes)) == {"left": 1}
         at += store.GUARD_AFTER
     at, text = _woken(ops, scene, at)
