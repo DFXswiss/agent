@@ -22,9 +22,10 @@ it waited `store.UNPLACED_AFTER` it ends `gone` `unplaced` and its source runs i
 device's). The pause is no statement and holds no lock or connection.
 
 **A check of the hub's own queue that is not placed** stays `requested` and keeps why (`store`, "Why one of them
-waits"). A skipped step is no judgement and never counts as one without room. A round that changed why one waits, placed
-one or took one back into the queue wakes the job that writes the check runs and tells the open pages of its task
-(`agent_hub.cicontrol.waits.tell`).
+waits"). A skipped step is no judgement and never counts as one without room. A step that changed why one waits, placed
+one, took one back into the queue or ended one of a lost device wakes the job that writes the check runs and tells the
+open pages of its task (`agent_hub.cicontrol.waits.tell`) right after its commit (`_changed`), before the next step: a
+later step may wait for its lock or fail.
 
 After each commit the devices whose orders changed are told to read their desired state (`reconcile`); the source reads
 the new state with its next poll.
@@ -122,6 +123,12 @@ def _keep_unjudged(context: Any, found: dict[str, list[str]]) -> list[str]:
         return [ident for why, ids in found.items() for ident in store.unjudged(connection, ids, why, context.clock())]
 
 
+def _changed(context: Any, *idents: str) -> None:
+    """The check runs or the pages of these checks of the hub's queue have something new to say, and it is committed."""
+    wake(STATUSES_JOB)
+    waits.tell(context.pool, placements=idents)
+
+
 def run(context: Any) -> int:
     """One round (module docstring); the number of rows it decided."""
     switches = context.config.features
@@ -131,7 +138,6 @@ def run(context: Any) -> int:
         found = store.due(connection, context.clock(), online)
     deadline = time.monotonic() + ROUND_RETRY_SECONDS
     decided, held = 0, False
-    changed: list[str] = []  # the checks of the hub's queue whose check run or page has something new to say
     unjudged: dict[str, list[str]] = {store.QUEUE: [], store.BUSY: []}
     for item in found:
         if held and item.hub and item.state == store.REQUESTED:
@@ -156,19 +162,17 @@ def run(context: Any) -> int:
         if isinstance(told, store.NoRoom):
             held = held or item.holds
             if told.told or item.state != store.REQUESTED:  # another reason, or it is back in the queue
-                changed.append(item.id)
+                _changed(context, item.id)
             continue
         if told is None:
             continue
         decided += 1
-        if item.hub and told:  # it has a device now: its check run is queued, and it waits on its page no longer
-            changed.append(item.id)
+        if item.hub and (told or runs):  # it has a device now and waits no longer, or its device is lost for good
+            _changed(context, item.id)
         for device in dict.fromkeys(told):
             hint(UUID(device), "reconcile")
-    changed += _keep_unjudged(context, unjudged)
-    if changed:
-        wake(STATUSES_JOB)
-        waits.tell(context.pool, placements=changed)
+    if kept := _keep_unjudged(context, unjudged):
+        _changed(context, *kept)
     return decided
 
 

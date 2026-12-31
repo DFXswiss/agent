@@ -39,11 +39,9 @@ const list = (waiting: readonly unknown[], total = waiting.length): Json => ({ w
 const frame = (t: TaskWorld) =>
   act(() => void applyFrame(t.store, 'ci_waits', { org_id: t.org, wg_id: t.wg, task_id: TASK }, 0));
 const entries = () =>
-  screen.queryAllByTestId('ci.wait').map((row) => [
-    row.dataset.run,
-    row.dataset.why,
-    within(row).getByTestId('ci.wait.checks').textContent,
-  ]);
+  screen
+    .queryAllByTestId('ci.wait')
+    .map((row) => [row.dataset.run, row.dataset.why, within(row).getByTestId('ci.wait.checks').textContent]);
 
 describe('the checks that wait for a device', () => {
   it('stand above the runs with their reason and what each device lacks', async () => {
@@ -120,13 +118,10 @@ describe('the checks that wait for a device', () => {
 
   it('say at the address of a run that their read failed, and read them again with the run', async () => {
     let fail = true;
-    await show(
-      () => {
-        if (fail) throw new HubError('unavailable', 503);
-        return list([{ ...lint, run: OTHER }]);
-      },
-      `?tab=ci&run=${OTHER}`,
-    );
+    await show(() => {
+      if (fail) throw new HubError('unavailable', 503);
+      return list([{ ...lint, run: OTHER }]);
+    }, `?tab=ci&run=${OTHER}`);
     expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
     fail = false;
     fireEvent.click(screen.getByTestId('load-error.retry'));

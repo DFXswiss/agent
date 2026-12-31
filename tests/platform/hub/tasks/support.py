@@ -43,7 +43,11 @@ HINT_SCHEMAS = {
     "session.control": "ws/device/session.control.json",
     "prompt": "ws/device/prompt.json",
 }
-FRAME_SCHEMAS = {"task": "ws/sse/task.json", "session": "ws/sse/session.json"}
+FRAME_SCHEMAS = {
+    "task": "ws/sse/task.json",
+    "session": "ws/sse/session.json",
+    "ci_waits": "ws/sse/ci_waits.json",
+}
 
 
 @dataclass

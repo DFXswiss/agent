@@ -81,7 +81,12 @@ function WaitRow({ item }: RowProps<WaitItem>) {
   const { t } = useI18n();
   const { first, checks } = item.group;
   return (
-    <div className="flex min-w-0 flex-col gap-1" data-testid="ci.wait" data-run={first.run} data-why={first.why ?? 'none'}>
+    <div
+      className="flex min-w-0 flex-col gap-1"
+      data-testid="ci.wait"
+      data-run={first.run}
+      data-why={first.why ?? 'none'}
+    >
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
         <span className="min-w-0 font-semibold text-gray-900 [overflow-wrap:anywhere]" data-testid="ci.wait.head">
           {t('ci.run.head', { repo: first.repo, number: first.number, sha: first.head_sha.slice(0, 12) })}

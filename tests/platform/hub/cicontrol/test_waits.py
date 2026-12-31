@@ -90,11 +90,11 @@ def test_every_step_that_changes_the_list_tells_the_open_pages_at_once(
     assert new_frames() == [told]  # its checks came into the queue
     scene.hub.clock.advance(61)
     round_with(scene, FULL)
-    assert new_frames() == [told]  # they have a reason
+    assert new_frames() == [told] * 2  # the first has a reason, then the one behind it
     round_with(scene, FULL)
     assert new_frames() == []  # and keep it
     round_with(scene, ROOM)
-    assert new_frames() == [told]  # they have a device
+    assert new_frames() == [told] * 2  # each has a device
     jobs.links(scene.context)
     [order, _other] = scene.orders()
     published.clear()
@@ -118,7 +118,7 @@ def test_a_lost_device_gives_its_check_back_to_the_list(scene: Scene, published:
     scene.hub.clock.advance(int(places.PLACED_LOST.total_seconds()) + 1)
     published.clear()
     rounds.run(scene.context)
-    assert len(frames(published, waits.FRAME)) == 1
+    assert len(frames(published, waits.FRAME)) == 2  # one for each step that took a check back
     assert read(scene)["waiting_total"] == 2
 
 

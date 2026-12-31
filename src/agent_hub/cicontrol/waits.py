@@ -79,8 +79,6 @@ def tell(pool: Any, *, heads: Collection[UUID] = (), placements: Collection[str]
         with transaction(pool) as connection:
             found = connection.execute(_TASKS, {"heads": list(heads), "placements": list(placements)}).fetchall()
         for org, wg, task in found:
-            publish(
-                Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg), "task_id": str(task)}, wg_id=wg
-            )
+            publish(Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg), "task_id": str(task)}, wg_id=wg)
     except Exception:
         LOG.exception("cicontrol.waits not told")

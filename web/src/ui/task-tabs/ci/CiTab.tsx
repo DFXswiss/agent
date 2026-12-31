@@ -453,7 +453,10 @@ function TabFrame({ status, children }: { readonly status: Load['status']; reado
 /** The checks of the task that wait for a device, read once the task's row names its workgroup, like the runs. */
 function useTabWaits(taskId: string) {
   const { app } = useAppEnv();
-  return useCiWaits(taskId, useStore((state) => state.tasks.tasks[taskId] !== undefined, app.store));
+  return useCiWaits(
+    taskId,
+    useStore((state) => state.tasks.tasks[taskId] !== undefined, app.store),
+  );
 }
 
 /** The failed read of the waiting checks; a failed read of the runs says it for both, with one "Try again". */

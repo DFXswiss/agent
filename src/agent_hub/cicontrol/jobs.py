@@ -16,9 +16,10 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 (`agent_hub.ciplace.routes`) wakes `cicontrol.statuses` after its commit; that pass takes the state of the placements
 into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
 `cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`), and a plan that changed something
-wakes `cicontrol.statuses` and tells the open pages of the tasks whose waiting checks changed (`waits.tell`). The
-intervals are only the net for an event that was lost, as with a restart. The wake lives
-in the process that took the event, which runs these jobs itself."""
+wakes `cicontrol.statuses` and tells the open pages of the tasks whose waiting checks changed (`waits.tell`). It wakes
+`cicontrol.statuses` once more `statuses.ROOM_AFTER` after checks came into the queue, when the check run of one that
+still waits begins to say why. The intervals are only the net for an event that was lost, as with a restart. The wake
+lives in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
@@ -203,6 +204,8 @@ def plan(context: Any) -> int:
     if found.done:
         wake(STATUSES_JOB)
         waits.tell(context.pool, heads=found.queued)
+    if found.queued:
+        wake(STATUSES_JOB, after=statuses.ROOM_AFTER.total_seconds())  # one that still waits then says why
     return found.done
 
 
