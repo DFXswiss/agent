@@ -455,6 +455,7 @@ def test_an_aggregate_no_longer_named_never_replaces_the_result_of_another_pull_
     scene, link = left.scene, left.link
     link.fail["retry"] = [LinkDown("x")] * 500  # until `decide`
     scene.github.fail["definition"] = []
+    link.pulls[9] = link.pulls[8]
     link.hub.starts[THIRD] = start(THIRD, number=9, checks=("lint",))
     ninth = replace(EIGHTH, number=9)
     scene.open = [DRAFT, EIGHTH, ninth]
