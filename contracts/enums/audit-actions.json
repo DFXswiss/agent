@@ -1822,6 +1822,14 @@
       "group": "session"
     },
     {
+      "action": "session.wake",
+      "group": "session"
+    },
+    {
+      "action": "session.wake_undelivered",
+      "group": "session"
+    },
+    {
       "action": "session.urgency_held",
       "group": "session"
     },

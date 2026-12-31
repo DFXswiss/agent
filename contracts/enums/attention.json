@@ -34,6 +34,9 @@
         "conflict_untold",
         "urgency_hold",
         "pulls_unfinished",
+        "wake_undelivered",
+        "wake_pending",
+        "wake_unknown",
         "model_retry"
       ]
     },

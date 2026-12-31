@@ -49,6 +49,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - While a continuation is due, every other prompt of the platform waits behind it (`agent_runner.prompts.queue.continuation_due`); a person's prompt never waits.
 - A prompt of the platform that starts a turn all the same keeps the count, so its refusal waits on at the place the schedule had reached.
   A person's prompt and the end of a credit or model pause start the count anew.
+- The hub's wake for the end of a step ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)) waits behind it as well: no attempt of it counts while the time of the continuation is ahead (`agent_hub.notifications.steps`).
 
 ### 2. The hub continues what no runner continues
 
@@ -103,7 +104,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 
 - The hub derives and stores one record, and the page, the CLI and the API read it (`agent_hub.attention.derive`, `agent_hub.attention.store`).
 - While a continuation is due and nothing else of the task works, the record is `blocked/model_retry` with `wait_until` and `since`, the time of the stop: state word `paused`, overview `no_agent`.
-  It is no occasion for a notification or for an event of the orchestrator, because nobody has to do anything.
+  It is no occasion for a notification or for an event of the orchestrator, because nobody has to do anything: it is one of the waits that end by themselves, like the wait for the wake of an agent (`agent_hub.attention.derive.QUIET_WAITS`).
 - A due continuation that is held behind the answer of another session or behind a limit names a new time: the runner reports the end of its hold, and the hub writes the known end of the limit or its next look, for at most 15 minutes past the due time.
 - For 60 seconds after its time a continuation counts as starting, and the hand-over and the end of an access wait keep that time, so the record does not turn into a wait for a person between the time and the turn.
 - After these bounds nothing says that the turn goes on, for example because the device is silent, and nothing prolongs the time.

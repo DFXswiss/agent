@@ -201,6 +201,16 @@ def model_stop_sql(task: str) -> str:
     )
 
 
+def moded_sql(task: str) -> str:
+    """SQL, a boolean: a person put the task whose ID is the SQL expression `task` into the working mode whose own
+    driver wakes its main session. The wakes, bounds and repeated instructions of ADR-4685 leave such a task as it was
+    (one lookup by the primary key of `hub.task_mode`); they need neither the mode nor any setting."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.task_mode moded WHERE moded.task_id = {task} AND moded.mode = 'coordinator'"
+        " AND moded.state = 'on')"
+    )
+
+
 def continued_stop_sql(session: str) -> str:
     """SQL, a boolean: the newest turn of the session whose ID is the SQL expression `session` was ended by a refusal
     of the model provider the platform continues after (every class of `MODEL_STOPS` but the want of credit)."""

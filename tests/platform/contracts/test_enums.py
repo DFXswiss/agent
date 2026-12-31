@@ -383,6 +383,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 """ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
+"""ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -454,6 +456,7 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " model_retry",  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait"),  # HOT-52

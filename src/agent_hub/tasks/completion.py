@@ -139,7 +139,7 @@ import psycopg
 
 from agent_hub.agents import review2_fallback
 from agent_hub.attention import store as attention_store
-from agent_hub.attention.derive import MODEL_RETRY, NEEDS_DECISION
+from agent_hub.attention.derive import NEEDS_DECISION, QUIET_WAITS
 from agent_hub.audit.agents import MAIN_AGENT
 from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
@@ -513,14 +513,17 @@ read from the transitions of these tasks alone, in the order of the key (ADR-119
 the planner scan every task's `closed` transitions)."""
 _OLD_QUESTION = "reason IN ('question', 'approval')"
 """The attention record of a question or an approval recorded before ADR-2911: nobody waits for its answer."""
-_NO_RETRY = f"reason <> '{MODEL_RETRY[1]}'"
-"""No continuation of a refused turn is due: the platform goes on with such a task by itself (the rule's step 3)."""
+_QUIET = ", ".join(f"'{reason}'" for _category, reason in sorted(QUIET_WAITS))
+_NOT_AWAITED = f"reason NOT IN ({_QUIET})"
+"""The record is no wait that ends by itself (`attention.derive.QUIET_WAITS`): the agent is being woken for the end of a
+step (ADR-4685), or a continuation of a refused turn is due (ADR-4686). A wait is no end (KONZEPT E-106), and the agent
+goes on by itself, so the task is not closed meanwhile (the rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
-    f" AND (category = ANY(%s) OR {_OLD_QUESTION}) AND {_NO_RETRY}"
+    f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_OLD_QUESTION})"
 )
-"""The tasks whose attention record is one of the overview's \"No agent\", except a due continuation (`_NO_RETRY`), or
-an old question (`_busy_all`)."""
+"""The tasks whose attention record is one of the overview's \"No agent\" or an old question (`_busy_all`); none
+that waits for something that comes by itself (`_NOT_AWAITED`)."""
 _INSTRUCTED = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = {task} AND o.state IN ('accepted', 'executing')"
     f" AND o.type = '{INSTRUCT}' AND EXISTS (SELECT 1 FROM hub.session r WHERE r.id = o.session_id"
@@ -1157,7 +1160,7 @@ _ENDED = (
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
     f" AND NOT ({_INSTRUCTED.format(task='t.id')})"
     " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id"
-    f" AND (a.category = ANY(%(calm)s) OR a.{_OLD_QUESTION}) AND a.{_NO_RETRY})"
+    f" AND ((a.category = ANY(%(calm)s) AND a.{_NOT_AWAITED}) OR a.{_OLD_QUESTION}))"
     f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
     f" AND NOT {obligations.facts_pending('t.id')}"
     " ORDER BY t.id OFFSET 0) c"

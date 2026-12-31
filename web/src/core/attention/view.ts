@@ -62,6 +62,13 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
+    // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
+    // the task; the next prompt starts the next turn
+    'wake_undelivered',
+    // the platform is waking the agent for the end of a step (ADR-4685): it has not begun its turn yet; it ends by
+    // itself. `wake_unknown`: its computer is away, so whether it works is unknown
+    'wake_pending',
+    'wake_unknown',
     // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
     // (KONZEPT E-106), so it is no "In progress"
     'model_retry',

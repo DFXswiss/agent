@@ -7729,7 +7729,7 @@
         },
         "open_paused": {
           "$ref": "../common.json#/$defs/count",
-          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency)"
+          "description": "open tasks that wait and continue by themselves (blocked/quota_wait: model quota; blocked/model_retry: the next try after a refusal of the model provider, ADR-4686; ADR-1148: blocked/urgency_hold, held while the free subscription quota of their organization is below the threshold of their urgency; ADR-4685: blocked/wake_pending and blocked/wake_unknown, whose agent the hub is waking for the end of a step)"
         },
         "open_pull": {
           "$ref": "../common.json#/$defs/count",
