@@ -2057,11 +2057,11 @@
    "MAX_HEADER_VALUE": "size",
    "MAX_NUMBER": "integer"
   },
+  "src/agent_hub/webhooks/intake.py": {
+   "MAX_BODY": "size"
+  },
   "src/agent_hub/webhooks/relay.py": {
    "PASS_LIMIT": "page"
-  },
-  "src/agent_hub/webhooks/routes.py": {
-   "MAX_BODY": "size"
   },
   "src/agent_hub/webhooks/sizes.py": {
    "MAX_EVENTS": "answer"

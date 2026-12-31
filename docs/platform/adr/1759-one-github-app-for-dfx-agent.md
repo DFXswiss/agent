@@ -81,6 +81,7 @@ The App stays the organization's, and the provider goes on serving one organizat
   The job `deliveryledger.compare` of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) S1a sends it through `DfxAppProvider.hook_page` while the provider is verified.
   No token is minted for it and no operation of `dfx_app.json` changes; the redelivery, a write at GitHub, comes with S1c.
   Amended on 2026-12-23 (#2187): S1c sends the redelivery (`POST /app/hook/deliveries/{id}/attempts`) the same way, through `DfxAppProvider.hook_redeliver`, with the App's JWT and without a token, while the switch `github_delivery_redelivery` is on.
+  Amended on 2026-12-31 (#4715): the same job reads one delivery with its content (`GET /app/hook/deliveries/{id}`) the same way, through `DfxAppProvider.hook_content`, once the redeliveries did not bring it.
 
 ### 3. Least privilege per operation and repository
 

@@ -414,6 +414,47 @@ Older gaps, not changed by it:
   Two readers cannot see such a contradiction, since they ask GitHub only for the ID of the check suite's App: the pull reader (`agent_hub.pulls.graphql`) and the runner's query of a pull request (`agent_runner.github.pullquery`).
 - The reader's rollup itself knows no App; it would need the App stored in `hub.core_check`, so a migration.
 
+Amended on 2026-12-31 (#4715): a lost delivery no longer leaves its gap open until it expires, and an open gap holds only what it concerns.
+
+What was wrong, measured in production on 2026-12-31:
+
+- 71 gaps of the App's webhook were open with the reason `failed`, all their five redeliveries asked, for five repositories the hub does not read.
+  GitHub's first try had met a hub that was away (`502` or `500`); each redelivery then reached the route, which refused the owner with `403`.
+  A first answer `403` was settled at once, 13,657 times for the same repositories, but the comparison never looked at a later attempt of a gap it already had.
+- Each of them stopped the mirror for every pull request of the hub ([ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md)).
+- Of the other 433 `failed` gaps 429 closed with the first redelivery and 4 with the second, so the redelivery itself works.
+
+What holds since:
+
+1. **A refusal for good settles an open gap.**
+   Where a later attempt in GitHub's list shows `400`, `403` or `413`, the gap closes `settled` with that reason, in the transaction that compares the page (`store.settle_listed`).
+   The hook's open counts move by the reason the gap had while it was open.
+2. **After the last redelivery the hub reads the delivery itself.**
+   15 minutes after a gap's fifth ask the job reads it with its content, `GET /app/hook/deliveries/{delivery_id}`, and closes the gap by what it finds (`agent_hub.deliveryledger.contents`):
+   - `stored`: the delivery passed the checks of the webhook route and was stored the way the route stores it, or the hub held it already;
+   - `settled`: the route would refuse it for its size, its headers or its owner;
+   - `expired`: GitHub has no content of it any more, or named another delivery.
+     The pull reader then reads the repository the gap names once more as a whole, and the gap counts as lost for good, as before.
+
+   The checks are one piece of code for both ways (`agent_hub.webhooks.intake`): size, headers and event, body, owner or installation, replay guard.
+3. **Open gaps from before close the same way.**
+   A gap whose asks an earlier version spent is made due for the read (`askstore.arm_spent`), so the 71 gaps close by the read of their content, 4 a pass, without anybody's work.
+4. **What proves such a delivery.**
+   No signature is checked, since GitHub answers the payload as parsed JSON and not as the bytes it signed.
+   The proof is GitHub's own answer over TLS to a request signed with the App's private key, for an attempt GitHub listed for that App's webhook, whose delivery ID must be the gap's.
+   The stored body is that JSON written anew, and its stored headers leave the signatures out, so such a row is recognisable.
+5. **The bounds are those of the redelivery.**
+   A read counts in the same 4 a pass and 240 an hour per App (`hub.gh_redelivery_budget`), before its request, and under the same hold, deadline, budget floor and lease; it runs in the ledger's job only, while `github_delivery_redelivery` is on.
+   Without an answer the gap is due again after an hour, until GitHub's three days end.
+6. **An open gap holds its repository.**
+   GitHub's list names the repository of a delivery and neither its pull request nor its commit, so the repository is the closest there is.
+   A gap that names none holds every repository, and so does a webhook with more than 2,000 open gaps, one not compared in time or one with an import due.
+
+A hook of the hub does not keep GitHub's ID of its webhook, so the content is checked for the hook whose secret verified the newest stored delivery with the same `X-GitHub-Hook-ID`, else for the `app` hook of the App; without either the gap stays open.
+The migration `20261231101500_github_delivery_gap_reason` lets the hub's writer update the column `reason` too; without it no open gap could take the reason of a later refusal.
+The webhook of an organization has the same endpoint, `GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`, but the hub holds no credential for it (O-3), so it is left out, as its list and its redelivery are.
+O-10 stays open: a delivery above the size bound is still refused, also from GitHub's record.
+
 ## 10. Open decisions of the owner
 
 Amended on 2026-12-23: O-2 and O-3 are decided, both as recommended.
