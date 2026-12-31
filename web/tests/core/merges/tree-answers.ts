@@ -8,6 +8,7 @@ export interface RawEntry {
   readonly name: string | null;
   readonly found: { readonly code: string; readonly values: Readonly<Record<string, string | number>> };
   readonly read_at: string | null;
+  readonly refreshing: boolean;
   readonly link: Readonly<Record<string, string | number>> | null;
   readonly children: readonly RawEntry[];
 }
@@ -23,6 +24,7 @@ export const leaf = (kind: string, state: string, code: string, changes: Partial
   name: null,
   found: { code, values: {} },
   read_at: READ_AT,
+  refreshing: false,
   link: null,
   children: [],
   ...changes,
@@ -36,7 +38,8 @@ export function group(kind: string, children: readonly RawEntry[], changes: Part
     : ['open', 'running', 'unknown'].find((one) => states.includes(one))!;
   const done = states.filter((one) => DONE.includes(one)).length;
   const found = { code: 'part', values: { done, total: children.length } };
-  return leaf(kind, state, 'part', { found, read_at: null, children, ...changes });
+  const refreshing = children.some((child) => child.refreshing);
+  return leaf(kind, state, 'part', { found, read_at: null, refreshing, children, ...changes });
 }
 
 /** A check of the head. */
@@ -177,6 +180,8 @@ export const treeAnswer = (
   stage: 'feature',
   judged: true,
   assessed_at: READ_AT,
+  facts_built_at: READ_AT,
+  facts_outdated: false,
   done: points.filter((point) => DONE.includes(point.state)).length,
   points,
   ...changes,

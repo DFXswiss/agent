@@ -15,7 +15,9 @@
     ["repo_revision", "bigint"],
     ["rules", "jsonb"],
     ["ready_sha", "text"],
-    ["blockers_total", "integer"]
+    ["blockers_total", "integer"],
+    ["shown_rules", "jsonb"],
+    ["shown_facts_built_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "number"],
   "indexes": [
@@ -36,7 +38,9 @@
       "and the repository's revision it was computed on (#2383, migration 20261223230115_core_repo_decision_revision)",
       "and the outcome of every rule as codes, never a name or a text (#2505, migration 20261224120000_pull_decision_rules)",
       "and the head it last found ready, a commit (migration 20261227045200_pull_decision_ready)",
-      "and how many blockers it holds (KONZEPT E-101, migration 20261229125830_decision_blockers_total)"
+      "and how many blockers it holds (KONZEPT E-101, migration 20261229125830_decision_blockers_total)",
+      "and the outcomes of the rules on the newest facts of the head, also too old ones, as codes, with the time of these",
+      "facts (migration 20261230223000_pull_decision_shown)"
     ],
     "triggers": [
       "the number of the blockers, counted when they are written, for every writer (migration",

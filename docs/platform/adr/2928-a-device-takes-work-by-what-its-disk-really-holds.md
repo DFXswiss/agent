@@ -6,7 +6,7 @@ It amends [ADR-819](819-one-load-score-per-device.md) (section 5), [ADR-910](910
 It amends [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (D-2020-15, ML-22): the free figure still orders devices, but no expected work VM is asked for beside a session.
 [ADR-539](539-runner-vms-never-run-out-of-disk.md) stays: a device whose disk runs short takes no new work.
 Amended by [ADR-3028](3028-a-new-session-joins-a-running-session-vm-of-its-program.md) (2026-12-26): decision 4, a session joins a running session VM of its workgroup and program first, and only a new or restarted VM is asked for.
-Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): decision 11, a start whose device has no room for it goes back to the queue as after a refusal.
+Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): decision 11, a start still `requested` whose device has no room for it goes back to the queue as after a refusal.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-84](../KONZEPT.md#e-84)
 - Deviates from DESIGN.md: no

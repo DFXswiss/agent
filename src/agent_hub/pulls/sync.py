@@ -49,10 +49,11 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
-from agent_hub.pulls import core_repos, derive, overview
+from agent_hub.pulls import core_repos, derive, leftovers, overview
 from agent_hub.pulls.core_repos import CoreRepo
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -92,16 +93,42 @@ def lock_head(connection: Any, repo_id: UUID, head_sha: str) -> None:
     )
 
 
-def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
-    """The CI rollup of a head from its rows of `hub.core_check`, only the newest run of a name counted
-    (`derive.counted_results`) and the hub's own statuses left out (`derive.counts_as_check`)."""
+def head_rows(connection: Any, repo_id: UUID, head_sha: str) -> list[derive.CheckRow]:
+    """The rows of `hub.core_check` the CI rollup of a head reads."""
     found = connection.execute(
         "SELECT kind, workflow, name, github_id, conclusion FROM hub.core_check"
         " WHERE repo_id = %s AND head_sha = %s AND kind = ANY(%s)",
         (repo_id, head_sha, list(derive.ROLLUP_KINDS)),
     ).fetchall()
-    rows = [derive.CheckRow(*row) for row in found]
-    return derive.rollup(derive.counted_results(row for row in rows if derive.counts_as_check(row.kind, row.name)))
+    return [derive.CheckRow(*row) for row in found]
+
+
+def rollup(rows: Sequence[derive.CheckRow], heavy: frozenset[str] = frozenset()) -> tuple[str, dict[str, int]]:
+    """The CI rollup of `rows`, only the newest run of a name counted (`derive.counted_results`), the hub's own statuses
+    and those of the contexts `heavy` left out (`derive.counts_as_check`)."""
+    counted = (row for row in rows if derive.counts_as_check(row.kind, row.name, heavy))
+    return derive.rollup(derive.counted_results(counted))
+
+
+def pull_ci(
+    connection: Any, repo_id: UUID, head_sha: str, rows: Sequence[derive.CheckRow]
+) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its `rows`: what a heavy check left there does not count
+    (`leftovers.of_head`)."""
+    asked = leftovers.possible((row.kind, row.name) for row in rows)
+    return rollup(rows, leftovers.of_head(connection, repo_id, head_sha) if asked else frozenset())
+
+
+def head_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of the pull requests of a head from its rows of `hub.core_check` (`pull_ci`)."""
+    return pull_ci(connection, repo_id, head_sha, head_rows(connection, repo_id, head_sha))
+
+
+def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[str, int]]:
+    """The CI of a listed branch at `head_sha`: a branch has no base that names a heavy check, so every status counts,
+    also at a commit that is the head of a pull request, as the reader's reconciliation counts it
+    (`agent_hub.pulls.store.write_branch`)."""
+    return rollup(head_rows(connection, repo_id, head_sha))
 
 
 END_APART = (
@@ -334,14 +361,16 @@ def _locked_setting(connection: Any, org_id: UUID | str) -> list[str]:
     return overview.setting(connection, org_id)
 
 
-_PENDING = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+_LAGGING = (
+    "(EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
     " WHERE o.org_id = %(org)s AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = o.org_id"
     " AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)))"
     " OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND NOT r.coordinated"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
-    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name))"
+    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name)))"
 )
+"""The condition of `_PENDING`, also read inside the answer of the setting (`_ANSWER`)."""
+_PENDING = "SELECT " + _LAGGING
 """Whether the reader's list lags the overview setting of the organization: a repository of the setting without a
 listed row of its name, or a listed row the list holds only for the setting (`coordinated` false) whose name the setting
 no longer names. Read by the unique index `core_repo_listed_name` and the organization's few listed rows; one
@@ -398,6 +427,29 @@ def pending(connection: Any, config: Any, org_id: UUID) -> bool | None:
     if config.core_repos_org is None or str(org_id) != str(config.core_repos_org):
         return None
     return _lags(connection, org_id)
+
+
+_ANSWER = (
+    "SELECT (SELECT repos FROM hub.core_pull_overview WHERE org_id = %(org)s),"
+    " (SELECT set_at FROM hub.core_pull_overview WHERE org_id = %(org)s),"
+    " CASE WHEN %(fed)s THEN " + _LAGGING + " END"
+)
+"""The setting, its time and the state of the reader's list in one statement, so one snapshot: a save that commits
+between two statements cannot pair the list of one setting with the state of another (Review 2 of #1889)."""
+
+
+def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/pull-overview`: `{repos, set_at, list_pending}` from one statement
+    (`_ANSWER`); `list_pending` as `pending` says, null for an organization whose setting feeds no list."""
+    fed = config.core_repos_org is not None and str(org_id) == str(config.core_repos_org)
+    row = connection.execute(_ANSWER, {"org": org_id, "fed": fed}).fetchone()
+    assert row is not None
+    repos, set_at, lagging = row
+    return {
+        "repos": [] if repos is None else list(repos),
+        "set_at": None if set_at is None else format_time(set_at),
+        "list_pending": None if lagging is None else bool(lagging),
+    }
 
 
 def _log(result: SyncResult) -> None:

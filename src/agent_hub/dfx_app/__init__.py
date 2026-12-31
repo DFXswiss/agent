@@ -2,6 +2,8 @@
 
 - `identity`: the versioned identity and the least-privilege operations (`dfx_app.json`).
 - `provider`: the shared credential provider, the only holder and user of the hub's key of that App.
+- `pending`: the hub's record of a refresh of the measuring pull request that is still open, which the provider asks
+  before it finishes one.
 - `socket_key`: the hub's key from the per-device secrets socket, in memory only.
 - `shared`: the provider of the running hub process and the role views it hands out.
 - `tokens`: `context.github_tokens`, the merge writer's tokens.

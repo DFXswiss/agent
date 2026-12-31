@@ -58,7 +58,7 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(head.releases.map(\.share), [61, 62.5])
         let small = OverviewModel(store: store, now: now)
         XCTAssertEqual(small.status, "Paused by urgency: Normal")
-        XCTAssertEqual(small.runsAgain, "Low runs again Wed 09:00, without further use.")
+        XCTAssertEqual(small.runsAgain, "Low runs again: Wed 09:00, without further use.")
         XCTAssertEqual(small.count, "9")
         XCTAssertEqual(HistogramModel(store.summary).columns, [7, 0, 0, 1, 0, 0, 0, 0, 0, 2])
         let hours = TokenUse(hours: [now], tokens: ["one": [5], "two": [6]])
@@ -104,7 +104,43 @@ final class SummaryTests: XCTestCase {
         XCTAssertEqual(page.histogram.message, "The distribution is not known right now.")
         XCTAssertEqual(page.tokens.line, "The use of today and the average are not known right now.")
         XCTAssertTrue(page.tokens.hours.isEmpty && page.tokens.dateLabels(width: 759).isEmpty)
-        XCTAssertNil(page.tokens.note)
+        XCTAssertEqual(page.tokens.note, "The token use per hour is not known right now.")
+    }
+
+    /// The hub names a day of its own zone. This Mac may stand where that day begins at another time.
+    func testTheDayOfTheHubBeginsAtItsMidnightWhereverThisMacStands() throws {
+        for zone in ["Asia/Tokyo", "America/New_York"] {
+            read(as: .en, zone: zone)
+            let tokens = try XCTUnwrap(summary().overview).tokens
+            XCTAssertEqual(tokens.today, HubTime.parse("2026-12-27T23:00:00Z"), zone)
+            XCTAssertEqual(tokens.first, HubTime.parse("2026-12-21T23:00:00Z"), zone)
+        }
+    }
+
+    /// The answers the contract of the hub allows (`contracts/fixtures`, SUB-OVERVIEW) are the ones the app reads: a
+    /// field the hub renames, leaves out or gives another type would count as an older hub here.
+    func testTheAnswersOfTheContractAreReadWhole() throws {
+        func overview(_ name: String) throws -> Overview {
+            let file = "../../contracts/fixtures/api/subscriptions-summary.response/valid/\(name).json"
+            let answer = try Data(contentsOf: Resources.package.appendingPathComponent(file))
+            let data = Data(#"{"ok":true,"answer":"#.utf8) + answer + Data("}".utf8)
+            return try XCTUnwrap(SummaryResponse.decode(data).answer.overview?.value, name)
+        }
+        let full = try overview("overview")
+        XCTAssertEqual(full.releases?.map(\.gain), [20, 52, 7.5])
+        XCTAssertEqual(full.releases?.map(\.free), [40.5, 92.5, 100])
+        XCTAssertEqual(full.tenths, [2, 0, 0, 0, 2, 0, 0, 0, 0, 0])
+        XCTAssertEqual(full.urgency.paused, ["low", "normal"])
+        XCTAssertEqual(full.urgency.lowest, 5)
+        XCTAssertNotNil(full.urgency.lowRunsAgain)
+        XCTAssertTrue(full.tokens.prepared)
+        XCTAssertEqual(full.tokens.sums.map(\.today), [1500, 1200, 300])
+        XCTAssertEqual(full.tokens.sums.map(\.average), [900, 900, 0])
+        XCTAssertEqual(full.tokens.sum(nil)?.today, 1500)
+        let empty = try overview("overview-no-figure")
+        XCTAssertNil(empty.releases)
+        XCTAssertEqual(empty.urgency, .init())
+        XCTAssertFalse(empty.tokens.prepared)
     }
 
     func testAMalformedOverviewCountsAsMissingAndLeavesTheOtherFigures() throws {

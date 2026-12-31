@@ -776,8 +776,16 @@ What to expect and to look for:
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
+  That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
+  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
+- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
+- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
+- **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
+  It holds no merge.
 - **Back to statuses:** set `"reports": "statuses"` and restart.
-  The controller ends its unfinished check runs as `cancelled` and posts statuses again.
+  The controller posts statuses again.
+  On a commit that has a check run already it keeps that run up to date beside the status, so nothing cancelled is left behind; the next push has statuses alone.
 - **Before a repository is taken out of the configuration, or the controller is uninstalled**, set it back to `statuses`, restart and wait for one poll.
   Otherwise its unfinished check runs stay until the hub leads and ends them (section 8.1), and in a repository the hub does not check until GitHub ends them after 14 days.
 
@@ -785,8 +793,8 @@ What to expect and to look for:
 
 `DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
 `scripts/agent_ci_check.py`.
-Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
-no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+Its GitHub workflows no longer hand anything over: none of them runs a heavy suite, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)), so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
 No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
@@ -831,6 +839,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `ci.release_dropped` says that an admin's release ended while its check waited; the check's status says so too, and an admin starts it again.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
+  When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.
   Only a release rule's pull request is not held (`rule=release_rule`).
@@ -856,6 +865,10 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   It has no run and posts no status, `agent/ci` does not count it, and the merge gate neither requires nor counts its `agent/<name>`.
   A heavy check a controller from before this rule left running, queued or waiting for a retry ends with the first poll: its status reads "stopped: heavy checks never run in the CI".
   A release rule (section 2) serves the light checks of its head only.
+  **Mixed versions:** a controller from before ADR-4552 still starts heavy checks: those of a release head, those a comment names, and a start or rerun of the hub that names one.
+  Stop or upgrade every such controller; only then does the rule hold.
+  The hub refuses a start that names a heavy check (`unknown_check`) only where its kept facts of the head name the check heavy; without them it hands the start on.
+  That the hub sends no retry schedule for heavy checks (`ci_retry.heavy`) ends only their automatic retries.
 - A running check normally outlives a restart of the runner: the next runner goes on with it in its VM.
   One the restart still cut (`runner_restarted`) runs again on the same head by itself, each time (`uncounted` of `ci_retry`).
 - A newer head ends every check of the older head in the same poll (`superseded`).
@@ -969,8 +982,8 @@ applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check aga
 seeding, also across restarts, and applies no command.
 A command posted shortly before that start, whose checks had not
 started yet, is not applied either: post it again.
-GitHub Actions' heavy suites start separately with
-`gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
+On GitHub Actions no heavy suite starts, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md); CONTRIBUTING.md, "Heavy test suites").
 
 **The merge gate** (spec 16 §18.1 step 7) requires every light check; a status of a heavy check, from a run before
 ADR-4552, is neither required nor counted, whatever it says.

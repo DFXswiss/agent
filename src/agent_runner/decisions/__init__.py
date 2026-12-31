@@ -105,6 +105,10 @@ TOGETHER = (
 )
 """Leaves that count only together: a size is its cores with their RAM and disk, never one of them alone; the first
 program's default models are its Opus and its Sonnet model, never one alone (decisions/CLI-355.md decision 9)."""
+READ_AT_USE = frozenset({"idle.session_s", "idle.vm_s"})
+"""The leaves every area reads at each use and none when it starts (`Config.session_idle_seconds`,
+`Config.vm_idle_seconds`), so a new value needs no restart (`reconcile.decisions_step`). The hub shortens exactly these
+while sessions wait for room (ADR-4588), and only for a runner that announces `idle.live`."""
 _MODEL_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 """A model ID of the contract (`contracts/common.json#/$defs/model_id`)."""
 MODEL_CHANGES_MAX = 64

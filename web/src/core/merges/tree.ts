@@ -31,6 +31,8 @@ export interface Entry {
   readonly name: string | null;
   readonly found: { readonly code: string; readonly values: Readonly<Record<string, string>> };
   readonly readAt: string | null;
+  /** What it says is of facts the hub reads again now: it is never met then. */
+  readonly refreshing: boolean;
   readonly link: EntryLink | null;
   readonly children: readonly Entry[];
 }
@@ -39,6 +41,10 @@ export interface ConditionTree {
   readonly headSha: string;
   /** Whether the hub's stored decision judges exactly this head. */
   readonly judged: boolean;
+  /** Whether the hub ever read facts of this head. */
+  readonly read: boolean;
+  /** When the facts shown were read while the hub reads them again, else null. */
+  readonly outdatedSince: string | null;
   /** The points that are met or need nothing, as the hub counted them. */
   readonly done: number;
   readonly points: readonly Entry[];
@@ -46,6 +52,8 @@ export interface ConditionTree {
 
 const CODE = /^[a-z][a-z0-9_]{0,63}$/;
 const KEY = /^[a-z0-9_-]{1,64}$/;
+const isTime = (value: unknown): value is string | null =>
+  value === null || (typeof value === 'string' && !Number.isNaN(Date.parse(value)));
 const isId = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 1;
 const oneOf = <T extends string>(list: readonly T[], value: unknown): value is T =>
   typeof value === 'string' && (list as readonly string[]).includes(value);
@@ -73,6 +81,7 @@ function entriesOf(value: unknown, level: number): Entry[] | null {
   for (const item of value as unknown[]) {
     if (!isRecord(item) || !isRecord(item.found)) return null;
     const { key, kind, state, name, read_at: readAt } = item;
+    const refreshing = item.refreshing ?? false; // a hub from before the field names none
     const link = linkOf(item.link);
     const values = valuesOf(item.found.values);
     const children = entriesOf(item.children, level + 1);
@@ -85,13 +94,24 @@ function entriesOf(value: unknown, level: number): Entry[] | null {
       !(name === null || typeof name === 'string') ||
       typeof item.found.code !== 'string' ||
       !CODE.test(item.found.code) ||
-      !(readAt === null || (typeof readAt === 'string' && !Number.isNaN(Date.parse(readAt)))) ||
+      !isTime(readAt) ||
+      typeof refreshing !== 'boolean' ||
       link === undefined ||
       values === null ||
       children === null
     )
       return null;
-    found.push({ key, kind, state, name, found: { code: item.found.code, values }, readAt, link, children });
+    found.push({
+      key,
+      kind,
+      state,
+      name,
+      found: { code: item.found.code, values },
+      readAt,
+      refreshing,
+      link,
+      children,
+    });
   }
   return found;
 }
@@ -102,7 +122,11 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     return null;
   const points = entriesOf(answer.points, 1);
   const { done, judged, head_sha: headSha } = answer;
+  // a hub from before these fields says neither: then the judged head alone tells whether it was read
+  const { facts_built_at: factsAt = judged === true ? undefined : null, facts_outdated: outdated = false } = answer;
   if (
+    !(factsAt === undefined || isTime(factsAt)) ||
+    typeof outdated !== 'boolean' ||
     answer.number !== number ||
     !isSha(headSha) ||
     !isBranch(answer.base) ||
@@ -114,8 +138,15 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     (done as number) > points.length
   )
     return null;
-  return { headSha, judged, done: done as number, points };
+  const outdatedSince = outdated ? (factsAt ?? null) : null;
+  return { headSha, judged, read: factsAt !== null, outdatedSince, done: done as number, points };
 }
+
+/** Whether an entry runs only because the hub reads its facts again: nothing else of it is on its way. */
+export const isUpdating = (entry: Entry): boolean =>
+  entry.refreshing &&
+  entry.state === 'running' &&
+  entry.children.filter((child) => child.state === 'running').every(isUpdating);
 
 /** Whether the entry counts as fulfilled: met, or without a meaning for this pull request. */
 export const isDone = (entry: Pick<Entry, 'state'>): boolean => entry.state === 'met' || entry.state === 'not_needed';

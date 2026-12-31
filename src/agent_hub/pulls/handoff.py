@@ -104,7 +104,7 @@ from agent_hub.dfx_app import display
 from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
-from agent_hub.pulls.sync import head_ci, lock_head, new_id
+from agent_hub.pulls.sync import branch_ci, head_ci, head_rows, lock_head, new_id, pull_ci, rollup
 from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
@@ -747,13 +747,16 @@ def recompute_head(connection: Any, repo: Repo, head_sha: str, seq: int, now: da
     state changed, and those where only its counts did. Only the rows whose rollup differs are read and locked: the
     checks of one CI run arrive at once and mostly leave the rollup as it is, so their hand-offs no longer read and
     lock every pull request of the head in turn under the delivery lock (V50 of docs/platform/hub-call-inventory.md,
-    ADR-1191)."""
-    ci, counts = head_ci(connection, repo.id, head_sha)
+    ADR-1191). The checks are read once for both; a branch counts what a heavy check left, a pull request does not
+    (`branch_ci`, `head_ci`)."""
+    rows = head_rows(connection, repo.id, head_sha)
+    ci, counts = rollup(rows)
     connection.execute(
         "UPDATE hub.core_branch SET ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s AND head_sha = %s"
         " AND unlisted_at IS NULL AND (ci <> %s OR ci_counts <> %s)",
         (ci, Jsonb(counts), now, repo.id, head_sha, ci, Jsonb(counts)),
     )
+    ci, counts = pull_ci(connection, repo.id, head_sha, rows)
     changed: list[int] = []
     counted: list[int] = []
     differs = "head_sha = %s AND (ci IS DISTINCT FROM %s OR ci_counts IS DISTINCT FROM %s)"
@@ -932,7 +935,7 @@ def _push(hand: Hand) -> list[Read]:
         if after is not None:
             # only a push that starts where the stored head is (or a branch without one) moves it: a late delivery
             # of an older push never sets the head back; any other case is left to the queued read of the branch
-            ci, counts = head_ci(connection, repo.id, after)
+            ci, counts = branch_ci(connection, repo.id, after)
             connection.execute(
                 "UPDATE hub.core_branch SET head_sha = %s, ci = %s, ci_counts = %s, read_at = %s WHERE repo_id = %s"
                 " AND name = %s AND unlisted_at IS NULL AND head_sha IS DISTINCT FROM %s"
