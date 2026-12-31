@@ -31,7 +31,7 @@ from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _current, _further, _log
+from tests.platform.hub.models.test_access import _current, _decide, _further, _log, _session, _settings
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main, _review
@@ -158,7 +158,7 @@ def test_a_child_on_another_device_is_decided_and_announced_after_the_answer(
     assert [item.get("reason") for item in keys.state(keys.device)["remote_children"]] == [pending.UNDECIDED]
     published.clear()
     assert drained(keys) == [child]
-    assert hints(published, keys.device, "reconcile") != []
+    assert keys.device.id in [str(item.audience.id) for item in published.items() if item.frame == "reconcile"]
     assert ["reason" in item for item in keys.state(keys.device)["remote_children"]] == [False]
     assert (_me(keys), open_count(keys)) == (ME_NONE, 0)
     assert _current(keys, child)[1:3] == ("subscription", "own")
@@ -327,8 +327,12 @@ def test_no_row_is_decided_by_two_drains(keys: Keys) -> None:
 def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: every row of a reading looked at every waiting session again and read the releases again, so the
     work was rows times sessions. One read of rows looks at a session once and reads the releases once."""
-    session, pooled = _waiting(keys)
-    more = [_further(keys, keys.bill.scene.reader.id, 20) for _ in range(3)]
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")  # there is none: the session has no access, and its order stays
+    session = _session(keys)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    read = [OWN(writer), limits.own_key(writer, "openai"), *(str(uuid7()) for _ in range(3))]
     looked: list[UUID] = []
     released: list[int] = []
     real_changes, real_released = access.changes, shared.released_in
@@ -342,11 +346,11 @@ def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: p
         return real_released(*args, **options)
 
     with keys.hub.pool.connection() as connection, connection.transaction():
-        pending.accesses(connection, Effects(), [pooled, *more], access.READING, _now(keys))
+        pending.accesses(connection, Effects(), read, access.READING, _now(keys))
         pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
     monkeypatch.setattr(access, "changes", changes)
     monkeypatch.setattr(occasions, "released_in", released_in)
-    assert pending.drain(keys.hub) == 5
+    assert pending.drain(keys.hub) == len(read) + 1
     assert looked == [UUID(session)]
     assert released == [1]
     assert open_count(keys) == 0
@@ -409,18 +413,18 @@ def test_a_failure_is_logged_served_and_tried_again(
     # not before its next try, then the same row again: a failing session now, the wait doubles
     assert drained(keys) == []
     keys.hub.clock.advance(pending.RETRY_SECONDS)
-    real = access.decide_again
+    real = access.changes
 
-    def refused(connection: Any, sessions: Any, now: datetime, **options: Any) -> list[UUID]:
+    def refused(*_args: Any, **_options: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_again", refused)
+        patch.setattr(access, "changes", refused)
         assert drained(keys) == []
     [(attempts, retry)] = keys.rows("SELECT attempts, retry_at FROM hub.access_pending WHERE decided_at IS NULL")
     assert (attempts, retry) == (2, _now(keys) + timedelta(seconds=2 * pending.RETRY_SECONDS))
     keys.hub.clock.advance(2 * pending.RETRY_SECONDS)
-    assert access.decide_again is real
+    assert access.changes is real
     assert drained(keys) == [session]
     assert _me(keys) == ME_NONE
     assert pending.retry_at(_now(keys), 30) == _now(keys) + timedelta(seconds=pending.RETRY_MAX_SECONDS)
@@ -435,11 +439,11 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
     _mark(keys, OWN(writer), "blocked", session)  # before the store: the store ends it
     stored = _now(keys)
 
-    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+    def refused(*_args: Any, **_options: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_again", refused)
+        patch.setattr(access, "changes", refused)
         left(
             keys,
             lambda connection, effects: pending.credential(connection, effects, UUID(writer), SUBSCRIPTION, stored),

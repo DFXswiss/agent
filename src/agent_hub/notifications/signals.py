@@ -48,10 +48,11 @@ from agent_hub.stream.publish import hint
 LOG = logging.getLogger("agent_hub.notifications")
 _context: dict[str, Any] = {}
 NOTIFICATIONS, CHILDREN, DECISIONS = "notifications", "access-children", "access-decisions"
-LANES: Mapping[str, ThreadPoolExecutor] = {
-    lane: ThreadPoolExecutor(max_workers=1, thread_name_prefix=lane) for lane in (NOTIFICATIONS, CHILDREN, DECISIONS)
-}
-"""One thread per lane (module docstring)."""
+_notifier = ThreadPoolExecutor(max_workers=1, thread_name_prefix=NOTIFICATIONS)
+_children = ThreadPoolExecutor(max_workers=1, thread_name_prefix=CHILDREN)
+_decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
+LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, CHILDREN: _children, DECISIONS: _decisions}
+"""One thread per lane (module docstring), for the life of the process."""
 _pending: list[Future[None]] = []
 Work = Callable[[Any], None]
 
