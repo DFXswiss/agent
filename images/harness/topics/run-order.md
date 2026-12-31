@@ -45,7 +45,7 @@ for that act alone and is no order to you to leave this order.
 - Before Review 1 you check your own files: lint, format, types, the light tests you name by file, and the measurement
   of a single endpoint or page.
   These are neither the light checks of the head nor a heavy run, and neither is a workflow that only makes files, such
-  as visual baselines.
+  as goldens.
 
 ## Heavy runs
 

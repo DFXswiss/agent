@@ -190,6 +190,22 @@ def test_a_write_of_the_central_state_orders_once_and_a_base_push_waits_for_the_
     assert [row[0] for row in rows(checkpoints)] == ["outdated"]
 
 
+def test_a_conflict_is_ordered_at_the_tip_github_s_recorded_base_does_not_follow(checkpoints: Checkpoints) -> None:
+    """#4601: GitHub leaves `baseRefOid` of an open pull request at the commit the base had at its last change, so
+    after the first push to `develop` it differs from the tip for good. The order names the tip the conflict stands
+    against. Before, the recorded base had to equal it, and such a conflict was never ordered."""
+    task, _session = scene(checkpoints)
+    core = Core(checkpoints)
+    core.branch("develop", BASE2)
+    core.pull(5)
+    core.task(5, task)
+    core.write(5, "mergeable", "conflict")
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert rows(checkpoints) == [("ordered", None, HEAD, BASE2, task)]
+    [order] = fetch(checkpoints)
+    assert order["chat"]["base_sha"] == BASE2
+
+
 def test_the_change_feed_signals_a_pull_request_once_per_change(checkpoints: Checkpoints) -> None:
     """I-4: a pull request the feed names after its last decision is decided (its `decided_at` moves), and not again
     until a newer change; one with no task link is decided and ordered nothing."""
@@ -251,9 +267,18 @@ def test_the_adapter_maps_the_central_state(checkpoints: Checkpoints) -> None:
     core.branch("staging", None)
     assert read(checkpoints, core.pull(9, base="staging")).base_tip == BASE
     assert read(checkpoints, core.pull(10, base="release", current=False)).base_tip is None
-    # a listed branch that moved on: not consistent
+    # a listed branch that moved on, as a push writes both (`handoff._push`, `store.write_branch`): not consistent
     core.push("develop", BASE2)
+    core.write(1, "mergeable", None, mergeable_current=False)
     assert read(checkpoints, listed).consistent is False
+    # GitHub answered anew, but its recorded base does not follow the branch (#4579, #4601): the state is current, so it
+    # holds for the listed tip. Before, the pull request was never consistent again and auto-fix ordered nothing
+    core.write(1, "mergeable", "conflict", mergeable_current=True)
+    pull = read(checkpoints, listed)
+    assert (pull.mergeable, pull.base_sha, pull.base_tip, pull.consistent) == ("conflict", BASE2, BASE2, True)
+    # an order names the listed tip, so one of 64 characters is unknown whatever GitHub recorded
+    core.push("develop", "d" * 64)
+    assert read(checkpoints, listed).mergeable == "unknown"
     # repositories that are not live
     for options in (
         {"reader": "throttled", "full_name": "dfxswiss/one"},

@@ -45,12 +45,13 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
 - `push` to a listed branch: the branch's head SHA and its CI, only while the stored head is NULL or the payload's
   `before` (a late delivery of an older push never sets the head back; the queued read of the branch corrects any other
   case); every open pull request into it whose merge state was current is marked not current (`mergeable_current`
-  false; GitHub computes it again after a move of the base), which moves its `changed_at`. Where it was not current
-  already and the platform runs the light checks of the repository (`light.platform_runs`), `changed_at` moves alone
-  (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept facts judged
-  the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). It also keeps the
-  branch's chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was not forced
-  and started where the one before it ended, which proves that the branch was not rewritten since.
+  false; GitHub computes it again after a move of the base), which moves its `changed_at`. Where the platform runs the
+  light checks of the repository (`light.platform_runs`), `changed_at` moves for each of them, beyond every time the
+  row knows (`OUTDATED`): the push may change the definition of the checks at the base's tip, under which the kept
+  facts judged the aggregate, so facts from before it decide nothing and are built again (ADR-3826, #4579). A push to a
+  branch that is not listed does the same to the open pull requests into it, and writes no branch (#4601). A listed
+  branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each push was
+  not forced and started where the one before it ended, which proves that the branch was not rewritten since.
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -69,9 +70,9 @@ so the hand-off needs no waiver list. Every real class change is written as a ch
 - any other `check_run`, `check_suite` or `status`: an open pull request with that head only when its CI state changed,
   `check`, at most once per `CHECK_EVERY` seconds per pull request (`CheckThrottle`: a later one is delayed, never
   dropped);
-- `push` to a listed branch: the branch, `push`, and every open pull request into it, `base_moved` (the push also keeps
-  the head before the new one, and like a result of a check there it wakes the judge of the red branches, ADR-4679);
-- `push` to any branch: every open pull request with that head branch, `push`;
+- `push` to a listed branch: the branch, `push` (the push also keeps the head before the new one, and like a result of a
+  check there it wakes the judge of the red branches, ADR-4679);
+- `push` to any branch: every open pull request into it, `base_moved`, and every one with that head branch, `push`;
 - `issues`: the repository, `issues`.
 
 `workflow_run` and `ping` hand nothing over. Before all of it, in a savepoint of its own that an error of the rest does
@@ -868,14 +869,15 @@ def _push(hand: Hand) -> list[Read]:
             )
         hand.branches.append(repo.id)
         reads.append(Read(Key.branch_of(repo.id, branch), "push"))
-        judged = light.platform_runs(repo_of(hand.payload) or "")
-        for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
-            if old["mergeable_current"]:
-                values = {"mergeable_current": False}
-                store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
-            elif judged:  # no column changes, but the definition of the checks may (module docstring)
-                _outdate(hand, old["number"])
-            reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
+    judged = light.platform_runs(repo_of(hand.payload) or "")
+    # the merge state and the definition are those of the base's tip, whether the hub lists the base or not
+    for old in _pulls(connection, repo, "base = %s AND state = 'open'", (branch,)):
+        if old["mergeable_current"]:
+            values = {"mergeable_current": False}
+            store_pull(connection, repo, old["number"], old, values=values, seq=hand.seq, now=hand.now, read=False)
+        if judged:  # whatever changed above: the definition of the checks may have (module docstring)
+            _outdate(hand, old["number"])
+        reads.append(Read(Key.pull(repo.id, old["number"]), "base_moved"))
     rows = connection.execute(
         "SELECT number FROM hub.core_pull WHERE repo_id = %s AND head = %s AND state = 'open' ORDER BY number",
         (repo.id, branch),

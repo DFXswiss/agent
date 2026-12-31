@@ -4555,6 +4555,7 @@ notices: {<session>: text}}`), not in a table of its own.
     A migration inside a transaction must not require one outside a transaction, which runs after it in the same run (rule `requires_outside`).
     Only the hub's series takes such files; the runner's store runs every file inside a transaction and refuses the header (rule `transaction`, the series in `migration_files.OUTSIDE_SERIES`).
     A migration of `RECORDED_ONLY` (ADR-111 addendum 2026-12-14) is recorded without running its text, inside and outside a transaction alike.
+    The row of a migration of `RENUMBERED`, whose file got another ID after a database had applied it, gets the version and the checksum of the file of today, and its text does not run again.
   - Runner: applied by `agent-runner` at start under advisory lock `742180200`
   - Guest: applied by `agent-guest` at start
 - Item: Version table

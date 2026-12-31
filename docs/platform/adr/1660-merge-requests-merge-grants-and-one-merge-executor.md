@@ -431,6 +431,7 @@ It then only moves its `looked_at` in the executor's passes (every 10 seconds, `
 A waiting request holds back no younger request of its base: the same pass takes the next one (up to `PENDING_PER_BASE` waiting requests per base and pass).
 It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
 After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
+A request whose assessed facts moved before its write waits in the same way: the second check and the check right before every send ask for exactly the facts assessed (#4601, [ADR-3826](3826-the-hub-judges-the-database-change-notice.md), second amendment of 2026-12-30).
 The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).
 
 ## Amendment (2026-12-28): a person's own act beside the merge request
