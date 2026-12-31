@@ -94,8 +94,11 @@ def _action(order: machine.Order, repo: str, number: int) -> tuple[str, ...]:
 
 
 def _reruns(told: Told, order: machine.Order) -> bool:
-    """Whether the text asks for exactly the runs of the job, or says that the session starts none."""
-    return set(told.runs) == {run for run, _attempt in order.runs} if told.runs else _NO_RERUN in told.text
+    """Whether the text asks for exactly the runs of the job, each once, or says that the session starts none."""
+    if not told.runs:
+        return _NO_RERUN in told.text
+    asked = set(told.runs)
+    return len(asked) == len(told.runs) and asked == {run for run, _attempt in order.runs}
 
 
 def _faults(told: Told, order: machine.Order, repo: str | None, number: int | None) -> Iterator[str]:
