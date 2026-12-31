@@ -24,7 +24,7 @@ STATES = (CURRENT, STALE, DISPUTED, UNPUBLISHED)
 
 COMMAND = "agent-platform wg settings publish --wg <wg_id>"
 """The command that publishes the newest settings' constraints again, without a new settings event."""
-_PUBLISH = f"run \"{COMMAND}\" or publish them on the workgroup's settings page in the web app."
+_PUBLISH = f'run "{COMMAND}" or publish them on the workgroup\'s settings page in the web app.'
 REPAIRS: Mapping[str, str] = {
     STALE: f"The merge rules of the workgroup's newest settings are not published: {_PUBLISH}",
     DISPUTED: "Two publications of the workgroup's newest merge rules differ: save the workgroup's settings again.",
