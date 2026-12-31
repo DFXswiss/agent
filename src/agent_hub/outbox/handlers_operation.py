@@ -10,8 +10,9 @@ every other step). Allowed steps: `accepted` →
 current state again changes nothing (a retry with another `origin_seq`), except that `executing` again with another
 `test_vm` (a `test.run` the runner carries out itself, ADR-4759: it waits for its VM or its command runs there) stores
 that word and derives the task again; every other step - in particular from a
-final state - is `400 request_invalid`, and so is `test_vm` of another operation type. A `result_event_id` must name the device's `operation.result` event of this
-operation (`ref` = operation), which the runner sends earlier in the outbox.
+final state - is `400 request_invalid`, and so is `test_vm` of another operation type. A `result_event_id` must name
+the device's `operation.result` event of this operation (`ref` = operation), which the runner sends earlier in the
+outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,

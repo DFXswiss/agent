@@ -19,8 +19,9 @@ is `404 not_found`. Rows carry metadata only - titles, prompts and output live i
   does not know, and an agent would no longer see the task. A newer runner reads `task_state`.
 - The list is newest first (`created_at DESC, id DESC`, 02-data-model.md section 1 rule 5) with the optional filter
   `state` - `scheduling` names every row whose `state` says it, so also the `pending` and `unknown` tasks; a runner that
-  reads `task_state` asks for these two by their own names -, at most `limit` rows (default 50, max 200) and the opaque cursor `next_before` (b64u of the canonical
-  `{"at": <microseconds>, "id"}` of the last row); `before` continues after that row.
+  reads `task_state` asks for these two by their own names -, at most `limit` rows (default 50, max 200) and the opaque
+  cursor `next_before` (b64u of the canonical `{"at": <microseconds>, "id"}` of the last row); `before` continues after
+  that row.
 - The task answer adds its sessions (the tree: by depth, then creation; each with its `agent_path`) and its operations
   (`{id, type, state, error_code, result_event_id}`, oldest first); a device whose runner does not know
   `runner_outdated` reads the code of the same refusal before, by the operation's type (`params_invalid`, for a

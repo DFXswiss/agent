@@ -482,8 +482,8 @@ class Active:
     repositories: frozenset[str] | None = None
     """The repositories a heavy run names (empty: none, so any of them); None for a light check."""
     operations: list[str] = field(default_factory=list)
-    """The operations of this device that wait for the run: its own and every one that joined it (`TestRuns.runs`). Empty
-    for the run of another device, whose attempt the hub sees itself."""
+    """The operations of this device that wait for the run: its own and every one that joined it (`TestRuns.runs`).
+    Empty for the run of another device, whose attempt the hub sees itself."""
     runs: bool = False
     """The command runs in a VM of this device."""
 

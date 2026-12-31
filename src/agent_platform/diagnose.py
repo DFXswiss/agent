@@ -19,8 +19,8 @@ of the preference `auto` or `subscription` then uses DFX access when the own acc
 
 A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that only waits is `task_pending`
 (`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
-is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one whose agent ended its turn is `task_idle`, and one whose turn the model provider
-refused without anything that continues it is `model_refused`. Only `task_running` and `task_idle` are healthy
+is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one
+whose agent ended its turn is `task_idle`, and one whose turn the model provider refused without anything that continues it is `model_refused`. Only `task_running` and `task_idle` are healthy
 (`HEALTHY`): in every other case the caller learns what the task waits for.
 
 A session of an open task, the main one or a subagent, that is still on its way to its first turn longer than the limit
