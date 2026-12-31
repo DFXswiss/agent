@@ -28,11 +28,12 @@ import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
 import { useQueryParam } from '../../calm/useQuery';
+import { usePullChanges } from '../../hooks/usePullChanges';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { BUTTON } from '../members/ActionDialog';
-import { NoOwner, useAnyChange, useOrgs } from './OwnerScreen';
+import { NoOwner, useOrgs } from './OwnerScreen';
 import { bareName, Expiry, ownerPath, TargetLabel, useCount, useResult, wordOf } from './parts';
 
 type Item = Entry & { readonly org: string; readonly now: number };
@@ -160,7 +161,7 @@ async function read(
  *  back neither. Only another query drops the read under way. A failed read leaves the rows shown as they are. */
 function useEntries(owner: string, orgs: string | null, query: EntryQuery) {
   const { app } = useAppEnv();
-  const changes = useAnyChange(orgs);
+  const changes = usePullChanges(orgs);
   const [held, setHeld] = useState<Held>({ of: '', status: LOADING });
   const [turn, setTurn] = useState(0);
   /** The read under way: the query it is of (null: none), whether one more has to follow it, and whether the reader

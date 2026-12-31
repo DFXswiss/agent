@@ -1900,6 +1900,7 @@ it runs on the device whose controller holds its head archive.
   An entry that is left out (a link, a special file, a name the format cannot hold) counts as a file, and the names of one run take at most 2 MiB.
   The run's state never depends on its files.
 - The result's `files`: `count`, `bytes`, the first 100 `entries` (`path`, `bytes`, `sha256`), the first 100 `missing` paths with `missing_count`, `reason` (`limit`, `task_limit`, `not_collected`, `not_kept` or null) and `kept_until`.
+  Each of the two lists also ends at 16 KiB of its items as JSON, when that comes before the 100; `count`, `bytes` and `missing_count` are of all.
   A named path with nothing there is always in `missing`, and so is every entry that was left out.
   A name with a control character, a backslash or invalid UTF-8 is listed there with these bytes, and `%`, as `%XX`, an entry whose path is too long as its folder.
   Of the result the hub stores the counts only (03-api.md §10 "Stored forms"): no path, no hash and no copy of a file.
@@ -1925,7 +1926,7 @@ it runs on the device whose controller holds its head archive.
   - As with `from_vm`, the import replaces the whole folder with the merged one, and the merge knows only what the guest exported.
     What the export leaves out is gone from the folder afterwards, and neither `deleted` nor `skipped` counts it: links, special files, entries the guest cannot read, `.git`, protected names, names that are no valid path and empty folders.
     A change the session makes in the folder between the export and the import is lost as well.
-  - The answer names as `missing` (the first 100, with `missing_count`) what the run did not keep at, below or above the folder.
+  - The answer names as `missing` what the run did not keep at, below or above the folder: the first 100 paths and at most 16 KiB of them as JSON, whichever ends the list first, with `missing_count` of all.
     A call that takes longer than the session waits for it is answered `timeout` by the guest and goes on: its answer, and `missing` with it, does not arrive; the same call again, while the run is kept, names it.
   - `not_found` when this device keeps no files of the run for the task (the cases of `present` false above) or none below the folder, with the reason; `params_invalid` without `run_id` or `path`, and for `run_id` with another direction.
   - `target` has no meaning here, and no work VM is needed or started.
@@ -1963,6 +1964,12 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   The time in which a call's input or output travels does not count as the call's own time while it moves on (`placed_source.PlacedShell`, at most an hour in all), so a large workspace reaches its VM over a slow line as well.
   Every piece that arrives or leaves counts as a use of the VM on its device, so no idle stop takes the VM meanwhile; a transfer that stands still keeps no VM.
   A volume that was not opened because the VM gave no answer is told apart from one the VM could not open (`manager.volume_message`).
+  No answer is a call that ran out of time, one that was not started, and a connection to the VM that failed (`VolumeFailed.silent`).
+  The device of a placed VM hands on the code of its own call, also when the volume does not open at the start of a stopped VM (`placed_target.PlacedTarget._volume`), so the session's device tells the two apart as well.
+  The message names the VM and its device: the session's device by its name, another one by the device ID that `list_workgroup_operations` with `view` `devices` lists.
+  An operation that ends for it says the same in `retryable` as in its message (`manager.volume_failure`).
+  Without an answer it is `true`, the message names 5 minutes, and the operation does not repeat the start itself (`ASK_AGAIN_S`).
+  A failure the VM reported is `false`, and the message says not to repeat the request at once.
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
   An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.

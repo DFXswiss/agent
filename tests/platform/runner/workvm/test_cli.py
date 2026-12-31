@@ -1277,6 +1277,23 @@ def test_image_build_then_list(image_cli: Any) -> None:
     assert count == "runner.workvm.images count=1"
 
 
+def test_a_work_image_build_holds_a_planned_restart_back(image_cli: Any, runner_home: Path) -> None:
+    """2026-12-31: a planned restart of the daemon stopped the store under a build, which failed in its last step."""
+    from agent_runner.vm import building  # noqa: PLC0415
+
+    limactl = image_cli.fake.run
+    seen: set[bool] = set()
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        seen.add(building.running(runner_home))
+        return limactl(*args, **kwargs)
+
+    image_cli.fake.run = run
+    assert image_cli("build", "--name", "v1")[0] == 0
+    assert seen == {True}
+    assert building.running(runner_home) is False
+
+
 def test_image_build_in_self_mode_exports_nothing(image_cli: Any) -> None:
     code, out, _ = image_cli("build", AGENT_RUNNER_WORKVM_SLOTS_SELF="1", AGENT_RUNNER_TEST_MODE="1")
     assert code == 0

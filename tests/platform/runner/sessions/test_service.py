@@ -18,6 +18,7 @@ from agent_runner.crypto.log.vectors import W1, LogBuilder, pid, sig_pk
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.reconcile.engine import Engine
+from agent_runner.selfcheck import check
 from agent_runner.sessions import reconcile as session_reconcile
 from agent_runner.sessions import records, service, tasks
 from agent_runner.sessions.service import SessionService, build_env, service_for
@@ -120,6 +121,32 @@ def test_reconcile_starts_requested_main_sessions_of_assigned_workgroups_only(ri
         await svc.reconcile(wanted, book)
         assert svc.tasks == {}
         assert found.guest.names().count("create_session") == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("why", ["stopping", "restart_decided"])
+def test_a_daemon_that_ends_leaves_a_requested_session_to_the_next_one(rig: Rig, why: str) -> None:
+    """2026-12-31: the reconcile step `decisions` asks for its restart before the sessions step of the same run, which
+    then started sessions the restart cut off (`device_shutdown`). They stay `requested`: nothing is recorded, so the
+    next daemon starts them."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        stopping = asyncio.Event()
+        restart = SimpleNamespace(due=None)
+        found.session_env.context = SimpleNamespace(stopping=stopping, **{check.ATTRIBUTE: restart})
+        if why == "stopping":
+            stopping.set()
+        else:
+            restart.due = "decisions"
+        book = Book((ORG, WG), real=found.session_env.book)
+        await svc.reconcile([desired(1)], book)
+        assert svc.tasks == {}
+        async with env.pool.connection() as conn:
+            assert not await records.known_ids(conn, [session_id(1)])
+        assert any(f"start_left session_id={session_id(1)} reason=daemon_ends" in line for line in found.lines)
 
     run(rig, body)
 

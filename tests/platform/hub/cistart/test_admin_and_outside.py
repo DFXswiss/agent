@@ -81,9 +81,10 @@ def test_an_admin_starts_the_checks_past_a_missing_review_1(checkpoints: Checkpo
     ]
     assert [item["past_review"] for item in listed(checkpoints, writer, 42)[1]["starts"]] == [True]
     # the device reads it apart, so a controller from before the list never takes it and holds its checks
+    checkpoints.outbox.hub.clock.advance(7)
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["reruns"], found["automatic"]) == (200, [], [], [])
-    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"]}
+    named = {"id": made["id"], "wg_id": str(checkpoints.scene.wg), "head_sha": HEAD, "checks": ["e2e"], "age_ms": 7000}
     assert [{key: item[key] for key in named} for item in found["past_review"]] == [named]
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_open(checkpoints)[1]["past_review"] == []

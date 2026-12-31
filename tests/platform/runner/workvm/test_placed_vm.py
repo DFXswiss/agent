@@ -33,6 +33,7 @@ from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser_helper, calls, hints, jobs, placed_target, reconcile, records, remote
 from agent_runner.workvm.manager import PLACED_SCOPE, POOL_CPUS, START_WITHIN, WorkVms
 from agent_runner.workvm.placed_target import PlacedTarget
@@ -1216,6 +1217,31 @@ def test_the_volume_of_a_placed_vm_opens_with_its_own_devices_key(world: World) 
         assert await crypt() not in (0, jobs.UNKNOWN_COMMAND)
         world.helper_fail["crypt"] = jobs.ShellResult(jobs.UNKNOWN_COMMAND, b"", False)  # an older work image
         assert await crypt() == jobs.UNKNOWN_COMMAND
+        await shell.close()
+        target.follow([])
+        await over(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("stopped", [False, True], ids=["running", "stopped"])
+@pytest.mark.parametrize("code", [jobs.CRYPT_FAILED, EXIT_TIMEOUT, EXIT_REFUSED, remote.LOST])
+def test_the_source_hears_why_the_volume_of_a_placed_vm_did_not_open(world: World, code: int, stopped: bool) -> None:
+    """A VM that gave its own device no answer is not one that reported a failure, and the other way round: the source
+    hears the code of the target's call, also when the volume fails while the call starts the stopped VM again."""
+
+    async def body(vms: WorkVms) -> None:
+        link, reports = Hub(), Reports()
+        target = carrier(vms, reports, link)
+        vm = await started(target, reports)
+        shell = source_shell(link)
+        if stopped:
+            world.now += timedelta(seconds=world.settings.idle_seconds + 1)
+            assert await vms.idle_pass() == [vm.id]
+        world.helper_fail["crypt"] = jobs.ShellResult(code, b"", False)
+        result = await shell(jobs.crypt_argv(vm.disk_gib), stdin=bytes(64), timeout=10.0, limit=4096)
+        assert (result.returncode, result.stdout, result.truncated) == (code, b"", False)
         await shell.close()
         target.follow([])
         await over(target)

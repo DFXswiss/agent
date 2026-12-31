@@ -7,6 +7,8 @@
   "stage": "feature",
   "judged": true,
   "assessed_at": "2026-12-24T09:00:00.000Z",
+  "facts_built_at": "2026-12-24T09:00:00.000Z",
+  "facts_outdated": false,
   "done": 1,
   "points": [
     {
@@ -16,6 +18,7 @@
       "name": null,
       "found": { "code": "text_ok", "values": {} },
       "read_at": "2026-12-24T09:00:00.000Z",
+      "refreshing": false,
       "link": { "kind": "pull" },
       "children": []
     },
@@ -26,6 +29,7 @@
       "name": null,
       "found": { "code": "checks_part", "values": { "done": 0, "total": 1 } },
       "read_at": null,
+      "refreshing": false,
       "link": null,
       "children": [
         {
@@ -35,6 +39,7 @@
           "name": "unit tests",
           "found": { "code": "check_running_usual", "values": { "minutes": 4, "usual": 5 } },
           "read_at": "2026-12-24T09:00:00.000Z",
+          "refreshing": false,
           "link": { "kind": "run", "id": 101 },
           "children": []
         }
@@ -47,6 +52,7 @@
       "name": null,
       "found": { "code": "part", "values": { "done": 0, "total": 1 } },
       "read_at": null,
+      "refreshing": false,
       "link": { "kind": "review", "run": 1 },
       "children": []
     }

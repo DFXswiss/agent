@@ -1004,12 +1004,20 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
         # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
         # changes nothing but its times keeps nothing; the number of the blockers never changes without them
-        # (20261229125830_decision_blockers_total)
+        # (20261229125830_decision_blockers_total), and what the page shows of facts too old to decide on decides
+        # nothing (20261230223000_pull_decision_shown)
         "core_pull_decision": (
             Kept(
                 ORG,
                 ("repo_id", "number"),
-                bumped=("assessed_at", "facts_built_at", "source_changed_at", "blockers_total"),
+                bumped=(
+                    "assessed_at",
+                    "facts_built_at",
+                    "source_changed_at",
+                    "blockers_total",
+                    "shown_rules",
+                    "shown_facts_built_at",
+                ),
             ),
         ),
         # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
@@ -1368,6 +1376,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the number of links in the list of each task, counted from pr_link and pr_link_state by the job"
             " contexts.link_states and by a member's change of a link (20261229143000_pr_link_state)",
         ),
+        "subscription_overview": (
+            "3c",
+            "the figures of a person's subscriptions a small view shows, computed from the subscriptions, their"
+            " readings and their use by the job subscriptions.overview (20261230190000_subscription_overview)",
+        ),
         "list_total": (
             "3c",
             "the totals of the device lists and of a workgroup's outdated VMs, counted from device, org_member,"
@@ -1439,7 +1452,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "covered_cursor": (
             "cursor",
-            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518)",
+            "the last stored delivery whose repository name the job pulls.covered_repos took over (ADR-4518), and"
+            " what that job last worked out of the repositories outside the figures, derived from covered_repo and"
+            " core_repo, which keep their own history (20261231013000_covered_follow_up)",
         ),
         "core_pull_counted": (
             "3c",

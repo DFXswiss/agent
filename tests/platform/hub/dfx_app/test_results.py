@@ -9,9 +9,19 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.dfx_app.pending import Pending
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE, BRANCH
-from tests.platform.hub.dfx_app.support import HEAD, TENANT, GitHub, provider
+from tests.platform.hub.dfx_app.support import (
+    APP_ID,
+    HEAD,
+    OTHER_TENANT,
+    OURS,
+    TENANT,
+    Bindings,
+    GitHub,
+    provider,
+)
 
 REF = "git/refs/heads/measuring/results"
 LIST = {"path": "docs/platform/test-results.csv", "mode": "100644", "type": "blob", "content": "rows"}
@@ -158,14 +168,89 @@ def test_without_the_branch_the_commit_follows_develop_alone(key: rsa.RSAPrivate
     assert github.requests() == []
 
 
+RECORDED = (TENANT, "DFXswiss/agent", ENTERED, 7)
+
+
+def recorded(*asked: Any) -> bool:
+    """The hub's record of open refreshes: one."""
+    return asked == RECORDED
+
+
+def unasked(*_asked: Any) -> bool:
+    raise AssertionError("the record was asked")
+
+
+def fresh(
+    key: rsa.RSAPrivateKey,
+    github: GitHub,
+    pending: Pending | None = recorded,
+    *,
+    operation: str = "measuring.results",
+    repo: str = "DFXswiss/agent",
+    tenant: str = TENANT,
+) -> Any:
+    """A client that read and made nothing, of a provider with this record."""
+    bound = Bindings({(tenant, APP_ID): OURS})
+    held = provider(github, key, tenant=tenant, binding=bound, pending=pending)
+    return held.role("coordinator").client(operation, repo, tenant=tenant)
+
+
 def finishing(key: rsa.RSAPrivateKey, *, status: int = 200, head: str = ENTERED) -> tuple[GitHub, Any]:
-    """A client that read nothing and got the commit and the pull request the hub kept; GitHub answers the move of the
-    branch with `status` and `head`."""
+    """A client that finishes the recorded refresh; GitHub answers the move of the branch with `status` and `head`."""
     moved = {"object": {"sha": head}}
     github = GitHub(answers={("PATCH", f"/repos/DFXswiss/agent/{REF}"): (status, moved, {})})
-    client = provider(github, key).role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
-    client.kept(ENTERED, 7)
+    client = fresh(key, github)
+    client.recover(ENTERED, 7)
     return github, client
+
+
+@pytest.mark.parametrize(
+    ("commit", "number", "options"),
+    [
+        (OTHER, 7, {}),
+        (ENTERED, 8, {}),
+        (ENTERED, 7, {"repo": "DFXswiss/app"}),
+        (ENTERED, 7, {"tenant": OTHER_TENANT}),
+        (ENTERED, 7, {"pending": None}),  # a provider without the hub's record
+        (ENTERED, 7, {"operation": "pull.text", "pending": unasked}),  # an operation of its own never finishes one
+    ],
+)
+def test_a_refresh_the_hub_did_not_record_is_refused(
+    key: rsa.RSAPrivateKey, commit: str, number: int, options: dict[str, Any]
+) -> None:
+    """Whatever the caller says: the record decides, by the client's own organization and repository, and nothing the
+    caller named may be written after the refusal."""
+    github = GitHub()
+    client = fresh(key, github, **options)
+    with pytest.raises(DfxAppError) as raised:
+        client.recover(commit, number)
+    assert raised.value.code == "recovery_refused"
+    if "operation" in options:
+        return
+    for rest, body in ((REF, {"sha": commit, "force": False}), (f"pulls/{number}", {"title": "a", "body": "b"})):
+        with pytest.raises(DfxAppError) as raised:
+            client.request("PATCH", f"/repos/{client.repo}/{rest}", json=body)
+        assert raised.value.code == "body_refused"
+    assert github.requests() == []
+
+
+def test_the_hub_records_only_a_verified_commit_the_client_made(key: rsa.RSAPrivateKey) -> None:
+    """So what `recover` finds in the record holds the two lists alone and is signed."""
+    kept: list[str] = []
+    _github, client = client_of(key)
+    client.record(ENTERED, lambda: kept.append(ENTERED))
+    _github, unverified = client_of(key, verified=False)
+    for refusing, commit in (
+        (client, OTHER),  # no commit of this client
+        (client, BEFORE),  # a head it only read
+        (unverified, ENTERED),
+        (fresh(key, GitHub()), ENTERED),  # what another client made
+        (fresh(key, GitHub(), operation="pull.text"), ENTERED),
+    ):
+        with pytest.raises(DfxAppError) as raised:
+            refusing.record(commit, lambda: kept.append("refused"))
+        assert raised.value.code == "commit_unverified"
+    assert kept == [ENTERED]
 
 
 def test_a_client_finishes_what_the_hub_kept_without_a_read(key: rsa.RSAPrivateKey) -> None:

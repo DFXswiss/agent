@@ -1,5 +1,5 @@
 """The read log's rows that wait for their place in the audit chain (ADR-063 section 3, amendments of 2026-12-18 and
-2026-12-19; ADR-1191), and the audit row of the one write route of `ORDERED` (ADR-1516 section 1, ADR-1191 V51).
+2026-12-19; ADR-1191), and the audit rows of the write routes of `ORDERED` and `ROUTES` (ADR-1191 V51 and later).
 
 The first read of a read-log key is recorded before its answer leaves the hub (`agent_hub.http.readlog`). It is
 appended to the chain at once when the global audit lock is free (`agent_hub.audit.chain.try_append_audits`). While

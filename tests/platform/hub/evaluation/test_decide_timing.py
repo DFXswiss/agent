@@ -55,6 +55,8 @@ RULES = Jsonb(
     }
 )
 """The outcome of every rule of a feature branch, as a decision keeps them (`tree.stored`)."""
+SHOWN = (RULES, None)
+"""What the page shows beside the decision, as many outcomes again (`decide.SHOWN_KEPT`)."""
 
 
 def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
@@ -180,9 +182,9 @@ def _writes(
             with writer.transaction():
                 params = (repo, number, ORG, found[2], None, next(verdicts), ["facts"], engine.VERSION, at, found[7])
                 if read is None:
-                    written.append(writer.execute(decide._WRITE, (*params, changed, RULES, None)).rowcount)
+                    written.append(writer.execute(decide._WRITE, (*params, changed, RULES, None, *SHOWN)).rowcount)
                 else:
-                    guarded = (*params, changed, read, repo_read, RULES, None)
+                    guarded = (*params, changed, read, repo_read, RULES, None, *SHOWN)
                     written.append(writer.execute(decide._WRITE_GUARDED, guarded).rowcount)
 
         return write

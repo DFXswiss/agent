@@ -9,11 +9,14 @@
 Each expiry writes the operation row (`finished_at`), a transition (`by_id` NULL = the hub), releases the dedupe slot
 and the review claim (`reviews.release_ended`, ADR-1145), writes the audit row `operation.expired` (actor: the
 hub) and, after the commit, sends the `operation` frame and the signal `operation.finished`. After the expiries of a
-transaction the attention records of their tasks are refreshed, each once and all in one pass
-(`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and one refresh
-per operation held the audit lock longer than all other writes together (#3049). A later `operation_transition` of the
-runner for such an operation is answered by the outbox's state rules (`expired` again changes nothing; any other step is
-refused as `rejected`).
+transaction the states of their tasks follow (`agent_hub.sessions.taskstate.settle_all`, ADR-4581: a task whose last
+running operation expired no longer works) and the attention records of their tasks are refreshed, each once and all
+in one pass (`agent_hub.attention.store.refresh_all`, ADR-076): the records depend on the state after all of them, and
+one refresh per operation held the audit lock longer than all other writes together (#3049). The task rows are taken
+under the audit lock the job holds; only a transaction without that lock can hold one (a job that tries the lock, a
+work start, a placement), each for a bounded time and none of them waiting for this job. A later
+`operation_transition` of the runner for such an operation is answered by the outbox's state rules (`expired` again
+changes nothing; any other step is refused as `rejected`).
 
 After the expiries every pass voids each `pending` Mac booking whose creating `mac.request` ended `expired` or `failed`
 (`void_bookings`, ADR-1106: no Mac was booked), so the workgroup can book anew at once and is not blocked until the
@@ -22,12 +25,18 @@ sweep reads the state of the operations, so it is idempotent and catches up afte
 after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
 voids the booking of a request the runner ends, in the same outbox item).
 
+Last, every pass derives the tasks whose stored state lags behind (`settle_lagging`, ADR-4581): a task with a running
+operation whose stored `idle` or `working` disagrees with `works_sql`. That happens when the device of a resting
+session goes away or returns, which writes neither a session nor an operation. It reads without a lock, one statement
+over the tasks with a running operation, and takes the audit lock with a try only when it found one; at most `BATCH`
+tasks per pass, the rest in the next one.
+
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start, and takes the global audit lock only when it found one
 (ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
 the same limits (`_expire`), since one may have started or ended meanwhile.
 
-It takes that lock only with a try (`audit.chain.try_audit_lock`), so no statement of the job waits for another writer.
+It takes that lock only with a try (`audit.chain.try_audit_lock`), so the job never waits for the audit lock.
 While another transaction holds the lock, the transaction is rolled back (`AuditHeld`) and the job searches and tries
 again after `RETRY_PAUSE_SECONDS`, for at most `RETRY_SECONDS` since the pass began or last expired a batch; the pause
 is no statement and holds no lock or connection. A pass that still finds the lock held is counted (`HELD`, the log line
@@ -52,14 +61,15 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
 from agent_hub.jobs import Job
 from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
+from agent_hub.sessions.derive import works_sql
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import HUB, settle_all
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -165,9 +175,40 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
                 org_id=ref.org_id,
                 state="expired",
             )
-        attention.refresh_all(connection, [row[3] for row in found], now, effects)  # each task once (`refresh_all`)
+        # each task once: its state follows its running operations, then its record is refreshed (ADR-4581)
+        settle_all(connection, [row[3] for row in found], now, HUB, effects)
     effects.flush()
     return {row[0] for row in found}
+
+
+LAGGING_SQL = (
+    "SELECT t.id FROM hub.task t WHERE t.state IN ('idle', 'working') AND t.id IN (SELECT o.task_id"
+    " FROM hub.operation o WHERE o.state IN ('accepted', 'executing'))"
+    f" AND {works_sql('t.id')} <> (t.state = 'working') ORDER BY t.id LIMIT %s"
+)
+"""The tasks with a running operation whose stored state disagrees with the derivation (`settle_lagging`): the running
+operations are read by the partial index `operation_task_running`, whose predicate names the same literal states."""
+
+
+def settle_lagging(context: Any) -> int:
+    """Derive again the tasks whose stored state no longer follows their running operations (ADR-4581): whether an
+    operation counts depends on the device of its session, and no write of the task tells the hub that a device went
+    away or returned. At most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only
+    tried: while another transaction holds it, the pass leaves them to the next one. How many it settled."""
+    now = context.clock()
+    with context.pool.connection() as connection:
+        lagging = [row[0] for row in connection.execute(LAGGING_SQL, (BATCH,)).fetchall()]
+    if not lagging:
+        return 0
+    effects = Effects()
+    try:
+        with context.pool.connection() as connection, connection.transaction():
+            try_audit_lock(connection)
+            settle_all(connection, lagging, now, HUB, effects)
+    except AuditHeld:
+        return 0
+    effects.flush()
+    return len(lagging)
 
 
 def _held() -> None:
@@ -202,6 +243,7 @@ def expire(context: Any) -> int:
             break
     while void_bookings(context) == BATCH:
         pass
+    settle_lagging(context)
     return total
 
 

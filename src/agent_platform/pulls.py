@@ -48,9 +48,10 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   show`, of a covered repository's (`pullstate.ShownStates`), read in the organization of
   the link (`pr show` without a link: of its tasks, of `--wg`, else of every organization of the user, the first that
   keeps the repository). `pr list --org` adds `without_task`, the open pull requests the hub keeps that no task links,
-  `unread`, the repositories whose pull requests may be missing or old, and how many the hub cannot read or has not
-  read yet (`_without_task`). Each state names `state_source: hub`, the
-  hub's reader (`hub`) and one `state_line`; a read the hub cannot answer fully is `status_error` with its reason - a
+  `without_link`, the open ones with a task the caller reads that no listed link names, `unread`, the repositories
+  whose pull requests may be missing or old, and how many the hub cannot read or has not read yet (`_without_task`).
+  Each state names `state_source: hub`, the hub's reader (`hub`) and one `state_line`;
+  a read the hub cannot answer fully is `status_error` with its reason - a
   repository the hub does not keep (`not_kept`), no row (`no_row`), GitHub's error of the
   repository, a reader that is `throttled` (until when) or `not_configured`
   (`pullstate` module docstring). The kept state of ADR-608 (`watch`, `untold`) is printed as the hub serves it and
@@ -747,16 +748,23 @@ def _with_states(states: ShownStates, items: list[dict[str, Any]]) -> None:
 def _without_task(states: ShownStates, org: str, links: list[dict[str, Any]]) -> dict[str, Any]:
     """What `pr list --org` adds to the links: `without_task`, the open pull requests the hub keeps that no task links
     (`ShownStates.without_task`, without one of `links`: a link the hub cannot tie to its pull request is opened here
-    alone), each with its address and state, `unread`, the repositories the hub cannot read or has not read yet, with
-    the reason, and their numbers `unreadable_total` and `pending_total`, which the hub says to a member it does not
-    tell the names (`ShownStates.totals`)."""
+    alone), each with its address and state, `without_link`, the open ones whose row names a task the caller reads and
+    that none of `links` names (`ShownStates.with_task`: the hub recorded the task from the title alone, so the pull
+    request would be in neither list), each with that `task` as well, `unread`, the repositories the hub cannot read or
+    has not read yet, with the reason, and their numbers `unreadable_total` and `pending_total`, which the hub says to a
+    member it does not tell the names (`ShownStates.totals`)."""
     linked = {key_of(str(link["repo"]), int(link["number"])) for link in links if link["repo"] is not None}
-    return {
-        "without_task": [
+
+    def unlinked(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [
             {"org_id": org, **item, "url": f"https://github.com/{item['repo']}/pull/{item['number']}"}
-            for item in states.without_task(org)
+            for item in items
             if key_of(str(item["repo"]), int(item["number"])) not in linked
-        ],
+        ]
+
+    return {
+        "without_task": unlinked(states.without_task(org)),
+        "without_link": unlinked(states.with_task(org)),
         "unread": [{"org_id": org, **item} for item in states.unread(org)],
         **states.totals(org),
     }
