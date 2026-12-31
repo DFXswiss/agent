@@ -12,8 +12,9 @@ its way back, which only switches off (`coordinator.withdraw`). A test holds thi
   A mode whose `needs` are not all on (or chosen in the same request, `also`) is `409 mode_needs` with the missing
   names in `detail.modes` - nothing is switched on implicitly (ADR-098 section 2).
 - `switch_off`: a mode that is not on is answered unchanged; otherwise the row becomes `off` with the reason and
-  `task.mode_off` is audited. The driver state stays with the row (a later `on` starts the driver afresh: it is
-  cleared then).
+  `task.mode_off` is audited. The driver state stays with the row. A later `on` starts the driver afresh: it is
+  cleared then - but for the mode `coordinator` the hub had ended itself (`ENDED_BY_HUB`), which goes on from the kept
+  state (`_resumed`), so nothing the hub ordered before is ordered a second time.
 - `keep_hub_driver`: the driver state of a mode the hub runs itself (ADR-1417), written by its hub job and by a
   device's report of a delivered job (audited by that device); it never switches a mode on or off.
 - `active(connection, task_id)`: the modes that are on, in the API form (`common.json#/$defs/task_mode`), by name.
@@ -49,6 +50,10 @@ PERSON, SESSION, CHOOSER_LEFT = "person", "session", "chooser_left"
 HUB_LEADS_OFF = "hub_leads_off"
 """Why the hub ended a mode of its own way `hub`: the setting of the task's workgroup went off
 (`agent_hub.coordinator.withdraw`)."""
+ENDED_BY_HUB = (CHOOSER_LEFT, HUB_LEADS_OFF)
+"""The reasons of a mode the hub switched off itself: no person's no, so the hub takes the task again
+(`agent_hub.coordinator.enrol`)."""
+COORDINATOR = "coordinator"
 _COLUMNS = "mode, version, chosen_by, way, origin_task, changed_at"
 
 
@@ -109,6 +114,24 @@ def _current(connection: Connection, task_id: UUID, name: str) -> dict[str, Any]
     return _json(row[:-1])
 
 
+def _resumed(connection: Connection, task_id: UUID, name: str, now: datetime) -> Jsonb | None:
+    """The driver state a mode that goes on starts from: none, but for the mode `coordinator` whose end was the hub's own
+    (`ENDED_BY_HUB`) the kept one, without the jobs no session got (`agent_hub.coordinator.store.resumed`). The caller
+    holds the mode's row (`_current`)."""
+    if name != COORDINATOR:
+        return None
+    row = connection.execute(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = %s AND state = 'off' AND reason = ANY(%s)"
+        " AND driver_state IS NOT NULL",
+        (task_id, name, list(ENDED_BY_HUB)),
+    ).fetchone()
+    if row is None:
+        return None
+    from agent_hub.coordinator import store as coordinator  # noqa: PLC0415 - the coordinator reads this module
+
+    return Jsonb(coordinator.resumed(row[0], now))
+
+
 def switch_on(
     connection: Connection,
     task: TaskRow,
@@ -128,11 +151,11 @@ def switch_on(
     require_needs(connection, task.id, mode, also)
     connection.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, op_id, origin_task, changed_at,"
-        " changed_by, reason, driver_state) VALUES (%s, %s, %s, 'on', %s, %s, %s, %s, %s, %s, NULL, NULL)"
+        " changed_by, reason, driver_state) VALUES (%s, %s, %s, 'on', %s, %s, %s, %s, %s, %s, NULL, %s)"
         " ON CONFLICT (task_id, mode) DO UPDATE SET version = EXCLUDED.version, state = 'on',"
         " chosen_by = EXCLUDED.chosen_by, way = EXCLUDED.way, op_id = EXCLUDED.op_id,"
         " origin_task = EXCLUDED.origin_task, changed_at = EXCLUDED.changed_at, changed_by = EXCLUDED.changed_by,"
-        " reason = NULL, driver_state = NULL",
+        " reason = NULL, driver_state = EXCLUDED.driver_state",
         (
             task.id,
             mode.name,
@@ -143,6 +166,7 @@ def switch_on(
             choice.origin_task,
             now,
             actor.id,
+            _resumed(connection, task.id, mode.name, now),
         ),
     )
     audit(

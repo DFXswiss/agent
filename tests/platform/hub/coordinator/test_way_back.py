@@ -11,8 +11,11 @@ from unittest.mock import ANY
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
+from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.coordinator import machine, routes, store, withdraw
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.modes import routes as mode_routes
@@ -28,8 +31,10 @@ from tests.platform.hub.coordinator.test_coordinator import (
     NUMBER,
     REPO,
     _another,
+    _checks,
     _driver,
     _ended,
+    _helper,
     _jobs,
     _main_sessions,
     _now,
@@ -115,6 +120,15 @@ def _leave(ops: Ops, task: str, way: str) -> None:
         assert _withdraw(ops) == 1
     else:
         _off(ops, task)
+
+
+def _mode_on(ops: Ops, task: str) -> None:
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+
+
+def _ordered(ops: Ops, job: str = "review_1") -> int:
+    """How often the machine ordered the job, for whichever task."""
+    return len([row for row in audit_rows(ops.desk, "task.mode_driver") if row[3].get("job") == job])
 
 
 WAYS = pytest.mark.parametrize("way", ["setting", "person"])
@@ -216,6 +230,28 @@ def test_a_held_task_is_tried_again_and_one_failure_stops_no_other(
     assert _withdraw(ops) == 2
 
 
+def test_a_busy_audit_lock_is_tried_again_and_is_no_failure(
+    ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Every writer of an audit row holds the global audit lock until its commit. Red on the old state: the enrolment
+    and the withdrawal took it for a failure of the task, and the withdrawal waited for the next pass."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    with transaction(ops.hub.pool) as holder:
+        wait_audit_lock(holder)
+        assert _enrol(ops) == 0
+    assert _enrol(ops) == 1
+    lead(ops.desk, enabled=False)
+    with transaction(ops.hub.pool) as holder:
+        wait_audit_lock(holder)
+        assert _withdraw(ops) == 0
+    assert woken == [(withdraw.JOB, withdraw.RETRY_SECONDS)]
+    assert f"task={task} failed" not in caplog.text
+    assert _modes(ops, task) == [("coordinator", "on", "hub")]
+    assert _withdraw(ops) == 1
+
+
 def test_a_setting_that_is_on_again_under_the_task_s_row_withdraws_nothing(ops: Ops) -> None:
     task, _session_id = ops.session()
     _pull(ops, task)
@@ -276,6 +312,54 @@ def test_a_delivered_job_ends_without_a_second_review_or_a_merge(ops: Ops, way: 
     assert _driver(ops, task) == kept
     assert len(audit_rows(ops.desk, "task.mode_driver")) == audited
     assert _jobs(ops) == []
+
+
+def test_a_review_that_still_runs_is_not_ordered_again_when_the_setting_is_back_on(ops: Ops) -> None:
+    """The setting off and on while the helper of the delivered Review 1 works. Red on the old state: the enrolment
+    cleared the driver state, so the machine ordered a second Review 1, counted the rounds from zero and forgot that
+    the head's conflict had its job."""
+    task, session, _repo, now = _driven(ops)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    _helper(ops, session, now + SECOND)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s",
+        Jsonb({"rounds": 3, "conflict_given": True}),
+        task,
+    )
+    kept = _driver(ops, task)
+    _leave(ops, task, "setting")
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _driver(ops, task) == kept
+    for minutes in (1, 2 * int(machine.REVIEW_IDLE.total_seconds() // 60)):
+        _sweep(ops, now + timedelta(minutes=minutes))
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (str(state.order.id), state.rounds) == (job["id"], 3)
+    assert _jobs(ops) == []
+    assert _ordered(ops) == 1
+
+
+def test_a_job_no_session_got_is_ordered_anew_when_the_setting_is_back_on(ops: Ops) -> None:
+    task, session, _repo, now = _driven(ops)
+    [before] = _jobs(ops)
+    _leave(ops, task, "setting")
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _jobs(ops) == []  # the job from before is never listed again
+    _sweep(ops, now + timedelta(minutes=1))
+    [after] = _jobs(ops)
+    assert after["id"] != before["id"]
+    assert _post(ops, before["id"], session).status_code == 404
+
+
+def test_a_person_s_switch_off_and_on_starts_the_machine_over(ops: Ops) -> None:
+    task, _session_id, _repo, _at = _driven(ops)
+    _off(ops, task)
+    _mode_on(ops, task)
+    assert not _driver(ops, task)
 
 
 # ------------------------------------------------------------------------------------------------- the guard
@@ -410,8 +494,7 @@ def test_the_new_driving_task_orders_no_second_review_of_the_head(
     assert given is not None
     assert (taken.step, taken.order, taken.head) == ("review_1", given, HEAD)
     assert _jobs(ops) == []
-    ordered = [row for row in audit_rows(ops.desk, "task.mode_driver") if row[3].get("job") == "review_1"]
-    assert len(ordered) == 1
+    assert _ordered(ops) == 1
     if how == "responsible":
         left = _driver(ops, driving)
         assert (left["step"], left.get(store.OTHERS)) == ("start", None)  # dropped once the new task holds it
@@ -465,6 +548,141 @@ def test_a_pull_request_beside_the_task_s_newest_is_taken_over_too(ops: Ops, sha
     assert state[store.OTHERS][store.key_of(REPO, NUMBER)]["order"]["id"] == job["id"]
 
 
+def _first_review(ops: Ops, driving: str, repo: str) -> tuple[datetime, dict[str, Any]]:
+    """The machine drives the pull request for `driving`, whose session got Review 1: the pass's time and the job."""
+    _set(ops, repo, responsible_task=driving)
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], job["session_id"]).status_code == 200
+    _turn(ops, job["session_id"])
+    return now, job
+
+
+def _reopened(ops: Ops, task: str, repo: str) -> None:
+    ops.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", task)
+    _set(ops, repo, responsible_task=task)
+
+
+@pytest.mark.parametrize("first", [True, False], ids=["the older task reopened", "the newer task reopened"])
+def test_a_reopened_task_goes_on_from_the_newest_state(ops: Ops, shared: tuple[str, str, str], *, first: bool) -> None:
+    """The other task drove the head to Review 2 while this one was closed. Red on the old state: the reopened task went
+    on from its own old state and ordered a second Review 2 of the same head."""
+    older, newer, repo = shared
+    driving, taking = (older, newer) if first else (newer, older)
+    now, _job = _first_review(ops, driving, repo)
+    _hand_over(ops, "closed", driving=driving, taking=taking, repo=repo)
+    later = now + timedelta(minutes=1)
+    [(session,)] = ops.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s", taking)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now + SECOND, record=(taking, session))
+    _checks(ops, repo, "success", built=later)
+    _sweep(ops, later)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).status_code == 200
+    _turn(ops, session)
+    given = _state(ops, taking).order
+    assert given is not None
+    assert (given.kind, str(given.id)) == ("review_2", job["id"])
+    _reopened(ops, driving, repo)
+    for seconds in (1, 2):
+        _sweep(ops, later + seconds * SECOND)
+    assert _state(ops, driving).order == given
+    assert _state(ops, taking).order is None
+    assert _jobs(ops) == []
+    assert (_ordered(ops), _ordered(ops, "review_2")) == (1, 1)
+
+
+@pytest.mark.parametrize("how", ["off", "setting", "closed"])
+def test_the_guard_leaves_a_pull_request_the_hub_drives_for_another_task(
+    ops: Ops, shared: tuple[str, str, str], how: str
+) -> None:
+    """The responsible task left the mode or is closed, and the hub drives its pull request for the other one. Red on
+    the old state: the guard told the first task that it leads the pull request itself, or opened it again, beside the
+    jobs of the hub. Once the other task leaves the mode too, the guard answers."""
+    other, responsible, repo = shared  # the guard reads the responsible task from the links: the newest title's
+    _first_review(ops, responsible, repo)
+    _out(ops, how, responsible, other, repo)
+    later = _now(ops) + LATER
+    for at in (_now(ops) + 3 * SECOND, later, later + guard.REPEAT_AFTER):
+        assert _guard(ops, at) == {"left": 1}
+    assert _notices(ops) == []
+    closed = "SELECT state = 'closed' FROM hub.task WHERE id = %s"
+    assert ops.desk.rows(closed, responsible) == [(how == "closed",)]
+    _off(ops, other)
+    at = later if how == "closed" else _now(ops) + 3 * SECOND
+    assert _guard(ops, at) == ({"start": 1} if how == "closed" else {"notice": 1})
+
+
+def _out(ops: Ops, how: str, driving: str, taking: str, repo: str) -> None:
+    """The task leaves the machine: a person or the setting ends its mode, or it is closed."""
+    if how == "setting":
+        ops.desk.execute("UPDATE hub.task_mode SET way = 'hub' WHERE task_id = %s", driving)
+        _leave(ops, driving, "setting")
+    else:
+        _hand_over(ops, how, driving=driving, taking=taking, repo=repo)
+
+
+def test_a_notice_waits_while_the_hub_drives_for_another_task(ops: Ops, shared: tuple[str, str, str]) -> None:
+    """Ordered while nobody was in the mode, and not handed yet when the hub leads the pull request for the other."""
+    other, responsible, repo = shared
+    _first_review(ops, responsible, repo)
+    _off(ops, other)
+    _off(ops, responsible)
+    assert _guard(ops, _now(ops) + 3 * SECOND) == {"notice": 1}
+    [notice] = _notices(ops)
+    _mode_on(ops, other)
+    assert _notices(ops) == []
+    _off(ops, other)
+    assert [item["id"] for item in _notices(ops)] == [notice["id"]]
+
+
+@pytest.mark.parametrize(
+    ("own", "other", "guarded", "reviews"),
+    [
+        ("on", True, "left", 1),
+        ("on", False, "left", 1),
+        ("off", True, "left", 1),
+        ("off", False, "notice", 2),  # a person's switch-off and on starts the machine over
+        ("setting", True, "left", 1),
+        ("setting", False, "notice", 1),
+        ("closed", True, "left", 1),
+        ("closed", False, "start", 1),
+    ],
+)
+def test_exactly_one_leads_whatever_happens_to_the_responsible_task(
+    ops: Ops, shared: tuple[str, str, str], own: str, guarded: str, reviews: int, *, other: bool
+) -> None:
+    """The responsible task stays in the mode, leaves it by a person or the setting, or is closed, with another task in
+    the mode for the pull request or without one; then it comes back. The machine leads for one task or the guard does,
+    never both and never nobody, and Review 1 is ordered once."""
+    second, task, repo = shared
+    if not other:
+        _off(ops, second)
+    now, job = _first_review(ops, task, repo)
+    given = _state(ops, task).order
+    if own != "on":
+        _out(ops, own, task, second, repo)
+    _sweep(ops, now + timedelta(minutes=1))
+    taken = other and own != "on"
+    assert _state(ops, second).order == (given if taken else None)
+    assert _guard(ops, _now(ops) + LATER) == {guarded: 1}
+    assert _ordered(ops) == 1
+    if own == "off":
+        _mode_on(ops, task)
+    elif own == "setting":
+        lead(ops.desk)
+    elif own == "closed":
+        _reopened(ops, task, repo)
+    for minutes in (2, 3):
+        _sweep(ops, now + timedelta(minutes=minutes))
+    back = _state(ops, task).order
+    assert back is not None
+    assert (back.kind, str(back.id) == job["id"]) == ("review_1", reviews == 1)
+    assert _state(ops, second).order is None
+    assert _ordered(ops) == reviews
+    assert _guard(ops, _now(ops) + 2 * LATER) == {"left": 1}
+
+
 def _set_one(ops: Ops, repo: str, number: int, task: str) -> None:
     ops.desk.execute(
         "UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s AND number = %s", task, repo, number
@@ -503,3 +721,50 @@ def test_what_the_machine_hands_over(kind: str, *, delivered: bool, kept: bool, 
         assert (after.step, after.order, after.conflict_given) == (machine.OBSERVE, None, False)
     assert (after.head, after.rounds) == (HEAD, rounds)
     assert machine.handed_over(after, now + SECOND) == after  # kept and taken over: decided twice, changed once
+
+
+@pytest.mark.parametrize(
+    ("kind", "delivered", "kept", "conflict"),
+    [
+        (machine.REVIEW_1, True, True, True),
+        (machine.FIX_REVIEW, True, True, True),  # the same session may still work on it
+        (machine.CONFLICT, True, True, True),
+        (machine.REVIEW_1, False, False, True),  # the conflict had a job of its own before
+        (machine.CONFLICT, False, False, False),  # no session got it: the head's conflict is to be ordered
+    ],
+)
+def test_what_the_hub_goes_on_from(kind: str, *, delivered: bool, kept: bool, conflict: bool) -> None:
+    """`store.resumed`: the task's own pull request, one kept beside it and a hand-back."""
+    before, now = (datetime.fromisoformat(f"2026-12-31T0{hour}:00:00+00:00") for hour in (8, 9))
+    state = _held(kind, delivered=delivered)
+    stored, back = state.json(before), {"step": "handed_back", "order": None}
+    key = store.key_of(REPO, NUMBER + 1)
+    after = store.resumed({**stored, store.OTHERS: {key: stored, "link:1:tag": back}}, now)
+    others = after.pop(store.OTHERS)
+    assert others == {key: after, "link:1:tag": back}
+    assert after["at"] == stored["at"]  # it never looks newer than what another task did since
+    assert (after == stored) is kept
+    found = machine.State.of(after)
+    assert (found.order == (state.order if kept else None), found.conflict_given) == (True, conflict)
+    assert store.resumed({}, now) == {}
+
+
+def test_the_newest_state_of_a_pull_request_counts() -> None:
+    """`store._of_other` and `store._kept_as`, for a pull request beside the task's newest."""
+    early, late, now = (datetime.fromisoformat(f"2026-12-31T0{hour}:00:00+00:00") for hour in (8, 9, 10))
+    key, head = store.key_of(REPO, NUMBER), SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
+    first, second = _held(machine.REVIEW_1, delivered=True), _held(machine.REVIEW_2, delivered=True)
+    found: Any = head
+    old, new = {key: first.json(early)}, {key: second.json(late)}
+    assert store._of_other(found, old, new, now) == (second, True, True)
+    assert store._of_other(found, new, old, now) == (second, True, False)
+    assert store._of_other(found, old, old, now) == (first, True, False)  # as old: the task's own
+    assert store._of_other(found, {}, old, now) == (first, True, True)
+    assert store._of_other(found, {}, {}, now) == (machine.State(), False, False)
+    found = SimpleNamespace(repo=REPO, number=NUMBER, head=NEXT_HEAD)
+    assert store._of_other(found, old, new, now) == (first, True, False)  # a state of another head
+    taken = store.Decision(key, {}, second, second, taken=True)
+    assert store._kept_as(taken, old, now) == second.json(now)
+    assert store._kept_as(store.Decision(key, {}, first, first), old, now) == old[key]
+    waits = store.Decision(key, {}, first, second, at=format_time(early))
+    assert store._kept_as(waits, old, now) == {**second.json(now), "at": format_time(early)}

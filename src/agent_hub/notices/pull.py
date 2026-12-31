@@ -32,7 +32,7 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
-from agent_hub.coordinator.store import left_to_task
+from agent_hub.coordinator.store import driven_by_other, left_to_task
 from agent_hub.errors import HubError
 from agent_hub.features import OPEN_PULL_GUARD, RECORDS_DECIDE, Switches
 from agent_hub.records import kinds
@@ -64,15 +64,17 @@ _OPEN = (
     + " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
     " AND m.state = 'on' AND NOT "
     + left_to_task(task="o.task_id", repo="r.full_name", repo_id="o.repo_id", number="o.number")
-    + ") AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    + ") AND NOT "
+    + driven_by_other(task="o.task_id", repo="r.full_name", repo_id="o.repo_id", number="o.number")
+    + " AND s.id =(SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
     " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
 )
 """The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
 (module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
 (`agent_hub.personwaits`) and its task is not in the working mode
 `coordinator`, or the hub gives this pull request no job (`agent_hub.coordinator.store.left_to_task`: handed back, or a
-head without a change; read only for a task in the mode) - an order that no longer holds is never handed (ADR-1517
-section 3).
+head without a change; read only for a task in the mode), and the hub drives the pull request for no other task
+(`driven_by_other`) - an order that no longer holds is never handed (ADR-1517 section 3).
 Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
 never read (the index `core_pull_order_open` by session)."""
 _HANDED = (

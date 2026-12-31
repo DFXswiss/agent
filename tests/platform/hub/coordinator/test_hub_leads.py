@@ -603,7 +603,7 @@ def test_auto_fix_leaves_a_conflict_to_the_machine_only_while_the_workgroup_lead
 
     def leading() -> bool:
         with transaction(ops.hub.pool) as connection:
-            return store.leading(connection, UUID(task), pull_id)
+            return store.leading(connection, pull_id)
 
     lead(ops.desk)
     _sweep(ops, _now(ops))
@@ -625,7 +625,7 @@ def test_a_conflict_the_machine_ordered_while_leading_is_never_ordered_again_by_
 
     def leading() -> bool:
         with transaction(ops.hub.pool) as connection:
-            return store.leading(connection, UUID(task), pull_id)
+            return store.leading(connection, pull_id)
 
     lead(ops.desk)
     _sweep(ops, _now(ops))

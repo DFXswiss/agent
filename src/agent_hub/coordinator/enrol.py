@@ -26,9 +26,10 @@ task is responsible for has nobody.
 
 The mode is recorded with the way `hub` and the task's owner as its chooser, audited `task.mode_on` with the hub as its
 actor, and the task's devices are told as for every other change of a mode (`modes.choice.announce`). At most `LIMIT`
-tasks per pass, each in a transaction of its own that only tries the task's row (`FOR NO KEY UPDATE NOWAIT`) and reads
-the pull request again under it: no request waits for this job (ADR-1191 section 3). A task whose row another
-transaction holds, or whose switch fails, is left for the next pass; the failure is logged with the task's ID.
+tasks per pass, each in a transaction of its own that only tries the global audit lock and the task's row (`FOR NO KEY
+UPDATE NOWAIT`) and reads the pull request again under them: no request waits for this job (ADR-1191 section 3). While
+another transaction holds either lock, or when the switch fails, the task is left for the next pass; the failure is
+logged with the task's ID. A task the hub took back goes on from its kept driver state (`modes.switch_on`).
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld
 from agent_hub.db.pool import transaction
 from agent_hub.modes import catalog, choice
 from agent_hub.modes import store as modes
@@ -51,8 +53,6 @@ from . import hubleads, store
 LOG = logging.getLogger("agent_hub.coordinator")
 LIMIT = 20
 MONITOR = "monitor"
-ENDED_BY_HUB = (modes.CHOOSER_LEFT, modes.HUB_LEADS_OFF)
-"""The reasons of a mode the hub switched off itself: no person's no, so the hub takes the task again."""
 _WANTED = (
     "SELECT DISTINCT t.id FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " JOIN hub.task t ON t.id = p.responsible_task"
@@ -73,7 +73,8 @@ _ONE = _WANTED.format(task=" AND t.id = %(task)s")
 
 
 def _params(limit: int, task: UUID | None = None) -> dict[str, Any]:
-    return {"mode": store.MODE, "ended": list(ENDED_BY_HUB), "monitor": MONITOR, "limit": limit, "task": task}
+    ended = list(modes.ENDED_BY_HUB)
+    return {"mode": store.MODE, "ended": ended, "monitor": MONITOR, "limit": limit, "task": task}
 
 
 def wanted(connection: store.Connection, limit: int = LIMIT) -> list[UUID]:
@@ -109,7 +110,7 @@ def enrol(context: Any) -> int:
         effects = Effects()
         try:
             changed += _switch_on(context, task_id, mode, effects)
-        except psycopg.errors.LockNotAvailable:  # another transaction holds the task: the next pass takes it
+        except (AuditHeld, psycopg.errors.LockNotAvailable):  # the audit lock or the task is held: the next pass
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others
             LOG.exception("coordinator.enrol task=%s failed", task_id)

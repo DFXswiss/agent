@@ -15,7 +15,10 @@ responsible task: a reviewer is not the author.
    a closed task, whose mode stays on its row, so the mode of a closed task counts for nothing) - unless the hub handed
    this pull request back to the task (ADR-1417 addendum "The hand-back", `agent_hub.coordinator.store.handed_back`):
    from then on the task counts as a normal one for it - or its head adds nothing to its base, so the hub gives it no
-   job (`agent_hub.coordinator.store.left_to_task`): a session that stopped before its first push is told as any other;
+   job (`agent_hub.coordinator.store.left_to_task`): a session that stopped before its first push is told as any other.
+   The hub also drives it for another open task in the mode that opened it or is named by its title, once the
+   responsible task is closed or out of the mode (`agent_hub.coordinator.store.driven_by_other`): then that task's
+   session has the hub's jobs, so the responsible task is neither told that it leads the pull request nor reopened;
 3. an agent of the task works: a session of any depth in a running state (`completion.RUNNING`), or an operation the
    task's session waits for (`accepted`, `executing`);
 4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
@@ -120,7 +123,8 @@ supervision woke a session for (rule 5): a session whose turn has ended is told 
 itself (`agent_hub.notices.pull`). A task that is closed or whose session ended gets its new session without waiting for
 `REPEAT_AFTER`; `GUARD_AFTER` holds there. An order made or handed since the mode went off ends that, so it is once per
 pull request and switch-off, and rule 3 still holds first: work that runs, a review of a delivered job for example, ends
-before the notice comes.
+before the notice comes. So does rule 2: while the hub drives the pull request for another task, nobody is told, and the
+word is still owed once that task leaves the mode or is closed.
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -222,10 +226,12 @@ _BUSY = (
     " OR (EXISTS (SELECT 1 FROM hub.task_mode m JOIN hub.task t ON t.id = m.task_id WHERE m.task_id = %(task)s"
     " AND m.mode = %(mode)s AND m.state = 'on' AND t.state <> 'closed') AND NOT "
     + coordinator.left_to_task(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
-    + ")"
+    + ") OR "
+    + coordinator.driven_by_other(task="%(task)s", repo="%(repo)s", repo_id="%(repo_id)s", number="%(number)s")
 )
 """Rules 2 and 3 (module docstring): an open task in the working mode `coordinator` is left to its hub unless the hub
-gives this pull request no job (`agent_hub.coordinator.store.left_to_task`)."""
+gives this pull request no job (`agent_hub.coordinator.store.left_to_task`), and so is any task while the hub drives the
+pull request for another one (`driven_by_other`)."""
 _LEFT_BY_HUB = (
     "SELECT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = %(task)s AND m.mode = %(mode)s AND m.state = 'off'"
     " AND ((m.driver_state ->> 'repo' = %(repo)s AND m.driver_state ->> 'number' = %(number)s::text)"
@@ -621,9 +627,9 @@ def _unlocked(connection: Connection, pull: Pull | None, now: datetime) -> Step 
 def _held(
     connection: Connection, task: TaskRow, now: datetime, pull: Pull
 ) -> tuple[Step | None, tuple[Any, ...] | None]:
-    """Why the task is left alone (rules 2 to 4; rule 2 only for an open task and not for a pull request the task
-    handed back, rules 3 and 4 for a closed one too), else None; and its newest main session `(id, state, device, time
-    of its newest transition)` (None without one)."""
+    """Why the task is left alone (rules 2 to 4; the task's own mode counts only while it is open and not for a pull
+    request it handed back, another task the hub drives the pull request for and rules 3 and 4 for a closed one too),
+    else None; and its newest main session `(id, state, device, time of its newest transition)` (None without one)."""
     named = {"repo": pull.repo, "repo_id": pull.repo_id, "number": pull.number}
     busy = connection.execute(
         _BUSY,

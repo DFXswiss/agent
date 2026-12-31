@@ -69,8 +69,10 @@
   resting session (`agent_hub.earlystop.store.pending`) its turn counts as not ended, so the next job waits for it
   (`continuing`).
 
-A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
-and the machine no longer runs.
+`off` keeps the driver state and the machine no longer runs. An `on` after a person's `off` clears it
+(`agent_hub.modes.store.switch_on`), so the machine starts over; after the hub's own `off` (`hub_leads_off`,
+`chooser_left`) the machine goes on from it (`resumed`). Of the states several tasks keep of one pull request at its
+present head the newest by its time counts (`_taken_over`).
 """
 
 from __future__ import annotations
@@ -205,6 +207,22 @@ def left_to_task(*, task: str, repo: str, repo_id: str, number: str) -> str:
     return (
         f"({handed_back(task=task, repo=repo, repo_id=repo_id, number=number)} OR EXISTS (SELECT 1"
         f" FROM hub.core_pull lp WHERE lp.repo_id = {repo_id} AND lp.number = {number} AND {unchanged('lp')}))"
+    )
+
+
+def driven_by_other(*, task: str, repo: str, repo_id: str, number: str) -> str:
+    """The SQL condition that the machine drives the open core pull request `(repo_id, number)` (its repository's name
+    `repo`) for another task than `task`: an open task in the mode with a link of `_TASK_LINK` to it that the hub gives
+    its jobs (`left_to_task`) - where there is one, `SOLE` lets one of them drive. The pull request then has its leader,
+    whatever the mode of its responsible task says, so ADR-1517's guard (its rule 2 and the listing of its notices) and
+    the supervision wake no session of `task` for it. The aliases are no aliases of an outer query. Not a format
+    string."""
+    kept = left_to_task(task="bt.task_id", repo=repo, repo_id=repo_id, number=number)
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull_task bt JOIN hub.task b ON b.id = bt.task_id"
+        f" JOIN hub.task_mode bm ON bm.task_id = bt.task_id AND bm.mode = '{MODE}' AND bm.state = 'on'"
+        f" WHERE bt.repo_id = {repo_id} AND bt.number = {number} AND bt.task_id <> {task}"
+        f" AND (bt.role = 'created' OR bt.source = 'title') AND b.state <> 'closed' AND NOT {kept})"
     )
 
 
@@ -569,17 +587,19 @@ _LEADING = (
     " FROM hub.task_mode tm JOIN hub.task lt ON lt.id = tm.task_id"
     " JOIN hub.core_pull_task ct ON ct.task_id = tm.task_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
-    f" WHERE tm.task_id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND p.id = %s"
-    f" AND {_TASK_LINK}{UNHANDED}{SOLE} LIMIT 1"
+    f" WHERE p.id = %s AND tm.mode = '{MODE}' AND tm.state = 'on' AND lt.state <> 'closed' AND {_TASK_LINK}{UNHANDED}"
+    " ORDER BY (tm.task_id = p.responsible_task) IS TRUE DESC, tm.task_id DESC LIMIT 1"
 )
-"""The task is in the mode and the machine drives exactly this pull request for it: the driver state, the pull
-request's name and head, whether the machine gives it no conflict job now, since its head has no change, and whether
-the hub leads the pull requests of the task's workgroup (`hubleads`; `leading`)."""
+"""The task the machine drives exactly this pull request for, by the rule of `SOLE`: of the open tasks in the mode the
+responsible one, else the newest. Its driver state, the pull request's name and head, whether the machine gives it no
+conflict job now, since its head has no change, and whether the hub leads the pull requests of the task's workgroup
+(`hubleads`; `leading`)."""
 
 
-def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
+def leading(connection: Connection, pull_id: UUID) -> bool:
     """Whether auto-fix leaves the conflict of the pull request (`hub.core_pull.id`) to the machine (`_LEADING`,
-    `agent_hub.autofix.store`, one statement). While the hub leads the pull requests of the task's workgroup: the
+    `agent_hub.autofix.store`, one statement), whichever task the machine drives it for: it need not be the responsible
+    one, which may be out of the mode. While the hub leads the pull requests of the driving task's workgroup: the
     machine orders it for the task, or it was ordered on this head already (`machine.conflict_ordered`) - never a
     second time, whatever the machine's question says since; a head the machine gives no conflict job - without a
     change, or asked about for a reason a conflict does not end (`machine.asks_on`) - stays auto-fix's. Whatever the
@@ -587,7 +607,7 @@ def leading(connection: Connection, task_id: UUID, pull_id: UUID) -> bool:
     (`machine.conflict_ordered_led`), so switching the setting off never brings a second order of it. Every other
     conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led,
     stays auto-fix's, as before."""
-    row = connection.execute(_LEADING, (task_id, pull_id)).fetchone()
+    row = connection.execute(_LEADING, (pull_id,)).fetchone()
     if row is None:
         return False
     stored, repo, number, head, idle, leads = row
@@ -1843,22 +1863,45 @@ def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
     return found, {key: value for key, value in found.items() if key not in handed}, handed
 
 
-def _swapped(
-    before: machine.State, read: machine.Facts | None, kept: Kept, now: datetime
-) -> tuple[machine.State, bool]:
-    """The state to decide the task's newest pull request from, and whether a newer pull request became the task's:
-    the one before keeps its own state among the others (`kept`, changed in place), and a pull request kept there
-    before goes on from its own, any other one starts from its own empty state - its rounds are its own, never those
-    of the pull request before (the addendum "Every open pull request"); a closed one too: its carried runs count for
-    its merged head (`carry.covered`)."""
-    if read is None or (before.repo, before.number) == (read.repo, read.number):
-        return before, False
-    if before.number is not None:
-        kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
+def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The driver state the machine goes on from when the hub leads the task's pull requests again after it had ended
+    the mode itself (`agent_hub.modes.store.switch_on`): what it knows of each pull request stays, so a review that
+    still runs is not ordered a second time, and only a job no session got yet is withdrawn (`machine.handed_over`,
+    `same`). Each state keeps its time (`_at`), so one another task drove further meanwhile is still the newer one
+    (`_taken_over`). The hand-backs stay as they are."""
+
+    def again(value: dict[str, Any]) -> dict[str, Any]:
+        state = machine.State.of(value)
+        after = machine.handed_over(state, now, same=True)
+        return value if after == state else {**after.json(now), "at": _at(value)}
+
+    own = dict(stored)
+    others_kept, pulls, _handed_backs = _others_of(own)
+    kept = {**others_kept, **{key: again(value) for key, value in pulls.items()}}
+    return {**(again(own) if own else own), **({OTHERS: kept} if kept else {})}
+
+
+def _at(value: Mapping[str, Any]) -> str:
+    """The time of a kept state (`machine.State.json`): when the machine last decided a change of it. Its text compares
+    as the time does (`format_time`); empty for a state without one, which is the oldest."""
+    return str(value.get("at") or "")
+
+
+def _swapped(stored: dict[str, Any], read: machine.Facts | None, kept: Kept) -> tuple[dict[str, Any], bool]:
+    """The kept state to decide the task's newest pull request from, and whether a newer pull request became the task's:
+    the one before keeps its own state among the others as it is (`kept`, changed in place), and a pull request kept
+    there before goes on from its own, any other one starts from its own empty state - its rounds are its own, never
+    those of the pull request before (the addendum "Every open pull request"); a closed one too: its carried runs count
+    for its merged head (`carry.covered`)."""
+    repo, number = stored.get("repo"), stored.get("number")
+    if read is None or (repo, number) == (read.repo, read.number):
+        return stored, False
+    if number is not None:
+        kept[key_of(cast(str, repo), number)] = stored
     earlier = kept.pop(key_of(read.repo, read.number), None)
-    if earlier is None and before.number is None:
-        return before, False
-    return (machine.State.of(earlier) if earlier is not None else machine.State()), True
+    if earlier is None and number is None:
+        return stored, False
+    return earlier or {}, True
 
 
 _KEPT_ELSEWHERE = (
@@ -1869,72 +1912,98 @@ _KEPT_ELSEWHERE = (
     " CROSS JOIN LATERAL (SELECT CASE WHEN om.driver_state ->> 'repo' = r.full_name"
     f" AND om.driver_state ->> 'number' = ct.number::text THEN om.driver_state - '{OTHERS}'"
     f" ELSE om.driver_state -> '{OTHERS}' -> (r.full_name || '#' || ct.number) END AS state) s"
-    " WHERE ct.task_id = %(task)s AND r.full_name = %(repo)s AND ct.number = %(number)s AND p.state = 'open'"
-    " AND s.state ->> 'head' = p.head_sha AND p.head_sha = %(head)s"
+    " WHERE ct.task_id = %(task)s AND p.state = 'open' AND s.state ->> 'head' = p.head_sha"
 )
-"""The states other tasks keep of an open pull request of the task at exactly its present head, also a task that is
-closed or left the mode, by the index `core_pull_task_pull`."""
-_TAKEN_OVER = "SELECT s.state" + _KEPT_ELSEWHERE + " ORDER BY s.state ->> 'at' DESC LIMIT 1"
+"""The states other tasks keep of the open pull requests of the task at exactly their present head, also a task that is
+closed or left the mode, by the indexes `core_pull_task_task` and `core_pull_task_pull`."""
+_ELSEWHERE = (
+    "SELECT DISTINCT ON (r.full_name, ct.number) r.full_name, ct.number, s.state"
+    + _KEPT_ELSEWHERE
+    + " ORDER BY r.full_name, ct.number, coalesce(s.state ->> 'at', '') DESC"
+)
+"""The newest of them for each pull request (`_elsewhere`)."""
 _AWAITED = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.core_repo r ON r.id = ct.repo_id"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number WHERE ct.task_id = %(task)s"
     " AND r.full_name = %(repo)s AND ct.number = %(number)s AND p.state = 'open' AND p.head_sha = %(head)s"
     f" AND {_TASK_LINK}{UNHANDED} AND NOT (true{SOLE}))"
-    f" AND NOT EXISTS (SELECT 1{_KEPT_ELSEWHERE} AND om.state = 'on' AND o.state <> 'closed')"
+    f" AND NOT EXISTS (SELECT 1{_KEPT_ELSEWHERE} AND r.full_name = %(repo)s AND ct.number = %(number)s"
+    " AND om.state = 'on' AND o.state <> 'closed' AND coalesce(s.state ->> 'at', '') >= %(at)s)"
 )
-"""Another task drives the open pull request of the task now (`SOLE`) and has not taken its state over yet."""
+"""Another task drives the open pull request of the task now (`SOLE`) and has not taken its state over yet: an older one
+that task kept from an earlier time says nothing of it."""
 
 
-def _taken_over(connection: Connection, task_id: UUID, found: machine.Facts, now: datetime) -> machine.State | None:
-    """The state of a pull request the task drives for the first time, when another task drove it at this very head
-    before (`_TAKEN_OVER`; ADR-1417 addendum "The way back"): the newest one, handed over (`machine.handed_over`), so a
-    review of the head that was ordered is never ordered a second time for the new task. None without one."""
-    named = {"task": task_id, "repo": found.repo, "number": found.number, "head": found.head}
-    row = connection.execute(_TAKEN_OVER, named).fetchone()
-    return None if row is None else machine.handed_over(machine.State.of(row[0]), now)
+def _elsewhere(connection: Connection, task_id: UUID) -> Kept:
+    """The newest state another task keeps of each open pull request of the task at its present head, by `key_of`
+    (`_ELSEWHERE`), read once per decision."""
+    rows = connection.execute(_ELSEWHERE, {"task": task_id}).fetchall()
+    return {key_of(str(repo), int(number)): state for repo, number, state in rows}
 
 
-def _awaited(connection: Connection, task_id: UUID, state: machine.State) -> bool:
-    """The state of a pull request another task drives now waits for that task to take it over (`_AWAITED`): kept until
-    then, else the pass of this task, when it comes first, would drop what the other one is to go on from. A new head
-    ends it."""
-    named = {"task": task_id, "repo": state.repo, "number": state.number, "head": state.head}
+def _taken_over(
+    elsewhere: Kept, found: machine.Facts, own: Mapping[str, Any] | None, now: datetime
+) -> machine.State | None:
+    """The state of a pull request another task drove at this very head before (`elsewhere`; ADR-1417 addendum "The way
+    back"), handed over (`machine.handed_over`), so a review of the head that was ordered is never ordered a second time
+    for this task: for one the task drives for the first time, and for one it drove before while the other task drove it
+    further since, so its `own` kept state is the older one (`_at`). None without such a state."""
+    other = elsewhere.get(key_of(found.repo, found.number))
+    if other is None or other.get("head") != found.head or (own and _at(other) <= _at(own)):
+        return None
+    return machine.handed_over(machine.State.of(other), now)
+
+
+def _awaited(connection: Connection, task_id: UUID, value: Mapping[str, Any]) -> bool:
+    """The kept state `value` of a pull request another task drives now waits for that task to take it over
+    (`_AWAITED`): kept until then, else the pass of this task, when it comes first, would drop what the other one is to
+    go on from. A new head ends it."""
+    named = {"task": task_id, "at": _at(value), **{key: value.get(key) for key in ("repo", "number", "head")}}
     return bool(cast(tuple[bool], connection.execute(_AWAITED, named).fetchone())[0])
 
 
 def _begun(
     connection: Connection,
     task_id: UUID,
-    before: machine.State,
+    stored: dict[str, Any],
     read: machine.Facts | None,
     *,
     kept: Kept,
+    elsewhere: Kept,
     now: datetime,
 ) -> tuple[machine.State, bool]:
-    """The state the task's newest pull request is decided from, and whether it is another one than the kept one: after
-    `_swapped`, when the pull request changed hands, the one of the task that drove it before (`_taken_over`), or, for a
-    task that has none left because another one drives its last one, the start - its state goes among the others
-    (`kept`, changed in place) until it is taken over."""
-    before, swapped = _swapped(before, read, kept, now)
+    """The state the task's newest pull request is decided from, and whether it is another one than the kept one
+    `stored`: after `_swapped`, when the pull request changed hands, the one of the task that drove it before
+    (`_taken_over`), or, for a task that has none left because another one drives its last one, the start - its state
+    goes among the others (`kept`, changed in place) until it is taken over."""
+    value, swapped = _swapped(stored, read, kept)
+    before = machine.State.of(value)
     if read is not None:
-        taken = _taken_over(connection, task_id, read, now) if before.number is None else None
+        taken = _taken_over(elsewhere, read, value if before.number is not None else None, now)
         return (before, swapped) if taken is None else (taken, True)
-    if before.number is None or before.step == machine.CLOSED or not _awaited(connection, task_id, before):
+    if before.number is None or before.step == machine.CLOSED or not _awaited(connection, task_id, value):
         return before, swapped
-    kept[key_of(cast(str, before.repo), before.number)] = before.json(now)
+    kept[key_of(cast(str, before.repo), before.number)] = value
     return machine.State(), True
 
 
-def _of_other(
-    connection: Connection, task_id: UUID, found: machine.Facts, kept: Kept, *, now: datetime
-) -> tuple[machine.State, bool]:
-    """The state another open pull request of the task is decided from, and whether one was kept: the task's own, else
-    the one of the task that drove it before (`_taken_over`)."""
+def _of_other(found: machine.Facts, kept: Kept, elsewhere: Kept, now: datetime) -> tuple[machine.State, bool, bool]:
+    """The state another open pull request of the task is decided from, whether one was kept, and whether it is the one
+    of the task that drove it before (`_taken_over`) and not the task's own."""
     own = kept.get(key_of(found.repo, found.number))
-    if own is not None:
-        return machine.State.of(own), True
-    taken = _taken_over(connection, task_id, found, now)
-    return (machine.State(), False) if taken is None else (taken, True)
+    taken = _taken_over(elsewhere, found, own, now)
+    if taken is not None:
+        return taken, True, True
+    return machine.State.of(own), own is not None, False
+
+
+def _kept_as(item: Decision, stored_others: Kept, now: datetime) -> dict[str, Any]:
+    """What the driver state's `others` keeps of the decision: an unchanged state of the task's own as it is stored; one
+    kept for the task that drives the pull request now with its own time (`Decision.at`), so it never looks newer than
+    it is."""
+    if item.key in stored_others and item.after == item.before and not item.taken:
+        return stored_others[cast(str, item.key)]
+    return {**item.after.json(now), **({} if item.at is None else {"at": item.at})}
 
 
 def step(
@@ -1956,12 +2025,14 @@ def step(
     now = in_ms(now)
     stored: dict[str, Any] = dict(row[0] or {})
     stored_others, kept, handed = _others_of(stored)
-    before = machine.State.of(stored)
     read = facts(connection, task_id, switches, now, cast(UUID, row[2]), leads=(leads := bool(row[7])))
     task = TaskRow(*row[1:7])
     main = newest_main(connection, task_id)
     stored_keys = set(stored_others)
-    before, swapped = _begun(connection, task_id, before, None if read is None else read[0], kept=kept, now=now)
+    elsewhere = {} if read is None else _elsewhere(connection, task_id)
+    before, swapped = _begun(
+        connection, task_id, stored, None if read is None else read[0], kept=kept, elsewhere=elsewhere, now=now
+    )
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
     wakes = {"online_seconds": online_seconds, "effects": effects}
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
@@ -1972,13 +2043,15 @@ def step(
     # every other open pull request of the task: decided with its own state, its rows naming its number
     for found in others(connection, task_id, switches, now, read[0], leads=leads) if read is not None else ():
         key = key_of(found.repo, found.number)
-        was, known = _of_other(connection, task_id, found, kept, now=now)
+        was, known, taken = _of_other(found, kept, elsewhere, now)
         decided: machine.State | None = machine.decide(found, was, now, lambda: UUID(uuid7()))
         if not known:
             decided = first_seen(cast(machine.State, decided), found)
         if decided is not None:  # None: seen first while its session's turn runs, kept from a decision that judges it
             decisions.append(
-                Decision(key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided))
+                Decision(
+                    key, {"number": found.number}, was, decided, hidden=machine.hidden(found, decided), taken=taken
+                )
             )
     # every pull request the task takes part in that the machine gives no job for: one hand-back each, after the
     # machine's own decisions, so a job of the machine comes first (`_one_job`)
@@ -2000,7 +2073,7 @@ def step(
         _one_job(decisions, set(kept) | set(handed), running, busy | {cast(str, item.key) for item in held})
     )
     ended: list[Decision | None] = [
-        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state)
+        Decision(key, {"number": int(key.rpartition("#")[2])}, state, state, at=_at(kept[key]))
         if key in busy
         else _closed(connection, task_id, key, kept[key], switches=switches, now=now, leads=leads)
         for key, state in left.items()
@@ -2016,8 +2089,7 @@ def step(
         more, new = _rows(item.before, item.after, extra=item.extra, started=item.started)
         rows, told = rows + more, told or new
         if item.key is not None:
-            unchanged = item.key in stored_others and item.after == item.before
-            others_after[item.key] = stored_others[item.key] if unchanged else item.after.json(now)
+            others_after[item.key] = _kept_as(item, stored_others, now)
     if after == before and not swapped and others_after == stored_others and set(others_after) == stored_keys:
         return None
     base = after.json(now) if after != before or swapped or not stored else stored
@@ -2213,8 +2285,9 @@ def _behind(item: Decision) -> machine.State:
 class Decision:
     """One pull request's decision of a pass (`step`): its key in `others` (None: the task's newest), the extra of its
     audit rows (its `number`), its state before and after, for a place kept for a hand-back of this pass the key of
-    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`), and
-    whether stale facts hide its job from the device (`machine.hidden`)."""
+    that hand-back (`hand_backs`, `_followed`), whether the pass started a session for its job (`_one_wake`),
+    whether stale facts hide its job from the device (`machine.hidden`), whether the state before is another task's
+    (`_of_other`), and the time a state kept for another task keeps (`_closed`, `_kept_as`)."""
 
     key: str | None
     extra: dict[str, int]
@@ -2223,6 +2296,8 @@ class Decision:
     follows: str | None = None
     started: bool = False
     hidden: bool = False
+    taken: bool = False
+    at: str | None = None
 
 
 def _started(before: machine.State, after: machine.State) -> bool:
@@ -2302,8 +2377,8 @@ def _closed(
     repo, _, number = key.rpartition("#")
     pull = connection.execute(_ONE, (task_id, repo, int(number))).fetchone()
     was = machine.State.of(value)
-    if pull is None and was.step != machine.CLOSED and _awaited(connection, task_id, was):
-        return Decision(key, {"number": int(number)}, was, machine.handed_over(was, now))
+    if pull is None and was.step != machine.CLOSED and _awaited(connection, task_id, value):
+        return Decision(key, {"number": int(number)}, was, machine.handed_over(was, now), at=_at(value))
     if pull is None or pull[3] == "open":
         return None
     if was.step == machine.CLOSED:

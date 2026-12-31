@@ -18,9 +18,9 @@ With the mode off
 `PUT /v1/workgroups/{wg}/hub-leads` wakes the job after its commit (`agent_hub.coordinator.routes`), so no request waits
 for the tasks. The pass every `INTERVAL_SECONDS` is the safety net: for a wake a restart of the hub lost, and for a task
 `enrol` took in the moment the setting went off. A pass decides each task once, read in pages of `PAGE`, each in a
-transaction of its own that only tries the task's row and reads the setting again under it (ADR-1191 section 3). A task
-whose row another transaction holds is tried again after `RETRY_SECONDS`; one whose switch fails is logged with its ID
-and left for the next pass.
+transaction of its own that only tries the global audit lock and the task's row and reads the setting again under them
+(ADR-1191 section 3). A task is tried again after `RETRY_SECONDS` when another transaction holds either lock; one whose
+switch fails is logged with its ID and left for the next pass.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.audit.chain import AuditHeld
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
 from agent_hub.modes import choice
@@ -86,7 +87,7 @@ def run(context: Any) -> int:
         effects = Effects()
         try:
             switched = _switch_off(context, task_id, effects)
-        except psycopg.errors.LockNotAvailable:  # another transaction holds the task
+        except (AuditHeld, psycopg.errors.LockNotAvailable):  # another transaction holds the audit lock or the task
             held = True
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others

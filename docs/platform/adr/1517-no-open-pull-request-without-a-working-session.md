@@ -9,7 +9,7 @@ Amended by the ADR-1882 amendment of 2026-12-23: a head whose Review 2 names the
 Amended by the ADR-1882 second amendment of 2026-12-23: the same holds when a task of the pull request cannot start the preferred model at all, and a Review 2 due for such a pull request names the base's `review2_model` (`openpulls.store._unstartable`).
 Amended on 2026-12-27 (section 8): who a pull request waits for stands only in the hub, never as a label or a text on GitHub, and no session records a wait.
 Amended on 2026-12-28 (section 9): a head with a refused row of the test runs is told at once, with the rows and their reasons.
-Amended on 2026-12-31 (section 10): the mode `coordinator` of a closed task counts for nothing, and a pull request the hub no longer leads because the mode went off is ordered at once.
+Amended on 2026-12-31 (section 10): the mode `coordinator` of a closed task counts for nothing, a pull request the hub drives for another open task is left alone, and one the hub no longer leads because the mode went off is ordered at once.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -64,7 +64,7 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 
 - The text names the pull request and its head, asks the session to bring it to its finished state or close it with a reason, and says that it waits for no person (section 8).
 - It says that a refused subagent or work VM start is no reason to stop or to ask a person: the session asks again later and goes on with what does not need it.
-- An undelivered order is handed only while it still holds: its pull request is open at the ordered head, waits for no person (section 8) and its task is not in the working mode `coordinator`; an order that no longer holds is never handed.
+- An undelivered order is handed only while it still holds: its pull request is open at the ordered head, waits for no person (section 8) and the hub drives it neither for its task nor for another one in the working mode `coordinator` (section 10); an order that no longer holds is never handed.
 - Amended by the ADR-1417 addendum "The hand-back": an order of a task in the working mode `coordinator` that handed this pull request back still holds.
 - The device's report `delivered` is taken in any state of the session, since the session starts its turn with the prompt before the device reports it.
 - A runner of version 3 drops a notice of an unknown kind, so the runner of this release names the kind and the runner version becomes 4 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.MINIMUM`).
@@ -153,6 +153,8 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 ### 10. When the hub stops leading a pull request (2026-12-31)
 
 - The working mode `coordinator` counts only while the task is open: the hub drives nothing for a closed task, so its open pull request gets the start of section 2 also while the mode's row is still on.
+- While the hub drives the pull request for another open task in the mode, because the responsible one is closed or out of the mode, the guard leaves it alone (`coordinator.store.driven_by_other`) and hands no undelivered order of it.
+  So the responsible task is neither told that it leads nor opened again beside the hub's jobs; once the other task leaves the mode or is closed too, the rules here hold again.
 - When the mode goes off, the first order of each pull request the machine drove for the task waits neither for the ten minutes of section 2 nor for the hour of section 6 (`openpulls.store._left_by_hub`).
   Every other rule holds: a person's wait, a running session and a running operation still leave it alone.
 - The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.

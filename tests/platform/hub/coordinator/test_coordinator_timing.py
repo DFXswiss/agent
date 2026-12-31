@@ -39,6 +39,7 @@ from agent_hub.openpulls import store as guard
 from agent_hub.prflow.facts import time_limited
 from agent_hub.pulls import handoff
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import read_task
 from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -779,9 +780,9 @@ def test_the_way_back_stays_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
-    (`coordinator.withdraw`), the takeover of a state another task keeps and whether one is still awaited
-    (`store._taken_over`, `store._awaited`), and whether the hub stopped leading a pull request
-    (`openpulls.store._left_by_hub`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of workgroups that
+    (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
+    `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), and whether it
+    leads it for another task (`openpulls.store._held`), each in every one of `CALLS` calls: beside `ENROLLED` tasks of workgroups that
     lead, each with a driver state of `KEPT` other pull requests, `JOBS` of them with the measured pull request too."""
     task, _session_id = ops.session()
     repo = _pull(ops, task)
@@ -819,15 +820,23 @@ def test_the_way_back_stays_below_100_ms(
 
     def taken() -> None:
         with transaction(pool) as connection:
-            assert store._taken_over(connection, task_id, cast(Any, found), now) == state
+            elsewhere = store._elsewhere(connection, task_id)
+        assert store._taken_over(elsewhere, cast(Any, found), None, now) == state
 
     def awaited() -> None:
         with transaction(pool) as connection:
-            assert not store._awaited(connection, task_id, state)  # the others hold it already
+            assert not store._awaited(connection, task_id, state.json(now))  # the others hold it already
 
     def left() -> None:
         with transaction(pool) as connection:
             assert guard._left_by_hub(connection, pulled)
+
+    def held() -> None:
+        with transaction(pool) as connection:
+            row = cast(Any, read_task(connection, task_id))
+            step, _newest = guard._held(connection, row, now, pulled)
+        assert step is not None  # the hub drives it for one of the others
+        assert step.why == "working"
 
     def unchanged() -> None:
         return None
@@ -836,7 +845,7 @@ def test_the_way_back_stays_below_100_ms(
         (
             ("withdraw._PAGE", page, unchanged),
             ("withdraw._switch_off", switched, on_again),
-            ("store._taken_over", taken, unchanged),
+            ("store._elsewhere", taken, unchanged),
             ("store._awaited", awaited, unchanged),
         )
     )
@@ -846,7 +855,7 @@ def test_the_way_back_stays_below_100_ms(
     ops.desk.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", task, repo)
     with transaction(pool) as connection:
         pulled = cast(guard.Pull, guard.read_pull(connection, UUID(repo), NUMBER))
-    _timed((("openpulls._left_by_hub", left, unchanged),))
+    _timed((("openpulls._left_by_hub", left, unchanged), ("openpulls._held", held, unchanged)))
 
 
 WORKGROUPS = 10_000
@@ -860,12 +869,12 @@ OPERATIONS = 1_000
 """Ended operations of the measured task."""
 
 
-def _leading(pool: HubPool, task_id: UUID, pull_id: UUID, led: bool) -> None:
+def _leading(pool: HubPool, pull_id: UUID, led: bool) -> None:
     """Whether auto-fix leaves the pull request's conflict to the machine (`store.leading`), as `led` says: one
     statement (`store._LEADING`), which reads the setting of the task's workgroup as a column of its row, so it runs
     the same once the workgroup leads no longer."""
     with transaction(pool) as connection:
-        assert store.leading(connection, task_id, pull_id) is led
+        assert store.leading(connection, pull_id) is led
 
 
 def _step_row(pool: HubPool, task_id: UUID, leads: bool) -> None:
@@ -1019,7 +1028,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
         (
             ("checking", checking, unchanged),
             *_writes(pool, handoff.Repo(repo_id, UUID(str(org)), None, frozenset())),
-            ("leading", partial(_leading, pool, task_id, pull_id, True), unchanged),
+            ("leading", partial(_leading, pool, pull_id, True), unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
             ("working_of and work_on", worked, unchanged),
@@ -1032,7 +1041,7 @@ def test_what_a_hub_that_leads_reads_stays_below_100_ms(
     lead(ops.desk, enabled=False)
     _timed(
         (
-            ("leading (the workgroup leads no longer)", partial(_leading, pool, task_id, pull_id, False), unchanged),
+            ("leading (the workgroup leads no longer)", partial(_leading, pool, pull_id, False), unchanged),
             ("STEP_ROW (the workgroup leads no longer)", partial(_step_row, pool, task_id, False), unchanged),
         )
     )
