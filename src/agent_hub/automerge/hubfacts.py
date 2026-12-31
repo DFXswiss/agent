@@ -101,8 +101,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the build notes `DISAGREED`; where the aggregate did not read it notes `UNREAD`: either build is not remembered and
   is built again at the waits of `told.AGAIN_S`. A definition GitHub does not find at the tip counts as none only once
   it said so twice, `DEFINITION_SETTLES_S` apart (`AppRead._defines`, #4601). The statuses of the checks the base's
-  definition names `heavy` are left out, also for GitHub's word `unstable`: no heavy check runs in the CI, so what
-  stands there is a leftover (`_heavy`, ADR-4552).
+  definition names `heavy`, or named so at GitHub's `base.sha` and has removed since, are left out, also for GitHub's
+  word `unstable`: no heavy check runs in the CI, so what stands there is a leftover (`_heavy`, ADR-4552).
 - **The last read** (`build`, `_still`): the build ends with a read of the pull request asked of GitHub; a head, a
   base, a text or a number of changed files other than those the build judged raises `Moved`, so no facts stay judged
   on older inputs (an edit of the text that removes the line of the notice, at the same head). A build that judged the
@@ -1731,17 +1731,33 @@ async def _definition(read: Any, repo: str, sha: object) -> str | None:
     return None if raw is None else gate.version_of(raw)
 
 
-async def _heavy(read: Any, repo: str, tip: str | None) -> frozenset[str]:
-    """The contexts of the heavy checks the definition at `tip` names, the tip of the base branch (`_tip`), where the
-    platform runs the repository's light checks: none of them runs in the CI (ADR-4552), so a status an earlier
-    controller left there, green, red, pending or stopped, is no check of the head. Read at the tip as the aggregate's
-    digest is (`_definition`), not at GitHub's `base.sha`, which does not follow the branch: a check the base names
-    `heavy` only since then would hold every open head for ever by its leftover (#4601). Empty where the tip or the
-    definition does not read: then every status counts."""
+async def _heavy(
+    read: Any,
+    repo: str,
+    tip: str | None,
+    pull: Mapping[str, Any],
+    lists: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+) -> frozenset[str]:
+    """The contexts of the heavy checks of the base, where the platform runs the repository's light checks: none of
+    them runs in the CI (ADR-4552), so a status an earlier controller left there, green, red, pending or stopped, is no
+    check of the head. They are those the definition at `tip` names heavy, the tip of the base branch (`_tip`): at
+    GitHub's `base.sha`, which does not follow the branch, a check the base names `heavy` only since then would hold
+    every open head for ever by its leftover (#4601). A check the base has removed since then would do the same, since
+    no controller posts on its context any more: so where a status of the head (`lists`) that did not pass stands on a
+    context the tip does not define, the checks the definition at `base.sha` of `pull` names heavy count as such too. A
+    check the tip defines is only what the tip says: a light one always counts. Empty where the tip or its definition
+    does not read or defines no check: then every status counts."""
     if not platform_light.platform_runs(repo):
         return frozenset()
     raw = await _definition_file(read, repo, tip)
-    return frozenset() if raw is None else gate.required_checks_of(raw)[1]
+    defined, heavy, _version = gate.required_checks_of(raw)
+    recorded = _obj(pull.get("base")).get("sha")
+    known = defined | checks.HUB_STATUSES | {platform_light.STATUS}
+    left = {status["context"] for status in (lists[1] if lists else ()) if status["state"] != "success"} - known
+    if not defined or not left or recorded == tip:
+        return heavy
+    former = gate.required_checks_of(await _definition_file(read, repo, recorded))[1]
+    return heavy | (former - defined)
 
 
 async def _at_tip(read: Any, repo: str, base_ref: str) -> tuple[str | None, str | None]:
@@ -1973,7 +1989,7 @@ async def _check_facts(
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     listed = await check_lists(read, repo, head)
-    heavy = await _heavy(read, repo, tip)
+    heavy = await _heavy(read, repo, tip, pull, listed)
     own_lists = _without_hub_status(listed)
     head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
     merge_lists = ([], []) if other == head else _without_hub_status(await check_lists(read, repo, other))
@@ -4030,7 +4046,7 @@ async def _ready_answer(read: AppRead, job: _Job, drafted: readied.Drafted) -> t
         return _mergeable(pull, None, frozenset()), merge
     lists = await check_lists(read, repo, str(_obj(pull.get("head")).get("sha")))
     tip = await _tip(read, repo, str(_obj(pull.get("base")).get("ref"))) if platform_light.platform_runs(repo) else None
-    return _mergeable(pull, lists, await _heavy(read, repo, tip)), merge
+    return _mergeable(pull, lists, await _heavy(read, repo, tip, pull, lists)), merge
 
 
 def _doubtful(connection: Connection, job: _Job, drafted: readied.Drafted) -> bool:

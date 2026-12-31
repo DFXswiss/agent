@@ -330,11 +330,11 @@ WITH_HEAVY = json.dumps(
 """A definition on the base that still names a heavy check, which never runs (ADR-4552)."""
 
 
-def left_behind(state: str, context: str = "agent/coverage") -> Answers:
-    """The read of a finished head under `WITH_HEAVY` with a status `context` in `state` beside the green ones."""
+def left_behind(state: str, context: str = "agent/coverage", definition: str = WITH_HEAVY) -> Answers:
+    """The read of a finished head under `definition` with a status `context` in `state` beside the green ones."""
     read = with_statuses(finished(), ((context, state), *((name, "success") for name in GREEN)))
-    read.files[gate.PATH] = WITH_HEAVY
-    digest = gate.version_of(WITH_HEAVY.encode("utf-8"))
+    read.files[gate.PATH] = definition
+    digest = gate.version_of(definition.encode("utf-8"))
     return listing(read, [posted("success", digest=digest)])
 
 
@@ -376,6 +376,76 @@ def test_a_check_the_base_names_heavy_since_the_recorded_base_holds_no_head(rule
     facts = build(read)
     assert (facts["checks"], facts["mergeable"]) == ("success", True)
     assert read.refs == [MOVED, MOVED]
+
+
+def checks_named(**kinds: str) -> str:
+    """A definition with the checks `kinds` names, each of its kind."""
+    return json.dumps({"checks": [{"name": n, "command": "true", "cpus": 1, "kind": k} for n, k in kinds.items()]})
+
+
+WITHOUT_HEAVY = checks_named(format="light", checks="light")
+"""`WITH_HEAVY` after the base removed its heavy check."""
+NOW_LIGHT = checks_named(format="light", checks="light", coverage="light")
+"""`WITH_HEAVY` after the base made its heavy check a light one."""
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+@pytest.mark.parametrize("state", ["error", "failure", "pending"])
+def test_a_heavy_check_the_base_removed_since_the_recorded_base_holds_no_head(
+    rules: JudgedRules, state: str, word: str
+) -> None:
+    """#4601: `coverage` was heavy at the commit `base.sha` still names and is no check at the tip any more. No
+    controller posts on its context again, so its leftover would hold the head for ever by the tip's names alone."""
+    left = left_behind(state, definition=WITHOUT_HEAVY)
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    read = AtSha(left, {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("success", True)
+    assert read.refs == [MOVED, MOVED, TIP]
+
+
+@pytest.mark.parametrize(
+    ("at_tip", "at_base", "context", "refs"),
+    [
+        (NOW_LIGHT, WITH_HEAVY, "agent/coverage", [MOVED, MOVED]),
+        (WITHOUT_HEAVY, NOW_LIGHT, "agent/coverage", [MOVED, MOVED, TIP]),
+        (WITHOUT_HEAVY, WITH_HEAVY, "agent/other", [MOVED, MOVED, TIP]),
+        ("{", WITH_HEAVY, "agent/coverage", [MOVED, MOVED]),
+    ],
+    ids=["light at the tip", "light before", "no check of either", "the tip defines nothing"],
+)
+def test_a_red_status_the_recorded_base_does_not_excuse_holds_the_head(
+    rules: JudgedRules, at_tip: str, at_base: str, context: str, refs: list[str]
+) -> None:
+    """Only a check that was heavy at `base.sha` and that the tip does not define is left out besides the tip's own
+    heavy ones; what the tip names light is judged as such, whatever it was before."""
+    left = left_behind("failure", context, at_tip)
+    left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    read = AtSha(left, {TIP: at_base, MOVED: at_tip}, tips=(MOVED,))
+    facts = build(read)
+    assert (facts["checks"], facts["mergeable"]) == ("failure", False)
+    assert read.refs == refs
+
+
+def test_a_head_without_a_leftover_reads_the_definition_at_the_tip_alone(rules: JudgedRules) -> None:
+    """A green status of a removed check holds nothing, so the recorded base costs no request."""
+    read = AtSha(
+        left_behind("success", definition=WITHOUT_HEAVY), {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,)
+    )
+    assert build(read)["checks"] == "success"
+    assert read.refs == [MOVED, MOVED]
+
+
+def test_a_ready_leaves_out_a_heavy_check_the_base_removed() -> None:
+    left = left_behind("failure", definition=WITHOUT_HEAVY)
+    found = left.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]
+    found["mergeable_state"] = "unstable"
+    read = Again(left, {TIP: WITH_HEAVY, MOVED: WITHOUT_HEAVY}, tips=(MOVED,))
+    job = SimpleNamespace(pull=SimpleNamespace(full_name=JUDGED, number=NUMBER))
+    drafted = SimpleNamespace(pull=readied.digest(found), merge=None)
+    answer = asyncio.run(hubfacts._ready_answer(cast(Any, read), cast(Any, job), cast(Any, drafted)))
+    assert answer is not None
+    assert answer[0] is True
 
 
 @pytest.mark.parametrize(

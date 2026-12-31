@@ -239,5 +239,9 @@ Point 3 of the amendment above is extended, and points 2 to 6 are new; the rest 
    The pull request watch names the kept tip of the listed base as `base_sha` and in `text_mark` (`agent_hub.contexts.watch`), so a moved base is noticed while the head stays.
    Auto-fix takes the listed tip for the base a current merge state holds for ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
    The names of the heavy checks, whose leftover statuses count nowhere ([ADR-4552](4552-no-heavy-check-runs-in-the-ci.md)), come from the definition at the tip too (`hubfacts._heavy`): at the recorded base, a check the base names heavy only since then would hold every open head by its leftover for good.
+   A heavy check the base removed since would do the same at the tip alone, because no controller posts on its context any more.
+   So where a status that did not pass stands on a context the tip does not define, the definition at the recorded base is read as well, and what it names heavy is left out too.
+   A check the tip defines as light always counts, and where the tip defines no check every status counts.
+   A build that read the recorded base is not remembered, as before this amendment, and is built again at its ordinary time.
 6. **The version of the evidence stays.**
    What the judgement accepts did not change, and facts without `base_tip` write no merge into a listed base until their ordinary rebuild.

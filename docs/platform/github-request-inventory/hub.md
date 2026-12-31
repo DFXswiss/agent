@@ -348,6 +348,7 @@ Notes:
    It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
    A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
    Amended on 2026-12-31 (#4601): `.agent/ci.json` at a commit's SHA is missing for good only at a second `404`, at least `hubfacts.DEFINITION_SETTLES_S` 30 s after the first (`hubfacts.AppRead._defines`), with no request in between.
+   The file is read at the base's tip, and also at the recorded base only while a status that did not pass stands on a context the tip does not define (`hubfacts._heavy`); a commit's file is kept, so this costs one request per recorded base.
    So a repository without the file costs at most two counted reads of it and one of the commit for each tip of the base.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
    Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
