@@ -54,10 +54,15 @@ def step_of(ops: Ops, session: str, op_type: str = "github.get_checks") -> str:
     return operation
 
 
-def ended(ops: Ops, operation: str) -> None:
-    """The runner reports the end of the executing operation."""
-    ops.finish(operation, "failed")
+def ended(ops: Ops, operation: str) -> str | None:
+    """The runner reports the end of the executing operation; the ID of its result event."""
+    result = ops.finish(operation, "failed")
     assert ops.state(operation) == "failed"
+    return result
+
+
+def closed(ops: Ops, task: str) -> None:
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", ops.hub.clock(), task)
 
 
 def rest(ops: Ops, session: str) -> None:
@@ -105,8 +110,8 @@ def record(ops: Ops, task: str) -> tuple[str, str]:
     return found[0], found[1]
 
 
-def child_of(ops: Ops, parent: str) -> str:
-    """A subagent of the session whose turn runs."""
+def child_of(ops: Ops, parent: str, turn: str | None = None) -> str:
+    """A subagent of the session whose turn runs; `turn` is the reason of that turn, None for an instruction."""
     child = new_id()
     ops.desk.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
@@ -115,7 +120,8 @@ def child_of(ops: Ops, parent: str) -> str:
         child,
         parent,
     )
-    ops.desk.walk(child, "prompt_delivering", "working")
+    ops.desk.walk(child, "prompt_delivering")
+    ops.desk.transition(child, "working", turn)
     return child
 
 
@@ -185,8 +191,8 @@ def test_an_end_reported_twice_wakes_once(ops: Ops) -> None:
     _task, session = main_of(ops)
     operation = step_of(ops, session)
     rest(ops, session)
-    ended(ops, operation)
-    ops.step(operation, "failed", error_code="upstream_error", retryable=True)
+    result = ended(ops, operation)
+    ops.step(operation, "failed", error_code="upstream_error", retryable=True, result_event_id=result)
     with ops.hub.pool.connection() as connection, connection.transaction():
         again = steps.operation_ended(connection, UUID(operation), ops.hub.clock(), Effects(), told=True)
     assert again is False
@@ -213,7 +219,7 @@ def test_the_step_of_a_closed_task_wakes_nobody(ops: Ops) -> None:
     task, session = main_of(ops)
     operation = step_of(ops, session)
     rest(ops, session)
-    ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task)
+    closed(ops, task)
     ended(ops, operation)
     assert pings(ops, session) == []
 
@@ -470,7 +476,7 @@ def test_a_ping_whose_session_or_task_ended_is_no_longer_due(ops: Ops, end: str)
     if end == "session":
         ops.desk.transition(session, "stopped")
     else:
-        ops.desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", task)
+        closed(ops, task)
     later(ops, steps.WAITS[0].total_seconds())
     assert steps.wake_due(context(ops)) == 0
     assert pings(ops, session)[0][2:] == (1, False, None)
@@ -524,6 +530,7 @@ def test_the_next_main_session_takes_over_what_no_earlier_one_was_told(ops: Ops)
     assert pings(ops, second) == [("operation.finished", done, 1, True, None)]
     assert wakes(ops) == [(done, "ended", 0), (done, "carried", 1)]
     # a third session does not get it again once the second one worked
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, second)
     ops.desk.walk(second, "vm_assigning", "prompt_delivering", "working")
     ops.desk.transition(second, "stopped")
     later(ops, 1)
@@ -597,17 +604,11 @@ def test_what_is_no_missed_end_of_a_subagent(ops: Ops, case: str) -> None:
     """The parent worked after the end, the subagent works on, a person typed its turn, or the parent still worked
     when the turn ended: nothing was missed."""
     _task, session = main_of(ops)
-    child = child_of(ops, session)
+    child = child_of(ops, session, prompts.TYPED_TURN if case == "typed" else None)
     if case == "at_work":
         ops.desk.transition(child, "idle")
     rest(ops, session)
     later(ops, 60)
-    if case == "typed":
-        ops.desk.execute(
-            "UPDATE hub.session_transition SET reason = %s WHERE session_id = %s AND state = 'working'",
-            prompts.TYPED_TURN,
-            child,
-        )
     if case in ("told", "typed"):
         ops.desk.transition(child, "idle")
     if case == "told":
