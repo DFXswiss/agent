@@ -188,16 +188,19 @@ completion: its last update is it."""
 _EARLIER_RUNS = (
     "SELECT c.name, c.conclusion, CASE WHEN c.status = 'completed' THEN c.as_of END, c.id, COALESCE((SELECT"
     " w.workflow_name FROM hub.gh_workflow_run w WHERE w.repository_id = c.repository_id AND w.check_suite_id ="
-    " c.suite_id AND w.owner = c.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1), '') FROM hub.gh_check_run c"
-    " WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s) AND c.as_of <= %s"
+    " c.suite_id AND w.owner = c.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1), ''), c.as_of"
+    " FROM hub.gh_check_run c WHERE c.repository_id = %s AND c.head_sha = %s AND c.owner = %s AND c.name = ANY(%s)"
     " ORDER BY c.id DESC LIMIT %s"
 )
+"""The runs of a name as the mirror keeps them, the newest first, with the time each was last seen: the mirror keeps no
+time a run began."""
 _EARLIER_STATUSES = (
-    "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id, ''"
-    " FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s AND context = ANY(%s) AND as_of <= %s"
-    " ORDER BY id DESC LIMIT %s"
+    "SELECT context, CASE WHEN state <> 'pending' THEN state END, CASE WHEN state <> 'pending' THEN as_of END, id, '',"
+    " as_of FROM hub.gh_status WHERE repository_id = %s AND sha = %s AND owner = %s AND context = ANY(%s)"
+    " AND as_of <= %s ORDER BY id DESC LIMIT %s"
 )
-"""The runs and statuses of a name as the mirror keeps them, the newest first, that stood at the merge."""
+"""The statuses of a name that stood at the merge, the newest first. Each is of one moment, so a later one changes
+nothing of what stood then."""
 _LIGHT = (
     "SELECT workflow_file, id, attempt, conclusion, created_at, as_of FROM hub.gh_workflow_run WHERE repository_id = %s"
     " AND head_sha = %s AND owner = %s AND workflow_file = ANY(%s) AND created_at <= %s"
@@ -390,20 +393,24 @@ def _light_runs(reads: _Reads, row: _Row, merged: datetime) -> AtMerge:
 
 def _before_merge(reads: _Reads, row: _Row, merged: datetime, kept: list[tuple[Any, ...]]) -> AtMerge:
     """For each check of the merged head whose row (`kept`, `_CHECKS`) is of a run begun after the merge, the newest one
-    of its name and workflow that stood at the merge. Without one in the mirror the check did not exist yet if the row
-    is younger than the merge, else it is unknown how it stood."""
+    of its name and workflow that stood at the merge. A run between that one and the row's that was seen after the merge
+    may have been running at the merge (`_EARLIER_RUNS`), so it is unknown how the check stood. Without one that stood
+    then the check did not exist yet if the row is younger than the merge, else that is unknown too."""
     late = [one for one in kept if one[2] is not None and one[2] > merged and not one[4].startswith(APART)]
     if not late:
         return [], False
-    key = (row.github_id, row.head, row.owner, [one[0] for one in late], merged)
-    stood = {"check_run": reads.rows(_EARLIER_RUNS, *key), "status": reads.rows(_EARLIER_STATUSES, *key)}
+    key = (row.github_id, row.head, row.owner, [one[0] for one in late])
+    known = {"check_run": reads.rows(_EARLIER_RUNS, *key), "status": reads.rows(_EARLIER_STATUSES, *key, merged)}
     checks: list[figures.Check] = []
     unknown = False
     for name, _, _, _, workflow, number, kind, own in late:
-        before = [one for one in stood[kind] if one[0] == name and one[3] < number]
+        before = [one for one in known[kind] if one[0] == name and one[3] < number]
         same = [one for one in before if not workflow or one[4] in ("", workflow)]
-        if same:
-            _, conclusion, ended, run, _ = same[0]
+        stood = next((one for one in same if one[5] <= merged), None)
+        if stood is not None and stood is not same[0]:
+            unknown = True
+        elif stood is not None:
+            _, conclusion, ended, run, *_ = stood
             checks.append(figures.Check(row.head, name, conclusion, None, ended, workflow, run))
         elif uuid7_ms(str(own)) <= merged.timestamp() * 1000:
             unknown = True
