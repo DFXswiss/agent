@@ -366,7 +366,8 @@ class Reader:
             last = store.last_reconciled(connection, new)
         for index, repo in enumerate(repos):
             if repo.id in last:
-                self.due[repo.id] = min(last[repo.id].timestamp(), at) + period
+                # overdue: now and not earlier, or the pass after it would read the repository a second time
+                self.due[repo.id] = max(min(last[repo.id].timestamp(), at) + period, at)
             else:
                 self.due.setdefault(repo.id, at + index * period / len(repos))
 

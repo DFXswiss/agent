@@ -114,11 +114,12 @@ def test_a_new_holder_goes_on_where_the_last_reconciliation_stood(two: Two) -> N
         two.both()
         ages.append(oldest())
     assert max(ages) <= 65
-    scene.clock.advance(100)  # nobody ran the job
+    scene.clock.advance(600)  # nobody ran the job
     taken_over()
     count = len(scene.github.queries)
-    reconciler.reconcile(scene.context)
-    assert scene.operations()[count:].count("reconcile") == 2
+    for _ in range(5):
+        two.both()
+    assert scene.operations()[count:].count("reconcile") == 2  # each at once, and not again before its minute
 
 
 def test_a_change_without_an_event_is_read_by_the_reconciliation_and_announced(two: Two) -> None:
