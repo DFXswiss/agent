@@ -11,7 +11,7 @@ Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a 
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
 Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
-Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12), and a run with a list the hub refused ends at once and says so (point 1).
+Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -30,8 +30,6 @@ Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): ha
 
 1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
-   A run with a list the hub refused, because it does not know its form or the list is too long, fails at once with the reason `lists_refused` (amendment of 2026-12-31, [#4740](https://github.com/DFXswiss/agent/pull/4740)): the hub does not read that file again, so waiting changes nothing.
-   The night still waits until 04:45 for a push that repairs the file (point 2), and a night without a run keeps `lists_not_read` for it.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
    It starts and plans the run in one step, only while it holds the lists of the newest head, so a push at that hour costs no night; until 05:00 it tries again every minute, and from 04:45 the night gets its run all the same, which ends with its reason on the page.

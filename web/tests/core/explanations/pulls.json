@@ -31,7 +31,6 @@
     "measuring.reason.lists_empty": "error",
     "measuring.reason.lists_moved": "error",
     "measuring.reason.lists_not_read": "error",
-    "measuring.reason.lists_refused": "error",
     "measuring.reason.not_measured": "error",
     "measuring.reason.nothing_changed": "error",
     "measuring.reason.other": "error",

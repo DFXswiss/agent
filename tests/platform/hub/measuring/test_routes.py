@@ -10,7 +10,6 @@ import pytest
 
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import plan, read, repositories, routes, settings, store
-from agent_hub.pulls.lists import refusal
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -195,33 +194,6 @@ def test_a_run_waits_for_the_rows_of_its_lists_and_gives_up(desk: Desk, seed: Se
     seed.run("UPDATE hub.measuring_run SET created_at = created_at - %(waited)s", {"waited": plan.LISTS_WITHIN})
     assert planned(desk) == 1
     assert ended(desk) == ("failed", "lists_not_read")
-
-
-REFUSED = (
-    f"UPDATE hub.core_list SET seen_sha = repeat('f', 40), refused_sha = '{refusal('response-times', 'f' * 40)}',"
-    " refused = 'unreadable' WHERE branch = 'develop' AND list = 'response-times'"
-)
-"""The hub refused the newest list of response times: it holds the rows of the file before and reads this one no more."""
-
-
-@pytest.mark.parametrize("code", ["unreadable", "too_large"])
-def test_a_run_with_a_refused_list_fails_at_once(desk: Desk, seed: Seed, code: str) -> None:
-    seed.run(REFUSED, {})
-    seed.run("UPDATE hub.core_list SET refused = %(code)s WHERE refused IS NOT NULL", {"code": code})
-    start(desk, CORE)
-    assert planned(desk) == 1
-    assert ended(desk) == ("failed", "lists_refused")
-
-
-def test_a_refusal_that_no_longer_holds_ends_no_run(desk: Desk, seed: Seed) -> None:
-    """The mark of a hub that read other columns, and one of a file GitHub fails on now: either is read once more."""
-    seed.run(REFUSED, {})
-    start(desk, CORE)
-    seed.run("UPDATE hub.core_list SET failed_at = seen_at WHERE refused IS NOT NULL", {})
-    assert planned(desk) == 0
-    seed.run("UPDATE hub.core_list SET failed_at = NULL, refused_sha = seen_sha WHERE refused IS NOT NULL", {})
-    assert planned(desk) == 0
-    assert ended(desk) == ("listing", None)
 
 
 @pytest.mark.parametrize("seen", ["repeat('f', 40)", "NULL"])

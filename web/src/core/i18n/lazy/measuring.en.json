@@ -63,7 +63,6 @@
   "reason.not_measured": "The repository is not entered for measuring runs any more.",
   "reason.lists_not_read": "The hub could not read the repository's lists.",
   "reason.lists_moved": "The lists on develop changed at the start. Please start it again.",
-  "reason.lists_refused": "The hub refused a list of the repository: it does not know its form, or the list is too long.",
   "reason.nothing_changed": "Develop held a newer value for every row already.",
   "reason.other": "The run ended for a reason this page has no sentence for.",
   "nights": "Nights without a run",

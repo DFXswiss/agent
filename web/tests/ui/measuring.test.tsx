@@ -123,15 +123,6 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByRole('link', { name: 'Show all measuring runs' })).toBeNull();
   });
 
-  it.each([
-    ['en', 'The hub refused a list of the repository'],
-    ['de', 'Der Hub hat eine Liste des Repositorys abgelehnt'],
-  ] as const)('names a refused list (%s)', async (locale, text) => {
-    const refused = runRow(RUN, { state: 'failed', reason: 'lists_refused', number: null });
-    await open(runPage([refused]), {}, locale);
-    expect(await screen.findByTestId('measuring.run')).toHaveTextContent(text);
-  });
-
   it('shows the five newest runs and leads to every one', async () => {
     const id = (n: number) => `${RUN.slice(0, -2)}c${n}`;
     const { reads } = await open(runPage([0, 1, 2, 3, 4, 5].map((n) => runRow(id(n)))));
