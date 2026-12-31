@@ -169,8 +169,8 @@ UNPLACED_AFTER = timedelta(seconds=30)
 WAIT_LEASE = timedelta(seconds=60)
 """How long a check counts as waiting after `room` found no device for it (`hub.ci_wait`, one row per source, workgroup
 and size). Its controller keeps it queued and asks again every few seconds, so a check that no longer waits stops
-holding devices by itself. The measuring runs read it: they get no VM on a device such a check could take
-(`agent_hub.measuring.precedence`, ADR-2852)."""
+holding devices by itself. The measuring runs read it: beyond their guaranteed share they get no VM on a device such a
+check could take (`agent_hub.measuring.precedence`, ADR-2852)."""
 SAMPLED_SQL = (
     f"LEAST(d.updated_at, CASE WHEN d.capacity ? '{diskroom.MEASURED_AT}'"
     f" THEN to_timestamp((d.capacity->>'{diskroom.MEASURED_AT}')::bigint) - make_interval(secs => %(skew)s)"
