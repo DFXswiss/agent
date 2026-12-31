@@ -71,7 +71,8 @@ no new question, only an unbroken chain of confirmed tips:
 - a read breaks it when the asked tip is outside the tip it found, or it names another GitHub ID or default branch
   than the hub kept, or no default branch: every answer kept before is void for good (`ancestry_void_at`, the latest
   of the hub's time, the break's start and the newest kept read's start, so a reader's clock ahead of the hub's
-  keeps no answer alive; follow-up of #4558), the read becomes the newest kept read with what it found, keeps no answer and is a sign itself;
+  keeps no answer alive; follow-up of #4558), the read becomes the newest kept read with what it found, keeps no
+  answer and is a sign itself;
 - a read that can tell neither (the comparison of the moved tip null, a first page asked again without comparisons,
   a REST compare that failed) keeps nothing and confirms nothing;
 - a sign that the branch may have gone back only suspends the answers (`ancestry_doubt_at`, the time of the newest
