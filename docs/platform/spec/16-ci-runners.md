@@ -1975,6 +1975,7 @@ The text below is kept as the record of the first cut.
   `<HOME>/ci/area.json` (`{socket, gid}`, written by `agent-ci install`, §18.7); a Unix socket with mode 0660 and
   the controller's group
   (`src/agent_runner/ci/link.py`), never a network port.
+  A thread beside the runner's main loop serves it (`src/agent_runner/ci/beside.py`): it answers `review` from the hub's records and the hub's `starts` itself, over hub connections of its own, and hands every other operation to the main loop.
 - **CI VMs** are work VMs of scope `ci` (`runner.workvm`, migration `0051_ci_vms.sql`): the work image with the
   GitHub runner pinned by version and SHA-256 (`images/workvm/provision.sh`, updates off); a separate `ci-linux-arm64`
   profile (§7) follows when its content differs.
@@ -2315,6 +2316,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    `behind` means that a check of an earlier pull request waits for room first; when that check waits for the runner's answer to `capacity` instead, the later heads' checks name the same runner reason under `runner`.
    Another reason replaces the shown one only after `poll_seconds`, and an unchanged text is not posted again, so a waiting check costs GitHub one status per change; `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by reason.
    Every call of the runner over the link is answered within 5 s (`RUNNER_ANSWER_S`), `capacity`, `check` and `pull` within 30 s (`RUNNER_SLOW_ANSWER_S`); a call without an answer counts as a runner that does not answer (`LinkTimeout`, `ci.link_timeout`, `agent_ci_link_failures_total{op}`) and is made again on a later tick, so one runner operation that hangs never holds the other heads.
+   That holds as well for a pull request the controller does not follow yet: while its `review` or `pull` got no answer, every tick takes it again (`Controller.missed`) until the first pull request without an answer; there `pull` waits 5 s as well.
+   An answer of `review` or `pull` that came after the controller stopped waiting is kept for 30 s and given to the next identical question (`src/agent_runner/ci/beside.py`), but only a clean Review 1 record or an owner: any other answer may be over by then and is read anew.
+   One of `starts`, which only a poll asks, is kept for 120 s; every `start_end` drops the lists read before it, so no start is taken twice, and the age of a start past the review rule grows with the wait.
    When `capacity` answers `elsewhere`, the controller names the head's short-lived download link with the `check` (§18.1a), and the check runs on the device the hub placed it on; the hub stores no copy of code, and no head archive passes it (ADR-631, addendum of 2026-12-12, section 8 withdrawn; ML-20).
    The area then obtains a fresh work VM of scope `ci` whose row names the pull request's task and creating session (D-13), unpacks the head archive into `/workspace` (`sudo -n /bin/sh -c 'tar -xz --strip-components=1 …'`),
    runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`; while the switch `run_vm_lifetime` is on also the lifetime of its VM from its allocation, reason `lifetime`, 13-work-vm.md §12.2b),
@@ -2884,6 +2888,7 @@ that did not adopt a pull request open already (`result.existing`); else, for ev
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
 (`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
+The runner asks up to eight of these at the same time (`links.ASKED_AT_ONCE`), so a slow hub delays the answer by one wait and not by one per workgroup and epoch.
 A link counts only when a session
 registered it (`session_id` set, no `linked_by`), it carries a sealed body (a link of an older runner without one
 authenticates no task), the body opens with that epoch's key under the origin `device:<session_id>` and the row's task,

@@ -1,0 +1,74 @@
+#!/bin/bash
+# agent-resources: cpus=1
+# Runs a set of trials of scripts/coordinator_trial.py in a test VM, after scripts/coordinator_trial_setup.sh, in the root
+# of the checkout. Every result is a JSON file and a text in trial-out/, and the end names the verdict of each.
+#
+#   small  the trial's own checks, the profile fast alone (its times are judged), then every disturbance at a small size
+#          side by side (their times are shown, not judged). Two more give figures only and no verdict: the comparison
+#          without the coordinator, and at last the full width for 8 minutes to measure the seconds per pull request
+#   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs (16 cores)
+#   wide   100 tasks with 10 pull requests each on one hub and one database, with the profile fast
+set -uo pipefail
+. /opt/trial/env
+out=trial-out
+mkdir -p "$out"
+: > "$out/verdicts"
+: > "$out/figures"
+
+run() {  # run <list> <name> <arguments>: a trial, its line in $out/<list>
+  local list=$1 name=$2 code
+  shift 2
+  python scripts/coordinator_trial.py "$@" --out "$out/$name.json" > "$out/$name.txt" 2>&1
+  code=$?
+  echo "$name: exit $code $(grep -m1 '^verdict' "$out/$name.txt")" >> "$out/$list"
+}
+check() {  # check <name> <command>: one check of the trial's own code, its line in $out/verdicts
+  local name=$1 code
+  shift
+  "$@" > "$out/$name.txt" 2>&1
+  code=$?
+  tail -30 "$out/$name.txt"
+  echo "$name: exit $code" >> "$out/verdicts"
+  return "$code"
+}
+export -f run
+export out
+
+case "${1:-small}" in
+  small)
+    files=(scripts/coordinator_trial.py tests/platform/trial)
+    check format ruff format --check --diff "${files[@]}"
+    check lint ruff check "${files[@]}"
+    check types mypy
+    # a trial whose own logic is wrong proves nothing: it ends here
+    check unit python -m pytest -q -p no:cacheprovider tests/platform/trial/test_trial.py --durations=0 || exit 1
+    run verdicts fast --profile fast --tasks 5 --pulls 10 --minutes 15
+    {
+      echo "figures without --profile fast --tasks 5 --pulls 10 --minutes 20 --without --beside"
+      echo "verdicts all --profile all --tasks 5 --pulls 10 --minutes 30 --beside"
+      echo "verdicts twelve_rounds --profile twelve_rounds --tasks 1 --pulls 3 --minutes 15 --beside"
+      echo "verdicts person --profile person --tasks 3 --pulls 5 --minutes 15 --beside"
+      for profile in undisturbed findings conflicts migrations moving_base red_base runner_failure mutual_order \
+        outside crash crash_before hanging_turn suspended lost_device restarts dies_after_write expired_tokens \
+        github_down github_down_long primary_limit secondary_limit light_start_fails merge_fails webhooks; do
+        echo "verdicts $profile --profile $profile --tasks 2 --pulls 5 --minutes 12 --beside"
+      done
+    } | xargs -P 7 -I{} bash -c 'run {}'
+    run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
+    ;;
+  full) run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70 ;;
+  wide) run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70 ;;
+  *) echo "small, full or wide" >&2 && exit 2 ;;
+esac
+
+echo "== verdicts"
+cat "$out/verdicts"
+echo "== figures only, no verdict"
+cat "$out/figures"
+for text in "$out"/*.txt; do
+  grep -q '^  scale:' "$text" || continue
+  echo "== $text"
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|route over|a pass|[0-9]+ statements)' \
+    "$text" | cut -c1-260 | head -24
+done
+! grep -q 'exit [1-9]' "$out/verdicts"

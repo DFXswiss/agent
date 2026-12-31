@@ -726,6 +726,13 @@
   "src/agent_hub/coordinator/enrol.py": {
    "LIMIT": "page"
   },
+  "src/agent_hub/coordinator/failing.py": {
+   "LIMIT": "retry",
+   "NAME_MAX": "size"
+  },
+  "src/agent_hub/coordinator/finish.py": {
+   "RING_MAX": "answer"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -1450,6 +1457,9 @@
   },
   "src/agent_hub/operations/reviews.py": {
    "POSTED_MAX": "answer"
+  },
+  "src/agent_hub/operations/waiting.py": {
+   "WAITING_LIMIT": "time"
   },
   "src/agent_hub/orchestration/events.py": {
    "EVENTS_MAX": "answer",
@@ -6581,6 +6591,7 @@
    "/$defs/device_agent_profile/properties/withheld_tools/maxItems": "answer",
    "/$defs/device_feature_difference/properties/extra/maxItems": "answer",
    "/$defs/device_feature_difference/properties/missing/maxItems": "answer",
+   "/$defs/device_operations_waiting/properties/limit_seconds/maximum": "integer",
    "/$defs/device_runner_version/properties/expected/maximum": "integer",
    "/$defs/device_runner_version/properties/running/anyOf/0/maximum": "integer",
    "/$defs/device_start_failures/properties/threshold/maximum": "integer",
