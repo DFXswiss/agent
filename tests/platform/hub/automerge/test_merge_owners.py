@@ -30,10 +30,12 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
+from agent_hub.operations import readying
+from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
-from tests.platform.hub.automerge.test_decision import HEAD, facts, setting
+from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
 from tests.platform.hub.automerge.test_executor_handover import request_of
-from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
+from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
     OTHER,
@@ -47,6 +49,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -684,6 +687,135 @@ def test_a_locked_queue_is_audited_as_a_wait_for_the_hub(
     again()
     assert hub_pass(checkpoints) == 1  # the next pass asks again
     assert owner_requests(checkpoints) == [("owner", key_of(), "queued")]
+
+
+DRAFT = facts(**PROTECTED, draft=True)
+"""The finished draft the hub's own pass takes out of draft."""
+
+
+def unlinked_draft(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A merge owner's finished draft without a link (`DRAFT`), whose head the hub's facts and its writer let pass."""
+    monkeypatch.setattr(Fixed, "found", CLEAN)
+    monkeypatch.setattr(readying, "FactsAssessor", Fixed)
+    monkeypatch.setattr(live, "WRITER", [EveryOrg(True)])
+    switched(checkpoints, DRAFT)
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+
+
+def readies(checkpoints: Checkpoints, found: dict[str, Any] = DRAFT) -> int:
+    """The hub Readies recorded after another pass on new facts `found`."""
+    on_line(checkpoints)
+    finished(checkpoints, found)
+    again()
+    assert hub_pass(checkpoints) == 0  # a Ready is no hand-over
+    [(count,)] = checkpoints.outbox.desk.rows(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE kind = 'ready' AND mode = 'hub'"
+    )
+    return int(count)
+
+
+def end_ready(checkpoints: Checkpoints, outcome: str) -> None:
+    """The hub's writer ended the newest Ready with `outcome`."""
+    desk = checkpoints.outbox.desk
+    [(org, key), *_older] = desk.rows(
+        "SELECT org_id, key FROM hub.core_pull_intent WHERE kind = 'ready' ORDER BY recorded_at DESC, id DESC"
+    )
+    for found in ("claimed", outcome):
+        desk.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)",
+            str(uuid7()),
+            org,
+            key,
+            found,
+            desk.hub.clock(),
+        )
+
+
+def drafted(checkpoints: Checkpoints, to: str) -> None:
+    """The reader recorded that the pull request's draft state changed to `to`, a second after what came before."""
+    desk = checkpoints.outbox.desk
+    desk.hub.clock.advance(1)
+    repo, _number = pull_of(checkpoints)
+    desk.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, from_value, to_value, cause)"
+        " VALUES (%s, %s, %s, %s, %s, 'draft', %s, %s, 'read')",
+        str(uuid7()),
+        desk.org,
+        str(repo),
+        NUMBER,
+        desk.hub.clock(),
+        "false" if to == "true" else "true",
+        to,
+    )
+
+
+def test_a_ready_without_a_link_waits_longer_after_each_failure_that_passes(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GitHub fails for a while and no link's state marks the head readied: each pass, also one on new facts, leaves the
+    Ready that waits alone, and after a failure that passes by itself the next one follows only after
+    `plan.unsent_wait`, beyond `MAX_ATTEMPTS` too; one that was written is the last while the reader records no change
+    back to draft. Red before: every pass recorded another Ready of the draft."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    outage = 2 * readying.MAX_ATTEMPTS
+    for attempt in range(1, outage + 1):
+        assert readies(checkpoints) == attempt
+        assert readies(checkpoints) == attempt  # it still waits for the hub's writer
+        end_ready(checkpoints, "refused:github_502")
+        clock.advance(plan.unsent_wait(attempt).total_seconds() - 1)
+        assert readies(checkpoints) == attempt
+        clock.advance(1)
+    assert readies(checkpoints) == outage + 1
+    end_ready(checkpoints, "done")
+    clock.advance(3600)
+    assert readies(checkpoints) == outage + 1
+
+
+def test_a_written_ready_without_a_link_is_repeated_once_the_head_is_a_draft_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub readied a head, another head was pushed and the pull request became a draft again: back at the first
+    head it gets one more Ready, which waits, passes and is final as the first one, at most `MAX_ATTEMPTS` in all. Red
+    before: the first written Ready held every later one of the head for good."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    other = {**DRAFT, "head_key": NEW_HEAD, "facts_key": OTHER_FACTS}  # no proven push: this path leaves it alone
+    for attempt in range(1, readying.MAX_ATTEMPTS + 1):
+        assert readies(checkpoints) == attempt
+        assert readies(checkpoints) == attempt  # it waits for the hub's writer, whatever was written before
+        end_ready(checkpoints, "done")
+        drafted(checkpoints, "false")
+        assert readies(checkpoints) == attempt  # out of draft is no way back
+        assert readies(checkpoints, other) == attempt
+        drafted(checkpoints, "true")
+    assert readies(checkpoints) == readying.MAX_ATTEMPTS  # bounded: no loop
+    clock.advance(3600)
+    assert readies(checkpoints) == readying.MAX_ATTEMPTS
+
+
+def test_a_failed_ready_after_a_written_one_is_repeated_as_the_first(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After the change back to draft the newer Ready is judged on its own: one that failed for a reason that passes
+    waits `plan.unsent_wait` and is then repeated, though an older one of the head was written; a person's draft hold
+    still ends it all."""
+    unlinked_draft(checkpoints, monkeypatch)
+    clock = checkpoints.outbox.desk.hub.clock
+    assert readies(checkpoints) == 1
+    end_ready(checkpoints, "done")
+    drafted(checkpoints, "false")
+    drafted(checkpoints, "true")
+    assert readies(checkpoints) == 2
+    end_ready(checkpoints, "refused:github_502")
+    clock.advance(plan.unsent_wait(1).total_seconds() - 1)
+    assert readies(checkpoints) == 2
+    clock.advance(1)
+    monkeypatch.setattr(Fixed, "found", replace(CLEAN, ready_hold="held"))
+    assert readies(checkpoints) == 2
+    monkeypatch.setattr(Fixed, "found", CLEAN)
+    assert readies(checkpoints) == 3
 
 
 WAITING = 11

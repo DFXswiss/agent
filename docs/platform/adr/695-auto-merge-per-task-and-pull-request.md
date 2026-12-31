@@ -96,6 +96,8 @@ What exists and what this concept builds on:
   The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
   A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
   An `off` of a link of another workgroup stays and keeps holding the pull request.
+  Outside the core repositories an `off` of any link holds the pull request in the same way (`agent_hub.merging.requests.OUTSIDE_OFF`, #4723).
+  [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
@@ -1179,6 +1181,51 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
+
+## Addendum of 2026-12-31: a draft names what holds it
+
+On 2026-12-31 eight finished pull requests showed only the reason `draft`, and all of them still owed the rows of the heavy runs.
+The hub was right to hold them, but `draft` comes before most conditions, so nobody saw why.
+
+A draft now shows the one thing that keeps the hub from marking it ready (`agent_hub.automerge.conditions.draft_reason`).
+`draft` itself stays only while the hub knows of nothing that holds it, which is also so while it has no facts of a new head; so its next step says that the hub marks it ready once nothing else holds it.
+Of several the first in this order is named, always the same; once it is gone the hub judges the remaining ones and names the next:
+
+1. what no work on the head lifts: `fork`, `release_base`, `base_not_allowed`;
+2. a person's hold: `draft_hold`;
+3. a conflict with the base in the reader's row: `not_mergeable`, since no light check starts during a conflict;
+4. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
+5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+
+A finished draft that none of these holds is marked ready by the hub, but not always.
+Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):
+
+- `draft_hold`: a person's hold as the Ready rule of [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) reads it;
+- `ready_writer_unavailable`: the hub has no writer for the organization now;
+- `ready_stopped`: the three tries of the hub to mark this head ready ended without the write;
+- `ready_unread`: the hub could not read whether a person holds the draft, or which approval policy applies, so its Ready rule refuses until it has read them.
+  What could not be read names no person and no release base: anything else that holds the draft is shown first.
+
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` and `ready_unread` are new words for holds that had none; they are no condition of a merge.
+What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`, `earlier_open`, `no_change_yet`) is shown as before.
+
+- Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
+- The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
+  It writes nothing while the reason stays, marks no notice as told and orders nothing.
+  An error at one link leaves the others named; that pull request, one whose row is locked and one beyond the links read at once are named by a later sweep.
+- A shown reason never changes a decision.
+  The list of what waits for a person reads the stored reason as well (`agent_hub.attention.pulls`): `refused`, `stopped` and the reasons why the hub cannot hand a merge over (`conditions.HAND_OVER`) say there that a person merges, and `approvals`, `named_checks` and `quiet_time` say what the link waits for.
+  It shows, and decides no merge.
+  The one decision that rests on a stored reason is an order taken back (`outdated`): during a merge freeze such a link is left alone (`agent_hub.automerge.store._rests`), and the hub names nothing there either.
+  Outside a freeze the hub names what is missing now, and `outdated`, or why it cannot hand the merge over, when nothing is; the mark `outdated` in `noted` then keeps what the last decision left (`_taken_back`).
+- After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
+  The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
+  While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
+- Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+- The page and the agent tool add what comes next and who does it: the hub, the task or a person.
+  A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again or a new head comes.
+
+Data: hub migration `20261231064218_auto_merge_draft_holds` adds the five reasons and the column `noted`; no row changes.
 
 ## Addendum of 2026-12-31: a creation counts only for the pull request it created
 
