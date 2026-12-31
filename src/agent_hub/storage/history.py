@@ -835,6 +835,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_grant": (Kept(WG, ("id",)),),
         # a look at a request in the merge queue moves only `looked_at` (20261219035921_merge_request_enqueued)
         "merge_request": (Kept(WG, ("id",), bumped=("looked_at",)),),
+        # the hub's merge of the base into a finished pull request (ADR-1660 section 4, 20261231040500_base_take): its
+        # answer is written once, a call that never left the hub is ordered again on the same row
+        "base_take": (Kept(ORG, ("id",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
         # a start of checks as a platform action (20261223180000_ci_start): ended once, never deleted
         "ci_start": (Kept(WG, ("id",)),),

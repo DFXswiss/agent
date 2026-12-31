@@ -489,6 +489,9 @@
    "MAX_REFUSALS": "retry",
    "SETTLED_MAX": "rate"
   },
+  "src/agent_hub/automerge/takenin.py": {
+   "NOT_OURS_MAX": "size"
+  },
   "src/agent_hub/automerge/unchanged.py": {
    "SEEN_MAX": "size"
   },
@@ -6449,6 +6452,7 @@
   },
   "contracts/audit/pr.merge_request.json": {
    "/properties/attempts/maximum": "retry",
+   "/properties/base_round/maximum": "retry",
    "/properties/github_status/maximum": "external"
   },
   "contracts/audit/pr.note.json": {

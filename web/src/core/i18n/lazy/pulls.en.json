@@ -299,7 +299,7 @@
   "auto-merge.reason.out_of_scope": "not merged yet: the repository is outside the scope the hub's merge executor may merge in",
   "auto-merge.reason.constraints_unjudged": "not merged yet: the hub's merge executor cannot check this workgroup's merge rules yet",
   "auto-merge.reason.refused": "GitHub refused the last merge; tried again on the next change",
-  "auto-merge.reason.outdated": "the pull request changed right before the merge; checked again",
+  "auto-merge.reason.outdated": "the last merge attempt ended without a refusal, or another merge request or a merge freeze comes first; checked again",
   "auto-merge.reason.stopped": "stopped after three refused merges of this head",
   "auto-merge.open": "Auto-merge settings",
   "auto-merge.intro": "The platform merges the pull request once every condition holds and a task of an admin created it or an admin's merge order covers it. As long as the hub does not merge by itself, it also needs a class that changes nothing in production if it has no merge order. An agent merges the release of develop into staging. A person merges everything else, also every change of a protected path and every merge into the production branch: main, or the default branch of a repository without develop.",

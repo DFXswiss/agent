@@ -621,6 +621,9 @@ automation_rule: automations | id:uuid org_id:uuid topic_id:uuid trigger:code tr
   archived_at:time since_seq:number
 automation_run: automations | id:uuid rule_id:uuid rule_version:number org_id:uuid wg_id:uuid task_id:uuid trigger:code
   seq:number event_key:clear chain_id:uuid depth:number outcome:code acted_as:uuid at:time
+base_take: corepulls | id:uuid org_id:uuid pull_id:uuid request_id:uuid repo:code number:number base:clear
+  head_sha:code base_tip:code merge_base:code common:clear own:clear round:number state:code reason:code taken_at:time
+  held_until:time sent_at:time
 board: workflows | id:uuid org_id:uuid topic_id:uuid mode:code swimlane:code position:number version:number
   created_by:uuid created_at:time updated_by:uuid updated_at:time archived_at:time estimate_unit:code
 board_column: workflows | id:uuid board_id:uuid org_id:uuid position:number wip_max:number archived_at:time
@@ -957,7 +960,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
-  owner_exempt:flag unconfirmed_at:time
+  owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
