@@ -20,15 +20,20 @@ statement (`agent_hub.http.timing`).
 
 **The scene.** One template task built through the hub (`scene.build_template`: `TEMPLATE_SESSIONS` main sessions of
 `TEMPLATE_TURNS` turns, every session ended), put into a topic and copied in SQL with every row of its history to
-`TASKS` tasks of one organization and workgroup (`scene.clone`: tasks, sessions, transitions, events, audit rows), with
-`PAD_AUDIT` further audit rows; the copies' sessions lie on the workgroup's 42 devices. Then, as the superuser of the
-test server with the triggers off (`grow`): half of the copies `inProgress`, every third one a task of the second
-program with its combination row, every `EPIC_EVERY`-th an epic of the topic with `EPIC_CHILDREN` stories that carry
-dates, and every `STEP_EVERY`-th waiting for the writer by name. The tables are vacuumed and analysed and the heap
-frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene reached are printed.
+`HISTORY` tasks of one organization and workgroup (`scene.clone`: tasks, sessions, transitions, events, audit rows),
+with `PAD_AUDIT` further audit rows; the copies' sessions lie on the workgroup's 42 devices. Then, as the superuser of
+the test server with the triggers off (`grow`): further copies of the template's task row alone, older than the others
+and behind them by rank, until the topic holds `TASKS` tasks (`BARE`, as `test_boards_at_volume.py` seeds its tasks);
+half of all copies `inProgress`, every third one a task of the second program with its combination row, every
+`EPIC_EVERY`-th an epic of the topic with `EPIC_CHILDREN` stories that carry dates, and every `STEP_EVERY`-th waiting
+for the writer by name. So a count or a walk over the topic or the workgroup meets `TASKS` tasks, and the rows of a
+first page, the task read by the device and the task that is changed carry their history. The tables are vacuumed and
+analysed and the heap frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene
+reached are printed.
 
 **What the scene is not.** Every task has one owner and one workgroup, so the reads of a workgroup or a topic see all
-`TASKS` tasks at once; production spreads fewer tasks over more of both. The tables of a task row's per-row reads that
+`TASKS` tasks at once; production spreads fewer tasks over more of both. Only `HISTORY` of them carry sessions, events
+and audit rows: the scene has to fit the disk of a test VM (`HISTORY`). The tables of a task row's per-row reads that
 the template leaves empty stay empty (`pr_link`, `task_mode`, `monitor`, `task_key`): each is probed by its index for
 one task, which costs about what it costs on few rows (`scene.py`, "The copy and how it differs"). The page cache is
 warm, and no other request runs beside the measured one.
@@ -47,8 +52,9 @@ after everything was measured. A wrong answer, a scene that is not as built and 
 fail it in every run.
 
 Heavy (it builds millions of rows): it runs only where `-m volume` names it (`tests/platform/conftest.py`,
-`deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_WARM` and `AGENT_HUB_TASK_ROWS_PAD` change the
-scene and the cells for a shorter local run. Its figures are in `docs/platform/hub-call-inventory/M-PR4793.md`."""
+`deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_HISTORY`, `AGENT_HUB_TASK_ROWS_WARM` and
+`AGENT_HUB_TASK_ROWS_PAD` change the scene and the cells for a shorter local run. Its figures are in the additions
+`<entry>.PR4793.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
 
 from __future__ import annotations
 
@@ -87,13 +93,19 @@ __all__ = ["discovered"]  # the registries of the task fields, discovered anew a
 
 TASKS = int(os.environ.get("AGENT_HUB_TASK_ROWS_TASKS", "100000"))
 """Tasks of the scene: the template and its copies, all in one topic of one workgroup."""
-PAD_AUDIT = int(os.environ.get("AGENT_HUB_TASK_ROWS_PAD", "2000000"))
+HISTORY = min(int(os.environ.get("AGENT_HUB_TASK_ROWS_HISTORY", "25000")), TASKS)
+"""The tasks among them that carry the template's whole history (the template and its copies by `scene.clone`). All
+`TASKS` did not fit: a test VM leaves the server about 5 GiB of disk, a task with its history takes about 60 kB of it,
+and the run with 100,000 of them ended with `DiskFull` while they were copied."""
+PAD_AUDIT = int(os.environ.get("AGENT_HUB_TASK_ROWS_PAD", "1000000"))
 """Audit rows of other actions besides those of the copies."""
 WARM = int(os.environ.get("AGENT_HUB_TASK_ROWS_WARM", "300"))
 FIRST = 3
 """Requests of a call before its warm ones."""
-TEMPLATE_SESSIONS = 2
-TEMPLATE_TURNS = 3
+TEMPLATE_SESSIONS = 1
+TEMPLATE_TURNS = 1
+"""The template's history is short on purpose: `HISTORY` tasks carry it, and a task row reads its task's sessions and
+events by index, one task at a time."""
 EPIC_EVERY = 500
 """Every task of the copies whose number is a multiple of this is an epic of the topic."""
 EPIC_CHILDREN = 25
@@ -112,6 +124,17 @@ SESSION_REQUESTS = 10_000_000
 """The rate limit of a browser session key in this test (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
 URGENCIES = ("low", "normal", "high", "urgent")
 
+BARE_OWN = ("id", "number", "rank", "created_at")
+BARE_NUMBERS = 1_000_000
+"""A bare copy `g` holds the template's number + this + `g`, above every copy of `scene.clone`."""
+BARE = (
+    "INSERT INTO hub.task (id, number, rank, created_at, {listed})"
+    " SELECT pg_temp.v7(t.id::text || ':bare:' || g), t.number + %s + g, 'zz' || lpad(g::text, 6, '0') || '1',"
+    " t.created_at - g * interval '1 second', {copied} FROM generate_series(1, %s) g, hub.task t WHERE t.id = %s"
+)
+"""The copies of the template's task row alone (module docstring, "The scene"): an ID of version 7 (`scene.V7`), a
+number, a rank behind the ranks of `scene.clone` (`z` and six digits) and a creation before the template's, one second
+apart; every other column as the hub and its triggers filled it for the template."""
 SHAPE = """
 UPDATE hub.task t SET
   topic_id = %(topic)s,
@@ -139,17 +162,20 @@ ON CONFLICT (task_id) DO UPDATE SET agent_program = EXCLUDED.agent_program,
   provider_family = EXCLUDED.provider_family, access_kind = EXCLUDED.access_kind
 """
 """The combination of every copy of the second program, as its creation would have stored it."""
+SINCE = "CASE WHEN t.number > %(bare)s THEN %(now)s::timestamptz ELSE t.created_at END"
 STEPS = (
     "UPDATE hub.task_attention a SET category = %(category)s, reason = %(reason)s, ref_kind = 'user',"
-    " ref_id = %(user)s, since = t.created_at FROM hub.task t WHERE t.id = a.task_id AND t.org_id = %(org)s"
+    f" ref_id = %(user)s, since = {SINCE} FROM hub.task t WHERE t.id = a.task_id AND t.org_id = %(org)s"
     " AND t.number > %(first)s AND t.number %% %(step)s = 7",
     "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
     " subagents_total, subagents_active, updated_at, ref_kind, ref_id)"
-    " SELECT t.id, t.org_id, t.wg_id, t.owner_id, %(category)s, %(reason)s, t.created_at, 1, 0, 0, t.created_at,"
+    f" SELECT t.id, t.org_id, t.wg_id, t.owner_id, %(category)s, %(reason)s, {SINCE}, 1, 0, 0, t.created_at,"
     " 'user', %(user)s FROM hub.task t WHERE t.org_id = %(org)s AND t.number > %(first)s"
     " AND t.number %% %(step)s = 7 AND NOT EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id)",
 )
-"""The attention record of every copy that waits for the writer by name: changed where the copy has one, else new."""
+"""The attention record of every copy that waits for the writer by name: changed where the copy has one, else new. A
+copy with its history waits since its creation and a bare one since now (`SINCE`), so the first page of the open steps,
+the longest waiting first, holds tasks with their history."""
 ENDED = (
     "UPDATE hub.session SET state = 'stopped', state_reason = NULL, ended_at = COALESCE(ended_at, created_at)"
     " WHERE state NOT IN ('stopped', 'failed')"
@@ -293,8 +319,20 @@ def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, s
         "category": ASSIGNED[0],
         "reason": ASSIGNED[1],
         "user": desk.scene.writer.id,
+        "bare": int(number) + BARE_NUMBERS,
+        "now": desk.hub.clock(),
     }
+    columns = [
+        str(row[0])
+        for row in admin.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'task'"
+            " AND NOT (column_name = ANY(%s)) ORDER BY ordinal_position",
+            (list(BARE_OWN),),
+        ).fetchall()
+    ]
+    listed, copied = ", ".join(columns), ", ".join(f"t.{name}" for name in columns)
     admin.execute("SET session_replication_role = replica")
+    admin.execute(BARE.format(listed=listed, copied=copied), (BARE_NUMBERS, TASKS - HISTORY, template.task))
     for statement in (SHAPE, COMBINED, *STEPS, ENDED):
         admin.execute(statement, {name: value for name, value in params.items() if f"%({name})s" in statement})
     admin.execute("SET session_replication_role = origin")
@@ -318,7 +356,7 @@ def facts(admin: psycopg.Connection[Any], desk: Desk, subject: str, first: int) 
     ).fetchall()[0]
     second = (
         "SELECT id::text FROM hub.task WHERE org_id = %s AND number > %s AND agent_program = %s"
-        " AND issue_type NOT IN ('epic', 'story') ORDER BY number LIMIT 1 OFFSET 1000"
+        " AND issue_type NOT IN ('epic', 'story') AND number < %s ORDER BY number LIMIT 1 OFFSET %s"
     )
     return {
         "epics": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND issue_type = 'epic'", subject)),
@@ -332,7 +370,8 @@ def facts(admin: psycopg.Connection[Any], desk: Desk, subject: str, first: int) 
             )
         ),
         "todo": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND status = 'todo'", subject)),
-        "second_task": (task := str(one(second, desk.org, first, SECOND))),
+        # a task of the second program with its history: a copy of `scene.clone`, below the bare copies' numbers
+        "second_task": (task := str(one(second, desk.org, first, SECOND, first + HISTORY, HISTORY // 10))),
         "sessions": int(one("SELECT count(*) FROM hub.session WHERE task_id = %s", task)),
         "combinations": int(one("SELECT count(*) FROM hub.task_combination WHERE agent_program = %s", SECOND)),
     }
@@ -351,9 +390,9 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
     clock = desk.hub.clock
     with database.admin() as admin:
         seconds = scene.clone(
-            admin, template, TASKS, PAD_AUDIT, clock(), devices=tuple(device.id for device in devices)
+            admin, template, HISTORY, PAD_AUDIT, clock(), devices=tuple(device.id for device in devices)
         )
-        # the copies' times reach `TASKS` seconds past the template: the measurement runs after the last of them
+        # the copies' times reach `HISTORY` seconds past the template: the measurement runs after the last of them
         clock.advance(timedelta(seconds=TASKS, days=1).total_seconds())
         started = time.monotonic()
         first = grow(admin, desk, template, subject)
@@ -362,11 +401,11 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         counts = scene.counts(admin, template.device)
     print(f"\nscene: {counts}; built in {sum(seconds.values()):.0f} s ({ {k: round(v) for k, v in seconds.items()} })")
     print(f"scene: {found}")
-    assert found["epics"] >= TASKS // EPIC_EVERY - 1, found
+    assert found["epics"] >= TASKS // EPIC_EVERY - 2, found
     assert found["children"] == EPIC_CHILDREN, found
     assert found["sessions"] >= TEMPLATE_SESSIONS, found
-    assert found["steps"] >= TASKS // STEP_EVERY - 1, found
-    assert found["combinations"] >= TASKS // SECOND_EVERY - 1, found
+    assert found["steps"] >= TASKS // STEP_EVERY - 2, found
+    assert found["combinations"] >= TASKS // SECOND_EVERY - 2, found
     return Built(
         topic=subject,
         board=board,
@@ -379,7 +418,11 @@ def build(desk: Desk, world: World, database: HubDatabase) -> Built:
         second_task=found["second_task"],
         sessions=found["sessions"],
         devices=(desk.scene.device, desk.scene.other_device, *devices),
-        counts={**counts, **{name: found[name] for name in ("epics", "steps", "combinations")}},
+        counts={
+            **counts,
+            "tasks with history": HISTORY,
+            **{name: found[name] for name in ("epics", "steps", "combinations")},
+        },
     )
 
 
@@ -430,7 +473,7 @@ def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) ->
 
     def online() -> None:
         for each in built.devices:
-            desk.online(each, load=None)
+            desk.online(each)
 
     listed = f"/v1/device/workgroups/{wg}/tasks"
     largest = str(device_tasks.LIST_MAX)
