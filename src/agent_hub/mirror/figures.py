@@ -29,7 +29,9 @@ RECONCILED = (
     " AND r.coordinated AND r.full_name IS NOT NULL AND r.reader = 'ok' AND r.read_error IS NULL ORDER BY 1"
 )
 """Only a coordinated repository: the age says for which repositories the mirror proves no build of merge facts, and a
-repository the hub reads for the overview alone (`coordinated` false, ADR-1516 section 2) has no build."""
+repository the hub reads for the overview alone (`coordinated` false, ADR-1516 section 2) has no build, also while the
+overview setting names it. `agent_hub.github_access.IN_EFFECT` is not asked for beside it: a coordinated repository is
+always in effect, since that condition is `r.coordinated` or a name in the setting."""
 OLDEST_REPORT = "SELECT received_at FROM hub.github_budget_report ORDER BY id LIMIT 1"
 """The oldest report by the primary key: reports are inserted in the order they arrive."""
 HOLDERS = (duty.HUB, duty.MIRROR)
