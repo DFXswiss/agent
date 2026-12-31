@@ -57,8 +57,10 @@ Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
 - A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.
 - DFXswiss/backend gets no such start: its CI controller already repeats a check that an infrastructure error ended (`capacity.ci_retry`), and the platform's CI start takes only heads whose checks never began or stopped (`cistart.jobs`).
-- For every other red check the change did not cause, the job names a way that ends: cause and proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
-  Such a head keeps its clean reviews (ADR-2930).
+- For every other red check the change did not cause, the job names a way that ends: the failed SHA, the cause and its proof in the pull request's text, then one new head per cause by a merge of the base or one empty commit (`texts.OUTSIDE_STEP`).
+  A later job leaves out another head only when the branch has a commit after the named SHA, because a session can stop between the text and its push.
+  Such a head keeps its clean reviews unless the merge conflicted in a file other than Markdown or CSV ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md), [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+  Then the reduced review of the resolution is due ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 
 The rules below for automatic retries still apply to other repositories.
 

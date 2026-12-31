@@ -46,16 +46,17 @@ Writes
   after (`record_planned`). It
   neither assesses nor queues the stored decision: the job `evaluation.decide` assesses every open pull request of a
   listed coordinated repository in every cycle, without a selection, so its next cycle recomputes the decision with
-  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`). The record's row of
-  `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a parsed review comment
-  does, which makes the kept facts of the head stale until the reader reads the pull request again and builds them
-  after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's `read_at`, which the record does not
-  move); until then the decision names the missing facts (fail closed). Nothing on GitHub changes with a record, so
-  no delivery asks for that read: the answer says `read` when the row was written, and the caller puts the pull
-  request into the reader's queue after its commit (the signal `agent_hub.pulls.signals.RECORDED`, E-93: the central
-  reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
-  decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
-  `changed`.
+  Review 1 and Review 2 of the review columns (`agent_hub.automerge.review_columns`); the signal after the caller's
+  commit (below) begins that job's next pass at once with this pull request (`agent_hub.evaluation.decide.again`).
+  The record's row of `hub.core_review` moves the pull request's `changed_at` (trigger `core_review_changed`), as a
+  parsed review comment does, which makes the kept facts of the head stale until the reader reads the pull request
+  again and builds them after that read (`agent_hub.automerge.hubfacts.fresh`: a build takes the reader's
+  `read_at`, which the record does not move); until then the decision names the missing facts (fail closed).
+  Nothing on GitHub changes with a record, so no delivery asks for that read: the answer says `read` when the row was
+  written, and the caller puts the pull request into the reader's queue after its commit (the
+  signal `agent_hub.pulls.signals.RECORDED`, E-93: the central reader alone reads). A fixed number of statements,
+  each by a key or one index range; no GitHub call and no stored decision in the caller's transaction.
+  The caller sends the frame `pulls` after its commit when the answer says `changed`.
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
   that only takes the base branch in or changes only CSV files (ADR-3588), stored under a kind of its own
   (`lists.CARRIED`) and answered as a review that names the reviewed head (`Record.carried`); written by

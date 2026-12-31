@@ -2544,7 +2544,7 @@ And `poll`, `cancel`, `report` and `ci_placements` of a device with open placeme
 The source's signal is its own: `ci_place` of the device state comes with `ci_placements` and is true only while the switch is on; the CI area asks `room` and hands a check to the hub only while it is true, never on the presence of `ci_placements` alone (step 1).
 
 1. **Room**: When the controller's device has no room for the check's VM (`capacity` of step 5 names a reason), the controller asks `capacity` again with the head's owner; while the device state names `ci_place` true, the CI area asks the hub (`POST /v1/device/ci-placements/room`) whether an eligible device of the owner's workgroup has room and answers `elsewhere` when one has.
-   When none has, the hub keeps for 60 seconds that the check waits (`hub.ci_wait`), and the controller asks again on its next round; meanwhile the measuring VMs leave it the devices that could run it (section 18.1b).
+   When none has, the hub keeps for 60 seconds that the check waits (`hub.ci_wait`), and the controller asks again on its next round; meanwhile the measuring VMs beyond the guaranteed share of ADR-2852 leave it the devices that could run it (section 18.1b).
    Eligible are the devices the hub would admit the check's CI VM on (assigned to the workgroup, the pull request's link registered, `agent_hub.capacity.starts._owner`), online, at the minimum runner version, with credit, announcing `ci.placed_check`, whose class offers the cores.
    Room is what the check's VM itself takes: its cores of the free CPU, its RAM of the free RAM and its disk of the free disk ([ADR-2928](../adr/2928-a-device-takes-work-by-what-its-disk-really-holds.md), `agent_hub.capacity.single.short`), after the checks placed there whose VM the device's capacity sample cannot show yet.
    The central builds are placed by the same room (§18.8); no number of free VMs is asked.
@@ -2633,6 +2633,9 @@ A pass starts the runs first and records the nights afterwards, so a record that
    What waits for an organization without credit holds no device.
    The guaranteed share is the exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
+   The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
+   So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
+   The first loss of a job's VM leaves no such pause, and after a stop it counts from the stop.
    Every other rule of this point holds for it too: room, the free share, the bounds, the device that stays for the CI and the low load for endpoints.
    A measuring VM that runs already is never ended for a check.
 2. **Start**: the device reads the job in `measuring` of its desired state, claims it (`POST /v1/device/measuring-jobs/{id}/start`) and obtains the VM only with the order it gets.
@@ -2682,8 +2685,11 @@ The hub runs no heavy check, on a release head and on an order neither ([ADR-455
    Several hub processes run it: one changes a head only under a lock and only while the pull request still stands as it read it.
 3. **Place**: the job `ciplace.place` puts each check on an eligible device with room, one that announces `ci.hub_check`; there is no controller's device that comes first.
    A check a device has room for is placed by the next round of the job, however many writers wait for the global audit lock; only a placement lock held for longer, an earlier check that waits, or a round that is full leaves it to a later one.
-   A check without a device for a minute says why in its check run: that the devices were judged and none has room, with the reason of each device assigned to the workgroup (its ID, no name, since a check run is public); that it stands behind an earlier check; or that no device was judged for it.
-   While it goes on waiting for room, the devices in the check run are renewed at most every 10 minutes, and the text names the time they were judged, since all writes of the hub to GitHub share one budget.
+   A check without a device for a minute says why in its check run: that no device had room, with the time of that judgement; or that it was not judged yet, since earlier checks or other work of the hub went first.
+   A check run is public, so it says nothing about the devices: no ID, no number of them and no reason of a single one (CONTRIBUTING.md, "Which machines exist is data of the hub").
+   The reason of each device assigned to the workgroup stays in the hub (`hub.ci_placement.waits`).
+   While a check goes on waiting for room, that judgement is renewed at most every 10 minutes, since all writes of the hub to GitHub share one budget.
+   A new reason and the end of the wait wake the job that writes the check run.
    So these words stay until the device that gets the check claims it.
    A device that refuses the VM or is lost gives the check back, and the hub places it on another one.
    A check whose link GitHub does not give for 10 minutes leaves its device as well and ends `transfer_failed`, which runs again within the bounds of `ci_retry`.

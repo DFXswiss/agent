@@ -422,6 +422,45 @@ def test_the_price_version_of_the_measurement_time(bill: Bill) -> None:
     assert len(bill.charges()) == 4
 
 
+def _doubled() -> dict[str, Any]:
+    """`price_list` with every hour at twice its price."""
+    hours = price_list()["runtime"]["per_hour"]
+    return price_list(runtime={"per_hour": {size: 2 * price for size, price in hours.items()}})
+
+
+def test_a_price_that_begins_within_an_item_prices_only_what_follows(bill: Bill) -> None:
+    """An item covers about 120 s: each part has the price of its time, as with an item per tick."""
+    session = _scene(bill)
+    now = bill.hub.clock()
+    bill.add_prices(_doubled(), now - timedelta(seconds=30), version=2)
+    assert bill.runtime(session, 120_000) == ("ok", None)
+    charges = [(amount, version, quantity["runtime_ms"]) for _k, amount, version, quantity in bill.charges()]
+    assert charges == [(9000, 1, 90_000), (6000, 2, 30_000)]
+    assert bill.pending() == 15_000
+    assert bill.rows("SELECT amount_micro_usd, quantity FROM hub.charge_daily") == [(15_000, 120_000)]
+    # a session that had half of the VM: its time is spread evenly over the interval
+    half = {"from": format_time(now - timedelta(seconds=120)), "to": format_time(now)}
+    assert bill.runtime(session, 60_000, extra=half) == ("ok", None)
+    assert bill.rows("SELECT part, quantity->>'runtime_ms' FROM hub.charge ORDER BY origin_seq DESC, part LIMIT 2") == [
+        (0, "45000"),
+        (2, "15000"),
+    ]
+
+
+def test_an_item_that_ends_where_a_price_begins_has_the_price_before(bill: Bill) -> None:
+    session = _scene(bill)
+    bill.add_prices(_doubled(), bill.hub.clock(), version=2)
+    assert bill.runtime(session, 120_000) == ("ok", None)
+    assert [(amount, version) for _k, amount, version, _q in bill.charges()] == [(12_000, 1)]
+
+
+def test_the_first_price_list_charges_nothing_before_it(bill: Bill) -> None:
+    session = _scene(bill, prices=False)
+    bill.add_prices(valid_from=bill.hub.clock() - timedelta(seconds=30))
+    assert bill.runtime(session, 120_000) == ("ok", None)
+    assert [(amount, quantity["runtime_ms"]) for _k, amount, _v, quantity in bill.charges()] == [(3000, 30_000)]
+
+
 def test_runtime_before_the_first_version_is_free(bill: Bill) -> None:
     session = _scene(bill)
     now = bill.hub.clock()

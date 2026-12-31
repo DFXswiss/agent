@@ -28,7 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, runs, start, store
 from agent_hub.prflow.assessors import Assessor
-from agent_hub.prflow.facts import UNSEEN, FactsAssessor
+from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
 from agent_hub.prflow.plan import LIMITED_TRIES, TRIES, Assessment
 from agent_hub.records.store import Finding
@@ -986,9 +986,14 @@ def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     assert "ci_lost" in _asked(owner, scene)
 
 
-def _built(owner: psycopg.Connection[Any], scene: Scene, at: datetime) -> None:
-    """The next build of the head's facts as the reader keeps it: taken at `at`, it found the same, and the row of the
-    pull request names the time of its own newest change, as `hubfacts.due` reads it."""
+WALK = timedelta(minutes=10)
+"""How far the delivery ledger is behind the build after a long outage, whose list it compares over several passes."""
+
+
+def _built(owner: psycopg.Connection[Any], scene: Scene, proven_at: datetime) -> None:
+    """The next build of the head's facts as the reader keeps it: it proves until `proven_at` that the head has no run,
+    was taken `WALK` later and found the same, and the row of the pull request names the time of its own newest change,
+    as `hubfacts.due` reads it."""
     row = owner.execute(
         "SELECT f.facts, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p JOIN hub.core_pull_facts f"
         " ON f.repo_id = p.repo_id AND f.number = p.number WHERE p.repo_id = %s AND p.number = %s",
@@ -997,7 +1002,8 @@ def _built(owner: psycopg.Connection[Any], scene: Scene, at: datetime) -> None:
     assert row is not None
     due = hubfacts.Due(scene.repo, NUMBER, AGENT, row[1])
     built = hubfacts.Built(HEAD, "develop", row[0], hubfacts.Checked(read=True))
-    assert hubfacts.keep(owner, scene.org, due, at, built=built, failure=None)
+    taken = proven_at + WALK
+    assert hubfacts.keep(owner, scene.org, due, taken, built=built, failure=None, proven_at=proven_at)
 
 
 def _one_of_two(owner: psycopg.Connection[Any], scene: Scene, missing: str, ran: str) -> None:
@@ -1028,10 +1034,10 @@ def test_a_start_that_brought_no_run_is_recovered_once_where_retries_are_a_perso
     stands without an outcome). The pull request changes no more, and only the reader's builds go on. The first one that
     proves no run after the start brings one recovery, which leaves out the workflow that has its run (`partly`); lost
     as well, the first one that proves no run after the recovery brings the question `ci_lost`, and nothing else is ever
-    started. A build a second earlier may miss a run whose delivery was lost and leads to neither. Red before: the
-    question at once, and never a second start; judged by the time of the row, which stands still, nothing at all."""
+    started. One that proves a second less may miss a run whose delivery was lost and leads to neither, however late it
+    was taken (`WALK`): red before, when the time of the build less a fixed one passed for the proof."""
     now, second = datetime.now(UTC), timedelta(seconds=1)
-    proof = UNSEEN + runs.KNOWN_AFTER
+    proof = runs.KNOWN_AFTER
     scene = _scene(writer, owner, AGENT)
     _facts(owner, scene)
     decide(writer, review(scene, at=now), FLOW, now=now)
@@ -1089,7 +1095,7 @@ def test_a_recovery_sends_nothing_when_its_missing_workflow_appears_while_it_is_
     """The recovery is judged on facts that name one of two workflows without a run, and a build that found its run is
     kept before the start reads which ones ran. Red before: those facts name none missing, so it started both again."""
     now, other = datetime.now(UTC), ".github/workflows/other.yml"
-    proof = UNSEEN + runs.KNOWN_AFTER
+    proof = runs.KNOWN_AFTER
     scene = _scene(writer, owner, AGENT)
     _facts(owner, scene)
     decide(writer, review(scene, at=now), FLOW, now=now)
