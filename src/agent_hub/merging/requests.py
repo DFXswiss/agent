@@ -574,12 +574,11 @@ SUPERSEDED = "superseded"
 """The reason of a request a cancel stopped while it waited for the hub's facts, ended for the merge of a person's own
 account (`_end_stopped`), and of a queued request of the hub ended for the merge a person asked for
 (`_end_hub_wait`)."""
-GAVE_WAY: LiteralString = (
-    "((m.state = 'cancelled' AND m.reason = 'superseded' AND NOT m.cancel_requested) IS TRUE)"  # `SUPERSEDED`
-)
-"""The request `m` of the hub only gave way to the merge a person asked for (`_end_hub_wait`): it says nothing about its
-head, so the hub may ask for the same head again once that request ended without the merge. One a person had cancelled
-before (`cancel_requested`, `_end_stopped`) is no such end: a person's cancel stops the head as ever."""
+GAVE_WAY: LiteralString = "((m.state = 'cancelled' AND m.reason = 'superseded' AND NOT m.cancel_requested) IS TRUE)"
+"""The request `m` of the hub only gave way to the merge a person asked for (`SUPERSEDED`, `_end_hub_wait`): it says
+nothing about its head, so the hub may ask for the same head again once that request ended without the merge. One a
+person had cancelled before (`cancel_requested`, `_end_stopped`) is no such end: a person's cancel stops the head as
+ever."""
 _STOPPED_WAITING = (
     "m.person_act IS NULL AND m.cancel_requested AND m.enqueued_at IS NULL"
     " AND m.reason IN ('merge_unconfirmed', 'merge_unconfirmed_workflows')"
