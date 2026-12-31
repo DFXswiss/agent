@@ -54,8 +54,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    2026-12-21), so the task is "In progress" and its text names the time of the next check; a time that has
    passed counts as no wait (`store.read_inputs_all`: a runner restarted during a wait never reports its end);
 3d. task `idle` and the platform continues by itself a turn of a live session of the task that a refusal of the model
-   provider ended - a rate limit, an overload, a server error or, of a subagent, a refused login - (the item `session_wait` with `cause: model_retry`, FIX-02 amendment 2026-12-11; a wake the hub
-   planned, `agent_hub.sessions.model_wake`) → `blocked/model_retry` with the earliest such time and `since` the
+   provider ended - a rate limit, an overload, a server error or, of a subagent, a refused login - (the item
+   `session_wait` with `cause: model_retry`, FIX-02 amendment 2026-12-11; a wake the hub planned,
+   `agent_hub.sessions.model_wake`) → `blocked/model_retry` with the earliest such time and `since` the
    beginning of the wait: nobody needs to write to it, and nothing works either, so it is "Paused" and never "In
    progress" (KONZEPT E-106, ADR-4686; before `working/model_retry`); a time that passed longer ago than the start of
    the turn may take (`agent_hub.sessions.derive.RETRY_STARTS_S`) counts as no wait, as in 3c. Before it: a subagent
