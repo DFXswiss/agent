@@ -16,16 +16,18 @@
 the result after the commit. `write` puts the rows, removes the owned rows that are not among the items any more, turns
 every expired row of any writer grey - so a writer that stopped leaves no green behind -, and keeps the row `summary`
 (the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). Writers
-follow each other through one advisory lock.
+follow each other through one advisory lock. A row that says the same as before and would hold less than `RENEW_SECONDS`
+longer stays as it is, so passes that follow each other quickly write and announce nothing new.
 
-**Reading.** `read` answers from the rows alone. The stored colour holds until `stale_at`: a row whose time has passed
-is served grey, and the summary not at all, because both speak about data that is old by then. That compares a stored
-time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is part of
-the answer, so a page that stays open turns grey at the same moment without asking.
+**Reading.** Every reader applies `stale_at`: the stored colour holds only until then. `read` serves a row whose time
+has passed grey and orders it among the grey ones, and the summary not at all, because both speak about data that is old
+by then. That compares a stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no
+state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without asking.
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every person with a live platform role
-when an item appeared, left, or changed its name, state, colour or figures, and when a row that had expired is renewed,
-for an open page shows that one grey; a renewed measurement of a state that still held sends nothing (KONZEPT E-105).
+when the pass wrote anything: an item appeared, left or changed, or its measurement was renewed, which moves its end. So
+an open page learns of both by the event and never asks at an interval (KONZEPT E-105). A pass sends each person at most
+one frame, whatever it wrote.
 """
 
 from __future__ import annotations
@@ -53,11 +55,19 @@ COUNTED = "counted"
 FRAME = "platform_operations"
 FRESH_SECONDS = 60
 """How long the summary and an item of a pass of `ops.collect` hold: four passes."""
+RENEW_SECONDS = 10
+"""The least time by which a renewed measurement moves the end of an unchanged row (module docstring): below the
+interval of `ops.collect`, so its regular passes renew, and those an event woke in between add no frame of their own."""
 WRITE_LOCK = 4753
 """The advisory lock of the writers of `hub.ops_item`, held to the end of their transaction."""
 LISTED_MAX = 500
-ORDERS: Mapping[str, str] = {"state": "rank, kind, lower(name), key", "kind": "kind, rank, lower(name), key"}
-"""The orders of the list, each over stored columns: the worst first, or by kind."""
+_RANK = "CASE WHEN stale_at <= %(now)s THEN 2 ELSE rank END"
+"""The stored rank of the colour, that of grey (2) once the row has expired: it stands where it is shown."""
+ORDERS: Mapping[str, str] = {
+    "state": f"{_RANK}, kind, lower(name), key",
+    "kind": f"kind, {_RANK}, lower(name), key",
+}
+"""The orders of the list: the worst first, or by kind."""
 
 
 @dataclass(frozen=True)
@@ -102,7 +112,7 @@ PEOPLE_SQL = "SELECT DISTINCT user_id FROM hub.platform_role WHERE revoked_seq I
 
 @dataclass(frozen=True)
 class Written:
-    """What a `write` did: whom to tell when it changed an item, and when the next row expires."""
+    """What a `write` did: whom to tell when it wrote anything, and when the next row expires."""
 
     changed: bool
     people: tuple[UUID, ...] = ()
@@ -127,6 +137,16 @@ def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
     )
 
 
+def _holds(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
+    """Whether the stored `row` (`STORED_SQL` without its key) says what `item` says and holds nearly as long."""
+    if row is None or row[:6] != (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value)):
+        return False
+    end = row[6]
+    if end is None or item.stale_at is None:
+        return end is item.stale_at
+    return bool(end > now and timedelta(0) <= item.stale_at - end < timedelta(seconds=RENEW_SECONDS))
+
+
 def summary_of(colours: Collection[str], ends: Collection[datetime], now: datetime) -> Item:
     """The row `summary` over the colours of all items; it holds no longer than the first coloured item (`ends`)."""
     counts = Counter(colours)
@@ -146,36 +166,50 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     if SUMMARY in owns or any(item.kind not in owns for item in items):
         raise ValueError("a writer stores only items of the kinds it owns")
     connection.execute(LOCK_SQL, (WRITE_LOCK,))
-    rows = connection.execute(STORED_SQL).fetchall()
-    stored = {row[0]: row[1:] for row in rows if row[0] != SUMMARY}
+    stored = {row[0]: row[1:] for row in connection.execute(STORED_SQL).fetchall()}
+    counted = stored.pop(SUMMARY, None)
     given = {item.key: item for item in items}
     gone = [key for key, row in stored.items() if row[0] in owns and key not in given]
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
-    ended = [key for key, row in stored.items() if row[4] != GREY and row[6] <= now]
-    expired = [key for key in ended if key in others]
-    changed = bool(gone or ended) or any(
-        stored.get(item.key, ())[:6] != (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value))
+    expired = [key for key, row in others.items() if row[4] != GREY and row[6] <= now]
+    puts = [item for item in items if not _holds(stored.get(item.key), item, now)]
+    renewed = {item.key for item in puts}
+    lasting = [row for key, row in others.items() if row[4] != GREY and key not in expired]
+    colours = [item.colour for item in items] + [row[4] for row in lasting]
+    colours += [GREY] * (len(others) - len(lasting))
+    ends = [
+        item.stale_at if item.key in renewed else stored[item.key][6]
         for item in items
-    )
+        if item.colour != GREY and item.stale_at is not None
+    ]
+    ends += [row[6] for row in lasting]
+    if colours:
+        summary = summary_of(colours, ends, now)
+        if not _holds(counted, summary, now):
+            puts.append(summary)
+    elif counted is not None:  # no item, no summary: the page shows its empty state
+        gone.append(SUMMARY)
     if gone:
         connection.execute(GONE_SQL, (gone,))
     if expired:
         connection.execute(GREY_SQL, (now, expired))
-    lasting = [row for key, row in others.items() if row[4] != GREY and key not in expired]
-    colours = [item.colour for item in items] + [row[4] for row in lasting]
-    colours += [GREY] * (len(others) - len(lasting))
-    ends = [item.stale_at for item in items if item.colour != GREY and item.stale_at is not None]
-    ends += [row[6] for row in lasting]
-    if not colours:  # no item, no summary: the page shows its empty state
-        connection.execute(GONE_SQL, ([SUMMARY],))
-    else:
-        _put(connection, [*items, summary_of(colours, ends, now)], now)
+    if puts:
+        _put(connection, puts, now)
+    changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL).fetchall()] if changed else []
     return Written(changed, tuple(people), min(ends, default=None))
 
 
+def state_of(connection: Connection, key: str) -> str | None:
+    """The stored state of the item `key` for its writer, which replaces it in this transaction; None without a row. The
+    lock of the writers is taken first, so nobody replaces it in between."""
+    connection.execute(LOCK_SQL, (WRITE_LOCK,))
+    row = connection.execute("SELECT state FROM hub.ops_item WHERE key = %s", (key,)).fetchone()
+    return None if row is None else str(row[0])
+
+
 def announce(written: Written) -> int:
-    """Tell every person of `written` that the items changed (module docstring), after the commit; how many."""
+    """Tell every person of `written` that the rows moved (module docstring), after the commit; how many."""
     for person in written.people:
         publish(Audience("user", person), FRAME, {})
     return len(written.people)
@@ -188,8 +222,8 @@ def read(connection: Connection, now: datetime, *, order: str, limit: int) -> di
     ).fetchone()
     rows = connection.execute(
         "SELECT key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at FROM hub.ops_item"
-        f" WHERE key <> %s ORDER BY {ORDERS[order]} LIMIT %s",
-        (SUMMARY, limit + 1),
+        f" WHERE key <> %(summary)s ORDER BY {ORDERS[order]} LIMIT %(limit)s",
+        {"summary": SUMMARY, "now": now, "limit": limit + 1},
     ).fetchall()
     summary = None
     if found is not None:

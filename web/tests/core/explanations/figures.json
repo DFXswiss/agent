@@ -210,6 +210,7 @@
     "platform-fleet.work-starts.unreported": "state",
     "platform-operations.empty": "empty",
     "platform-operations.truncated": "state",
+    "platform-operations.truncated.of": "state",
     "sublimits.empty": "empty",
     "sublimits.end.other_version": "state",
     "sublimits.end.version.untimed": "state",

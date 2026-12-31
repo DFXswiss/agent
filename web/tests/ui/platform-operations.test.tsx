@@ -1,7 +1,7 @@
 // U-WEB-ui-platform-operations (screens, ADR-4753): the operations page and its list page only for platform admins, every
 // colour with its word and every state in words, the hub's numbers per colour, the empty state, old data grey and never
-// green while the page stays open, a new read on the live frame, on a reconnect and shortly before the first end, never on
-// a hidden page, and failures beside what the page still shows.
+// green while the page stays open, a new read on the live frame and on a reconnect and none by a timer, and failures
+// beside what the page still shows.
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
@@ -14,7 +14,6 @@ import { nav } from '../../src/ui/screens/platform-operations/nav';
 import { PlatformOperationsAllScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsAllScreen';
 import { PlatformOperationsScreen } from '../../src/ui/screens/platform-operations/PlatformOperationsScreen';
 import { routes } from '../../src/ui/screens/platform-operations/routes';
-import { AHEAD_MS, RETRY_MS } from '../../src/ui/screens/platform-operations/useOperations';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { mount } from './org-world';
 
@@ -212,7 +211,7 @@ describe('the operations page', () => {
     expect(document.body.textContent).not.toMatch(/probe|odd|c0ffee|log_access/);
   });
 
-  it('is never green past the end of a measurement, whatever its reads bring', async () => {
+  it('is never green past the end of a measurement, also when no newer read succeeds', async () => {
     const w = await world();
     const first = answer([item('a', 'green'), item('b', 'red', { stale_at: formatTime(NOW + 600_000) })]);
     w.client.on(ROUTE, () => first);
@@ -220,6 +219,7 @@ describe('the operations page', () => {
     w.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
     await pass(59_999);
     expect(colours()).toEqual(['green', 'red']);
     expect(figure('green')).toHaveTextContent('1');
@@ -232,51 +232,35 @@ describe('the operations page', () => {
     expect(screen.getByTestId('platform-operations.failed')).toHaveAttribute('data-code', 'unavailable');
   });
 
-  it('reads again shortly before the first end, and after a failure or an answer that is no newer', async () => {
+  it('asks for nothing by a timer: the frame brings the renewed times and ends a failure', async () => {
     const w = await world();
-    const first = answer([item('a', 'green')]);
-    w.client.on(ROUTE, () => ({ ...first, as_of: formatTime(Date.now()) }));
-    await open(w);
-    await pass(60_000 - AHEAD_MS - 1);
-    expect(reads(w)).toHaveLength(1);
-    await pass(1);
-    expect(reads(w)).toHaveLength(2); // the hub had nothing newer
-    await pass(RETRY_MS);
-    expect(reads(w)).toHaveLength(3);
-    expect(colours()).toEqual(['grey']);
-    await pass(300_000);
-    expect(reads(w)).toHaveLength(3); // all of it has ended: the frame tells when it is back
     w.client.on(ROUTE, () => answer([item('a', 'green')]));
-    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
-    await pass();
+    await open(w);
+    const frame = async () => {
+      act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+      await pass();
+    };
+    for (let renewed = 0; renewed < 4; renewed += 1) {
+      await pass(15_000);
+      await frame();
+    }
+    await pass(59_999); // two minutes after the first measurement the last one still holds
     expect(colours()).toEqual(['green']);
+    await pass(1);
+    expect(colours()).toEqual(['grey']);
+    await pass(600_000);
+    expect(reads(w)).toHaveLength(5); // the opening and the four frames, nothing else
     w.client.on(ROUTE, () => {
       throw new HubError('unavailable', 503);
     });
-    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
-    await pass();
-    expect(reads(w)).toHaveLength(5);
-    w.client.on(ROUTE, () => answer([item('a', 'yellow')]));
-    await pass(RETRY_MS);
+    await frame();
+    await pass(600_000);
     expect(reads(w)).toHaveLength(6);
+    expect(screen.getByTestId('platform-operations.failed')).toBeVisible();
+    w.client.on(ROUTE, () => answer([item('a', 'yellow')]));
+    await frame();
     expect(colours()).toEqual(['yellow']);
     expect(screen.queryByTestId('platform-operations.failed')).toBeNull();
-  });
-
-  it('asks for nothing on a hidden page but turns grey there, and reads when it is shown again', async () => {
-    const w = await world();
-    w.client.on(ROUTE, () => answer([item('a', 'green')]));
-    await open(w);
-    const state = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    act(() => void document.dispatchEvent(new Event('visibilitychange')));
-    await pass(120_000);
-    expect(reads(w)).toHaveLength(1);
-    expect(colours()).toEqual(['grey']);
-    state.mockReturnValue('visible');
-    act(() => void document.dispatchEvent(new Event('visibilitychange')));
-    await pass();
-    expect(reads(w)).toHaveLength(2);
-    expect(colours()).toEqual(['green']);
   });
 
   it('reads on the frame and on a reconnect, and an answer that was overtaken is dropped', async () => {
@@ -353,6 +337,17 @@ describe('the list of every item', () => {
     await pass();
     expect(screen.getByTestId('platform-operations.failed')).toBeVisible();
     expect(rows()).toHaveLength(1);
+  });
+
+  it('names the hub’s number of items beside the bound, until that number is old', async () => {
+    const w = await world();
+    const whole = answer([item('a', 'green')]);
+    w.client.on(ROUTE, () => ({ ...whole, truncated: true, summary: { ...(whole.summary as Fields), total: 1234 } }));
+    await open(w, ALL);
+    const note = screen.getByTestId('platform-operations.truncated');
+    expect(note).toHaveTextContent(/only the first 500 of 1.?234 entries/);
+    await pass(60_000);
+    expect(note).toHaveTextContent('only the first 500 entries');
   });
 
   it('speaks German', async () => {

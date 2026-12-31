@@ -1074,7 +1074,9 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/members',
     module: 'src/ui/screens/members/MemberAccessScreen.tsx',
   },
-  // every item of the operations page (06-web.md section 7.7)
+  // every item of the operations page (06-web.md section 7.7). The state of a runner device stands on that page and on
+  // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
+  // every kind, and the line of a device links to its page `/platform/fleet/:device`, the one place of its values
   '/platform/operations/all': {
     landing: '/platform/operations',
     module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',

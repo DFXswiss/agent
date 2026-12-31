@@ -1,7 +1,8 @@
 // Every item of the operation, the list page `/platform/operations/all` of the operations page (06-web.md section 7.7,
 // right platform:admin; calm pages C4): the same facts per item as there (`operations-list.tsx`, `ColumnRow`), by kind, so
 // the items of one kind stand together, or the worst first. Both orders are the hub's, which the page asks for (E-101),
-// and so is the number of items. The hub answers at most `OPERATIONS_MAX`; beyond them the page says so.
+// and so is the number of items. The hub answers at most `OPERATIONS_MAX`; beyond them the page says how many of how
+// many it shows.
 import '../../../core/i18n/lazy/platform-operations';
 import { useMemo } from 'react';
 import { SORT_KEY } from '../../../core/calm/query';
@@ -56,6 +57,8 @@ export function PlatformOperationsAllScreen() {
   );
   if (admin === false) return <NotAvailable testId="platform-operations.forbidden" />;
   const summary = answer?.summary ?? null;
+  const total = summary !== null && !isOld(summary, now) ? summary.total : null;
+  const count = formatNumber(OPERATIONS_MAX, locale);
   return (
     <FullListPage<Item>
       title={t('platform-operations.all')}
@@ -69,7 +72,9 @@ export function PlatformOperationsAllScreen() {
               <StaleFailure read={read} {...TEXTS} />
               {answer.truncated && (
                 <p className="text-sm text-gray-700" role="note" data-testid="platform-operations.truncated">
-                  {t('platform-operations.truncated', { count: formatNumber(OPERATIONS_MAX, locale) })}
+                  {total === null
+                    ? t('platform-operations.truncated', { count })
+                    : t('platform-operations.truncated.of', { count, total: formatNumber(total, locale) })}
                 </p>
               )}
             </>
@@ -80,7 +85,7 @@ export function PlatformOperationsAllScreen() {
         narrowed: false,
         asked: order,
         resting: false,
-        total: summary !== null && !isOld(summary, now) ? summary.total : null,
+        total,
       }}
       items={items}
       getKey={itemKey}

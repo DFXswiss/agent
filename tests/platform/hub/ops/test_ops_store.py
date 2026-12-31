@@ -1,7 +1,7 @@
 """U-HUB-ops (store): the stored items of the operations page (`agent_hub.ops.store`, 08-monitoring.md section 8,
 ADR-4753). Missing or old data is never green - refused by the writer and by the table, turned grey by the next pass of
-any writer and served grey before it -, the kept numbers per colour follow every write, and the frame goes to the
-people of the platform when an item changed and never without a change."""
+any writer and served and ordered as grey before it -, the kept numbers per colour follow every write, and the frame
+goes once to each of the people of the platform when a pass wrote a change or a renewed measurement, and never else."""
 
 from __future__ import annotations
 
@@ -121,6 +121,20 @@ def test_an_expired_row_is_served_grey_and_the_summary_not_at_all(hub: HubHarnes
     assert stored(hub)["a"][0] == GREEN  # the row itself is as its writer left it
 
 
+def test_an_expired_row_stands_among_the_grey_ones(hub: HubHarness) -> None:
+    """The order "worst first" is that of the colours shown, also before a pass turned the expired rows grey: neither
+    an old red one before a yellow one nor an old green one behind a good one."""
+    now = hub.clock()
+    items = [item("a", GREEN, now), item("b", RED, now), item("c", YELLOW, now, seconds=600)]
+    items += [item("d", GREEN, now, seconds=600), item("e", RED, now, seconds=600), item("f", GREY, now)]
+    write(hub, items)
+    assert [row["key"] for row in read(hub)["items"]] == ["b", "e", "c", "f", "a", "d"]
+    hub.clock.advance(60)
+    for order in store.ORDERS:
+        shown = [(row["key"], row["colour"]) for row in read(hub, order=order)["items"]]
+        assert shown == [("e", RED), ("c", YELLOW), ("a", GREY), ("b", GREY), ("f", GREY), ("d", GREEN)]
+
+
 def test_the_next_pass_of_any_writer_turns_expired_rows_grey(hub: HubHarness, published: MemoryPublisher) -> None:
     operator = person(hub)
     write(hub, [item("a", GREEN, hub.clock()), item("b", GREEN, hub.clock(), seconds=600)])
@@ -143,19 +157,54 @@ def test_the_next_pass_of_any_writer_turns_expired_rows_grey(hub: HubHarness, pu
     assert told(published) == []
 
 
-def test_a_renewed_row_that_had_expired_is_told(hub: HubHarness, published: MemoryPublisher) -> None:
-    """An open page shows the expired row grey, so the same state measured again is news for it."""
+def test_a_renewed_measurement_is_told_once_a_pass(hub: HubHarness, published: MemoryPublisher) -> None:
+    """An open page learns the new end by the event (KONZEPT E-105): a pass that renews two items sends one frame. A
+    pass that would move an end by less than `RENEW_SECONDS` leaves the rows and tells nobody; one after the end tells
+    at once, however short the new validity is."""
     operator = person(hub)
-    write(hub, [item("a", GREEN, hub.clock())])
     began = hub.clock()
+
+    def renew(seconds: float = 60) -> bool:
+        return write(hub, [item(key, GREEN, hub.clock(), seconds=seconds) for key in "ab"]).changed
+
+    def end() -> str:
+        (found,) = {row["stale_at"] for row in read(hub)["items"]}
+        assert read(hub)["summary"]["stale_at"] == found
+        return str(found)
+
+    assert renew()
     told(published)
-    hub.clock.advance(30)
-    assert not write(hub, [item("a", GREEN, hub.clock())]).changed  # renewed in time: no news
-    assert told(published) == []
-    hub.clock.advance(60)
-    assert write(hub, [item("a", GREEN, hub.clock())]).changed
+    first = end()
+    hub.clock.advance(store.RENEW_SECONDS - 0.001)
+    assert not renew()
+    assert (told(published), end()) == ([], first)
+    hub.clock.advance(0.001)
+    assert renew()
+    assert (told(published), end()) == ([operator], format_time(hub.clock() + timedelta(seconds=60)))
+    assert renew(30)  # an earlier end counts as well
+    assert (told(published), end()) == ([operator], format_time(hub.clock() + timedelta(seconds=30)))
+    hub.clock.advance(31)
+    assert renew(5)
     assert told(published) == [operator]
-    assert stored(hub) == {"a": (GREEN, began)}
+    assert stored(hub) == {"a": (GREEN, began), "b": (GREEN, began)}
+
+
+def test_items_without_an_end_still_renew_the_summary(hub: HubHarness, published: MemoryPublisher) -> None:
+    """Nothing is measured: the grey rows stay, and the numbers of the page do not grow old."""
+    operator = person(hub)
+    items = [Item("a", PROBE, "not_measured", GREY)]
+    write(hub, items)
+    told(published)
+    hub.clock.advance(15)
+    assert write(hub, items).changed
+    assert told(published) == [operator]
+    assert read(hub)["summary"]["measured_at"] == format_time(hub.clock())
+
+
+def test_the_stored_state_of_an_item(hub: HubHarness) -> None:
+    write(hub, [item("a", RED, hub.clock(), state="failed")])
+    with hub.pool.connection() as connection:
+        assert [store.state_of(connection, key) for key in ("a", "b")] == ["failed", None]
 
 
 @pytest.mark.parametrize(

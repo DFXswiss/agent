@@ -8,6 +8,7 @@
   "failed": "Der Betrieb konnte nicht geladen werden: {reason}",
   "empty": "Es ist noch nichts im Betrieb.",
   "truncated": "Diese Liste zeigt nur die ersten {count} Einträge.",
+  "truncated.of": "Diese Liste zeigt nur die ersten {count} von {total} Einträgen.",
   "column.item": "Was",
   "column.colour": "Bewertung",
   "column.state": "Zustand",

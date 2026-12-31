@@ -8,6 +8,7 @@
   "failed": "The operations could not be loaded: {reason}",
   "empty": "Nothing is in operation yet.",
   "truncated": "This list shows only the first {count} entries.",
+  "truncated.of": "This list shows only the first {count} of {total} entries.",
   "column.item": "What",
   "column.colour": "Assessment",
   "column.state": "State",
