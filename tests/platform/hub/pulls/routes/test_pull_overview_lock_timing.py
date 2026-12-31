@@ -30,10 +30,11 @@ held from before the first save of its phase until the last is answered, by no c
 holder lets go before only when a transaction waits for the lock or its look for one fails, and counts it: no hold has
 ended when the last save of the phase is answered.
 
-The save takes neither advisory lock, but it still waits for another save of the same organization, which holds the
-setting's row or inserts its first one until it commits (Review 2 of #1889).
-`test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` measures that wait with `WRITERS` admins
-saving at once."""
+The save waits for neither advisory lock, but it can wait for a row another transaction changed: another save of the
+same organization, which holds the setting's row or inserts its first one until it commits (Review 2 of #1889), and on
+the first setting a pass of `coordinator.next_steps` that writes the organization's row of `hub.core_pull_counted`
+(Review 2 of #4622). `test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` runs the first kind
+with `WRITERS` concurrent requests of one admin's session."""
 
 from __future__ import annotations
 
@@ -389,18 +390,18 @@ def test_a_save_of_the_overview_waits_for_neither_advisory_lock_of_another_trans
 
 
 WRITERS = 4
-"""Admins of one organization that save its overview at the same time (Review 2 of #1889)."""
+"""Concurrent saves of one organization's overview, each a request of the same admin's session (Review 2 of #1889)."""
 ROW_WAIT = (
     "SELECT count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid"
     " WHERE NOT l.granted AND l.locktype IN ('transactionid', 'tuple') AND a.datname = pg_catalog.current_database()"
 )
-"""Transactions of the test's database that wait for a row or another transaction now: the saves that wait for one
-another (the only wait the save has left)."""
+"""Transactions of the test's database that wait for a row or another transaction now: here the saves that wait for one
+another, the one kind of the save's waits this test builds (no pass of `coordinator.next_steps` runs in it)."""
 
 
 class Writers:
-    """`WRITERS` admins of one organization that save `CALLS` times each, all at once, and a sampler that counts how
-    often a save was seen waiting for another (`ROW_WAIT`)."""
+    """`WRITERS` threads that each save one organization's overview `CALLS` times as the same admin, all at once, and a
+    sampler that counts how often a save was seen waiting for another (`ROW_WAIT`)."""
 
     def __init__(self, desk: Desk, database: HubDatabase) -> None:
         self.admin, self.org, self.database = desk.scene.admin.browser, desk.scene.org, database
@@ -448,11 +449,12 @@ class Writers:
 def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of #1889: the save takes neither advisory lock, but two saves of one organization meet at the setting's
-    row (`overview._LOCKED`) or its first insert (`overview._FIRST`), and the later one waits until the earlier one
-    commits. `WRITERS` admins save `CALLS` times each, all at once, changing the list every time; every single request
-    and every statement of the route stays within 100 ms, measured at the hub. A sampler counts how often a save was
-    seen waiting for another, printed as evidence that the wait happened; every save is audited once, in order."""
+    """Review 2 of #1889: the save waits for neither advisory lock, but two saves of one organization meet at the
+    setting's row (`overview._LOCKED`) or its first insert (`overview._FIRST`), and the later one waits until the
+    earlier one commits. `WRITERS` threads save `CALLS` times each as the same admin, all at once; every
+    single request and every statement of the route stays within 100 ms, measured at the hub. A sampler
+    counts how often a save was seen waiting for another and prints it; the audit chain verifies and the
+    saves left between `WRITERS` and `WRITERS * CALLS` audit rows in all."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * WRITERS * 50)
     state = desk.hub.app.state
     original = state.hub
@@ -463,7 +465,7 @@ def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
     report = Report()
     try:
         writers.run()
-        report.add(found, f"{WRITERS} admins of one organization at once", saves=WRITERS * CALLS)
+        report.add(found, f"{WRITERS} concurrent saves of one organization", saves=WRITERS * CALLS)
     finally:
         state.hub = original
     report.lines.append(f"row waits: seen in {writers.waits} of {writers.samples} samples")
