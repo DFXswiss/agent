@@ -32,7 +32,7 @@ REVIEW_EPOCHS, REVIEWS, REVIEWING = 5, 1200, 20
 """The pull request of many reviews: under each of its epochs `REVIEWS` of them, by the first sessions of `REVIEWING`
 tasks, more than the hub reads of one tag (`agent_hub.contexts.took_part.REVIEWS_READ`)."""
 WAITING_HEADS, WAITING_OWN, WAITING_CHECKS, WAITING_DEVICES = 500, 5, 20, 50
-"""The queue of the hub's own checks, a multiple of the real one (`ci_waits`)."""
+"""The queue of the hub's own checks (`ci_waits`): an invented volume."""
 
 V7: LiteralString = "overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid"
 _TASKS: LiteralString = (

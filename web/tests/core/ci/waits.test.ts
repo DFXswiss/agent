@@ -74,6 +74,11 @@ describe('the entries', () => {
     expect(new Set(groups.map(({ id }) => id)).size).toBe(3);
   });
 
+  it('keep a check apart that waits since another time', () => {
+    const later = { ...lint, check: 'types', asked_at: '2026-12-31T11:59:00.000Z' };
+    expect(waitGroups([lint, later]).map(({ first }) => first.asked_at)).toEqual([lint.asked_at, later.asked_at]);
+  });
+
   it('name the devices by reason, in the order the hub checks the points', () => {
     const [memory, paused] = lint.devices;
     expect(byReason([memory!, paused!, { ...memory!, device_id: 'third' }])).toEqual([

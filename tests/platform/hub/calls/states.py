@@ -521,6 +521,39 @@ def placement(stage: Stage) -> None:
     stage.values.update(session=session, id=placed["id"])
 
 
+def queue_placed(stage: Stage) -> None:
+    """A check of the hub's own queue on a device: the placement of `placement`, ordered by a head of the hub."""
+    placement(stage)
+    desk, now, head, of_head = stage.outbox.desk, stage.hub.clock(), new_id(), new_id()
+    desk.execute(
+        "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
+        " priority, state, post_after, created_at) SELECT %s, org_id, %s, 7, %s, 'develop', '0123456789ab', wg_id,"
+        " task_id, id, 2, 'open', %s, %s FROM hub.session WHERE id = %s",
+        head,
+        repo(stage.ops, REPO.lower()),
+        SHA,
+        now,
+        now,
+        stage.values["session"],
+    )
+    desk.execute(
+        "INSERT INTO hub.ci_check (id, head_id, org_id, name, place, command, cwd, cpus, timeout_seconds, n, attempt,"
+        " held, state, not_before, created_at) VALUES (%s, %s, %s, 'lint', 0, 'make lint', '.', 1, 600, 1, 1, false,"
+        " 'queued', %s, %s)",
+        of_head,
+        head,
+        stage.scene.org,
+        now,
+        now,
+    )
+    desk.execute(
+        "UPDATE hub.ci_placement SET check_id = %s, source_id = NULL, ticket = NULL, epoch = NULL, order_sealed = NULL"
+        " WHERE id = %s",
+        of_head,
+        stage.values["id"],
+    )
+
+
 def image_placed(stage: Stage) -> None:
     bench = ImageBench.build(stage.world, stage.fleet)
     build = bench.order()["build"]["id"]
@@ -607,6 +640,7 @@ STATES: dict[str, Callable[[Stage], None]] = {
         pinned,
         placement,
         pull,
+        queue_placed,
         release_update,
         renewal,
         samples,

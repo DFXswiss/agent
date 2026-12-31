@@ -15,7 +15,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.stream import publish
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, github, scene
-from tests.platform.hub.cicontrol.test_controller import FULL, too_large
+from tests.platform.hub.cicontrol.test_controller import FULL, in_line, too_large
 from tests.platform.hub.merging.support import HEAD
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import frames
@@ -57,16 +57,18 @@ def test_a_reader_sees_for_each_device_why_a_check_waits(scene: Scene) -> None:
     [(run,)] = scene.desk.rows("SELECT id::text FROM hub.ci_head")
     of_run = {"run": run, "repo": BACKEND, "number": NUMBER, "head_sha": HEAD, "cpus": 1, "asked_at": asked}
     unknown = {**of_run, "why": None, "since": None, "devices": []}
-    assert answer["waiting"] == [{**unknown, "check": "checks"}, {**unknown, "check": "format"}]
+    ahead, behind = in_line(scene)  # both came in the same pass, so their IDs alone order them
+    assert {ahead, behind} == {"checks", "format"}
+    assert answer["waiting"] == [{**unknown, "check": ahead}, {**unknown, "check": behind}]
 
-    scene.hub.clock.advance(61)
+    scene.hub.clock.advance(61)  # the other device has not reported since
     judged = format_time(scene.hub.clock())
     assert round_with(scene, FULL) == 0
-    reasons = sorted(((first, "memory"), (other, places.NO_FEATURE)))
+    reasons = sorted(((first, "memory"), (other, places.OFFLINE)))
     devices = [{"device_id": device, "reason": reason} for device, reason in reasons]
     assert read(scene)["waiting"] == [
-        {**of_run, "check": "checks", "why": "room", "since": judged, "devices": devices},
-        {**of_run, "check": "format", "why": "queue", "since": judged, "devices": []},
+        {**of_run, "check": ahead, "why": "room", "since": judged, "devices": devices},
+        {**of_run, "check": behind, "why": "queue", "since": judged, "devices": []},
     ]
     assert round_with(scene, ROOM) == 2
     assert read(scene)["waiting"] == []
@@ -140,7 +142,8 @@ def test_the_answer_gives_the_queue_page_by_page(scene: Scene) -> None:
     assert [item["cpus"] for item in first["waiting"]] == [64] * waits.WAITING_PAGE  # they stand before the two others
     behind = first["waiting_next_before"]
     second = read(scene, waiting_before=behind)
-    assert [item["check"] for item in second["waiting"]] == ["checks", "format"]
+    assert [item["check"] for item in second["waiting"]] == in_line(scene)[waits.WAITING_PAGE :]
+    assert len(second["waiting"]) == 2
     assert second["waiting_next_before"] is None
     # the check a page ended with waits no longer: the next page still goes on behind its place
     scene.desk.execute("UPDATE hub.ci_placement SET waits = NULL, state = 'gone' WHERE id = %s", behind)

@@ -5,7 +5,8 @@
 // - `readCiWaits`: one page of the list as the hub keeps it now, ten checks in the order of the queue, of one run alone or
 //   of the whole task. It stands beside the page of the runs, so the smallest one of these is read. A hub before CI-WAITS
 //   names none, and refuses the parameters of the list;
-// - `waitGroups`: the checks of one run that wait for the same reason as one entry, in the order of the queue.
+// - `waitGroups`: the checks of one run that wait since the same time for the same reason as one entry, in the order of
+//   the queue.
 import { type Check, integer, matches, nullable, oneOf, pattern, time, uuid } from '../chat/shape';
 import { HubError } from '../net/signedFetch';
 import type { ListPage } from '../org/pages';
@@ -102,7 +103,7 @@ export async function readCiWaits(
   return { rows: waiting as unknown as CiWait[], nextBefore: next as string | null, truncated: false };
 }
 
-/** The checks of one run that wait for the same reason. */
+/** The checks of one run that wait since the same time for the same reason. */
 export interface WaitGroup {
   readonly id: string;
   /** The first of them: what they all share is read from it. */
@@ -113,7 +114,8 @@ export interface WaitGroup {
 export function waitGroups(waiting: readonly CiWait[]): readonly WaitGroup[] {
   const groups = new Map<string, CiWait[]>();
   for (const wait of waiting) {
-    const id = JSON.stringify([wait.run, wait.why, wait.since, wait.devices.map((of) => [of.device_id, of.reason])]);
+    const devices = wait.devices.map((of) => [of.device_id, of.reason]);
+    const id = JSON.stringify([wait.run, wait.asked_at, wait.why, wait.since, devices]);
     const found = groups.get(id);
     if (found === undefined) groups.set(id, [wait]);
     else found.push(wait);
