@@ -599,7 +599,9 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.message(INSTALL, HIDDEN))
 
 
-def test_an_executor_names_a_repository_renamed_after_its_pre_check(start_github: Any) -> None:
+def test_an_executor_names_a_repository_renamed_after_its_pre_check(
+    start_github: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The executor's own request is redirected (renamed between the pre-check and the execution)."""
     github = start_github(world=app_world())
 
@@ -613,8 +615,8 @@ def test_an_executor_names_a_repository_renamed_after_its_pre_check(start_github
         yield None
 
     ctx = SimpleNamespace(context=settings_of(github), operation=None, data={}, params={"repo": REPO})
-    with pytest.MonkeyPatch.context() as patch, pytest.raises(OperationFailed) as failed:
-        patch.setattr(ops, "data_client", opened)
+    monkeypatch.setattr(ops, "data_client", opened)
+    with pytest.raises(OperationFailed) as failed:
         asyncio.run(ops.executor(redirected)(ctx))  # type: ignore[arg-type]
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.RENAMED.format(repo=REPO))
 

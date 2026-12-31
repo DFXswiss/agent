@@ -1056,6 +1056,15 @@ class World:
         self.repos[repo.key] = repo
         self.moved[old] = repo
         self.moved.pop(repo.key, None)
+        # who reaches the repository stays the same: GitHub grants access to the repository, not to its name
+        reaches: list[list[str] | None] = [inst.repositories for inst in self.installations.values()]
+        for user in self.users.values():
+            reaches += [user.collaborator, user.readonly]
+        for token in self.tokens.values():
+            reaches += [token.repositories, token.collaborator]
+        for names in reaches:
+            if names is not None:
+                names[:] = [repo.key if item.lower() == old else item for item in names]
 
     def forks(self, repo: Repo) -> list[Repo]:
         """The forks of `repo`, by full name."""
