@@ -429,9 +429,12 @@ def merger(row: Any, repo: str, hold: str) -> str:
 
 
 def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
-    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold."""
+    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold; a person for a write
+    GitHub refused the hub (`store.WRITE_REFUSED`), without a statement."""
     if pull.hold is None:
         return None
+    if pull.hold in store.WRITE_REFUSED:
+        return "person"
     row = connection.execute(ROW, (org, pull.repo, pull.number)).fetchone()
     return None if row is None else merger(row, pull.repo, pull.hold)
 
