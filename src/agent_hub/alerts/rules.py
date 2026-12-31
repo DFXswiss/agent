@@ -659,17 +659,13 @@ RULES = (
     _runner("vm-disk-low", "Agent VM short of disk inside", "critical", "gt", 0, 5 * MINUTE),
     _runner("workvm-boundary", "Agent work VM boundary not loaded", "critical", "gt", 0, 0),
     _runner("workvm-volume", "Agent work VM volume not mounted", "critical", "gt", 0, 2 * MINUTE),
-    _runner(
-        "guest-memory-high", "Agent guest services use much memory", "warning", "gt", 300_000_000, 15 * MINUTE
-    ),
+    _runner("guest-memory-high", "Agent guest services use much memory", "warning", "gt", 300_000_000, 15 * MINUTE),
     _runner("guest-memory-growing", "Agent guest services keep growing", "warning", "gt", 100_000_000, 30 * MINUTE),
     _runner("threads-high", "Agent runner holds too many threads", "critical", "gt", 2048, 5 * MINUTE),
     _runner("memory-high", "Agent runner holds too much memory", "critical", "gt", 2_147_483_648, 15 * MINUTE),
     _runner("loop-stalls", "Agent runner event loop stalls often", "critical", "gt", 25, 5 * MINUTE),
     _runner("github-quota-low", "GitHub quota below 20 %", "warning", "lt", 0.2, 0),
-    _runner(
-        "task-wipe-failed", "Agent runner cannot wipe a closed task", "critical", "gt", 0, 0, DEVICE_FIRST_ONLY
-    ),
+    _runner("task-wipe-failed", "Agent runner cannot wipe a closed task", "critical", "gt", 0, 0, DEVICE_FIRST_ONLY),
     _runner("hub-unreachable", "Agent runner cannot reach the hub", "critical", "gt", 600, 0),
     _hub(
         "device-start-failing",
