@@ -867,9 +867,7 @@ OUTSIDE_OFF = (
     + _OFF_LINK.format(key="fn")
     + " JOIN hub.pr_link fl ON fl.wg_id = fn.wg_id AND fl.epoch = fn.epoch AND fl.tag = fn.tag"
     " AND fl.outcome IS DISTINCT FROM 'merged'"
-    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id AND "
-    + tie_allows("fs", "p")
-    + ")"
+    " WHERE fn.repo = p.repo AND fn.number = p.number AND fn.org_id = p.org_id AND " + tie_allows("fs", "p") + ")"
     # an unnamed link counts only while the organization does not list the repository: a core pull request has its own
     # rows
     " OR (" + outside_records.UNLISTED_PULL + " AND ("
