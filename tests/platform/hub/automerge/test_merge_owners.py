@@ -28,13 +28,14 @@ from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.merging.policy import Pinned
 from agent_hub.operations import readying
 from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
-from tests.platform.hub.automerge.test_executor_handover import request_of
+from tests.platform.hub.automerge.test_executor_handover import Outage, outlast, request_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
@@ -49,6 +50,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 )
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.merging.support import Engine
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
@@ -209,6 +211,7 @@ FINISHED = Facts(
     wording=True,
     merge_methods=("squash",),
     from_owner=True,
+    rules_files="none",
 )
 """A finished head of an owner's pull request of nobody admin (`from_admin` false) in no class that changes a protected
 path."""
@@ -250,6 +253,9 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"changes_requested": True}, "changes_requested"),
         ({"wording": False}, "pr_text"),
         ({"criteria": False}, "merge_criteria"),
+        ({"rules_files": "mixed"}, "rules_mixed"),  # ADR-4767: no owner lifts the rules documents
+        ({"rules_files": None}, "rules_mixed"),
+        ({"rules_files": "only"}, "rules_release"),
         ({"merge_methods": ()}, "merge_method"),
     ],
 )
@@ -440,10 +446,36 @@ def test_a_change_between_the_hand_over_and_the_write_holds_the_request(checkpoi
 # ------------------------------------------------------------------ the owner's own account (b)
 
 
-def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str) -> None:
+def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
+    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT`: the present pull
+    request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as one read of the repository
+    stores both, or - `earlier` before it - an older pull request of the same number, from before the repository was
+    replaced under the same name, which the mirror keeps under the old GitHub ID until the next read."""
+    repo, _number = pull_of(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) SELECT 424242, 'dfxswiss', 9001,"
+        " c.number, 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}',"
+        " c.created_at - %s, false, '{}', 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1,"
+        " now(), now(), 'delivery' FROM hub.core_pull c WHERE c.repo_id = %s AND c.number = %s",
+        ACCOUNT,
+        sha_of(HEAD),
+        "b" * 40,
+        earlier or timedelta(0),
+        str(repo),
+        NUMBER,
+    )
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.gh_pull WHERE id = 424242") == [(1,)]
+
+
+def authored(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, *, earlier: timedelta | None = None
+) -> None:
     """The pull request's author on GitHub is the account `ACCOUNT`, which the admin named it confirmed as their own
     (`case`): `confirmed`, `unconfirmed`, `shared` (another person confirmed it too) or `members task` (a member's task
-    created the pull request through the owner's account). In every case but `members task` no task created it."""
+    created the pull request through the owner's account). In every case but `members task` no task created it. With
+    `earlier` the mirror's row is the older pull request of the number (`mirrored`)."""
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.id
     repo, _number = pull_of(checkpoints)
     if case == "members task":
@@ -453,17 +485,7 @@ def authored(checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case
         owner_role.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE number = %s", (NUMBER,))
         owner_role.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
     desk.execute("UPDATE hub.core_repo SET github_id = 9001 WHERE id = %s", str(repo))
-    desk.execute(
-        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
-        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
-        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (424242, 'dfxswiss', 9001, %s,"
-        " 'open', false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', now(), false, '{}', 1,"
-        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
-        NUMBER,
-        ACCOUNT,
-        sha_of(HEAD),
-        "b" * 40,
-    )
+    mirrored(checkpoints, earlier=earlier)
     desk.execute(
         "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)"
         " VALUES (%s, %s, now(), CASE WHEN %s THEN now() END)",
@@ -489,6 +511,22 @@ def test_an_owners_own_account_counts_only_confirmed_alone_and_without_a_task(
     authored(checkpoints, owner_role, case)
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
+
+
+@pytest.mark.parametrize("earlier", [timedelta(hours=1), timedelta(seconds=1)], ids=["an-hour", "a-second"])
+def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], earlier: timedelta
+) -> None:
+    """The repository was replaced under the same name and somebody else opened the present pull request of the number;
+    until the next read of the repository the mirror still holds the old pull request under the old GitHub ID, and its
+    author is the owner's confirmed account. No task created the present one and the owner's task published its head
+    (`HEAD_OWN` holds), so only the author decides: the old pull request's author says nothing about the present one,
+    which keeps the protected path (red before: `owners._ACCOUNT` read the mirror's row by its number alone and the
+    hub merged it)."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed", earlier=earlier)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
 
 
 @pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])
@@ -613,6 +651,25 @@ def test_a_request_github_gave_no_answer_uses_up_none_of_the_head(checkpoints: C
         assert hub_pass(checkpoints) == 1
         assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
         ended(checkpoints, "failed", reason)
+
+
+def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4697, without a link: the executor carries each request through a write that timed out, two failed
+    reads and one that shows no merge (`outlast`). Red before: each ended `attempts_exhausted`, and the third one
+    stopped the head for good."""
+    judge, writer = Engine(), Outage(answer="unclear")
+    policy.configure(assessor=judge)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 3):
+        on_line(checkpoints)  # the reader goes on meanwhile: its answers and facts stay fresh
+        finished(checkpoints, facts(**PROTECTED))
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        assert outlast(checkpoints, judge, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
 
 
 @pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])

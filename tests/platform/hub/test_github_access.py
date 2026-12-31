@@ -31,6 +31,7 @@ from agent_hub.centralbuilds import jobs as centraljobs
 from agent_hub.centralbuilds import store as centralstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import open_pool
+from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.features import FEATURES, MERGE_EXECUTOR, Switches
 from agent_hub.github_budgets import hub_meter
 from agent_hub.merging import executor, grants, jobs, policy
@@ -282,21 +283,115 @@ def test_the_installation_s_listing_keeps_the_facts_of_its_newest_complete_answe
 
     found = github_access.installation_of(installation.config(github_api_url=API))
     assert found is not None
-    source = github_access.InstalledRepositories(found, transport=httpx.MockTransport(github))
-    scope = github_access.Scope(ORG_A, source)
+    wall = [1_800_000_000.0]
+    source = github_access.InstalledRepositories(found, transport=httpx.MockTransport(github), clock=lambda: wall[0])
+    now = [1000.0]
+    scope = github_access.Scope(ORG_A, source, clock=lambda: now[0])
     assert scope.facts() == {}  # before the first answer
-    assert source() == frozenset({"synthetic-org/old", "synthetic-org/live"})
+    assert scope.refresh_installed() is not None
+    assert scope.installed == frozenset({"synthetic-org/old", "synthetic-org/live"})
     first = scope.facts()
     assert (first["synthetic-org/old"].archived, first["synthetic-org/old"].github_id) == (True, 71)
     assert (first["synthetic-org/old"].private, first["synthetic-org/old"].default_branch) == (True, "main")
     assert (first["synthetic-org/live"].archived, first["synthetic-org/live"].default_branch) == (False, None)
-    assert source() is None
-    assert scope.facts() == first
-    assert source() == frozenset({"synthetic-org/live"})
+    # each fact carries the time its ask began, by the source's clock
+    assert {fact.asked_at for fact in first.values()} == {datetime.fromtimestamp(wall[0], UTC)}
+    now[0] += github_access.INSTALLED_SECONDS
+    wall[0] += github_access.INSTALLED_SECONDS
+    scope.refresh_installed()  # GitHub does not answer
+    assert scope.facts() is first
+    assert scope.installed == frozenset({"synthetic-org/old", "synthetic-org/live"})
+    now[0] += github_access.INSTALLED_RETRY_SECONDS
+    scope.refresh_installed()
+    assert scope.installed == frozenset({"synthetic-org/live"})
     assert {name: (fact.archived, fact.default_branch) for name, fact in scope.facts().items()} == {
         "synthetic-org/live": (True, "dev")
     }
+    scope.set_installed(frozenset({"synthetic-org/live"}))  # an answer that says no facts keeps the ones there are
+    assert scope.facts()["synthetic-org/live"].archived is True
     source.close()
+
+
+class _Overlapping:
+    """A source of the installation's repositories whose asks the test ends in the order it chooses: each call of
+    `answer` waits until its own answer is released."""
+
+    def __init__(self) -> None:
+        self.begun: list[threading.Event] = []
+        self.released: list[threading.Event] = []
+        self.answers: list[tuple[frozenset[str], dict[str, Any]]] = []
+        self._lock = threading.Lock()
+
+    def answer(self) -> tuple[frozenset[str], dict[str, Any]]:
+        with self._lock:
+            index = len(self.begun)
+            begun, released = threading.Event(), threading.Event()
+            self.begun.append(begun)
+            self.released.append(released)
+        begun.set()
+        assert released.wait(10)
+        return self.answers[index]
+
+    def __call__(self) -> frozenset[str]:
+        return self.answer()[0]
+
+
+def test_two_asks_that_end_in_the_other_order_leave_the_names_and_the_facts_of_the_later_one() -> None:
+    """Review 2 of #4615: the listing put its facts on itself before the scope checked the number of the ask, so of two
+    asks that ended in the other order the names of the later ask stayed with the facts of the earlier one - an archive
+    flag GitHub had taken back. The scope stores the facts with the names of the same ask, under the same check. Red
+    before: `archived` true beside the names of the ask that said false."""
+
+    def facts(archived: bool) -> dict[str, Any]:
+        return {"synthetic-org/tool": RepositoryFacts(71, True, archived, "main")}
+
+    source = _Overlapping()
+    source.answers = [
+        (frozenset({"synthetic-org/tool", "synthetic-org/gone"}), facts(True)),  # the earlier ask: still archived
+        (frozenset({"synthetic-org/tool"}), facts(False)),  # the later ask: no longer archived
+    ]
+    scope = github_access.Scope(ORG_A, source, clock=lambda: 1000.0)
+    first = threading.Thread(target=scope.refresh_installed)
+    first.start()
+    assert _wait(lambda: len(source.begun) == 1)
+    second = threading.Thread(target=scope.refresh_installed)
+    second.start()
+    assert _wait(lambda: len(source.begun) == 2)
+    source.released[1].set()  # the later ask ends first
+    second.join(10)
+    assert scope.installed == frozenset({"synthetic-org/tool"})
+    assert scope.facts() == facts(False)
+    source.released[0].set()  # the earlier ask ends last: its result is dropped whole
+    first.join(10)
+    assert not first.is_alive()
+    assert not second.is_alive()
+    assert scope.installed == frozenset({"synthetic-org/tool"})
+    assert scope.facts() == facts(False)
+    assert scope.answers == 1
+
+
+def test_a_dropped_or_failed_result_changes_neither_the_names_nor_the_facts() -> None:
+    kept = {"synthetic-org/tool": RepositoryFacts(71, True, False, "main")}
+    scope = github_access.Scope(ORG_A, clock=lambda: 1000.0)
+    older = scope._number()  # an ask that began first
+    scope._publish(scope._number(), 1000.0, (frozenset({"synthetic-org/tool"}), False), facts=kept)
+    scope._publish(older, 1000.0, (frozenset({"synthetic-org/other"}), False), facts={})  # and ended last: dropped
+    assert scope.installed == frozenset({"synthetic-org/tool"})
+    assert scope.facts() is kept
+    scope._publish(scope._number(), 1000.0, None)  # a failed ask keeps both
+    assert scope.installed == frozenset({"synthetic-org/tool"})
+    assert scope.facts() is kept
+    assert scope.failures == 1
+
+
+def _wait(done: Callable[[], bool]) -> bool:
+    """Whether `done` came true within ten seconds: only the order of the threads is waited for, no interval."""
+    ends = time.monotonic() + 10
+    while not done():
+        if time.monotonic() > ends:
+            return False
+        time.sleep(0.001)
+    return True
 
 
 def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:

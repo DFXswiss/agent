@@ -75,7 +75,7 @@ def test_every_write_goes_through_a_renamed_fork_and_the_commit_is_signed(
     async def body(r: R10) -> None:
         sid = await r.session()
         made = await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})
-        assert ok(made, "github.create_branch") == {"branch": "work", "sha": main, "fork": FORK}
+        assert ok(made, "github.create_branch") == {"branch": "work", "sha": main, **fork.notice(REPO, FORK)}
         assert refs(github, FORK)["refs/heads/work"] == main
 
         root = await checked_out(r, sid)

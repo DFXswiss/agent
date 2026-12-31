@@ -26,7 +26,11 @@ pull request are open (`dfx_app.pending`).
 Two passes may refresh the same pull request at once, as while one hub takes over from another. Each writes a commit of
 its own, but the run keeps only the first (`store.refreshed`), and the other pass ends before it moves the branch. A
 new commit goes the same way as one that broke off, so the provider refuses the text of a pass that was overtaken before
-it asked the record. Only in the short moment between that look and the request can an older text still be written.
+it asked the record. In the short moment between that look and the request an older text can still leave, and arrive
+after the newest one. The hub does not keep the texts of pull requests and reads none at GitHub to find out (E-93). So
+it sends every text, also that of a new run, once more `AGAIN` after GitHub took it (`store.told`), as it finishes a
+refresh that broke off: by then no older request is under way, and the newest text stays, whatever became of the
+overtaken pass.
 """
 
 from __future__ import annotations
@@ -39,6 +43,7 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
@@ -57,7 +62,8 @@ RUNS = 5
 SUPERSEDED = "refresh_superseded"
 """The code of a pass that lost against another one of the same refresh (`store.refreshed`)."""
 AGAIN = timedelta(minutes=10)
-"""The time between two looks at GitHub for the same conflict (`_refresh`)."""
+"""The time between two looks at GitHub for the same conflict (`_refresh`), and until a text is sent once more: far more
+than a request to GitHub can last (`dfx_app.provider.TIMEOUT_SECONDS`)."""
 ASKED: dict[UUID, datetime] = {}
 """When this process last looked at the conflict of a run."""
 BOUND_MS = 100.0
@@ -80,7 +86,8 @@ _CONFLICTS = (
     " ORDER BY m.created_at DESC, m.id DESC"
 )
 """The newest run of each open pull request from the branch into develop whose head is the run's commit and in conflict,
-or whose refresh broke off with a kept text (`OPEN`); its head is then that commit or still the one before it. All of it
+or whose kept text is to be sent, because its refresh broke off or once more (`OPEN`, which asks for the time now in
+both places); its head is then that commit or still the one before it. All of it
 is what the central synchronization read, so a pull request somebody pointed at another branch is not refreshed. A text
 of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
@@ -114,8 +121,8 @@ Entry = tuple[str, str]
 @dataclass(frozen=True)
 class Run:
     """A run that waits for its pull request, or has it (`number`); `ended_at` is the end of its last VM, `commit` what
-    an earlier pass wrote for it. `text` is the text of this commit while its pull request does not have it yet
-    (`store.refreshed`), and `conflict` whether GitHub reports the commit in conflict."""
+    an earlier pass wrote for it. `text` is the text of this commit while it is to be sent (`store.refreshed`,
+    `store.told`), and `conflict` whether GitHub reports the commit in conflict."""
 
     id: UUID
     org_id: UUID
@@ -380,14 +387,15 @@ def _publish(context: Any, run: Run) -> writer.Written:
 
 
 def _told(context: Any, run: Run, commit: str) -> None:
+    now = context.clock()
     with transaction(context.pool) as connection:
-        store.told(connection, run.id, commit)
+        store.told(connection, run.id, commit, now, now + AGAIN)
 
 
 def _refresh(context: Any, run: Run) -> bool:
-    """Finish an earlier refresh of the run's own open pull request that broke off, and write the commit of the run anew
-    on the newest develop when that commit is in conflict (module docstring). False when nothing is to do: the pull
-    request is merged, closed or has another head by now."""
+    """Send the kept text of the run's own open pull request, of a refresh that broke off or once more, and write the
+    commit of the run anew on the newest develop when that commit is in conflict (module docstring). False when nothing
+    is to do: the pull request is merged, closed or has another head by now."""
     repository = _repository(run)
     if run.text is not None and run.commit is not None and run.number is not None:
         repository.finish(run.number, run.commit, _title(run), run.text)
@@ -411,11 +419,12 @@ def _refresh(context: Any, run: Run) -> bool:
 
 
 def _refresh_conflicts(context: Any) -> None:
-    """Refresh each open pull request GitHub reports in conflict, and finish each refresh that broke off (`_refresh`). A
-    failure holds nothing: the next look is `AGAIN` later, and the next night writes the pull request anyway."""
+    """Refresh each open pull request GitHub reports in conflict, finish each refresh that broke off and send each text
+    once more (`_refresh`). A failure holds nothing: the next look is `AGAIN` later, and the next night writes the pull
+    request anyway."""
     now = context.clock()
     with transaction(context.pool) as connection:
-        found = [Run(*row) for row in connection.execute(_CONFLICTS, (now - SERVES,)).fetchall()]
+        found = [Run(*row) for row in connection.execute(_CONFLICTS, (now, now - SERVES, now)).fetchall()]
     for old in [ident for ident, at in ASKED.items() if now - at >= AGAIN]:
         del ASKED[old]
     for run in found:
@@ -457,8 +466,12 @@ def publish_waiting(context: Any) -> int:
             LOG.exception("measuring.publish run=%s failed", run.id)
             code = "failed"
         else:
+            now = context.clock()
             with transaction(context.pool) as connection:
-                count += store.published(connection, run.id, written.commit, written.number, context.clock())
+                count += store.published(
+                    connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
+                )
+            signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
         LOG.warning("measuring.publish run=%s not_written=%s", run.id, code)
@@ -467,5 +480,6 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
+            signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)
     return count

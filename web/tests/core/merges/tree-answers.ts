@@ -38,8 +38,7 @@ export function group(kind: string, children: readonly RawEntry[], changes: Part
     : ['open', 'running', 'unknown'].find((one) => states.includes(one))!;
   const done = states.filter((one) => DONE.includes(one)).length;
   const found = { code: 'part', values: { done, total: children.length } };
-  const refreshing = children.some((child) => child.refreshing);
-  return leaf(kind, state, 'part', { found, read_at: null, refreshing, children, ...changes });
+  return leaf(kind, state, 'part', { found, read_at: null, children, ...changes });
 }
 
 /** A check of the head. */
@@ -104,6 +103,8 @@ export const metPoints = (): RawEntry[] => [
   group('files', [
     leaf('migrations', 'not_needed', 'migrations_untouched', { link: { kind: 'files' } }),
     leaf('protected_paths', 'met', 'paths_free', { link: { kind: 'files' } }),
+    leaf('rules_alone', 'met', 'rules_apart', { link: { kind: 'files' } }),
+    leaf('rules_released', 'not_needed', 'rules_untouched', { link: { kind: 'files' } }),
     leaf('change_class', 'met', 'class_bugfix', { link: { kind: 'files' } }),
   ]),
   group('workgroup', [

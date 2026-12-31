@@ -810,6 +810,21 @@ describe('slice pulls', () => {
     expect('watch' in store.getState().pulls.links[id]!).toBe(false);
   });
 
+  it('marks a link as from a fork by a pr_watch frame that says so, and keeps it by one that does not', () => {
+    const store = createStore();
+    listPage(store, listKey(WGID, null), [link('a')], null, true);
+    const shown = () => store.getState().pulls.links[`${WGID} 1 a`]!;
+    const frame = { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null };
+    applyFrame(store, 'pr_watch', frame, 0);
+    expect('fork' in shown()).toBe(false);
+    applyFrame(store, 'pr_watch', { ...frame, fork: 'yes' }, 0);
+    expect('fork' in shown()).toBe(false);
+    applyFrame(store, 'pr_watch', { ...frame, fork: true }, 0);
+    expect(shown().fork).toBe(true);
+    applyFrame(store, 'pr_watch', frame, 0);
+    expect(shown().fork).toBe(true);
+  });
+
   it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {
     // review 1 of the bound, round 2, defect 1: the frame carried only `watch`, so a told link kept its old reason
     const store = createStore();

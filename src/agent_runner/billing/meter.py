@@ -49,18 +49,22 @@ Measured every `TICK_S`, written much less often: an item per holder and tick wa
 intervals of a tick are therefore kept in `runner.billing_item` and combined (`_combine`):
 
 - An interval joins the item before it when it begins where that one ends and everything but the interval is the same:
-  the VM, the bearer, the person, the capacity, the class and the booking. The shares are those of each tick, added
-  up, never split again, so each session has to the millisecond what one item per tick gave it.
-- An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity or
-  booking, a session that holds the VM no longer, a VM that stopped, metering switched off.
+  the VM, the bearer, the person, the capacity, the class, the booking and the number of sessions that share the VM
+  (`runner.billing_item.sharers`). The shares are those of each tick, added up, so each session has to the millisecond
+  what one item per tick gave it.
+- With the same number of sharers the runtime is spread evenly over the interval. The hub relies on that where it
+  splits an item in proportion to its time: at the end of a Mac's minimum period (`agent_hub.billing.outbox`,
+  `agent_hub.billing.mac`) and where a price begins (`agent_hub.billing.prices.priced`, `agent_hub.consumption.prices`).
+- An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity,
+  booking or number of sharers, a session that holds the VM no longer, a VM that stopped, metering switched off.
 - An item of several ticks lies within one UTC hour. The tick that reaches the next hour is an item of its own, as
-  before, so the hub's sums per hour and day (`agent_hub.costs.record.hour_parts`, `hub.charge_daily`) stay the same,
-  and a price list that comes into force on an hour prices what it priced before.
+  before, so the hub's sums per hour and day (`agent_hub.costs.record.hour_parts`, `hub.charge_daily`) stay the same.
 - The first interval of a dedicated Mac is written at its tick: it starts a member's booking
-  (`agent_hub.macbooking.outbox`), which a member can cancel until then.
-- One tick writes at most `MAX_ITEMS`, the first intervals of Macs before the oldest others, so the items of many
-  sessions that are due together never stand in front of another report as one block. What waits keeps growing, or keeps
-  its end when nothing continues it.
+  (`agent_hub.macbooking.outbox`), which a member can cancel until then. For a Mac metered before
+  `runner.billing_meter.began` existed, that is the first interval measured since.
+- One tick writes at most `MAX_ITEMS`, the oldest first, so the items of many sessions that are due together never stand
+  in front of another report as one block. What waits keeps growing, or keeps its end when nothing continues it. The
+  first intervals of Macs count but never wait: a device has few Macs, and a booking starts with them.
 
 The order of the outbox is untouched: an item gets its number when it is written, like every other one, and nothing
 that has a number is moved, combined or passed. The hub may hold an item it has not acknowledged yet, and another body
@@ -104,7 +108,8 @@ every full hour would leave less than the tenfold reduction. The hub learns of t
 session of an organization whose credit is used up may run this much longer: 0.03 USD for the largest VM at the 0.072
 USD per package and hour of the price list of 2026-12-22."""
 MAX_ITEMS = 10
-"""The most items one tick writes (module docstring): 240 bearers per `ITEM_S`; with more, the items grow longer."""
+"""The most items one tick writes, but for the first intervals of Macs (module docstring): 240 bearers per `ITEM_S`;
+with more, the items grow longer."""
 SPAN = frozenset({"from", "to", "runtime_ms"})
 """The fields of an item that say how much it measured; all others say of what (`_bearing`)."""
 HOLDING = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "resuming", "stopping"})
@@ -288,20 +293,31 @@ def _items(vm: MeteredVm, begin: datetime, end: datetime, fields: _Fields) -> li
     return found
 
 
+@dataclass(frozen=True)
+class _Measured:
+    """An item of one tick."""
+
+    body: dict[str, Any]
+    sharers: int
+    """The sessions its VM's time was split between (0: none held it)."""
+    at_once: bool
+
+
 @dataclass
 class _Row:
     """An item not written yet: a row of `runner.billing_item`, or a new one (`id` None)."""
 
     id: int | None
     body: dict[str, Any]
+    sharers: int
     at_once: bool = False
     changed: bool = False
     written: bool = False
 
 
-def _bearing(item: Mapping[str, Any]) -> str:
+def _bearing(item: Mapping[str, Any], sharers: int) -> tuple[int, str]:
     """What an item measures, without how much: intervals combine only within one."""
-    return json.dumps({name: value for name, value in item.items() if name not in SPAN}, sort_keys=True)
+    return sharers, json.dumps({name: value for name, value in item.items() if name not in SPAN}, sort_keys=True)
 
 
 def _continues(item: Mapping[str, Any], later: Mapping[str, Any]) -> bool:
@@ -316,29 +332,32 @@ def _covers(item: Mapping[str, Any]) -> float:
 
 
 async def _combine(
-    conn: AsyncConnection[Any], outbox: Any, measured: Sequence[tuple[dict[str, Any], bool]], reached: Mapping[str, str]
+    conn: AsyncConnection[Any], outbox: Any, measured: Sequence[_Measured], reached: Mapping[str, str]
 ) -> int:
-    """Add the intervals of this tick, each with whether it is written at once, to the items not written yet, and write
-    the due ones (module docstring); their number. `reached` is the time through which each running VM is measured: an
-    item that ends before it is continued no more."""
-    cursor = await conn.execute("SELECT id, body FROM runner.billing_item ORDER BY id")
-    rows = [_Row(int(number), dict(body)) for number, body in await cursor.fetchall()]
-    newest = {_bearing(row.body): row for row in rows}
-    for item, at_once in measured:
-        row = newest.get(_bearing(item))
-        if row is not None and _continues(row.body, item):
-            row.body["to"] = item["to"]
-            row.body["runtime_ms"] += item["runtime_ms"]
+    """Add the intervals of this tick to the items not written yet, and write the due ones (module docstring); their
+    number. `reached` is the time through which each running VM is measured: an item that ends before it is continued
+    no more."""
+    cursor = await conn.execute("SELECT id, body, sharers FROM runner.billing_item ORDER BY id")
+    rows = [_Row(int(number), dict(body), int(sharers)) for number, body, sharers in await cursor.fetchall()]
+    # an item kept since before `sharers` (-1) has the bearing of no interval: it is written as it is, continued by none
+    newest = {_bearing(row.body, row.sharers): row for row in rows}
+    for one in measured:
+        bearing = _bearing(one.body, one.sharers)
+        row = newest.get(bearing)
+        if row is not None and _continues(row.body, one.body):
+            row.body["to"] = one.body["to"]
+            row.body["runtime_ms"] += one.body["runtime_ms"]
             row.changed = True
         else:
-            row = newest[_bearing(item)] = _Row(None, item, at_once)
+            row = newest[bearing] = _Row(None, one.body, one.sharers, one.at_once)
             rows.append(row)
-    due = [
+    now_due = [row for row in rows if row.at_once]
+    others = [
         row
         for row in rows
-        if row.at_once or row.body["to"] != reached.get(row.body["vm_id"]) or _covers(row.body) >= ITEM_S
+        if not row.at_once and (row.body["to"] != reached.get(row.body["vm_id"]) or _covers(row.body) >= ITEM_S)
     ]
-    due = sorted(due, key=lambda row: not row.at_once)[:MAX_ITEMS]  # stable: otherwise the oldest first
+    due = [*now_due, *others[: max(MAX_ITEMS - len(now_due), 0)]]
     for row in due:
         await outbox.enqueue(conn, "runtime", row.body)
         row.written = True
@@ -352,12 +371,12 @@ async def _combine(
             " WHERE i.id = r.id",
             ([row.id for row in grown], [Jsonb(row.body) for row in grown]),
         )
-    new = [Jsonb(row.body) for row in rows if row.id is None and not row.written]
+    new = [row for row in rows if row.id is None and not row.written]
     if new:
         await conn.execute(
-            "INSERT INTO runner.billing_item (body)"
-            " SELECT r.body FROM unnest(%s::jsonb[]) WITH ORDINALITY AS r (body, n) ORDER BY r.n",
-            (new,),
+            "INSERT INTO runner.billing_item (body, sharers) SELECT r.body, r.sharers"
+            " FROM unnest(%s::jsonb[], %s::integer[]) WITH ORDINALITY AS r (body, sharers, n) ORDER BY r.n",
+            ([Jsonb(row.body) for row in new], [row.sharers for row in new]),
         )
     return len(due)
 
@@ -390,22 +409,24 @@ async def measure(
     gone = sorted(set(through) - running)
     if gone:
         await conn.execute("DELETE FROM runner.billing_meter WHERE vm_id = ANY(%s)", (gone,))
-    measured: list[tuple[dict[str, Any], bool]] = []
+    measured: list[_Measured] = []
     reached: dict[str, str] = {}
     for vm in vms:
         start = through.get(vm.vm_id)
+        # a VM metered before the column `began` counts from here on (module docstring)
+        origin = began.get(vm.vm_id) or start or now
         await conn.execute(
-            "INSERT INTO runner.billing_meter (vm_id, measured_through, began) VALUES (%s, %s, %s)"
-            " ON CONFLICT (vm_id) DO UPDATE SET measured_through ="
-            " GREATEST(runner.billing_meter.measured_through, EXCLUDED.measured_through)",
-            (vm.vm_id, now, now),
+            "INSERT INTO runner.billing_meter AS m (vm_id, measured_through, began) VALUES (%s, %s, %s)"
+            " ON CONFLICT (vm_id) DO UPDATE SET measured_through = GREATEST(m.measured_through,"
+            " EXCLUDED.measured_through), began = COALESCE(m.began, EXCLUDED.began)",
+            (vm.vm_id, now, origin),
         )
         reached[vm.vm_id] = time_text((now if start is None else max(start, now)).timestamp())
         if start is None or start >= now:
             continue
         for begin, end in pieces(start, now):
-            first = vm.vm_kind == MAC_KIND and begin == began[vm.vm_id]
-            measured.extend((item, first) for item in _items(vm, begin, end, fields))
+            first = vm.vm_kind == MAC_KIND and begin == origin
+            measured.extend(_Measured(body, len(vm.sessions), first) for body in _items(vm, begin, end, fields))
     return await _combine(conn, outbox, measured, reached)
 
 

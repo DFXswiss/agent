@@ -1381,8 +1381,16 @@ def test_a_reopened_older_pull_request_starts_over_however_long_it_was_closed(op
     _set(ops, repo, state="open")
     _sweep(ops, now + timedelta(minutes=1))
     older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
+    first, closing = _state(ops, task).order, older.order
+    assert first is not None
+    assert closing is not None
+    assert (closing.kind, older.closed_head) == ("closing", True)  # the head is closed with the order of its job
+    _post(ops, str(first.id), session, covers=[str(first.id), str(closing.id)])
+    _turn(ops, session)
+    _sweep(ops, now + timedelta(minutes=3))
+    older = machine.State.of(_driver(ops, task)[store.OTHERS][key])
     assert older.order is not None
-    assert (older.order.kind, older.closed_head) == ("closing", False)
+    assert (older.step, older.order.id, older.closed_head) == ("done", closing.id, True)  # no second closing job
 
 
 @pytest.mark.usefixtures("comments_decide")  # the reviews are comments: they count while records_decide is off

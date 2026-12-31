@@ -735,11 +735,12 @@ class Estate:
                 (outside_record, org, wg, outside_pull, "d" * 40, self.session, self.task, now),
             ),
             (
-                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5)
+                # the hub's build of the facts of auto-merge of that pull request (ADR-1316 P5), with the time it proves
+                # (20261231132600_core_pull_facts_proven_at)
                 "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
-                " merge_sha, built_at, source_read_at) VALUES (%s, 7, %s, %s, 'develop', '{\"open\": true}', true, %s,"
-                " %s, %s)",
-                (core_repo, org, "b" * 40, "c" * 40, now, now),
+                " merge_sha, built_at, source_read_at, proven_at) VALUES (%s, 7, %s, %s, 'develop',"
+                " '{\"open\": true}', true, %s, %s, %s, %s)",
+                (core_repo, org, "b" * 40, "c" * 40, now, now, now),
             ),
             (
                 # the hub's stored decision of that pull request (E-93, ADR-1869 part 1), computed on the first
@@ -1211,6 +1212,13 @@ class Estate:
                 (wg, org, writer.id, now),
             ),
             (
+                # an answered question for figures (migration 20261231080000_coordinator_figures)
+                "INSERT INTO hub.coordinator_figures (id, org_id, wg_id, question, tasks, since, until, asked_by,"
+                " asked_at, state, attempts, computed_at, figures) VALUES (%s, %s, %s, repeat('a', 64),"
+                " ARRAY[%s::uuid], %s, %s, %s, %s, 'computed', 1, %s, '{\"items_left_out\": 0}')",
+                (new_id(), org, wg, new_id(), now - timedelta(days=1), now, writer.id, now, now),
+            ),
+            (
                 # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
                 # 20261216200512_auto_merge_orders)
                 "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
@@ -1467,6 +1475,14 @@ class Estate:
                 " created, boundaries, at) VALUES (%s, %s, %s, %s, 'work', repeat('b', 40), repeat('a', 40), false,"
                 " ARRAY[repeat('c', 40)], %s)",
                 (new_id(), org, self.task, core_repo, now),
+            ),
+            (
+                # a release of a pull request that changes rules documents, passed on by an agent of a session, every
+                # column filled (20261231140500_rules_release, ADR-4767)
+                "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id,"
+                " role_read_at, agent_id, session_id, released_at) VALUES (%s, %s, %s, 7, repeat('b', 40), %s, 101,"
+                " %s, %s, %s, %s)",
+                (new_id(), org, core_repo, writer.id, now, new_id(), new_id(), now),
             ),
             (
                 # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of

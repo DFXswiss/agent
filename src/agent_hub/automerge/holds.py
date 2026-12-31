@@ -18,7 +18,9 @@
 `OUTSIDE`), never from a stored verdict, so a hold ends by itself: once a person ended the wait, and once the
 named pull request is no longer open. A named pull request that was closed without a merge holds nothing either, since
 it may never be merged; reopened, it holds again. A number the hub keeps no pull request of holds nothing. Two open pull
-requests that name each other hold both until one text changes.
+requests that name each other, or a longer ring, hold all of them until one text changes: which one comes first is for
+their texts to say, so no merge passes the hold. While the hub leads them, the newest one that can finish gets the job
+to correct its text (`agent_hub.coordinator.finish.in_ring`).
 
 **From where.** The wait is the row of the pull request in `hub.pull_person_wait`. The numbers are the kept fact
 `AFTER_PULLS`, which the build of the facts takes from the text it reads (`agent_hub.automerge.hubfacts.build`); a
@@ -32,7 +34,7 @@ from collections.abc import Mapping
 from typing import Any, LiteralString
 
 from agent_hub import personwaits
-from agent_hub.automerge import admins, mergerules, owners
+from agent_hub.automerge import admins, mergerules, owners, rulesrelease
 from agent_hub.automerge.rules import text
 from agent_hub.pulls import unchanged
 
@@ -93,9 +95,12 @@ def after_pulls(body: object, repo: str, number: int) -> list[int]:
     return sorted(numbers - {number, 0})[:NUMBERS_MAX]
 
 
+NAMED: LiteralString = (
+    "CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array' THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END"
+)
+"""The kept numbers (`AFTER_PULLS`) of the facts `f`, an empty list for a build without them."""
 _EARLIER: LiteralString = (
-    "EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(f.facts -> 'after_pulls') = 'array'"
-    " THEN f.facts -> 'after_pulls' ELSE '[]'::jsonb END) n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
+    "EXISTS (SELECT 1 FROM jsonb_array_elements_text(" + NAMED + ") n JOIN hub.core_pull e ON e.repo_id = p.repo_id"
     " AND e.number = n::integer WHERE e.state = 'open')"
 )
 FACTS: LiteralString = (
@@ -116,12 +121,15 @@ FACTS: LiteralString = (
     + mergerules.NOTICE_OWED
     + "', "
     + mergerules.owes_notice("p.repo_id")
+    + ", 'rules_released', "
+    + rulesrelease.CORE
     + ") AS facts"
 )
 """The kept facts of a pull request (`p` its row of `hub.core_pull`, `f` its kept facts) with the three holds, whether
 it comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests the hub merges at once
-(`agent_hub.automerge.owners`), the setting of the merge (`mergerules.KEY`, no hold) and whether a rule has the hub
-judge the repository's database change notice (`mergerules.NOTICE_OWED`) as they are now, for every statement that
+(`agent_hub.automerge.owners`), the setting of the merge (`mergerules.KEY`, no hold), whether a rule has the hub
+judge the repository's database change notice (`mergerules.NOTICE_OWED`) and whether an admin of the repository released
+its rules documents at this head (`agent_hub.automerge.rulesrelease.CORE`) as they are now, for every statement that
 decides Ready or a merge; null without kept facts. The wait is one probe of a primary key, each number one probe of the
 unique key `(repo_id, number)`, at most `NUMBERS_MAX`, the count of changed files two columns of `p`, the owner's fact
 the probes of `owners.CORE`, the setting two probes of primary keys, and the notice one probe of the few rules of the
