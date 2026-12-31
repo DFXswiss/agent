@@ -11,18 +11,21 @@ from __future__ import annotations
 
 import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.billing import jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.outbox import process
+from agent_hub.outbox.bodies import RawItem
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
-from tests.platform.hub.outbox.support import usage_body
+from tests.platform.hub.outbox.support import item, usage_body
 from tests.platform.hub.usage.support import Meter
 
 PRICES: Json = {
@@ -76,6 +79,52 @@ def dfx_price_list(**changes: Any) -> Json:
         **{key: value for key, value in _catalog_prices().items() if key not in models},
     }
     return document
+
+
+Measured = Sequence[tuple[int, int]]
+"""The ticks of a runner's meter, one after the other: `(length, share)` in milliseconds."""
+
+
+def combined(seq: int, session: str, begin: datetime, measured: Measured, **fields: Any) -> Json:
+    """The `runtime` item of the ticks `measured` from `begin` on, as the runner combines them (one tick: without
+    `ticks`): a session VM of one core unless `fields` say otherwise."""
+    body: Json = {
+        "session_id": session,
+        "vm_id": "vm-0000abcd",
+        "vm_kind": "session",
+        "cpus": 1,
+        "memory_mib": 2048,
+        "disk_gib": 15,
+        "from": format_time(begin),
+        "to": format_time(begin + timedelta(milliseconds=sum(length for length, _share in measured))),
+        "runtime_ms": sum(share for _length, share in measured),
+    }
+    if len(measured) > 1:
+        body["ticks"] = [list(tick) for tick in measured]
+    return item(seq, "runtime", {**body, **fields})
+
+
+def one_by_one(seq: int, session: str, begin: datetime, measured: Measured, **fields: Any) -> list[Json]:
+    """The ticks `measured` as an item each, as a runner sent them before it combined them."""
+    found = []
+    for number, tick in enumerate(measured):
+        found.append(combined(seq + number, session, begin, [tick], **fields))
+        begin += timedelta(milliseconds=tick[0])
+    return found
+
+
+BOOKED = {
+    "charges": "SELECT session_id::text, price_version, quantity ? 'mac_request' OR quantity ? 'minimum',"
+    " sum(amount_micro_usd)::bigint, sum((quantity->>'runtime_ms')::bigint)::bigint FROM hub.charge"
+    " WHERE kind = 'runtime' GROUP BY 1, 2, 3 ORDER BY 1, 2, 3",
+    "pending": "SELECT org_id::text, sum(amount_micro_usd)::bigint FROM hub.charge_pending GROUP BY 1 ORDER BY 1",
+    "daily": "SELECT t::text FROM hub.charge_daily t ORDER BY 1",
+    "person": "SELECT t::text FROM hub.charge_person_daily t ORDER BY 1",
+    "reserved": "SELECT t::text FROM hub.reservation_counter t ORDER BY 1",
+    "hours": "SELECT t::text FROM hub.cost_hour t ORDER BY 1",
+}
+"""What `runtime` items leave, however they are divided: the charges per session, price list version and minimum, their
+sums and the reserved capacity."""
 
 
 class Bill:
@@ -158,6 +207,26 @@ class Bill:
 
     def pending(self) -> int:
         return int(self.rows("SELECT COALESCE(sum(amount_micro_usd), 0) FROM hub.charge_pending")[0][0])
+
+    def booked(self, items: Sequence[Json]) -> dict[str, list[tuple[Any, ...]]]:
+        """What the hub has stored (`BOOKED`) after a push of the device with `items`, which must all be taken; the
+        push is rolled back."""
+        raw = [RawItem.model_validate(found) for found in items]
+        config = self.hub.config
+        with self.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            done: process.Outcome | None = None
+            while done is None or done.following is not None:
+                part = process.process(
+                    connection,
+                    UUID(self.device.id),
+                    raw,
+                    now=self.hub.clock(),
+                    root_key=config.platform_root_key,
+                    before=done,
+                )
+                assert {result.status for result in part.results} == {"ok"}, part.results
+                done = part
+            return {name: connection.execute(query).fetchall() for name, query in BOOKED.items()}
 
     def usage(
         self, session: str, *, device: Actor | None = None, tokens: Mapping[str, int] | None = None, **fields: Any

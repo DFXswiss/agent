@@ -1,0 +1,12 @@
+{
+  "session_id": "01930028-0000-7000-8000-000000000028",
+  "bearer_kind": "session",
+  "vm_id": "mac-0123abcd",
+  "vm_kind": "mac",
+  "size": "mac",
+  "from": "2026-11-24T10:00:00.000Z",
+  "to": "2026-11-24T10:00:10.001Z",
+  "runtime_ms": 10001,
+  "names_booking": true,
+  "ticks": [[5000, 5000], [5001, 5001]]
+}

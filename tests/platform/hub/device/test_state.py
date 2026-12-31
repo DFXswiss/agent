@@ -33,7 +33,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "credentials_changed": [],
     "quota_poll_owners": [],
     "platform_budget": None,
-    "billing": {"api": 4, "active": False, "orgs": {}},  # 4: the booking of a Mac on its runtime items (ADR-1106)
+    "billing": {"api": 5, "active": False, "orgs": {}},  # 5: the ticks of a combined runtime item (ADR-062 section 3)
     "github_defaults": [],
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
