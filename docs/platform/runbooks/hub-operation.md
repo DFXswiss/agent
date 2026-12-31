@@ -450,7 +450,7 @@ A delivery the route would refuse for good closes its gap `settled`; one GitHub 
 An answer that cannot be read closes nothing: the hub reads again after an hour, until GitHub's three days end.
 The delivery is judged by the hook whose secret signs the App's webhook, an `owner` hook today: the one that verified the newest delivery GitHub lists accepted and the hub holds.
 So a gap of a repository of another owner closes `settled` with the reason `owner`, also one left open from before #4715, 4 a pass and without anybody's work.
-While no hook is proven so since the hub's start, or the proven one is retired, a read ends `no_hook` and the gap is read again after an hour.
+While a hub process met no such delivery since its start, another process met a newer one, or the proven hook is retired, nothing is read: each gap due for its read stays due and counts `no_hook` once a pass.
 `agent_hub_github_delivery_contents_total` counts what the reads came to.
 It asks only while GitHub names this hub's public webhook address for the App's webhook (`GET /app/hook/config`, read once an hour); otherwise the route shows `redelivery.address` `foreign_address` and nothing is asked.
 A failed read of that address counts as the hour's read and lets nothing be asked until a later read finds this hub's address; the route then shows no `redelivery.address`.
@@ -475,7 +475,7 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
   Check that the route answers GitHub (§6, the hub's health), then redeliver them from GitHub's "Recent Deliveries"; the reader's reconciliation (§2.1) keeps the core repositories current meanwhile.
   With the redelivery on, the job asks for them itself within its bounds; after 5 asks it reads the delivery's content instead (`ask_at` is then the time of that read).
   A gap that stays open beyond that has an outcome `no_hook`, `no_answer` or `not_sent` in `agent_hub_github_delivery_contents_total`, or its webhook is held; redeliver it from GitHub's "Recent Deliveries" after the cause is fixed.
-  `no_hook`: the hub accepted no delivery of the App's webhook lately; it ends once one arrives signed with an active hook's secret.
+  `no_hook` grows by one a gap and pass while the process met no newest accepted delivery of the App's webhook; it ends once one arrives signed with an active hook's secret.
 - `agent-hub-github-redelivery-refused`: GitHub refused a redelivery within the last hour (`refused`, `unauthorized`, `forbidden`, `rate_limited`, `server_error` in `agent_hub_github_redeliveries_total`).
   `refused` is the gap's: it is asked again after its wait (2 minutes, 15 minutes, 2 hours, 12 hours), at most 5 times; read GitHub's answer in `hub.gh_redelivery` (`http_status`).
   The other four are the webhook's: its asks are held (the route's `redelivery.held_until`) until GitHub's `Retry-After` or reset, else 5 minutes doubling with each hold in a row up to an hour, and the gap keeps its asks.

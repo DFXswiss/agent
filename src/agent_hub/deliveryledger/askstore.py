@@ -15,7 +15,8 @@ that starts with `hook`, one row of `gh_redelivery_budget` by its identity, or a
   leaves it waiting). Once a statement armed fewer than `store.BATCH`, the hook's `armed_through` records that accepted
   delivery and the arm runs again only after a newer one, so the gaps it leaves in the index (asked after that
   delivery) are not read again each pass.
-- `due`: the due gaps of a hook in the order they became due (index `gh_delivery_gap_due`).
+- `due`: the due gaps of a hook in the order they became due (index `gh_delivery_gap_due`); `unread` counts those of
+  them that are due for the read of their content (the same index).
 - `take`, before the request leaves, in the pass's lease-checked transaction: the gap's ask (`asks`, `asked_at`, the
   next `ask_at`, `ask_pending`) and the ask of its identity in the estimated rolling hour (`gh_redelivery_budget`);
   `NoRoom`, which rolls the transaction back, when the identity's bound is reached; a real 60 minutes can hold more
@@ -111,14 +112,26 @@ class Due:
 DUE = (
     "SELECT delivery_id, attempt_id, asks, asked_at, reason, repository_id, event FROM hub.gh_delivery_gap"
     " WHERE hook = %(hook)s AND closed_at IS NULL AND ask_at IS NOT NULL AND ask_at <= %(now)s"
-    " ORDER BY ask_at, id LIMIT %(n)s"
+    f" AND (%(contents)s OR asks < {MAX_ASKS}) ORDER BY ask_at, id LIMIT %(n)s"
 )
 
 
-def due(connection: Any, hook: str, now: datetime, limit: int) -> list[Due]:
-    """The open gaps of the hook due at `now`, in the order they became due, at most `limit`."""
-    rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit}).fetchall()
+def due(connection: Any, hook: str, now: datetime, limit: int, *, contents: bool = True) -> list[Due]:
+    """The open gaps of the hook due at `now`, in the order they became due, at most `limit`; without `contents` only
+    those due for a redelivery, not for the read of their content."""
+    rows = connection.execute(DUE, {"hook": hook, "now": now, "n": limit, "contents": contents}).fetchall()
     return [Due(str(r[0]), int(r[1]), int(r[2]), r[3], str(r[4]), r[5], r[6]) for r in rows]
+
+
+UNREAD = (
+    "SELECT count(*) FROM (SELECT 1 FROM hub.gh_delivery_gap WHERE hook = %(hook)s AND closed_at IS NULL"
+    f" AND ask_at IS NOT NULL AND ask_at <= %(now)s AND asks >= {MAX_ASKS} LIMIT %(n)s) d"
+)
+
+
+def unread(connection: Any, hook: str, now: datetime, most: int) -> int:
+    """How many open gaps of the hook are due at `now` for the read of their content, counted up to `most`."""
+    return int(connection.execute(UNREAD, {"hook": hook, "now": now, "n": most}).fetchone()[0])
 
 
 ARM_SPENT = (

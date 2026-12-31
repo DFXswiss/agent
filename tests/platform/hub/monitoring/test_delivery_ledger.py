@@ -26,7 +26,7 @@ import pytest
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.hookdeliveries import HookLedger
-from agent_hub.deliveryledger import jobs, ledger, listing, sources, store
+from agent_hub.deliveryledger import jobs, ledger, listing, redelivery, sources, store
 from agent_hub.features import (
     FEATURES,
     GITHUB_DELIVERY_LEDGER,
@@ -241,11 +241,12 @@ class Scene:
 
 @pytest.fixture
 def stats() -> Iterator[ledger.Stats]:
-    """The process's counts, fresh for each test."""
-    previous = ledger.STATS
-    ledger.STATS = ledger.Stats()
+    """The process's counts and what it knows of the hooks, fresh for each test (not by `monkeypatch`, whose `undo` some
+    tests call themselves)."""
+    previous, armed, proven = ledger.STATS, redelivery.ARMED, redelivery.PROVEN
+    ledger.STATS, redelivery.ARMED, redelivery.PROVEN = ledger.Stats(), set(), {}
     yield ledger.STATS
-    ledger.STATS = previous
+    ledger.STATS, redelivery.ARMED, redelivery.PROVEN = previous, armed, proven
 
 
 @pytest.fixture

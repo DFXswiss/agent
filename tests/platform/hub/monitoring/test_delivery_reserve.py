@@ -12,10 +12,11 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_doubles.github import webhooks as gh
@@ -231,15 +232,15 @@ def test_a_refusal_the_route_may_lift_keeps_the_gap_open(scene: Scene) -> None:
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
 
 
-def test_a_gap_without_a_repository_holds_every_repository_and_one_with_it_only_its_own(scene: Scene) -> None:
+def test_a_gap_without_a_repository_holds_every_repository_and_one_with_it_only_its_own(
+    scene: Scene, owner: psycopg.Connection[Any]
+) -> None:
     scene.redeliver = False
-    lost = scene.push(drop=True)
+    scene.push(drop=True)
     scene.run()
     assert not proven(scene, OWN)
     assert proven(scene, FOREIGN)
-    scene.watch.desk.execute(
-        "UPDATE hub.gh_delivery_gap SET repository_id = NULL WHERE delivery_id = %s", lost.delivery.delivery_id
-    )
+    owner.execute("UPDATE hub.gh_delivery_gap SET repository_id = NULL")  # the hub's writer may not
     assert not proven(scene, OWN)
     assert not proven(scene, FOREIGN)
 
@@ -389,10 +390,14 @@ def test_after_a_rotation_the_newest_accepted_delivery_names_the_hook(scene: Sce
 
 
 def test_a_content_taken_in_proves_no_hook(scene: Scene) -> None:
-    """Its row has no signature, so a later try GitHub lists accepted elsewhere says nothing of a hook."""
+    """Its row has no signature, so a later try another receiver accepted says nothing of a hook or of its secret."""
     lost = lost_one(scene)
     scene.run()
     assert hook_of(scene, lost) == only_hook(scene)
+    known, accepted = redelivery.PROVEN[HOOK], accepted_at(scene)
+    scene.hooks.redeliver(APP_ID, lost.id, sink=lambda *_: 200, now=scene.now())
+    scene.later()
+    assert (redelivery.PROVEN[HOOK], accepted_at(scene)) == (known, accepted)
     with scene.watch.hub.app.state.hub.pool.connection() as connection:
         assert store.stored_of(connection, [lost.delivery.delivery_id, "unknown"]) == {lost.delivery.delivery_id: None}
 
@@ -484,11 +489,11 @@ def test_a_content_of_another_delivery_or_event_is_never_taken_in(scene: Scene, 
     assert reader.keys == [(queue.Key.repo(found), "reconcile")]
 
 
-def test_of_a_gap_whose_event_github_did_not_name_only_the_delivery_is_compared(scene: Scene) -> None:
+def test_of_a_gap_whose_event_github_did_not_name_only_the_delivery_is_compared(
+    scene: Scene, owner: psycopg.Connection[Any]
+) -> None:
     lost = lost_one(scene)
-    scene.watch.desk.execute(
-        "UPDATE hub.gh_delivery_gap SET event = NULL WHERE delivery_id = %s", lost.delivery.delivery_id
-    )
+    owner.execute("UPDATE hub.gh_delivery_gap SET event = NULL")  # the hub's writer may not
     scene.run()
     assert scene.gaps()[-1] == (lost.delivery.delivery_id, "failed", 0, "stored")
 
@@ -555,12 +560,12 @@ def test_an_attempt_github_cannot_send_again_has_its_repository_read_once(scene:
     assert reader.keys == [(queue.Key.repo(found), "reconcile")]
 
 
-def test_a_gap_without_a_repository_leaves_it_to_the_regular_reconciliation(scene: Scene, reader: Queue) -> None:
+def test_a_gap_without_a_repository_leaves_it_to_the_regular_reconciliation(
+    scene: Scene, owner: psycopg.Connection[Any], reader: Queue
+) -> None:
     listed(scene)
-    lost = lost_one(scene)
-    scene.watch.desk.execute(
-        "UPDATE hub.gh_delivery_gap SET repository_id = NULL WHERE delivery_id = %s", lost.delivery.delivery_id
-    )
+    lost_one(scene)
+    owner.execute("UPDATE hub.gh_delivery_gap SET repository_id = NULL")  # the hub's writer may not
     scene.source.content_status = 404
     scene.run()
     assert scene.gaps()[-1][3] == "expired"
@@ -568,17 +573,73 @@ def test_a_gap_without_a_repository_leaves_it_to_the_regular_reconciliation(scen
 
 
 def test_without_a_proven_hook_the_gap_stays_open_until_a_delivery_proves_one(scene: Scene) -> None:
-    """GitHub lists nothing the hub accepted yet, so no hook speaks for the content, though the hub has one."""
-    lost = scene.push(drop=True)
-    spend(scene, lost)
+    """GitHub lists nothing the hub accepted yet, so no hook speaks for the content, though the hub has one: nothing is
+    read or counted against a bound, and each gap is counted once a pass."""
+    lost = [scene.push(drop=True, after=f"{index:040x}") for index in range(1, 3)]
+    spend(scene, *lost)
+    due = scene.watch.hub.clock()
     scene.run()
+    scene.later()
     assert redelivery.PROVEN == {}
-    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
-    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
+    assert {row[3] for row in scene.gaps()} == {None}
+    assert {due_at(scene, item) for item in lost} == {due}
+    assert scene.source.reads == []
+    assert scene.watch.desk.rows("SELECT count(*) FROM hub.gh_redelivery_budget")[0][0] == 0
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 4}
     scene.push(after="b" * 40)
-    scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    scene.later()
+    assert {row[3] for row in scene.gaps()} == {"stored"}
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 4, (HOOK, contents.TAKEN): 2}
+
+
+def test_a_gap_no_hook_speaks_for_holds_up_no_redelivery(scene: Scene) -> None:
+    spend(scene, scene.push(drop=True))
+    later = scene.push(drop=True, after="c" * 40)
+    scene.run()
+    assert scene.source.reads == []
+    assert scene.source.redeliveries == [later.id]
+
+
+def accepted_at(scene: Scene) -> Any:
+    """The newest accepted delivery on the hook's row, which every hub process reads and moves."""
+    [[found]] = scene.watch.desk.rows("SELECT accepted_at FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    return found
+
+
+def shared(scene: Scene, seconds: float) -> None:
+    """Another process moved the hook's row: its newest accepted delivery is `seconds` after this process's proof."""
+    at = redelivery.PROVEN[HOOK][0] + timedelta(seconds=seconds)
+    scene.watch.desk.execute("UPDATE hub.gh_hook_health SET accepted_at = %s WHERE hook = %s", at, HOOK)
+
+
+def test_a_process_that_missed_the_newest_accepted_delivery_judges_nothing(scene: Scene) -> None:
+    """The App's webhook is signed with another hook since, which only the other hub process saw. This one would refuse
+    a delivery of the new hook's owner for good with the old hook; it leaves the gap open until it meets the hook."""
+    scene.push(after="b" * 40)
+    lost = foreign(scene)
+    spend(scene, lost)
+    shared(scene, 1)
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, None)]
+    assert scene.source.reads == []
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
+    scene.hooks.configure(APP_ID, ADDRESS, secret_of(create(admin(scene.watch), "Other-Org")))
+    payload = gh.push(repo("Other-Org"), "refs/heads/main", "0" * 40, "d" * 40, 1000)
+    came = scene.hooks.send(APP_ID, "push", payload, sink=scene.sink, now=scene.now())
+    assert came is not None
+    assert came.status_code == 200
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, "stored")]
+    assert hook_of(scene, lost) == hook_of(scene, came)
+
+
+@pytest.mark.parametrize("seconds", [0, -60])
+def test_a_process_that_met_the_newest_accepted_delivery_judges(scene: Scene, seconds: int) -> None:
+    lost = lost_one(scene)
+    shared(scene, seconds)
+    scene.run()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, "stored")]
-    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1, (HOOK, contents.TAKEN): 1}
+    assert ledger.STATS.contents == {(HOOK, contents.TAKEN): 1}
 
 
 def test_a_retired_hook_speaks_for_no_content(scene: Scene) -> None:
@@ -587,10 +648,21 @@ def test_a_retired_hook_speaks_for_no_content(scene: Scene) -> None:
     scene.run()
     assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
     assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
-    assert due_at(scene, lost) == scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS)
+    assert scene.source.reads == []
+    assert due_at(scene, lost) == scene.watch.hub.clock()
     scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = NULL")
-    scene.later(redelivery.CONTENT_AGAIN_SECONDS)
+    scene.later()
     assert {row[3] for row in scene.gaps()} == {"stored"}
+
+
+def test_a_hook_retired_while_the_read_is_out_leaves_the_gap_open(scene: Scene) -> None:
+    lost = lost_one(scene)
+    scene.source.on_content = lambda: scene.watch.desk.execute("UPDATE hub.github_hook SET retired_at = created_at")
+    scene.run()
+    assert scene.source.reads == [lost.id]
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 0, None)]
+    assert ledger.STATS.contents == {(HOOK, contents.NO_HOOK): 1}
+    assert due_at(scene, lost) == scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_AGAIN_SECONDS)
 
 
 # --- the bounds ---
@@ -624,7 +696,7 @@ def test_an_answer_of_the_hook_holds_the_hook_and_ends_the_pass(scene: Scene) ->
     scene.run()
     assert len(scene.source.reads) == 1
     [[hold, holds]] = scene.watch.desk.rows("SELECT ask_hold_until, ask_holds FROM hub.gh_hook_health")
-    assert (hold, holds) == (scene.watch.hub.clock() + timedelta(seconds=600), 1)
+    assert (hold, holds) == (datetime.fromtimestamp(scene.now() + 600, UTC), 1)  # the double's clock has whole seconds
     assert ledger.STATS.contents == {(HOOK, "rate_limited"): 1}
     scene.later()
     assert len(scene.source.reads) == 1

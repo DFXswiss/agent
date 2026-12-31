@@ -465,6 +465,11 @@ Which hook of the hub speaks for such a content is proven by GitHub's own list o
   A row taken in by a read of its content proves no hook, since no signature verified it.
 - The proof is kept in the hub's process and comes from the comparison, which runs before the reads in every pass.
   While none is known, or the proven hook is retired, the outcome is `no_hook` and the gap stays open.
+- Two hub processes may take turns on the lease, and each knows only the deliveries its own walks met.
+  The time of the newest accepted one is on the hook's row for all of them (`gh_hook_health.accepted_at`); where it is newer than the process's own proof, the outcome is `no_hook` as well.
+  Otherwise a process that still knows the hook of before a change could refuse a delivery of the new hook's owner for good.
+- The hook is looked for before a read: without one no request is sent and none is counted against a bound, the gap stays due, it is counted `no_hook` once a pass, and the redeliveries of the other gaps go on.
+- A delivery taken in by a read of its content no longer moves `accepted_at` when GitHub lists it accepted: another receiver answered it, which proves nothing of this hub's secret.
 
 The migration `20261231101500_github_delivery_gap_reason` lets the hub's writer update the column `reason` too; without it no open gap could take the reason of a later refusal.
 The webhook of an organization has the same endpoint, `GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`, but the hub holds no credential for it (O-3), so it is left out, as its list and its redelivery are.

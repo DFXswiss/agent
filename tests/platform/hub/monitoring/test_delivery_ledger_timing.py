@@ -448,7 +448,13 @@ def _plans(now: Any, share: int) -> dict[str, tuple[Any, ...]]:
             {"hook": HOOK, "delivery": newest, "reason": "owner", "by": "settled", "now": now},
             KEY,
         ),
-        "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1}, "gh_delivery_gap_due"),
+        "DUE": (askstore.DUE, {"hook": HOOK, "now": now, "n": 1, "contents": True}, "gh_delivery_gap_due"),
+        "DUE without contents": (
+            askstore.DUE,
+            {"hook": HOOK, "now": now, "n": 1, "contents": False},
+            "gh_delivery_gap_due",
+        ),
+        "UNREAD": (askstore.UNREAD, {"hook": HOOK, "now": now, "n": redelivery.SPENT_ROWS}, "gh_delivery_gap_due"),
         "TAKE_GAP": (askstore.TAKE_GAP, {"hook": HOOK, "delivery": newest, "now": now, "next": now}, KEY),
         "ANSWER_GAP": (askstore.ANSWER_GAP, _answer(newest, now), "gh_delivery_gap_pending", KEY),
         "RECOVER_PENDING": (askstore.RECOVER_PENDING, {"hook": HOOK, "n": store.BATCH}, "gh_delivery_gap_pending"),
@@ -552,6 +558,8 @@ def _reserve(now: Any) -> dict[str, Callable[[Any], Any]]:
         "arm_spent (ARM_SPENT of each reason)": lambda c: askstore.arm_spent(
             c, HOOK, now, wait=redelivery.CONTENT_SECONDS, most=redelivery.SPENT_ROWS
         ),
+        "due without contents (DUE)": lambda c: askstore.due(c, HOOK, now, 1, contents=False),
+        "unread (UNREAD)": lambda c: askstore.unread(c, HOOK, now, redelivery.SPENT_ROWS),
         "take_content (TAKE_CONTENT, BUDGET_ROW, TAKE_BUDGET)": took_content,
         "close_content (CLOSE_CONTENT)": closed_content,
         "active_hook (ACTIVE_HOOK)": lambda c: webhooks.active_hook(c, uuid.uuid4(), now),

@@ -173,10 +173,10 @@ LEDGER_GAPS = "SELECT id, delivery_id, reason, closed_at, closed_by FROM hub.gh_
 
 def test_a_rebuild_runs_with_rows_in_the_delivery_ledger(hub: HubHarness) -> None:
     """The ledger of ADR-2032 S1a (`20261222182000_github_delivery_ledger`) grants the writer on `hub.gh_delivery_gap`
-    only SELECT, INSERT and an UPDATE of `closed_at` and `closed_by`, which is no right to lock the table: the rebuild
-    leaves the table out (`NOT_PROJECTED`), so it runs with rows in both of the ledger's tables instead of failing with
-    `permission denied for table gh_delivery_gap`, and the column grant still holds. Independent of the filled hub of
-    `Estate`, so no other seed decides it."""
+    only SELECT, INSERT and an UPDATE of `closed_at` and `closed_by` (later migrations: of the asks and of `reason`
+    too), which is no right to lock the table: the rebuild leaves the table out (`NOT_PROJECTED`), so it runs with rows
+    in both of the ledger's tables instead of failing with `permission denied for table gh_delivery_gap`, and the column
+    grant still holds. Independent of the filled hub of `Estate`, so no other seed decides it."""
     now = FIXED_NOW
     with hub.pool.connection() as connection:
         connection.execute(
@@ -208,7 +208,7 @@ def test_a_rebuild_runs_with_rows_in_the_delivery_ledger(hub: HubHarness) -> Non
         assert "gh_hook_health" in tables
         assert connection.execute(LEDGER_GAPS).fetchall() == gaps
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
-            connection.execute("UPDATE hub.gh_delivery_gap SET reason = 'signature' WHERE delivery_id = 'open-1'")
+            connection.execute("UPDATE hub.gh_delivery_gap SET http_status = 401 WHERE delivery_id = 'open-1'")
 
 
 def schema_tables_of(estate: Estate) -> list[str]:

@@ -69,7 +69,8 @@ show, as in S1a.
    (`redelivery`, step 7, and `agent_hub.deliveryledger.contents`): the delivery is taken in through the checks of the
    webhook route, or the gap closes `settled` or `expired`. The hook that speaks for it is the one the walks saw prove
    itself (`_accepted`, `redelivery.PROVEN`); since this step follows the pass's own walk, a hub that just started
-   knows it before its first read of a content wherever that walk met an accepted delivery the hub holds.
+   knows it before its first read of a content wherever that walk met the newest accepted delivery the hub holds. A
+   process whose own walks did not meet it, as `accepted_at` on the hook's row tells every process, reads no content.
 
 **The App's budget.** The ledger is the lowest-priority user of the App's own limit: before each request it reads the
 source's `budget`, its own reading of the App's JWT limit, and sends nothing while fewer than `BUDGET_FLOOR` points are
@@ -379,16 +380,19 @@ class _Walk:
 
 
 def _accepted(connection: Any, hook: str, attempts: tuple[listing.Attempt, ...]) -> datetime | None:
-    """The newest of `attempts` GitHub lists accepted (`2XX`) whose delivery the hub stored (S1c: another receiver's
-    `2XX` proves nothing of this hub's secret). The hub's hook whose signature verified the newest of them is kept as
-    the one that speaks for the ledger's `hook` (`redelivery.prove`)."""
+    """The newest of `attempts` GitHub lists accepted (`2XX`) whose delivery the hub stored after it verified its
+    signature (S1c: another receiver's `2XX` proves nothing of this hub's secret, also when the hub took the delivery in
+    from GitHub's record later, `contents`). The hub's hook whose signature verified the newest of them is kept as the
+    one that speaks for the ledger's `hook` (`redelivery.prove`)."""
     answered = [a for a in attempts if 200 <= a.status_code <= 299]
     stored = store.stored_of(connection, [a.delivery_id for a in answered])
+    newest: datetime | None = None
     for attempt in answered:
         verified = stored.get(attempt.delivery_id)
         if verified is not None:
             redelivery.prove(hook, attempt.delivered_at, verified)
-    return max((a.delivered_at for a in answered if a.delivery_id in stored), default=None)
+            newest = _later(newest, attempt.delivered_at)
+    return newest
 
 
 def _later(first: datetime | None, second: datetime | None) -> datetime | None:

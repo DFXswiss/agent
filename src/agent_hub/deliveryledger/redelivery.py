@@ -73,6 +73,11 @@ counted `error` and never stops the comparison).
    the delivery, such as `422`): only GitHub's clear word that it has the delivery no more (`CONTENT_GONE`, or a
    well-formed answer without a payload) gives it up. A read that did not leave (`not_sent`) is taken back as an ask is
    in step 6: the gap is due again at once, the identity's hour keeps the count, and the pass asks nothing more.
+   Before any read the pass looks for the hook that speaks for a content (`_speaker`). None speaks while the process met
+   no accepted delivery, while the hook's row knows a newer one than the process met itself (`accepted_at`, which every
+   hub process moves), or once the proven hook is retired: then the pass sends no read and counts none against a bound,
+   each gap due for one stays due and is counted `no_hook` once a pass (at most `SPENT_ROWS`), and the redeliveries of
+   the other gaps go on.
 
 **The bounds, per identity GitHub counts the asks against** (`Source.identity`, the App's JWT `app:<App ID>`): GitHub's
 secondary limits for content writes are 80 a minute and 500 an hour per identity, shared by every write of that
@@ -137,7 +142,8 @@ CONTENT_GONE = (404, 410)
 CONTENT_OUTCOMES = (*contents.OUTCOMES, *HOOK_OUTCOMES, "no_answer", "not_sent")
 """Every outcome the textfile counts for a read of a lost delivery's content, from zero on."""
 SPENT_ROWS = 2000
-"""The oldest open gaps of each reason a pass looks through for spent asks (`askstore.arm_spent`)."""
+"""The oldest open gaps of each reason a pass looks through for spent asks (`askstore.arm_spent`), and the gaps without
+a hook that speaks for them it counts at most (`askstore.unread`)."""
 ARMED: set[str] = set()
 """The hooks for which this process found no more gaps of the version before step 7 (module docstring, step 1)."""
 PROVEN: dict[str, tuple[datetime, UUID]] = {}
@@ -381,13 +387,28 @@ def _read_back(run: Any, gap: askstore.Due) -> None:
     run.count("contents", "not_sent")
 
 
-def _read(run: Any, gap: askstore.Due, *, holds: int) -> int | None:
-    """Step 7 for one gap whose read is counted: the request and what it brought. The hook's holds in a row afterwards,
-    None when the pass asks nothing more."""
+def _speaker(run: Any, claimed: store.Claimed) -> UUID | None:
+    """The hub's hook that speaks for the contents of this pass (step 7): the proven one while it is active and no
+    process saw a newer accepted delivery than the one that proves it here; None without one."""
+    proven, accepted = PROVEN.get(run.hook), _later(claimed.accepted_at, run.accepted_at)
+    if proven is None or (accepted is not None and accepted > proven[0]):
+        return None
+    return proven[1] if contents.speaks(run, proven[1]) is not None else None
+
+
+def _unspoken(run: Any) -> None:
+    """Count the gaps due for the read of their content in a pass without a hook that speaks for them (step 7)."""
+    with run.write() as connection:
+        waiting = askstore.unread(connection, run.hook, run.now_of(), SPENT_ROWS)
+    run.count("contents", contents.NO_HOOK, waiting)
+
+
+def _read(run: Any, gap: askstore.Due, hook_id: UUID, *, holds: int) -> int | None:
+    """Step 7 for one gap whose read is counted: the request and what it brought, judged for the hook `hook_id`. The
+    hook's holds in a row afterwards, None when the pass asks nothing more."""
     answer, outcome, content = _fetch(run, gap)
     if outcome == "answered":
-        proven = PROVEN.get(run.hook)
-        run.count("contents", contents.take_in(run, gap, content, None if proven is None else proven[1]))
+        run.count("contents", contents.take_in(run, gap, content, hook_id))
         return 0  # an answer ends the holds in a row
     if outcome == "not_sent":
         _read_back(run, gap)
@@ -414,10 +435,11 @@ def _taken(run: Any, gap: askstore.Due, now: datetime) -> bool:
         return bool(askstore.take(connection, run.hook, gap, next_at=_next(gap, now), now=now, **bounds))
 
 
-def _next_due(run: Any) -> tuple[askstore.Due, datetime] | None:
-    """The gap that is due first, its request counted, and when; None without one or without room for its request."""
+def _next_due(run: Any, *, contents_too: bool) -> tuple[askstore.Due, datetime] | None:
+    """The gap that is due first, its request counted, and when; None without one or without room for its request.
+    Without `contents_too` a gap due for the read of its content is passed over."""
     with run.write() as connection:
-        found = askstore.due(connection, run.hook, run.now_of(), 1)
+        found = askstore.due(connection, run.hook, run.now_of(), 1, contents=contents_too)
     if not found or run.budget() == "low":
         return None  # below the floor, or without a reading at the ledger's own bound (`ledger` docstring)
     now = run.now_of()
@@ -454,8 +476,11 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
     address."""
     identity = run.source.identity
     holds: int | None = claimed.ask_holds
+    speaker = _speaker(run, claimed)
+    if speaker is None:
+        _unspoken(run)
     while holds is not None and not run.late() and spent.used(identity) < PER_PASS:
-        found = _next_due(run)
+        found = _next_due(run, contents_too=speaker is not None)
         if found is None:
             return
         gap, now = found
@@ -464,7 +489,7 @@ def _asks(run: Any, claimed: store.Claimed, spent: Spent, until: datetime) -> No
             _unsent(run, gap, ended, holds=holds, now=now)
             return
         spent.add(identity)
-        if gap.asks >= askstore.MAX_ASKS:
-            holds = _read(run, gap, holds=holds)
+        if speaker is not None and gap.asks >= askstore.MAX_ASKS:
+            holds = _read(run, gap, speaker, holds=holds)
         else:
             holds = _redeliver(run, gap, holds=holds, sent_at=now)

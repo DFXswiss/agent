@@ -18,8 +18,10 @@ and gives it to this module, which closes the gap:
   commit of a delivery, so the repository is the closest there is; a gap that names none leaves it to the regular
   reconciliation of every repository. The gap still counts as lost for good, as every one that closes without its
   delivery (`mirrored.LOST`, `ghmirror.losses`).
-- **No hook** (`no_hook`): no walk of this process saw a hook of the hub prove itself for the App's webhook, or the
-  proven one is no longer active, so nobody may speak for the delivery yet; the gap stays open and is read again.
+- **No hook** (`no_hook`): no walk of this process saw a hook of the hub prove itself for the App's webhook, another
+  process saw a newer accepted delivery than this one, or the proven hook is no longer active, so nobody may speak for
+  the delivery yet. Nothing is then read or counted against a bound: the gap stays open and due (`redelivery`, step 7).
+  Only a hook retired while the read was out ends an answered read so; that gap is read again.
 
 **Which hook speaks for it.** The hook GitHub signs the App's webhook with now, whatever its kind; the delivery is then
 judged as the route judges one posted with that hook's secret: an `owner` hook speaks for its own owner alone, an `app`
@@ -32,6 +34,11 @@ it, and GitHub's own try would then be answered `409` and not `2XX`. No header o
 `X-GitHub-Hook-ID` lies outside the signature. After a rotation of the secret the newest accepted delivery names the new
 hook. A later try of a delivery held since before the rotation, answered `409`, proves nothing, and neither does a row
 this module stored, which no signature verified (`store.stored_of`).
+
+Each hub process knows only the deliveries its own walks met, while the time of the newest accepted one is on the hook's
+row for all of them (`gh_hook_health.accepted_at`). Where the row's time is newer than that of the delivery a process
+keeps as its proof, another process met a delivery that may name another hook, so this one judges nothing
+(`redelivery._speaker`): with the old hook it could refuse a delivery of the new hook's owner for good.
 
 **The order of the writes.** The insert of a stored delivery holds the lock of the order of arrival, for which every
 post to the webhook route waits. So the gap's own writes come first and the store last (`_keep`), and the commit ends
@@ -93,19 +100,24 @@ def _another(gap: askstore.Due, content: listing.Content) -> bool:
     return delivery_id != gap.delivery_id or (gap.event is not None and event != gap.event)
 
 
-def _checked(run: Any, content: listing.Content, hook_id: UUID | None) -> Any:
+def speaks(run: Any, hook_id: UUID) -> Any:
+    """The hub's hook `hook_id` (`webhooks.store.Hook`) while it is active now, None otherwise."""
+    from agent_hub.webhooks.store import active_hook  # noqa: PLC0415 - as `_another`
+
+    with transaction(run.pool) as connection:
+        return active_hook(connection, hook_id, run.now_of())
+
+
+def _checked(run: Any, content: listing.Content, hook_id: UUID) -> Any:
     """The delivery the route's checks accept for the proven hook `hook_id` (`intake.Checked`), the reason they refuse
-    it, or None when no hook is proven or the proven one is no longer active."""
+    it, or None when that hook is no longer active."""
     from agent_hub.webhooks import intake  # noqa: PLC0415 - as `_another`
-    from agent_hub.webhooks.store import active_hook, body_digest  # noqa: PLC0415
+    from agent_hub.webhooks.store import body_digest  # noqa: PLC0415
 
     named = intake.named(content.headers.get)
     if named is None:
         return "headers"
-    if hook_id is None:
-        return None
-    with transaction(run.pool) as connection:
-        hook = active_hook(connection, hook_id, run.now_of())
+    hook = speaks(run, hook_id)
     if hook is None:
         return None
     body = body_of(content.payload)
@@ -168,7 +180,7 @@ def _settle(run: Any, gap: askstore.Due, outcome: str, refusal: str | None, now:
     return closed
 
 
-def _judged(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID | None) -> tuple[str, Any]:
+def _judged(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID) -> tuple[str, Any]:
     """What GitHub's answer comes to before anything is written: the outcome, with the refusal's reason for `REFUSED`
     and the delivery to store (`intake.Checked`) for `TAKEN`."""
     if content is None:
@@ -181,10 +193,10 @@ def _judged(run: Any, gap: askstore.Due, content: listing.Content | None, hook_i
     return (REFUSED if isinstance(checked, str) else TAKEN), checked
 
 
-def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID | None) -> str:
+def take_in(run: Any, gap: askstore.Due, content: listing.Content | None, hook_id: UUID) -> str:
     """Close `gap` by what GitHub answered of its content (module docstring), None when it has none, judged for the
-    proven hook `hook_id` (None: none is proven); the outcome. The delivery is stored and its gap closed in one
-    lease-checked transaction, so neither is there without the other."""
+    proven hook `hook_id`; the outcome. The delivery is stored and its gap closed in one lease-checked transaction, so
+    neither is there without the other."""
     from agent_hub.webhooks.sizes import SIZES  # noqa: PLC0415 - as `_another`
 
     outcome, found = _judged(run, gap, content, hook_id)
