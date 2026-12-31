@@ -1,5 +1,6 @@
 """The GitHub double answers the hub reader's queries of the lists of test runs and response times (ADR-2784): the blob
-IDs of the asked files on the first page of ``query Reconcile`` and their content in ``query Lists``."""
+IDs of the asked files and of the values of production beside them on the first page of ``query Reconcile`` and their
+content in ``query Lists``."""
 
 from __future__ import annotations
 

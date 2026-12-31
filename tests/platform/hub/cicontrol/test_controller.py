@@ -269,7 +269,7 @@ def test_a_start_another_pass_ended_runs_no_check_again(scene: Scene) -> None:
     scene.turn()  # the rerun has ended, so only the start's own state keeps a third one away
     ran = scene.checks()["checks"]
     assert ran[2] == 2
-    assert ran[0] != "queued"
+    assert ran[0] in store.FINAL
     with scene.hub.pool.connection() as connection:
         assert store.take(connection, order, head, found, cleared=True, now=now) is None
     assert (scene.ended(start), scene.checks()["checks"]) == (done, ran)
