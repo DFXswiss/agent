@@ -79,7 +79,9 @@ def pull(**change: Any) -> dict[str, Any]:
 def run_(
     name: str, conclusion: str = "success", suite: int | None = 1, status: str = "completed", ident: int = 11
 ) -> dict[str, Any]:
-    return {"id": ident, "name": name, "status": status, "conclusion": conclusion, "check_suite": {"id": suite}}
+    app = {"id": 15368, "slug": "github-actions"}
+    ended = {"status": status, "conclusion": conclusion}
+    return {"id": ident, "name": name, **ended, "check_suite": {"id": suite}, "app": app}
 
 
 def world() -> Answers:
