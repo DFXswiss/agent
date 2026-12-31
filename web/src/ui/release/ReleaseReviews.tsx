@@ -121,19 +121,18 @@ function useReviews(pull: PullRef, orgs: string | null) {
   // never takes away the answer that is on its way
   const asked = useRef(0);
   const shown = useRef(0);
-  // the organizations whose newest answer was a `404`, which the timer leaves out (module comment), and the reads under
-  // way: the timer starts none beside one, so its smaller answer never takes the place of a whole one
+  // the organizations whose newest answer was a `404`, which the timer leaves out (module comment). It starts no read
+  // while the newest one is under way, so its smaller answer never takes the place of a whole one; an older read that
+  // still hangs holds nothing up, since its answer counts no more
   const absent = useRef<ReadonlySet<string>>(new Set());
-  const running = useRef(0);
   const read = useCallback(
     async (timed: boolean) => {
-      if (orgs === null || (timed && running.current > 0)) return NO_READS;
+      if (orgs === null || (timed && shown.current < asked.current)) return NO_READS;
       asked.current += 1;
       const mine = asked.current;
       const none = new Set(timed ? absent.current : []);
       const asks = orgs.split(' ').filter((org) => org !== '' && !none.has(org));
       const found: Read[] = [];
-      running.current += 1;
       await Promise.all(
         asks.map(async (org) => {
           try {
@@ -149,7 +148,6 @@ function useReviews(pull: PullRef, orgs: string | null) {
           }
         }),
       );
-      running.current -= 1;
       if (mine > shown.current) {
         shown.current = mine;
         absent.current = none;

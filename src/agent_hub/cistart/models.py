@@ -19,9 +19,10 @@ CHECKS_MAX = 20
 class StartRequest(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/ci-starts`: the checks `checks` of exactly `head_sha` of pull request `number`
     of `repo`, as the comment command names them, at least one: a start without names once meant every heavy check, and
-    none runs in the CI (ADR-4552; the controller refuses a named heavy one `unknown_check`). `rerun`: the named checks
-    ended and run again on the same head, whatever their end was. `past_review`: an admin starts them although the
-    head's Review 1 is missing (ADR-4463); a rerun needs none, so the two exclude each other."""
+    none runs in the CI (ADR-4552; a named heavy one is refused `unknown_check`, by the hub where it knows the kind,
+    else by the controller). `rerun`: the named checks ended and run again on the same head, whatever their end was.
+    `past_review`: an admin starts them although the head's Review 1 is missing (ADR-4463); a rerun needs none, so the
+    two exclude each other."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo

@@ -10,6 +10,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.cistart import operations as ci_operations
+from agent_hub.pulls import leftovers
 from agent_runner.operations import ci_rerun
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
@@ -148,6 +149,22 @@ def test_a_session_starts_no_check_that_has_not_ended_on_the_head(ops: Ops) -> N
     assert ops.desk.rows(STARTS) == []
     assert {(row[3], row[4], row[5]) for row in ops.desk.rows(AUDITS, task)} == {("denied", "refused", "not_ended")}
     assert _refused(ops, session, checks=["flow", "lint"])["state"] == "open"
+
+
+def test_what_a_heavy_check_left_is_no_end_a_session_may_run_again(ops: Ops, asking: tuple[str, str]) -> None:
+    """ADR-4552: the head carries an old end of `agent/coverage`, but its facts name that check heavy."""
+    _task, session = asking
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base,"
+        " jsonb_build_object(%s::text, ARRAY['agent/coverage']), true, now(), now() FROM hub.core_pull p"
+        " WHERE p.number = %s",
+        leftovers.KEY,
+        NUMBER,
+    )
+    assert _refused(ops, session) == {"error": "params_invalid", "reason": "not_ended"}
+    assert ops.desk.rows(STARTS) == []
+    assert _refused(ops, session, checks=["flow"])["state"] == "open"
 
 
 def test_a_pull_request_no_task_of_the_workgroup_leads_is_not_found(ops: Ops) -> None:

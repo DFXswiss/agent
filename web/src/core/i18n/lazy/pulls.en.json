@@ -364,6 +364,7 @@
   "deeplink.release.search": "Search organization or workgroup",
   "deeplink.release.sort.grant": "As on the pull request",
   "deeplink.release.sort.name": "By name",
+  "deeplink.release.unread": "Not every organization could be searched right now.",
   "deeplink.release.empty": "There is no workgroup in which you can approve this pull request as a release.",
   "hub.not_kept": "The hub keeps no state for this repository: it is no core repository, and no GitHub owner with an active webhook whose repositories it reads owns it.",
   "hub.not_open": "The hub lists no open pull request with this number in this repository.",

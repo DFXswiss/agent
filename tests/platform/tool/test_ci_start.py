@@ -171,6 +171,7 @@ STEPS = {
     "ci_start_not_open": ("Reopen it",),
     "ci_start_not_the_head": ("pr show <pull>", "again in a few minutes"),
     "ci_start_review1_missing": ("review.verdict", "--past-review"),
+    "ci_start_unknown_check": ("--check", "kind light", "heavy runs"),
     "ci_start_duplicate": ("pr ci-starts <pull> --wg <wg_id>", "Where this answer has a `wg_id`", "run again"),
     "ci_start_session": ("ci.rerun", "local agent", "hosted orchestrator", "--past-review"),
     "ci_start_wg_write": ("admin", "write access"),

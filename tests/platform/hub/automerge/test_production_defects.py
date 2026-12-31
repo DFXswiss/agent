@@ -43,38 +43,26 @@ APP_CONFIG: dict[str, Any] = {
     "public_ci_on_github": True,
     "a38": {"enforce": ["develop"], "exclude": ["staging", "main"], "default": "enforce"},
     "one_review_authors": ["maintainer-one", "maintainer-two", "maintainer-bot"],
-    "held_run_drain": {"enabled": True},
+    "held_run_drain": {"enabled": False},
     "workflow_approval": {
-        "enabled": True,
-        "workflows": [
-            PR_YML,
-            ".github/workflows/pr-review-bot.yml",
-            ".github/workflows/handbook-check.yaml",
-            ".github/workflows/release-source-branch.yml",
-        ],
+        "enabled": False,
+        "workflows": [PR_YML, ".github/workflows/release-source-branch.yml"],
     },
     "lifecycle": {
         "enabled": True,
-        "auto_ready": True,
+        "auto_ready": False,
         "required_workflows": [PR_YML],
+        "light_workflows": [PR_YML],
         "ignored_workflows": [
-            ".github/workflows/a38-guard.yml",
-            ".github/workflows/a38-pr-event.yml",
-            ".github/workflows/ci-after-review-1.yml",
             ".github/workflows/light-cancel-pr-ci.yml",
-            ".github/workflows/heavy-cancel-codeql.yml",
-            ".github/workflows/heavy-cancel-pr-review-bot.yml",
-            ".github/workflows/heavy-cancel-visual.yml",
             ".github/workflows/heavy-cancel-visual-update.yml",
-            ".github/workflows/heavy-cancel-handbook-check.yml",
-            ".github/workflows/heavy-cancel-full-stack-e2e.yml",
             ".github/workflows/visual-update.yml",
             ".github/workflows/release-gate-main.yml",
         ],
         "required_checks": {PR_YML: ["Lint and Markdown format", "Build and test"]},
     },
 }
-"""DFXswiss/app's trusted `.github/pr-guard.json` on its default branch `develop` as of 2026-12-15: its lifecycle
+"""DFXswiss/app's trusted `.github/pr-guard.json` on its default branch `develop` as of 2026-12-31: its lifecycle
 requires the workflow `pr.yml` with the checks `Lint and Markdown format` and `Build and test`. Its logins in
 `one_review_authors` are neutral placeholders: the tests only need the opener outside the list. The opener of the tests
 (`OPENER`) is not in its `one_review_authors`; since ADR-1153 the list waives no Review 2 for a merge anyway."""

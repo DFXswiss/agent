@@ -25,11 +25,12 @@ sweep reads the state of the operations, so it is idempotent and catches up afte
 after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
 voids the booking of a request the runner ends, in the same outbox item).
 
-Last, every pass derives the tasks whose stored state lags behind (`settle_lagging`, ADR-4581): a task with a running
-operation whose stored `idle` or `working` disagrees with `works_sql`. That happens when the device of a resting
-session goes away or returns, which writes neither a session nor an operation. It reads without a lock, one statement
-over the tasks with a running operation, and takes the audit lock with a try only when it found one; at most `BATCH`
-tasks per pass, the rest in the next one.
+Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581): a task with a
+running operation whose stored `idle` or `working` disagrees with `works_sql`. The states follow a device that goes
+away or returns by the signal of that change (`agent_hub.sessions.signals`), at once; the comparison stands beside
+that path, logs every task it still finds as a defect of it and derives it again. It reads without a lock, one
+statement over the tasks with a running operation, and takes the audit lock with a try only when it found one; at
+most `BATCH` tasks per pass, the rest in the next one.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start, and takes the global audit lock only when it found one
@@ -73,6 +74,8 @@ from agent_hub.sessions.taskstate import HUB, settle_all
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
+LAGGING_METRIC = "agent_task_state_lagging_total"
+"""The log metric of a task whose stored state the comparison of `settle_lagging` had to correct."""
 INTERVAL_SECONDS = 30.0
 RETRY_PAUSE_SECONDS = 0.010
 """The pause before the job tries again while another transaction holds the audit lock (module docstring)."""
@@ -191,15 +194,23 @@ operations are read by the partial index `operation_task_running`, whose predica
 
 
 def settle_lagging(context: Any) -> int:
-    """Derive again the tasks whose stored state no longer follows their running operations (ADR-4581): whether an
-    operation counts depends on the device of its session, and no write of the task tells the hub that a device went
-    away or returned. At most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only
-    tried: while another transaction holds it, the pass leaves them to the next one. How many it settled."""
+    """The comparison beside the event path (ADR-4581): derive again the tasks whose stored state no longer follows
+    their running operations. Whether an operation counts depends on the device of its session; the subscriber of
+    `device.presence` and `device.retired` settles those tasks when the device changes
+    (`agent_hub.sessions.signals`), so a task found here is one that path lost - a hub process that ended before the
+    work ran, or a state stored before ADR-4581 - and it is logged as a defect of that path (`LAGGING_METRIC`). At
+    most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only tried: while
+    another transaction holds it, the pass leaves them to the next one. How many it settled."""
     now = context.clock()
     with context.pool.connection() as connection:
         lagging = [row[0] for row in connection.execute(LAGGING_SQL, (BATCH,)).fetchall()]
     if not lagging:
         return 0
+    LOG.warning(
+        "metric %s tasks=%s: the stored state did not follow a device, the event path lost it",
+        LAGGING_METRIC,
+        ",".join(str(task) for task in lagging),
+    )
     effects = Effects()
     try:
         with context.pool.connection() as connection, connection.transaction():
