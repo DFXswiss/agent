@@ -512,6 +512,7 @@ def rotate_credentials(account: Account, *, force: bool = False, former: Sequenc
     except PlatformError as error:
         if error.fields.get("hub_error") != "version_conflict":
             raise
+        refusals.again(error)
         result = _attempt(account, force, former)
     if result["status"] != "rotated":
         return result

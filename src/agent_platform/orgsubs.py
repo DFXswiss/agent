@@ -895,6 +895,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         except PlatformError as error:
             if before is None and error.fields.get("hub_error") == "version_conflict":
                 before = now  # a renewal stored a newer version: open it and seal it again, once
+                refusals.settled(error)  # the item ends stored or as `failed`, which the transfer names
                 continue
             subscriptions.explain(error)
             raise

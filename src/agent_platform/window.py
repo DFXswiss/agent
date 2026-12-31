@@ -581,6 +581,7 @@ def _create(account: Account, local: Local, wg: str, title: str, model: str | No
         if _stored(account, local, task):
             refusals.settled(failure)  # only the answer was lost: the task is there
             return {"task_id": task}
+        refusals.again(failure)
 
 
 def _stored(account: Account, local: Local, task: str) -> bool:

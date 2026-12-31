@@ -18,8 +18,14 @@ command that fails as a whole after it named refusals carries them in its failur
 
 The ledger closes the gap a forgotten handler leaves: `AgentClient.call` tells it every write the hub refused or did not
 answer. One that no part of the command named, repeated with success or declared `settled` becomes an entry of `refused`
-by itself, with the request as its step. A repetition counts when the same request with the same body succeeds, and
-after a conflict or a lost answer also with another body (the caller read again and rebuilt it).
+by itself, with the request as its step. A repetition is the same request, never only the same path:
+
+- the same method, path and body, or
+- after a conflict or a lost answer a `PUT` of the same path that sets at least the fields of the failed one: its path
+  names the object, which the caller read again and wrote anew, or
+- after `again(error)` the next write of the same method and path: the caller says that it sends exactly this write
+  once more in another form. A `POST` built again needs it, since the path of a `POST` names a list: the success of the
+  next item of a loop says nothing about the refused one.
 
 The ledger belongs to one run of a command (a context variable, `running`). Outside of a run - a function called by
 itself, a thread of its own, the rounds of a service (`apart`) - nothing is recorded; what such code reports is its own.
@@ -78,11 +84,19 @@ class _Failed:
     path: str
     body: object
     error: PlatformError
+    again: bool = False
+    """The caller sends this write once more in another form (`again`)."""
 
     def repeated_by(self, method: str, path: str, body: object) -> bool:
         if (method, path) != (self.method, self.path):
             return False
-        return body == self.body or unanswered(self.error) or self.error.fields.get("status") == CONFLICT
+        return body == self.body or self.again or self._written_anew(body)
+
+    def _written_anew(self, body: object) -> bool:
+        """The object of a `PUT` that met a conflict or lost its answer, written again with the same fields."""
+        met = unanswered(self.error) or self.error.fields.get("status") == CONFLICT
+        named = isinstance(self.body, dict) and isinstance(body, dict) and self.body.keys() <= body.keys()
+        return self.method == "PUT" and met and named
 
 
 @dataclass
@@ -101,6 +115,11 @@ class Ledger:
     def write_answered(self, method: str, path: str, body: object) -> None:
         if method not in READS and self.failed:
             self.failed = [item for item in self.failed if not item.repeated_by(method, path, body)]
+
+    def sent_again(self, error: BaseException) -> None:
+        known = {id(found) for found in causes(error)}
+        for item in self.failed:
+            item.again |= id(item.error) in known
 
     def account_for(self, error: BaseException) -> None:
         known = {id(found) for found in causes(error)}
@@ -193,6 +212,14 @@ def settled(error: PlatformError) -> None:
     ledger = _current.get()
     if ledger is not None:
         ledger.account_for(error)
+
+
+def again(error: PlatformError) -> None:
+    """The caller builds the failed write `error` anew and sends it once more: when that succeeds, it took effect, and
+    when nothing follows, it stays refused (module docstring)."""
+    ledger = _current.get()
+    if ledger is not None:
+        ledger.sent_again(error)
 
 
 @contextlib.contextmanager

@@ -4,7 +4,8 @@
 - `Wire` answers every request of the tool in the process, with the routes of the hub fake (`hubfake.py`): no socket and
   no signature, because neither is under test here. It counts the writes of a run and refuses the one its `Fault` names,
   and from then on every request with the same method and path: a command that only tries again gets no further, and one
-  that goes on without the refused part has to say so.
+  that goes on without the refused part has to say so. With `alone` it refuses this one request, so the further items of
+  a loop on the same path succeed: the one that was refused has to be named all the same.
 - `World` is the account the commands run on: a person's paired agent with a private organization and an organization
   with a workgroup, a second member, a device, tasks and what the commands name. `World.run` runs one command on the
   world as it was built: the fake's state and the computer's files are put back before every run, so no command changes
@@ -14,6 +15,7 @@
 from __future__ import annotations
 
 import collections
+import copy
 import dataclasses
 import json
 import shutil
@@ -40,14 +42,17 @@ READS = ("GET", "HEAD")
 LOOKUPS = ("/v1/invites/lookup",)
 """A `POST` that only reads: it carries a code in its body instead of its path and changes nothing at the hub."""
 REASON = "refused_by_the_guard"
+CONFLICT = 409
 
 
 class Fault(NamedTuple):
-    """The refusal of the `number`-th write of a run."""
+    """The refusal of the `number`-th write of a run; `alone`: of this request only, so the other items of a loop
+    succeed, and a repetition with the same body is refused again."""
 
     number: int
     status: int = 403
     code: str = "forbidden"
+    alone: bool = False
 
 
 class Wire:
@@ -63,18 +68,21 @@ class Wire:
 
     def begin(self, fault: Fault | None) -> None:
         self.fault, self.writes, self.refused, self.missing = fault, [], None, []
+        self.body: object = None
 
-    def _faulted(self, method: str, path: str) -> bool:
+    def _faulted(self, method: str, path: str, body: object) -> bool:
         if method in READS or path in LOOKUPS:
             return False
         self.writes.append((method, path))
-        if self.fault is not None and self.refused is None and len(self.writes) == self.fault.number:
-            self.refused = (method, path)
-        return self.refused == (method, path)
+        if self.fault is None:
+            return False
+        if self.refused is None and len(self.writes) == self.fault.number:
+            self.refused, self.body = (method, path), copy.deepcopy(body)
+        return self.refused == (method, path) and (not self.fault.alone or body == self.body)
 
     def answer(self, agent: str | None, method: str, target: str, body: object | None) -> Json:
         path = urlsplit(target).path
-        if self._faulted(method, path):
+        if self._faulted(method, path, body):
             assert self.fault is not None
             raise hub.refused(self.fault.code, self.fault.status, None, {"reason": REASON})
         headers = {} if agent is None else {"Agent-Key": agent, "Agent-Nonce": "", "Agent-Time": ""}
@@ -192,11 +200,18 @@ class World:
         return Run(code, document, self.wire.writes, self.wire.refused, self.wire.missing)
 
     def refusals(self, argv: list[str], stdin: str = "", status: int = 403, code: str = "forbidden") -> Iterator[Run]:
-        """The runs of one command with its first, its second, … write refused, until every write was refused once."""
+        """The runs of one command with its first, its second, … write refused, until every write was refused once.
+        Where a run sends several writes to one path, each of them is refused alone as well, as `403 forbidden`: after
+        a conflict a success may be the same write, built again."""
         number = 1
         while (found := self.run(argv, stdin, Fault(number, status, code))).refused is not None:
             yield found
             number += 1
+        if status == CONFLICT:
+            return
+        for place, write in enumerate(found.writes, start=1):
+            if found.writes.count(write) > 1:
+                yield self.run(argv, stdin, Fault(place, status, code, alone=True))
 
 
 def ran(tool: Tool, *argv: str, stdin: str = "") -> Json:

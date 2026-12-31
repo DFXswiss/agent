@@ -72,6 +72,7 @@ def with_retry[T](account: Account, org: str, attempt: Callable[[], T]) -> T:
         except PlatformError as error:
             if error.fields.get("hub_error") != "seq_conflict" or number == ATTEMPTS:
                 raise
+            refusals.again(error)
         account.forget(org)
         number += 1
 

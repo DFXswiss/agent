@@ -213,25 +213,75 @@ def test_naming_a_failure_raised_from_the_refused_write_accounts_for_the_write()
     assert [item["step"] for item in closed(work)["refused"]] == ["invite"]
 
 
+CONFLICT, LOST = refused("conflict", 409), PlatformError("hub_timeout")
+
+
 @pytest.mark.parametrize(
-    ("first", "body", "path", "cleared"),
+    ("first", "method", "body", "path", "cleared"),
     [
-        (forbidden(), {"a": 1}, "/v1/x", True),  # the same request again
-        (forbidden(), {"a": 2}, "/v1/x", False),  # another request
-        (refused("conflict", 409), {"a": 2}, "/v1/x", True),  # built again after a conflict
-        (PlatformError("hub_timeout"), {"a": 2}, "/v1/x", True),  # built again after a lost answer
-        (refused("conflict", 409), {"a": 1}, "/v1/y", False),  # another object
+        (forbidden(), "PUT", {"a": 1}, "/v1/x", True),  # the same request again
+        (forbidden(), "PUT", {"a": 2}, "/v1/x", False),  # another request
+        (CONFLICT, "PUT", {"a": 2}, "/v1/x", True),  # the object written anew after a conflict
+        (LOST, "PUT", {"a": 2, "b": 1}, "/v1/x", True),  # the object written anew after a lost answer
+        (CONFLICT, "PUT", {"b": 1}, "/v1/x", False),  # another field of the object
+        (CONFLICT, "PUT", None, "/v1/x", False),
+        (CONFLICT, "PUT", {"a": 1}, "/v1/y", False),  # another object
+        (CONFLICT, "POST", {"a": 1}, "/v1/x", True),
+        (CONFLICT, "POST", {"a": 2}, "/v1/x", False),  # the next item of a loop
+        (LOST, "POST", {"a": 2}, "/v1/x", False),
     ],
 )
 def test_a_write_repeated_with_success_took_effect(
-    first: PlatformError, body: object, path: str, cleared: bool
+    first: PlatformError, method: str, body: object, path: str, cleared: bool
 ) -> None:
     def work() -> dict[str, Any]:
-        ignored(first, body={"a": 1})
-        write(None, body=body, path=path)
+        ignored(first, method=method, body={"a": 1})
+        write(None, method=method, body=body, path=path)
         return {}
 
     assert closed(work)["ok"] is cleared
+
+
+@pytest.mark.parametrize("error", [CONFLICT, LOST], ids=["conflict", "lost"])
+def test_one_refused_item_of_a_loop_is_named_although_the_others_succeed(error: PlatformError) -> None:
+    """Red on the state before: the next success on the same path cleared the refused item."""
+
+    def work() -> dict[str, Any]:
+        for item in range(3):
+            try:
+                write(error if item == 1 else None, method="POST", path="/v1/items", body={"item": item})
+            except PlatformError:
+                continue
+        return {"saved": 3}
+
+    found = closed(work)
+    assert (found["ok"], [item["step"] for item in found["refused"]]) == (False, ["POST /v1/items"])
+
+
+@pytest.mark.parametrize(
+    ("path", "sent", "cleared"), [("/v1/x", True, True), ("/v1/y", True, False), ("", False, False)]
+)
+def test_a_write_the_caller_sends_again_in_another_form_took_effect(path: str, sent: bool, cleared: bool) -> None:
+    """`again` promises one repetition of exactly this write: without its success the write stays refused."""
+
+    def work() -> dict[str, Any]:
+        for body, error in (({"a": 1}, CONFLICT), ({"b": 1}, forbidden())):
+            try:
+                write(error, method="POST", body=body, path="/v1/x" if error is CONFLICT else "/v1/other")
+            except PlatformError as failed:
+                if error is CONFLICT:
+                    refusals.again(failed)
+        if sent:
+            write(None, method="POST", body={"a": 2}, path=path)
+        return {}
+
+    steps = [item["step"] for item in closed(work)["refused"]]
+    assert steps == ([] if cleared else ["POST /v1/x"]) + ["POST /v1/other"]
+
+
+def test_outside_of_a_run_a_repetition_is_not_recorded() -> None:
+    refusals.again(forbidden())
+    assert refusals.current() is None
 
 
 def test_the_request_is_kept_as_it_was_sent() -> None:
