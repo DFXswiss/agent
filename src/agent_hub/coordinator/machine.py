@@ -203,7 +203,8 @@ record is a review of the head here (`Facts.review1`, `Facts.review2`), in a pri
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
 observed head waits at most `CARRY_WAIT` before the run's job is given. A head that changes only approved screenshot
 baselines keeps its clean reviews as well (ADR-1525, `store.review_rows`), by the rule the merge reads; such a Review 1
-is no record of the head, so it counts here only once the light checks of the head have a run.
+is no record of the head, so it counts here only once the light checks of the head have a run. A build that could not
+read the workflow runs does not say so and hides none: its checks are no `success`, so the head only waits for the next.
 
 **Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
 clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
@@ -1523,7 +1524,7 @@ class State:
 
 _REBUILT = ("changes", "changes_asked", "taken")
 """What `rebuilt` takes over whatever the head is, as far as each reads by itself."""
-_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given")
+_REBUILT_OF_HEAD = ("carry", "scope", "own_review1", "conflict_given", "writes")
 """What `rebuilt` takes over for the head the unreadable state names."""
 
 
@@ -1533,8 +1534,10 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     knows which job the session got, so a review of the head may be running. The state is therefore the wait for that
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
-    fact tells. A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited
-    for. Without facts it is the start."""
+    fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
+    comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
+    second one could follow it. A head without a change is observed: no review is ordered for it (`_without_change`), so
+    none is waited for. Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1548,11 +1551,15 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
                 continue
             kept[key] = value[key]
     rounds, order = value.get("rounds"), value.get("order")
-    unnamed = isinstance(order, Mapping) and bool(order.get("light")) and order.get("delivered_at") is None
+    ungiven: Mapping[str, Any] = {}
+    if isinstance(order, Mapping) and order.get("delivered_at") is None:
+        ungiven = order
+    unnamed = bool(ungiven.get("light"))
+    lost = ungiven.get("kind") == CLOSING and (ungiven.get("hub") is not True or "writes" in kept)
     state = replace(
         State.of({**empty, **kept}),
         rounds=rounds if type(rounds) is int else 0,
-        closed_head=same and value.get("closed_head") is True,
+        closed_head=same and value.get("closed_head") is True and not lost,
         ready_open=same and value.get("ready_open") is True,
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,

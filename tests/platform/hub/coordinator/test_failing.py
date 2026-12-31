@@ -777,7 +777,7 @@ def test_the_carry_over_and_the_scope_leave_out_an_unreadable_state(ops: Ops) ->
     with transaction(ops.hub.pool) as connection:
         assert carry.due(connection) == ([], store.FIRST)
         assert carry.due(connection, 1) == ([], UUID(task))  # it was looked at, so the pass goes on behind it
-        assert not scope.keep(connection, UUID(task), HEAD, found, now)
+        assert not scope.keep(connection, UUID(task), (REPO, NUMBER, HEAD), found, now)
         # it became unreadable after `due`: red before, the error ended the whole pass of the reader
         assert not carry.keep(connection, UUID(task), (REPO, NUMBER, HEAD), [judged], now)
     assert _driver(ops, task) == broken
