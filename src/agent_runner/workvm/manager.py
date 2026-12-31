@@ -486,7 +486,7 @@ DEVICE_SECONDS = 0.5
 the code of the failure is still there when the tool call gives up (`WorkVms._device_in_time`)."""
 LIST_SECONDS = 10.0
 """How long the VM may take to list its jobs."""
-NOT_STARTED = "The stopped work VM could not start yet: "
+RESUME_FAILED = "The stopped work VM could not start yet: "
 """The tool error `unavailable` of a call whose stopped VM did not start, before the reason."""
 RESUMING = (
     "The stopped work VM is starting again on the device that holds its disk, which can take some minutes; nothing was"
@@ -7359,11 +7359,11 @@ class WorkVms:
                     left = _budget(float(arguments.get("wait_seconds", 30)), begun, ANSWER_RESERVE)
                     vm = await self._resume_within(vm, session, max(left - VOLUME_LEAST, left / 2))
         except OperationFailed as failed:
-            message = f"{NOT_STARTED}{failed.message}"
+            message = f"{RESUME_FAILED}{failed.message}"
             if vm is None or vm.remote_placement is None:
                 raise CallFailed("unavailable", message) from None
             raise self._resume_refused(vm.id, message, time.monotonic()) from None
-        start =self._in_flight(session, vm)
+        start = self._in_flight(session, vm)
         found: WorkVm | dict[str, Any] | None = vm
         if tool in IMPLICIT_TOOLS and (vm is None or start is not None):
             wait = _join_seconds(tool, arguments, begun)
@@ -7420,7 +7420,7 @@ class WorkVms:
             return
         self.deps.log(f"runner.workvm resume_unheard workvm_id={workvm_id} error={type(error).__name__}")
         if isinstance(error, OperationFailed):
-            _keep(resumes.unheard, workvm_id, f"{NOT_STARTED}{error.message}", time.monotonic())
+            _keep(resumes.unheard, workvm_id, f"{RESUME_FAILED}{error.message}", time.monotonic())
 
     def _resume_refused(self, workvm_id: str, message: str, failed: float) -> CallFailed:
         """The tool error of a resume that failed at `failed`, kept for the next call when the session does not get it,

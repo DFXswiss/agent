@@ -451,7 +451,7 @@ class Calls:
             del self.answered[next(iter(self.answered))]
         return True
 
-    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[None] | None:
+    def elsewhere(self, env: Any, vm: VmRow, *, pending_id: str, tool: str) -> asyncio.Task[bool] | None:
         """Answer a call of a session that does not run on `vm` with the tool error `unavailable` (`ELSEWHERE`) in the
         background, once; nothing of the call runs (module docstring)."""
         if not self._take(pending_id):
@@ -504,7 +504,7 @@ class Calls:
         else:
             answer = _error("timeout", SLOW)
             self.tasks.add(work)
-            work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun, unheard))
+            work.add_done_callback(partial(self._slow_end, env, pending_id, tool, begun=begun, unheard=unheard))
         if not await self._deliver(env, vm, pending_id, tool=tool, answer=answer, begun=begun) and done:
             _hand_back(unheard)
 
@@ -513,9 +513,10 @@ class Calls:
         env: Any,
         pending_id: str,
         tool: str,
+        work: asyncio.Task[Any],
+        *,
         begun: float,
         unheard: list[Callable[[], None]],
-        work: asyncio.Task[Any],
     ) -> None:
         """A call answered `timeout` ended: its result is not sent (module docstring), only logged, and its tool error
         handed back."""

@@ -885,7 +885,7 @@ def test_the_end_of_a_slow_call_names_how_it_ended() -> None:
             await cancelled
         for work in (failed, cancelled):
             calls.tasks.add(work)
-            calls._slow_end(env, PENDING, "workvm_exec", time.monotonic(), [], work)
+            calls._slow_end(env, PENDING, "workvm_exec", work, begun=time.monotonic(), unheard=[])
         assert calls.tasks == set()
         return [line.split()[-1] for line in env.lines]
 

@@ -287,7 +287,7 @@ def test_a_failed_resume_whose_answer_came_too_late_is_told_to_the_next_call_onc
         hub = Keeping(resume=[{"state": "stopped", "reason": "device_offline"}])
         wire(world, vms, hub)
         await vms.stop(await recorded(vms), reason="credit_exhausted")
-        said = ("unavailable", f"{manager_module.NOT_STARTED}{NOT_THERE}")
+        said = ("unavailable", f"The stopped work VM could not start yet: {NOT_THERE}")
         assert await answered(vms, "workvm_exec", RUN, GuestRefused("pending", 404, "not_found")) == said
         assert vms.resumes.unheard[ID][0] == said[1]
         told = list(hub.told)
