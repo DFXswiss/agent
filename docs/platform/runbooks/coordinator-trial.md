@@ -354,7 +354,7 @@ sort_desc(
 - The log lines `hub.request` and `coordinator.sweep pass seconds=` hold the same numbers one by one.
   An agent reads them only where the production logs are open to its workgroup and task.
 - This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
-- `increase()` misses the first value of a new counter, so a request or pass that is the very first of its kind shows only in the queries of the longest request.
+- `increase()` misses the first value of a new counter: the first request of a route shows only in the query of the longest request, and the first pass after a start of the hub can be missed.
 - A long poll holds its answer on purpose and is measured to that answer, so no query here judges it.
 - A statement of a background job belongs to no endpoint and has no maximum of its own here; the coordinator's job is judged by its passes.
 - The figures count only pull requests of the core repositories; those of other repositories are looked at on GitHub, and what was found is written down.
