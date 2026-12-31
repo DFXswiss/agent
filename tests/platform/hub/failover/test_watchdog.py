@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.billing import credit
@@ -728,6 +729,13 @@ def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
     assert beat.current
 
 
+def comes_back(desk: Desk, session: str) -> None:
+    """The session's device connects after it was offline, as `presence.connect` writes it."""
+    now, back = desk.hub.clock(), "UPDATE hub.device_presence SET connected_at = %s, reported_states = %s"
+    entry = Jsonb({presence.BACK: [None, now.timestamp()]})
+    desk.execute(f"{back} WHERE device_id = %s", now, entry, desk.session(session)["device_id"])
+
+
 def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> None:
     """Review 2 of #4613: the frame with the sessions names a start past its first turn, the last frame names VMs only,
     and the reports are 38 minutes late. The start is not placed again, and its prompt is not carried out twice."""
@@ -761,8 +769,7 @@ def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: D
     task, first, _follow = waiting_with_a_prompt(desk, "idle")
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
     keep_online(desk)
-    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
-    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    comes_back(desk, first)
     beats(desk, first, {new_id(): "working"})
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
@@ -797,8 +804,7 @@ def test_a_device_that_reconnected_is_not_judged_before_its_first_heartbeat(desk
     task, first, _follow = waiting_with_a_prompt(desk, "idle")
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
     keep_online(desk)
-    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
-    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    comes_back(desk, first)
     assert run(desk) == 0
     with desk.hub.pool.connection() as connection, connection.transaction():
         assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
