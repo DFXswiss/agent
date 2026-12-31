@@ -52,9 +52,13 @@ them:
   record alone: no code sends it to a person; while the hub leads, the coordinator orders its job on that of `ci_lost`
   (`coordinator.machine`).
   A repository whose retries are a person's (`light.manual_retry`) gets that one recovery only while the records decide,
-  with the detail `NO_RUN`, and only once facts read `runs.KNOWN_AFTER` after the start show a light workflow without a
-  run: nothing ran, so it is no retry, and it starts the workflows without a run alone (`live._ran`). A run that ended
-  with `startup_failure` ran no job and counts as none (`automerge.rules.checks.not_run`).
+  with the detail `NO_RUN`, and only once facts proven until `runs.KNOWN_AFTER` after the start
+  (`Assessment.proven_at`) show a light workflow without a run: nothing ran, so it is no retry, and it starts the
+  workflows without a run alone (`live._ran`). The question after it needs the same proof about the recovery. That wait
+  ends with the next build: facts older than `hubfacts.MAX_AGE_S` are no assessment, so while there is one, its time
+  passes the start. Without usable facts nothing is planned, and the job of the coordinator ends the wait of a head the
+  hub leads (`coordinator.machine.LIGHT_WAIT`). A run that ended with `startup_failure` ran no job and counts as none
+  (`automerge.rules.checks.not_run`).
   While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
   (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with
@@ -218,7 +222,7 @@ its time limit or a proven failure of a runner or of GitHub ended (module docstr
 (`Done.recovered`)."""
 NO_RUN = "no_run"
 """The detail of a `ci_recover` in a repository whose retries are a person's (`light.manual_retry`): `true`, planned
-only once facts read after the start show a light workflow without a run (`Assessment.read_at`)."""
+only once the facts prove a light workflow without a run after the start (`Assessment.proven_at`)."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -305,9 +309,9 @@ class Assessment:
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
-    read_at: datetime | None = None
-    """When the hub began to read the facts of the head from GitHub (`hub.core_pull_facts.source_read_at`); None where
-    the assessment is not of fresh facts. Only `NO_RUN` asks it."""
+    proven_at: datetime | None = None
+    """Until when the facts of the head prove what GitHub did not show, a lost delivery included (`facts.UNSEEN`); None
+    where the assessment is not of fresh facts. Only the recovery with `NO_RUN` and the question after it ask it."""
 
     @property
     def review2_holds(self) -> bool:
@@ -682,11 +686,11 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
         if now - done.dispatched_at < timedelta(seconds=CI_WAIT_SECONDS):
             return
         kind = None if done.recovered else "ci_recover"
-        if kind is not None and light.manual_retry(view.repo):
-            # no retry, since nothing ran: only on the proof of that, which facts from before the start are not
+        if light.manual_retry(view.repo):
+            # no retry, since nothing ran: only on the proof of that, which facts from before the newest start are not
             if not done.records:
                 kind = None
-            elif assessment.read_at is None or assessment.read_at < done.dispatched_at + KNOWN_AFTER:
+            elif assessment.proven_at is None or assessment.proven_at < done.dispatched_at + KNOWN_AFTER:
                 return
             marked[NO_RUN] = "true"
     if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:

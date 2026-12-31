@@ -33,7 +33,10 @@ The mapping:
   fact is none of them, it still holds Ready and the merge, and it never ends a start as `stale`.
 - `light_timed_out`: a failed light state that only the time limit of its jobs, or a proven failure of a runner or of
   GitHub, ended (`time_limited`).
-- `read_at`: when the build began to read GitHub.
+- `proven_at`: until when the facts prove what GitHub did not show, such as a run that never came: `UNSEEN` before their
+  time (`hub.core_pull_facts.built_at`: when the build was taken, before it read anything, or, after a renewal, until
+  when the mirror is proven, `automerge.unchanged`). Never `source_read_at`, the time of the pull request's row, which
+  stands still while nothing changes.
 - `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
   `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `send_back`: whether a pull request out of draft would go back to it for that hold (`send_back`, `FactsAssessor`):
@@ -83,7 +86,7 @@ from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.automerge import conditions, holds, hubfacts, ignores, review_columns, selfmerge, visual_carry
+from agent_hub.automerge import conditions, holds, hubfacts, ignores, mirrored, review_columns, selfmerge, visual_carry
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
@@ -127,6 +130,9 @@ _UNCHANGED = 13
 _REPO = -1
 """The column of both statements with the repository's name, which `hubfacts.fresh` needs to refuse kept facts without
 the evidence a repository owes (`hubfacts.evidenced`, ADR-3826 amendment of 2026-12-29)."""
+UNSEEN = timedelta(seconds=mirrored.UNSEEN_S)
+"""How long before the time of the facts a run whose delivery was lost may be missing in them (`Assessment.proven_at`),
+where the mirror answered their build."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -356,14 +362,14 @@ def assessment_of(
 class Read:
     """The usable facts of a head (`FactsAssessor.read`): the facts the decisions take, the time of the statement that
     read them, the kept facts as built, whether Review 2 follows the merge (`selfmerge.review2_after`), whether the
-    head adds nothing to its base (`coordinator.UNCHANGED`) and when the build began to read GitHub."""
+    head adds nothing to its base (`coordinator.UNCHANGED`) and `Assessment.proven_at`."""
 
     facts: conditions.Facts
     now: datetime
     kept: Mapping[str, Any]
     after: bool
     unchanged: bool
-    read_at: datetime | None = None
+    proven_at: datetime
 
 
 @dataclass(frozen=True)
@@ -402,7 +408,8 @@ class FactsAssessor:
         if recorded:
             facts = from_records(facts, row)
         unchanged = row[_IN_SCOPE + 1 if records else _UNCHANGED] is True
-        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged, row[5])
+        proven_at = cast(datetime, row[4]) - UNSEEN
+        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged, proven_at)
 
     def assess(self, connection: Any, pull: Pull) -> Assessment | None:
         """The assessment of the head, None without usable facts of it (`read`) for the base the view names."""
@@ -411,7 +418,7 @@ class FactsAssessor:
             return None
         kept = usable.kept
         found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
-        found = replace(found, unchanged=usable.unchanged or found.unchanged, read_at=usable.read_at)
+        found = replace(found, unchanged=usable.unchanged or found.unchanged, proven_at=usable.proven_at)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))

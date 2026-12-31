@@ -12,7 +12,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.coordinator import light, machine
-from agent_hub.prflow import measured, runs, store, unled
+from agent_hub.prflow import facts, measured, runs, store, unled
 from agent_hub.prflow import plan as planner
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
@@ -126,25 +126,26 @@ def test_light_checks_are_dispatched_once_after_a_clean_review_1() -> None:
 
 
 def test_a_lost_start_is_recovered_once_where_retries_are_a_person_s() -> None:
-    """Only on facts read after the start had its time to show, marked as the start of a head without a run. Red
-    before: the question `ci_lost`, which nobody carries out."""
+    """Only on facts proven until the start had its time to show, marked as the start of a head without a run, and so
+    the question after it. Red before: the question `ci_lost`, which nobody carries out."""
     current, waited = view(repo="DFXswiss/agent"), timedelta(seconds=planner.CI_WAIT_SECONDS)
     at = NOW - waited
 
-    def found(read_at: datetime | None, **done: Any) -> list[planner.Intent]:
-        missing = assessment(light="missing", review2="missing", read_at=read_at)
+    def found(proven_at: datetime | None, **done: Any) -> list[planner.Intent]:
+        missing = assessment(light="missing", review2="missing", proven_at=proven_at)
         kept = Done(**{"records": True, "dispatched_at": at, **done})
         return [i for i in plan(current, missing, FULL, kept, now=NOW, budget=9).intents if i.kind != "status"]
 
     for early in (None, at - timedelta(hours=1), at + runs.KNOWN_AFTER - timedelta(seconds=1)):
         assert found(early) == []  # such facts prove nothing: wait for the next build
+        assert found(early, recovered=True) == []  # nor that the recovery brought no run
     [recover] = found(at + runs.KNOWN_AFTER)
     assert (recover.kind, recover.detail) == ("ci_recover", {"cycle": "0", "records": "true", planner.NO_RUN: "true"})
     assert found(NOW, dispatched_at=at + timedelta(seconds=1)) == []  # the start still has its time
-    [asked] = found(None, recovered=True)
+    [asked] = found(at + runs.KNOWN_AFTER, recovered=True)
     assert (asked.kind, asked.detail["reason"]) == ("ask", "ci_lost")
     # a run that exists and is red is no lost start
-    red = assessment(light="failed", light_rerunnable=True, read_at=NOW)
+    red = assessment(light="failed", light_rerunnable=True, proven_at=NOW)
     assert kinds(current, red, done=Done(records=True, dispatched_at=at)) == ["fix_checks", "status"]
     # elsewhere the recovery needs no such proof and carries no mark
     missing, done = assessment(light="missing", review2="missing"), Done(records=True, dispatched_at=at)
@@ -462,7 +463,8 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
     for minute in range(120):
         now = NOW + timedelta(minutes=minute)
         done = store.read_done(kept, pull, now, records=True)
-        for intent in plan(current, replace(missing, read_at=now), FULL, done, now=now, budget=9).intents:
+        built = replace(missing, proven_at=now - facts.UNSEEN)  # the most a build of this moment proves
+        for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent):
                 limited = len(started) < refused
                 row = (intent.key, intent.kind, HEAD, dict(intent.detail), now, now, True, store.LIVE)
@@ -499,7 +501,8 @@ def _follows(repo: str, attempts: list[Attempt]) -> tuple[planner.Intent, dateti
     for minutes in OFFSETS:
         now = last + timedelta(minutes=minutes)
         done = store.read_done(_recorded(attempts, now), pull, now, records=True)
-        for intent in plan(current, replace(missing, read_at=now), FULL, done, now=now, budget=9).intents:
+        built = replace(missing, proven_at=now - facts.UNSEEN)  # the most a build of this moment proves
+        for intent in plan(current, built, FULL, done, now=now, budget=9).intents:
             if planner.hub_starts(intent) or intent.detail.get("reason") == "ci_lost":
                 return intent, now
     pytest.fail(f"{repo}: nothing follows {[(intent.kind, end) for intent, _, end in attempts]}")

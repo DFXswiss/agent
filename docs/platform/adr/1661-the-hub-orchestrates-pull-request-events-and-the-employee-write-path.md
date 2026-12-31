@@ -124,7 +124,10 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   The GitHub writer refuses earlier queued `ci_rerun` and `ci_recover` writes for this repository.
   Amended on 2026-12-31 (#4696): a start that brought no run gets the one `ci_recover` there as well (detail `no_run`), while the records decide.
   - Reason: nothing ran, so it is no retry and costs no second budget; before, a start GitHub answered with a server error or not at all left the head without checks until a person came.
-  - It is planned only on facts read at least two minutes after the start (`runs.KNOWN_AFTER`) that show a light workflow without a run, and is sent only on fresh facts of the head.
+  - It is planned only on facts that prove a light workflow without a run two minutes after the start (`runs.KNOWN_AFTER`), and is sent only on fresh facts of the head.
+    Facts prove it until 355 seconds before their build (`mirrored.UNSEEN_S`), or before the time a renewal proves: the longest a lost delivery of a run stays unseen by a build the webhook mirror answers.
+    The question `ci_lost` after the recovery needs the same proof about the recovery, so a run that exists leads to neither.
+    A quiet head is built again before its facts are too old to decide on (`hubfacts.MAX_AGE_S`), so the proof comes without a change of the pull request.
   - It starts only the workflows without a run (`live._ran`); a run that ended with `startup_failure` ran no job and counts as none (`checks.without_job`).
   - When it brings no run either, `ci_lost` follows, and where the hub leads, the coordinator orders its job on it at once ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
