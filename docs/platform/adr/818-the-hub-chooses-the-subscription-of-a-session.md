@@ -352,6 +352,13 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
   The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
 
+  *Amended 2026-12-31 by #4719: this first decision waits for no decision made again for a live session.
+  The open rows of `hub.access_pending` are decided in two lanes, each with a thread and a job of its own: the first decisions of subagents, and all others.
+  Within a lane the rows keep the order in which they were opened, and the lock order of a decision is unchanged.
+  A decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
+  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.*
+
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of
   a preferred one it cannot use -, and `child_model` then names the hub's model.
