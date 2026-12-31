@@ -2,6 +2,7 @@
 // how a page read again meets the rows shown.
 import { describe, expect, it } from 'vitest';
 import {
+  BOUNDS,
   extended,
   loadGivenUp,
   loadNights,
@@ -223,7 +224,7 @@ describe('the writes of the measuring runs', () => {
       taskId: TASK,
       freePercent: 40,
       // this hub is from before the renewal and names no hours
-      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16, renew_hours: 12 },
+      bounds: { device_vms: 1, device_cores: 2, total_vms: 3, total_cores: 16, renew_hours: BOUNDS.renew_hours.first },
     });
     expect(sent).toEqual([{ repo: 'api' }, {}, { task_id: TASK, free_percent: 40, total_vms: 3 }]);
   });
