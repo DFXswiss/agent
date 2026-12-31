@@ -726,6 +726,9 @@ class Facts:
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
+    light_unread: bool = False
+    """The facts of the head come from a build that could not read whether its light checks ran
+    (`hubfacts.LIGHT_UNREAD`): they look held (`CHECKS_HELD`), but nobody knows them until the next build."""
     scopable: bool = False
     """The switch `coordinator_review1_scope` is on, the hub's reader reads the repository and an earlier head has a
     clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
@@ -1534,7 +1537,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
     fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
     comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
-    second one could follow it. Without facts it is the start."""
+    second one could follow it. So does the job `write_back` no session got: its write is to be given back again.
+    Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1561,10 +1565,18 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
+    if ungiven.get("kind") == WRITE_BACK:
+        state = replace(state, writes=_not_given(state.writes, ungiven.get("reason"), ungiven.get("run")))
     first = _carried(facts, state, 1)
     # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
     second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _not_given(writes: tuple[Write, ...], kind: object, run: object) -> tuple[Write, ...]:
+    """The writes of the head with the one of a job `write_back` no session got, named by its `kind` and review run, as
+    not given back yet: `_given_back` orders the job again."""
+    return tuple(replace(item, back=False) if (item.kind, item.run) == (kind, run) else item for item in writes)
 
 
 def runs_of(value: object) -> Runs:
@@ -2313,11 +2325,11 @@ def _ends_wait(facts: Facts, review1: Review | None) -> bool:
 
 def _light_open(facts: Facts, state: State, reviews: Mapping[int, Review | None]) -> bool:
     """Review 2 of the head has no job yet and waits for the light checks (module docstring, "Review 2 waits for the
-    light checks")."""
+    light checks"); so it does while nobody could read them (`Facts.light_unread`)."""
     if facts.ci != "pending" or state.step == REVIEW_2 or state.running == 2 or facts.wait[0] == FORK_HEAD:
         return False
     if facts.wait[0] == CHECKS_HELD:
-        return facts.rows_open
+        return facts.rows_open or facts.light_unread
     first = reviews[1]
     own = first is not None and first.carried_from is None
     # by review comments the label `ci` of the job `review_2` starts the checks of a draft that lacks it (ADR-902)
@@ -2984,9 +2996,10 @@ def _fork_ends(facts: Facts, state: State) -> datetime | None:
 
 def _stuck(facts: Facts) -> bool:
     """Nothing makes the pending checks of the head green by itself: they are held, or the hub knows that no run of its
-    light checks exists although one is owed (`Facts.light_absent`). Never while the facts cannot be read, nor for a
-    fork's head, whose reasons are others."""
-    return facts.wait[0] == CHECKS_HELD or (facts.wait[0] == LIGHT_MISSING and facts.light_absent)
+    light checks exists although one is owed (`Facts.light_absent`). Never while the facts or the light checks
+    (`Facts.light_unread`) cannot be read, nor for a fork's head, whose reasons are others."""
+    held = facts.wait[0] == CHECKS_HELD and not facts.light_unread
+    return held or (facts.wait[0] == LIGHT_MISSING and facts.light_absent)
 
 
 def _unstuck(facts: Facts, state: State) -> State:

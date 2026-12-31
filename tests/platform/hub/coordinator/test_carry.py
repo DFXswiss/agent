@@ -902,6 +902,27 @@ def test_workflow_runs_that_did_not_read_only_make_the_head_wait_for_the_next_bu
     assert (order.kind, order.head) == ("review_1", HEAD)
 
 
+def test_a_carried_review_1_alone_waits_while_the_light_checks_are_unread(ops: Ops) -> None:
+    """Review 1 of #4856: only Review 1 is carried and the rows of the heavy runs are green. Red before, Review 2 was
+    ordered although nobody knew the light checks; it comes once a build read them as passed."""
+    task, session, repo, now = _observed(ops)
+    ids = (task, session, repo)
+    _record(ops, ids, 1, OLD, blockers=0, at=now - timedelta(minutes=9))
+    carried = {"visual_carried": [{"base": OLD, "record": _visual(ops, ids, "approved", now)}]}
+    _session(ops, session, "idle")
+    later = now + machine.CARRY_WAIT + timedelta(minutes=1)  # no wait for a judgement holds the run any more
+    _checks(ops, repo, "failure", built=later, more={**carried, hubfacts.LIGHT_UNREAD: True})
+    assert _counted(ops, task, later) == [("no_defect", now), None]
+    _sweep(ops, later)
+    assert (_state(ops, task).step, _state(ops, task).order) == ("checks", None)
+    read = later + timedelta(seconds=hubfacts.REBUILD_S)
+    _checks(ops, repo, "success", built=read, more=carried)
+    _sweep(ops, read)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.head) == ("review_2", HEAD)
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -1016,6 +1037,90 @@ def test_the_read_of_the_carried_reviews_is_measured_at_volume(
     assert "Seq Scan on pull_record" not in plan
     assert "Seq Scan on core_review" not in plan
     measured("coordinator.carried_reviews", max(spent), f"200,000 review records, the slowest of {READS}")
+
+
+def test_a_pass_that_finds_only_judged_tasks_goes_on_behind_them(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #4833: a pass reads the driver states of at most `LOOKED` tasks. Red before, it went through all of
+    them for one that was due."""
+    task, _session_id, _repo, now = _observed(ops)
+    judged = [machine.Carry(run, "changed", OLD, 300 + run, store.in_ms(now), "patch_id") for run in (1, 2)]
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert carry.keep(connection, UUID(task), JUDGED, judged, now)
+    monkeypatch.setattr(carry, "LOOKED", 1)
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == ([], UUID(task))
+        assert carry.due(connection, after=UUID(task)) == ([], store.FIRST)
+
+
+JUDGED_TASKS = 5_000
+"""The open tasks in the mode whose two reviews are judged already, and as many closed ones with the mode still on."""
+
+
+def _judged_tasks(ops: Ops, owner: psycopg.Connection[Any], ids: tuple[str, str, str], now: datetime) -> None:
+    """`JUDGED_TASKS` judged tasks and as many closed ones, all before the measured one, each with an open pull request
+    of its own and a driver state that also keeps twenty closed pull requests."""
+    task, _session_id, repo = ids
+    own = "('01940000-0000-7000-8000-' || lpad(to_hex(n), 12, '0'))::uuid"
+    many = f"generate_series(1, {2 * JUDGED_TASKS}) AS n"
+    judged = [machine.Carry(run, "changed", OLD, run, store.in_ms(now), "patch_id").json() for run in (1, 2)]
+    named: dict[str, Any] = {"task": UUID(task), "repo": UUID(repo), "head": HEAD, "name": REPO, "at": now}
+    named |= {"judged": json.dumps(judged), "since": "2026-12-31T08:00:00.000Z"}
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, closed_at)"
+        f" SELECT {own}, t.org_id, t.wg_id, t.owner_id, CASE WHEN n %% 2 = 0 THEN 'closed' ELSE 'working' END, %(at)s,"
+        f" %(at)s, %(at)s, CASE WHEN n %% 2 = 0 THEN %(at)s::timestamptz END FROM hub.task t, {many}"
+        " WHERE t.id = %(task)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " mergeable, mergeable_head_sha, mergeable_current, created_at, updated_at, class, counted, merge_ready,"
+        f" release, read_at, written_by, changed_files, changed_files_head) SELECT {own}, r.org_id, r.id, 1000 + n,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %(head)s, 'clean', %(head)s, true, %(at)s,"
+        f" %(at)s, 'draft', true, false, false, %(at)s, 'reconcile', 1, %(head)s FROM hub.core_repo r, {many}"
+        " WHERE r.id = %(repo)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        f" SELECT {own}, r.org_id, r.id, 1000 + n, {own}, 'title', %(at)s FROM hub.core_repo r, {many}"
+        " WHERE r.id = %(repo)s",
+        named,
+    )
+    owner.execute(
+        "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)"
+        f" SELECT {own}, 'coordinator', 1, 'on', t.owner_id, 'web', %(at)s, jsonb_build_object('step', 'checks',"
+        " 'repo', %(name)s::text, 'number', 1000 + n, 'head', %(head)s::text, 'since', %(since)s::text, 'order', NULL,"
+        " 'carry', %(judged)s::jsonb, 'others', o.kept)"
+        f" FROM hub.task t, {many}, (SELECT jsonb_object_agg('invented-org/old#' || k, jsonb_build_object('step',"
+        " 'closed', 'number', k, 'carry', (SELECT string_agg(md5(k::text || '-' || m), '')"
+        " FROM generate_series(1, 20) AS m))) AS kept FROM generate_series(1, 20) AS k) o WHERE t.id = %(task)s",
+        named,
+    )
+
+
+@pytest.mark.timing
+def test_a_pass_over_judged_tasks_alone_is_measured_at_volume(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """ADR-1191, Review 2 of #4833: the passes over 5,000 tasks whose reviews are judged already, beside as many closed
+    ones, find the one that is due; the slowest pass is the row `WORK coordinator.carry_due` of the response times,
+    judged there alone (ADR-3753)."""
+    task, session, repo, now = _observed(ops)
+    _judged_tasks(ops, owner, (task, session, repo), now)
+    quiet(migrated_db, "hub.task", "hub.task_mode", "hub.core_pull", "hub.core_pull_task")
+    spent: list[float] = []
+    found: list[str] = []
+    after = store.FIRST
+    with ops.hub.pool.connection() as connection:
+        while not spent or after != store.FIRST:
+            started = time.perf_counter()
+            items, after = carry.due(connection, after=after)
+            spent.append(time.perf_counter() - started)
+            found += [str(item.task_id) for item in items]
+    assert found == [task]
+    assert len(spent) == JUDGED_TASKS // carry.LOOKED + 1
+    measured("coordinator.carry_due", max(spent), f"5,000 judged tasks, the slowest of {len(spent)} passes")
 
 
 def test_a_newest_record_without_its_review_row_leaves_its_run_without_a_candidate(ops: Ops) -> None:
