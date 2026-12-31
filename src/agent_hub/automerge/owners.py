@@ -89,7 +89,7 @@ _TASK: LiteralString = (
     " WHERE tk.id = by.task_id" + _COUNTS + ")"
 )
 """The task of the row `by` belongs to such a person: the task, the setting and the membership by their keys."""
-_ACCOUNT: LiteralString = (
+AUTHOR: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_repo rr JOIN hub.gh_pull g ON g.repository_id = rr.github_id"
     " AND g.number = p.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
     " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
@@ -100,7 +100,8 @@ _ACCOUNT: LiteralString = (
 )
 """The author of the core pull request `p` is the confirmed own account of such a person and of nobody else: the
 repository by its key, the mirror's row by its unique key `(repository_id, number, owner)`, the accounts by
-`github_account_number`, the setting and the membership by their keys."""
+`github_account_number`, the setting and the membership by their keys. The guard of open pull requests reads it as well,
+for whose pull requests its limit holds (`agent_hub.openpulls.store`, "Own pull requests")."""
 WRITES: LiteralString = "('created', 'adopted', 'pushed', 'rebased', 'resolved_conflicts')"
 """The roles of a task that wrote to the pull request's branch (ADR-650: `github.create_pull_request`, `github.push`,
 `github.rebase`, `github.merge_base`). A row of one of them that names a task of anybody else makes the pull request
@@ -162,7 +163,7 @@ CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
     + ") ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " END FROM "
@@ -180,7 +181,7 @@ ADMIN_OR_OWNER: LiteralString = (
     "(SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + admins.TASK
     + ") FILTER (WHERE by.created_any) ELSE "
-    + _ACCOUNT
+    + AUTHOR
     + " AND "
     + _WROTE
     + " AND "

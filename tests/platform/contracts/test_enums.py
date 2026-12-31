@@ -450,7 +450,8 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " pulls_unheard",  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (

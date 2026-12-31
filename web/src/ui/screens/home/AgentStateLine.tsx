@@ -5,7 +5,7 @@
 // of the main agent. The head of a task and its tab "Details" show the same line (section 5.2b). Without a record (the
 // hub derives one for every task; a task the backfill has not reached yet) the line is left out: the client never
 // guesses the word.
-import { agentDetail } from '../../../core/attention/agent-state';
+import { agentDetail, stateKey } from '../../../core/attention/agent-state';
 import { reasonText } from '../../../core/attention/reason-text';
 import { localTimeZone } from '../../../core/i18n';
 import type { AttentionRow, Category } from '../../../core/store/slices/attention';
@@ -43,7 +43,7 @@ export function AgentStateLine({ attention, now, testId, person }: AgentStateLin
     >
       {state === 'assigned' && person !== undefined
         ? t('attention.state.assigned.name', { name: person })
-        : t(`attention.state.${state}`)}
+        : t(stateKey(attention))}
       {detail !== null && (
         <>
           {' · '}

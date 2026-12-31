@@ -62,6 +62,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
     // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
     'model_refused',
+    // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
+    // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
+    'pulls_unheard',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
   // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);

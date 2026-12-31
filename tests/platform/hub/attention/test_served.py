@@ -84,6 +84,8 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    # ADR-1517 section 10: a silent device; the web client shows it as unknown, not as failed
+    "blocked/pulls_unheard": "failed",
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -157,6 +159,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "conflict_untold", None),
         # "Open task" and write to the agent: the platform's one wake did not finish the reviews (ADR-1490)
         ("blocked", "pulls_unfinished", None),
+        # nothing helps before the device answers again (ADR-1517 section 10)
+        ("blocked", "pulls_unheard", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)

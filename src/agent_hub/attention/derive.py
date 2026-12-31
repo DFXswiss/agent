@@ -75,7 +75,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
    session, if any); a task the hub's supervision escalated under the newest input of a person
    (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
-   a wake of the session did not finish it) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
+   a wake of the session did not finish it), or whose wakes the guard of open pull requests used up (ADR-1517 section
+   10) → `blocked/pulls_unfinished` (ref: the main session); a task whose main session's device does not take a notice
+   of that guard (`Inputs.pulls_unheard`) → `blocked/pulls_unheard` (ref: the main session); a task with a pull
    request of its own that is neither merged nor closed (HOT-53: `hub.pr_link` with a session and no `outcome`) → what
    the pull request furthest from its merge lacks (`Inputs.pull`, `agent_hub.attention.pulls`): `needs_decision/merge`
    only when every one of them fulfils its merge conditions at its head and a person's merge is all that is missing,
@@ -190,6 +192,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "urgency_hold",
                 "pulls_unfinished",
                 "model_refused",
+                "pulls_unheard",
             ),
         ),
         WORKING: (
@@ -303,9 +306,15 @@ PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
 person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
 ready to be merged. It also holds once the guard of open pull requests used up its wakes for one of the task's (ADR-1517
 section 10)."""
+PULLS_UNHEARD: Outcome = (BLOCKED, "pulls_unheard")
+"""Rule 6 (ADR-1517 section 10): an idle task whose open pull request the guard of open pull requests has a notice for
+that the device of its main session does not take. Nobody was woken, so it says nothing about the agent: whether it
+still works is unknown since the silence began, which is the record's `since`. An agent that stopped after it was woken
+(`PULLS_UNFINISHED`) comes before it."""
 NO_AGENT_STEP = frozenset({MERGE[1], "pull_hub_merge", "pull_person"})
-"""What the pull requests of a task lack once the used-up wakes of the guard of open pull requests say nothing any more
-(ADR-1517 section 10): no agent has the next step, so the record names who has it instead of `pulls_unfinished`."""
+"""What the pull requests of a task lack once the used-up wakes of the guard of open pull requests and its untaken
+notices say nothing any more (ADR-1517 section 10): no agent has the next step, so the record names who has it instead
+of `pulls_unfinished` or `pulls_unheard`."""
 MODEL_REFUSED: Outcome = (BLOCKED, "model_refused")
 """Rule 6 (ADR-4581): an idle task of which a live session ended its last turn because the model provider refused the
 request (the task's reason is one of `agent_hub.sessions.derive.MODEL_STOP_REASONS`) and no continuation of the
@@ -644,6 +653,9 @@ class Inputs:
     (`agent_hub.openpulls.wakes.limited`, `NO_AGENT_STEP`), or
     the task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
+    pulls_unheard: datetime | None = None
+    """Since when the main session's device takes no notice of the guard of open pull requests while an agent has the
+    next step of one of the task's (`agent_hub.openpulls.wakes.silent`, `NO_AGENT_STEP`), else None (rule 6)."""
 
 
 @dataclass(frozen=True)
@@ -743,10 +755,13 @@ def _quota(inputs: Inputs) -> Attention:
 
 def _held_pulls(inputs: Inputs) -> Outcome | None:
     """Rule 6: what holds the task's pull requests before the merge - an untold conflict, then an escalation of the
-    hub's supervision (ADR-1490)."""
+    hub's supervision (ADR-1490) or used-up wakes of its guard, then a device that takes no notice of the guard
+    (ADR-1517 section 10)."""
     if inputs.conflict_untold:
         return CONFLICT_UNTOLD
-    return PULLS_UNFINISHED if inputs.pulls_unfinished else None
+    if inputs.pulls_unfinished:
+        return PULLS_UNFINISHED
+    return None if inputs.pulls_unheard is None else PULLS_UNHEARD
 
 
 def _idle(inputs: Inputs) -> Attention:

@@ -70,7 +70,7 @@ def sweep(context: Any) -> dict[str, int]:
             effects.hint(stepped.device, NOTICE_HINT, {})
         effects.flush()
         counted[stepped.kind] = counted.get(stepped.kind, 0) + 1
-    told = (store.NOTICE, store.START, store.GAVE_UP, wakes.LIMIT)
+    told = (store.NOTICE, store.START, store.GAVE_UP, wakes.LIMIT, wakes.UNHEARD)
     ordered = {kind: count for kind, count in counted.items() if kind in told}
     if ordered:
         LOG.info("openpulls.sweep %s", " ".join(f"{kind}={count}" for kind, count in sorted(ordered.items())))

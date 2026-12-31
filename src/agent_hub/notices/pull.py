@@ -117,10 +117,14 @@ NEXT = {
     "review1_missing": "Review 1 of exactly this head is missing, so run it",
     "review2_missing": "Review 2 of exactly this head is missing, so run it",
     "checks_none": "no check ran for this head, so start its light checks",
-    "checks_running": "a check of this head has not ended for more than an hour, so read it (`github.get_checks`) and"
-    " start again what stands still",
+    "checks_running": "a check of this head still has no result although it should have ended, so read it"
+    " (`github.get_checks`) and start again what stands still",
+    "heavy_runs": "Review 1 and the light checks are done, so start the heavy runs the repository's rules ask for at this"
+    " head and enter their rows; one that already runs is only waited for",
+    "heavy_rows": "a row of its heavy runs is missing or did not pass, so read which one, repair its cause and enter the"
+    " row of a new run",
     "merge_state": "GitHub named no merge state for this head, so read it (`github.get_pull_request`) and go on",
-    "draft": "nothing but its draft state is open, so set it Ready",
+    "draft": "it is still a draft, so meet what its Ready still needs and set it Ready",
     "release": "only its merge is open, so read which condition of it is not met yet and meet it",
     "merge": "it is Ready and not merged, so read which condition of the merge is not met yet and meet it",
 }

@@ -23,11 +23,12 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
-   `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a
-   step that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule
-   1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581), and of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10). A new row
+   starts with `seq` 1 and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the
+   time the step was captured, so a record that is derived again and a step that was closed and opened again keep the
+   step's age. `need` is what the agent on an open step waits for (rule 1a); it is never served, and its start counts
+   as an occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -64,6 +65,7 @@ from agent_hub.attention.derive import (
     MODEL_RETRY,
     NO_AGENT_STEP,
     OCCASIONS,
+    PULLS_UNHEARD,
     QUESTION_TYPES,
     QUOTA_CHOICE,
     QUOTA_WAIT,
@@ -82,7 +84,7 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
-from agent_hub.openpulls.wakes import LIMIT, limited
+from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
 from agent_hub.sessions.derive import RESUMING, STARTUP
@@ -206,7 +208,18 @@ _INPUTS = (
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
     # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
-    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10)
+    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is the
+    # last column).
+    # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
+    # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
+    #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
+    #   `tasks.completion` (`complete_all`; `_close_all` only for a task that was not closed after all), `tasks.fields`,
+    #   `tasks.requests`, `tasks.service.create_task`, `contexts.store` and `contexts.jobs`, `models.routes.consent`,
+    #   `supervision.store.step`, `openpulls.store`, `attention.jobs`;
+    # - `read_inputs_all` alone: `supervision.facts.read`; `rehearse`: `operations.rehearsal.prepare`.
+    # Both conditions also stand in `attention.jobs._RECHECK`, and the one of the silent device in `openpulls.wakes`.
+    # All of these measured together: `tests/platform/hub/openpulls/test_openpulls_timing.py` and the timing files of
+    # those areas, run with the heavy runs after Review 1.
     " CASE WHEN COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
     " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
     " ORDER BY v.at DESC, v.id DESC LIMIT 1), false) THEN 'escalated'"
@@ -216,7 +229,9 @@ _INPUTS = (
     # rule 1a (ADR-2911): the person an open step waits for - a task a `person.request` captured (by the primary key of
     # `hub.operation`); one nobody is assigned to any more waits for its owner
     " (SELECT COALESCE(t.assignee_id, t.owner_id) FROM hub.operation r WHERE r.id = t.request_operation_id"
-    f" AND r.type = '{PERSON_REQUEST}'), t.created_at"
+    f" AND r.type = '{PERSON_REQUEST}'), t.created_at,"
+    # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
+    f" {silent('t.id', 'm.id')}"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -483,7 +498,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at = row[25:29]
+    pulls_unfinished, order_waits, step_of, created_at, silent_since = row[25:30]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -512,9 +527,10 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        pulls_unheard=silent_since,
     )
-    if pulls_unfinished == LIMIT and pull in NO_AGENT_STEP:  # no agent has the next step any more
-        inputs = replace(inputs, pulls_unfinished=False)
+    if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
+        inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
 
@@ -572,6 +588,10 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
         seq, since = current.seq, read.state_at
+    elif (derived.category, derived.reason) == PULLS_UNHEARD and not step:
+        # the silence began before the hub could tell it from a slow answer (ADR-1517 section 10)
+        same = (current.category, current.reason, current.ref_id) == (*PULLS_UNHEARD, derived.ref_id)
+        seq, since = current.seq if same else current.seq + 1, read.inputs.pulls_unheard or now
     elif derived.category != current.category:
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:

@@ -1407,6 +1407,7 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
+   "MAX_TOTAL": "retry",
    "MAX_WAKES": "retry"
   },
   "src/agent_hub/operations/child_refusal.py": {

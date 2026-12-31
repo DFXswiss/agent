@@ -43,14 +43,17 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _session,
     _steps,
     _sweep,
+    _task_state,
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
 AGAIN = store.REPEAT_AFTER + LATER
 """The time from one wake to the next: the hour of "Again" and the rest after the turn the wake started."""
-UNFINISHED = ("blocked", "pulls_unfinished")
-OWN, APP, OTHER = "TaprootFreakAI", "dfx-agent[bot]", "dev-one"
+UNFINISHED, UNHEARD = ("blocked", "pulls_unfinished"), ("blocked", "pulls_unheard")
+APP, OTHER = "dfx-agent[bot]", "dev-one"
+ACCOUNT = 7001
+"""The GitHub account of the admin in the cases of a merge owner's own account."""
 
 
 @pytest.fixture(autouse=True)
@@ -74,7 +77,49 @@ def _opened_by(ops: Ops, repo: str, author: str) -> str:
     return repo
 
 
-def _idle(ops: Ops, author: str = OWN) -> Scene:
+def _opened_by_the_admin(ops: Ops, repo: str, case: str) -> None:
+    """The admin's GitHub account `ACCOUNT` opened the pull request, and the admin is a merge owner of the organization
+    (`hub.org_merge_owner`): `confirmed`, `unconfirmed` (the account is only named) or `ended` (the setting is)."""
+    admin = ops.scene.admin.id
+    _opened_by(ops, repo, "the-owner")
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 9001 WHERE id = %s", repo)
+    ops.desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
+        " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES (424242, %s, 9001, %s, 'open',"
+        " false, false, %s, 'the-owner', 'feature', %s, 'develop', %s, '{}', '{}', now(), false, '{}', 1,"
+        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
+        REPO.split("/", maxsplit=1)[0].lower(),
+        NUMBER,
+        ACCOUNT,
+        HEAD,
+        "b" * 40,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)"
+        " VALUES (%s, %s, now(), CASE WHEN %s THEN now() END)",
+        admin,
+        ACCOUNT,
+        case != "unconfirmed",
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
+        " VALUES (%s, %s, %s, now(), CASE WHEN %s THEN now() END)",
+        ops.desk.org,
+        admin,
+        admin,
+        case == "ended",
+    )
+
+
+def _own(ops: Ops, repo: str) -> bool:
+    with ops.hub.pool.connection() as connection:
+        found = store.read_pull(connection, UUID(repo), NUMBER)
+    assert found is not None
+    return found.own
+
+
+def _idle(ops: Ops, author: str = APP) -> Scene:
     ended = _now(ops)
     task, session = ops.session()
     ops.desk.transition(session, "idle")
@@ -96,6 +141,33 @@ def _shown(ops: Ops, scene: Scene, *blockers: str, actor: str = "session", kind:
         actor,
         json.dumps({"kind": kind}),
         scene.repo,
+    )
+
+
+def _rows(ops: Ops, scene: Scene, state: str, *, light_red: bool = False) -> None:
+    """The kept facts of the head: the state of the rows of its heavy runs and whether a light check is red."""
+    kept = {"heavy_rows_v2": state, "light_alone": {"red": light_red, "checks": "success"}}
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, now(), now())",
+        scene.repo,
+        NUMBER,
+        ops.desk.org,
+        HEAD,
+        json.dumps(kept),
+    )
+
+
+def _check_runs(ops: Ops, scene: Scene, started: datetime) -> None:
+    """A check run of the head that began at `started` and has not ended."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, started_at, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'tests', 'in_progress', 9, %s, now())",
+        str(uuid7()),
+        ops.desk.org,
+        scene.repo,
+        HEAD,
+        started,
     )
 
 
@@ -167,9 +239,10 @@ def _recheck(ops: Ops) -> None:
 
 
 def test_the_words_are_those_of_the_neighbours() -> None:
-    assert wakes.MOVES == facts.HEAD_ROLES
+    assert {*wakes.WORK, *wakes.BASE_TAKEN} == set(facts.HEAD_ROLES)
     assert wakes.MAX_WAKES == rules.MAX_WAKES
-    assert set(wakes.STEPS) == {wakes.NO_CHANGE, wakes.MERGE, *shown.BLOCKERS}
+    own = {wakes.NO_CHANGE, wakes.MERGE, wakes.HEAVY_RUNS, wakes.HEAVY_ROWS}
+    assert set(wakes.STEPS) == own | set(shown.BLOCKERS)
     assert set(pull.NEXT) == set(wakes.STEPS)
     assert wakes.PERSON in shown.NEXT
 
@@ -187,6 +260,22 @@ def test_the_words_are_those_of_the_neighbours() -> None:
         (wakes.Known("session", "idle", ("draft",)), None, "draft"),
         (wakes.Known("session", "idle", ("draft",), unchanged=True), None, "no_change"),
         (wakes.Known("session", "idle", ("superseded",), unchanged=True), None, "superseded"),
+        # a result the next step waits for wakes nobody, whatever the field `work` says (KONZEPT E-106)
+        (wakes.Known("session", "idle", ("draft", "checks_running")), wakes.RUNS, "checks_running"),
+        (wakes.Known("session", "idle", ("draft", "merge_state")), wakes.RUNS, "merge_state"),
+        # ... but what comes before it is worked on meanwhile
+        (wakes.Known("session", "idle", ("review1_missing", "checks_running")), None, "review1_missing"),
+        # Review 1, the light checks, the heavy runs, their rows, Review 2
+        (wakes.Known("session", "idle", ("draft", "review1_missing"), rows="open"), None, "review1_missing"),
+        (wakes.Known("session", "idle", ("draft", "review2_missing"), rows="open"), None, "heavy_runs"),
+        (
+            wakes.Known("session", "idle", ("checks_red", "review2_missing"), rows="failure", light_red=False),
+            None,
+            "heavy_rows",
+        ),
+        (wakes.Known("session", "idle", ("checks_red",), rows="failure"), None, "checks_red"),
+        (wakes.Known("session", "idle", ("draft", "review2_missing"), rows="success"), None, "review2_missing"),
+        (wakes.Known("session", "idle", ("draft",), rows="pending"), wakes.RUNS, "heavy_rows"),
     ],
 )
 def test_who_has_the_next_step_and_its_word(found: wakes.Known | None, holder: str | None, word: str | None) -> None:
@@ -203,10 +292,22 @@ def test_a_notice_names_each_next_step(word: str) -> None:
 
 @pytest.mark.parametrize(
     ("author", "own"),
-    [(OWN, True), (OWN.lower(), True), (APP, True), ("dfx-agent", False), (OTHER, False), (None, False)],
+    [(APP, True), (APP.upper(), True), ("dfx-agent", False), ("the-owner", False), (OTHER, False)],
 )
-def test_whose_pull_requests_the_rules_hold_for(author: str | None, *, own: bool) -> None:
-    assert wakes.own(author) is own
+def test_the_platforms_app_opens_own_pull_requests(ops: Ops, author: str, *, own: bool) -> None:
+    task, _session_id = ops.session()
+    assert _own(ops, _opened_by(ops, _pull(ops, task), author)) is own
+
+
+@pytest.mark.parametrize(("case", "own"), [("confirmed", True), ("unconfirmed", False), ("ended", False)])
+def test_whose_account_opens_own_pull_requests_is_a_setting(ops: Ops, case: str, *, own: bool) -> None:
+    """The confirmed account of a merge owner (`hub.org_merge_owner`, audited), never a login in the code. Red before:
+    the logins were a constant."""
+    scene = _idle(ops, OTHER)
+    _opened_by_the_admin(ops, scene.repo, case)
+    assert _own(ops, scene.repo) is own
+    _shown(ops, scene, "draft")
+    assert _sweep(ops, _used_up(ops, scene)) == ({"limit": 1} if own else {"notice": 1})
 
 
 def test_a_pull_request_of_another_author_keeps_the_hourly_notice(ops: Ops) -> None:
@@ -219,12 +320,6 @@ def test_a_pull_request_of_another_author_keeps_the_hourly_notice(ops: Ops) -> N
         assert text == pull.text("notice", REPO, NUMBER, HEAD, recorded=True)
     assert _kinds(ops, scene) == [("notice", None)] * (wakes.MAX_WAKES + 2)
     assert _record(ops, scene) != UNFINISHED
-
-
-def test_a_pull_request_the_app_opened_has_the_limit(ops: Ops) -> None:
-    scene = _idle(ops, APP)
-    _shown(ops, scene, "draft")
-    assert _sweep(ops, _used_up(ops, scene)) == {"limit": 1}
 
 
 @pytest.mark.parametrize("column", ["wait_until", "github_wait_until", "retry_wait_until"])
@@ -241,23 +336,43 @@ def test_a_session_that_goes_on_by_itself_is_not_woken_before(ops: Ops, column: 
 
 
 def test_a_notice_no_device_takes_is_shown_to_a_person(ops: Ops) -> None:
-    """Red before: a notice to a silent device stood undelivered for good, and nobody saw it. Handed later, the wakes go
-    on."""
+    """Red before: the record said that the agent had stopped after its reminders, although its device never took one.
+    Now it says since when the device is silent. Handed later, the wakes go on."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     ordered = scene.ended + LATER
     assert _sweep(ops, ordered) == {"notice": 1}
     assert _sweep(ops, ordered + store.REPEAT_AFTER - timedelta(minutes=1)) == {"told": 1}
-    assert _record(ops, scene) != UNFINISHED
+    assert _record(ops, scene) != UNHEARD
     at = ordered + store.REPEAT_AFTER
-    assert _sweep(ops, at) == {"limit": 1}
-    assert _record(ops, scene) == UNFINISHED
-    assert _sweep(ops, at + AGAIN) == {"left": 1}
-    _delivered(ops, scene.session, at + AGAIN)
-    assert _sweep(ops, at + AGAIN + LATER) == {"notice": 1}
+    assert _sweep(ops, at) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    [(since,)] = ops.desk.rows("SELECT since FROM hub.task_attention WHERE task_id = %s", scene.task)
+    assert since == ordered  # the beginning of the silence, not the time the hub noticed it
+    assert _sweep(ops, at + AGAIN) == {"left": 1}  # once per notice
     _recheck(ops)
-    assert _record(ops, scene) != UNFINISHED
-    assert _kinds(ops, scene) == [("notice", "draft"), ("limit", "draft"), ("notice", "draft")]
+    assert _record(ops, scene) == UNHEARD
+    at += AGAIN
+    _session(ops, scene.session, "working", at)
+    _delivered(ops, scene.session, at)
+    _recheck(ops)
+    assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, at + LATER) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "draft"), ("unheard", "draft"), ("notice", "draft")]
+    assert _steps(ops, scene.task) == ["notice", "unheard", "delivered", "notice"]
+
+
+def test_a_notice_no_device_took_is_no_wake(ops: Ops) -> None:
+    """Red before: it counted, so the agent got one wake less than the limit allows."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    _moved(ops, scene, "draft")  # somebody else moved the head before the device took the notice
+    for _ in range(wakes.MAX_WAKES):
+        at, _text = _woken(ops, scene, at)
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _kinds(ops, scene) == [("notice", "draft")] * (wakes.MAX_WAKES + 1) + [("limit", "draft")]
 
 
 def test_a_wake_names_the_open_step_and_its_audit_row_too(ops: Ops) -> None:
@@ -288,6 +403,42 @@ def test_a_running_step_is_not_disturbed_and_counts_as_lost_after_an_hour(ops: O
     assert _sweep(ops, scene.ended + store.REPEAT_AFTER - timedelta(minutes=1)) == {"left": 1}
     assert _sweep(ops, scene.ended + store.REPEAT_AFTER + timedelta(minutes=1)) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "checks_running")]
+
+
+@pytest.mark.parametrize("began", [timedelta(minutes=-55), timedelta(hours=2)], ids=["before the turn ended", "later"])
+def test_a_check_run_is_lost_by_its_own_age(ops: Ops, began: timedelta) -> None:
+    """Red before: its age was that of the task's last turn, so an old run was waited for too long and a run that had
+    just begun woke the task."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    started = scene.ended + began
+    _check_runs(ops, scene, started)
+    lost = started + store.REPEAT_AFTER
+    if lost - timedelta(minutes=1) > scene.ended + LATER:
+        assert _sweep(ops, lost - timedelta(minutes=1)) == {"left": 1}
+    assert _sweep(ops, max(lost, scene.ended + LATER) + timedelta(minutes=1)) == {"notice": 1}
+    assert _kinds(ops, scene) == [("notice", "checks_running")]
+
+
+@pytest.mark.parametrize(
+    ("state", "blockers", "word"),
+    [
+        ("open", ("draft", "review2_missing"), "heavy_runs"),
+        ("failure", ("draft", "checks_red", "review2_missing"), "heavy_rows"),
+        ("success", ("draft", "review2_missing"), "review2_missing"),
+    ],
+)
+def test_the_heavy_runs_and_their_rows_come_before_review_2(
+    ops: Ops, state: str, blockers: tuple[str, ...], word: str
+) -> None:
+    """Red before: a head that owed its heavy runs was sent to Review 2, and one with a red row to its light checks."""
+    scene = _idle(ops)
+    _shown(ops, scene, *blockers)
+    _rows(ops, scene, state)
+    assert _sweep(ops, scene.ended + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert pull.NEXT[word] in notice["text"]
+    assert _kinds(ops, scene) == [("notice", word)]
 
 
 def test_the_wakes_of_one_state_end_and_a_person_sees_it(ops: Ops) -> None:
@@ -337,6 +488,58 @@ def test_a_head_somebody_else_moved_starts_no_new_state(ops: Ops) -> None:
     _moved(ops, scene, "draft")
     assert _sweep(ops, at) == {"limit": 1}
     assert _sweep(ops, at + AGAIN) == {"left": 1}
+
+
+@pytest.mark.parametrize("role", wakes.BASE_TAKEN)
+def test_a_head_that_only_took_the_base_in_starts_no_new_state(ops: Ops, role: str) -> None:
+    """Red before: each merge of the base and its push gave the task its wakes again. Work of its own does."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    _head(ops, scene, role, at)
+    _head(ops, scene, "pushed", at + timedelta(seconds=30))
+    _moved(ops, scene, "draft")
+    assert _sweep(ops, at + LATER) == {"limit": 1}
+    assert _record(ops, scene) == UNFINISHED
+    _head(ops, scene, "pushed", at + timedelta(hours=1))
+    assert _sweep(ops, at + timedelta(hours=1) + LATER) == {"notice": 1}
+
+
+def test_steps_that_take_turns_do_not_wake_a_task_for_ever(ops: Ops) -> None:
+    """Red before: another open step always had wakes of its own."""
+    scene = _idle(ops)
+    at = scene.ended + LATER
+    words = ("draft", "checks_red", "review1_missing")
+    for number in range(wakes.MAX_TOTAL):
+        _shown(ops, scene, words[number % len(words)])
+        at, _text = _woken(ops, scene, at)
+    _shown(ops, scene, "conflict")
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _record(ops, scene) == UNFINISHED
+    assert _sweep(ops, at + AGAIN) == {"left": 1}
+
+
+def test_the_limit_of_a_closed_task_is_seen(ops: Ops) -> None:
+    """Red before: the limit stood on a closed task, whose record says only that it is closed. It is opened again
+    without a session; a person who closes it once more is not overruled."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    at = _used_up(ops, scene)
+    _session(ops, scene.session, "stopped", at - AGAIN)
+
+    def close() -> None:
+        answer = ops.scene.writer.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+        assert answer.status_code == 200, answer.text
+        assert _task_state(ops, scene.task) == "closed"
+
+    close()
+    assert _sweep(ops, at) == {"limit": 1}
+    assert (_task_state(ops, scene.task), _record(ops, scene)) == ("idle", UNFINISHED)
+    assert len(_main_sessions(ops, scene.task)) == 1
+    close()
+    assert _sweep(ops, at + AGAIN) == {"left": 1}
+    assert _task_state(ops, scene.task) == "closed"
+    assert [kind for kind, _step in _kinds(ops, scene)].count("limit") == 1
 
 
 @pytest.mark.parametrize("change", ["push", "person", "step"])
@@ -431,7 +634,7 @@ def test_a_person_who_stopped_the_task_is_not_overruled(ops: Ops, action: str, s
     this kind: its open pull request is still taken over."""
     ended = _now(ops)
     task, session = ops.session()
-    repo = _opened_by(ops, _pull(ops, task), OWN)
+    repo = _opened_by(ops, _pull(ops, task), APP)
     answer = ops.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": action})
     assert answer.status_code == 200, answer.text
     _session(ops, session, state, ended)

@@ -21,7 +21,7 @@ from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices import pull
-from agent_hub.openpulls import jobs, store
+from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
@@ -32,6 +32,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     LATER,
     NEXT_HEAD,
     NUMBER,
+    _delivered,
     _main_sessions,
     _notices,
     _now,
@@ -41,6 +42,7 @@ from tests.platform.hub.openpulls.test_openpulls import (
     _steps,
 )
 from tests.platform.hub.openpulls.test_openpulls import _sweep as _sweep_with
+from tests.platform.hub.openpulls.test_wakes import AGAIN, APP, Scene, _kinds, _opened_by, _shown
 from tests.platform.hub.operations.support import Ops
 
 SERVED = "dfxswiss/invented-core"
@@ -214,6 +216,26 @@ def test_an_idle_task_told_before_is_told_at_once_of_the_new_review2(ops: Ops) -
     assert _steps(ops, task) == ["notice", "delivered", "notice", "delivered", "notice"]
     ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE repo_id = %s", NEXT_HEAD, repo)
     assert _due(ops, repo) is None  # the new head has no Review 2 of another model
+
+
+def test_the_first_order_of_a_new_review2_counts_as_a_wake(ops: Ops) -> None:
+    """ADR-1517 section 10: of an own pull request the order keeps the open step, so it is one of the wakes of that
+    state. Red before: it named no step, and the session got one wake more than the limit allows."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task, role=None, name=SERVED)
+    scene = Scene(task, session, _opened_by(ops, repo, APP), now)
+    _session(ops, session, "idle", now)
+    _shown(ops, scene, "draft")
+    _review2(ops, repo, now, model=OTHER, author=APP)
+    at = now + LATER
+    for _ in range(wakes.MAX_WAKES):
+        assert _sweep(ops, at) == {"notice": 1}
+        _delivered(ops, session, at)
+        at += AGAIN
+    assert _sweep(ops, at) == {"limit": 1}
+    assert _kinds(ops, scene) == [("notice", "draft")] * wakes.MAX_WAKES + [("limit", "draft")]
+    assert [row[3] for row in _orders(ops, repo)] == [PREFERRED] * wakes.MAX_WAKES + [None]
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:
