@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_hub.dfx_app import shared
-from agent_hub.dfx_app.provider import DfxAppError
+from agent_hub.dfx_app.provider import DfxAppError, DfxAppProvider
 from agent_hub.features import HEAD_READ_INSTALLATION
 from agent_hub.jobs import Job
 
@@ -32,8 +32,10 @@ GRANTED = "write"
 """The level of `WORKFLOWS` that lets the App change a workflow file."""
 
 
-def verify(context: Any) -> int:
-    """One pass (module docstring); 1 when the provider exists and its verification passed, else 0."""
+def verified(context: Any) -> DfxAppProvider | None:
+    """The process's provider, built when there is none yet, after a verification that passed now, with the further
+    installations; None without the App's settings and after a refusal (logged). The whole pass of the mirror process
+    (`agent_hub.mirror.server`, ADR-4716), whose reads need nothing else of the job, and the first half of the hub's."""
     provider = shared.current()
     if provider is None:
         try:
@@ -41,16 +43,16 @@ def verify(context: Any) -> int:
         except DfxAppError as error:
             shared.configure(None, error.code)
             LOG.warning("dfx_app.delivery refused code=%s", error.code)
-            return 0
+            return None
         if provider is None:
-            return 0
+            return None
         shared.configure(provider)
         LOG.info("dfx_app.delivery ok key=%s", provider.key_fingerprint)
     try:
         provider.verify()
     except DfxAppError as error:
         LOG.warning("dfx_app.verify refused code=%s status=%s", error.code, error.status)
-        return 0
+        return None
     LOG.info(
         "dfx_app.verify ok app_id=%d installation_id=%d key=%s",
         provider.identity.app_id,
@@ -58,6 +60,14 @@ def verify(context: Any) -> int:
         provider.key_fingerprint,
     )
     _further(provider)
+    return provider
+
+
+def verify(context: Any) -> int:
+    """One pass (module docstring); 1 when the provider exists and its verification passed, else 0."""
+    provider = verified(context)
+    if provider is None:
+        return 0
     _head_read(context, provider)
     try:
         _granted(context, provider.granted_at(WORKFLOWS, GRANTED))

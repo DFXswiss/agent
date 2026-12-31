@@ -30,6 +30,7 @@ filters away as many rows as the older history of the measured head has (`HEAD_H
   `readying.COUNTS` (`failed`, `attempts`), `readying.COUNT` (`ordered`), and the fallback compensation's
   `readying.READIED_BEFORE`, `readying.REVERT_RECORDED` and `readying.SEEN_READY` (`revert`) - the set-based ones for
   the `REPORT_LINKS` heads of one report (`readying.Looks`, #1939), and the report's Ready reads as a whole;
+- the change back to draft after a written Ready, which a draft without a link asks (`readying.DRAFTED_AGAIN`);
 - the job's page of pending intents (`prflow.ready._PENDING`, with its cursor), its read of stuck claims
   (`prflow.ready.WINDOW`, `prflow.ready.STUCK` of one full slice), the node ID it hands the writer
   (`prflow.ready.NODE`), the draft changes since a compensation was recorded (`prflow.ready.DRAFT_SINCE`), and the
@@ -533,6 +534,7 @@ def judged(ops: Ops, task: str, repo: UUID) -> dict[str, tuple[str, Any]]:
         "NEWEST": (readying.NEWEST, report_heads(repo, HEAD)),
         "COUNT": (readying.COUNT, (repo, 7, HEAD)),
         "COUNTS": (readying.COUNTS, report_heads(repo, HEAD)),
+        "DRAFTED_AGAIN": (readying.DRAFTED_AGAIN, {"repo": repo, "number": 7, "head": HEAD}),
         "SHOWN": (readying.SHOWN, report_heads(repo, HEAD)[:2]),
         "COORDINATED": (readying.COORDINATED, (UUID(ops.desk.org), REPO)),
         "PENDING": (ready_job._PENDING, (ops.hub.clock() - pull_store.LIVE_WINDOW,) * 2 + (UUID(int=0), 50)),

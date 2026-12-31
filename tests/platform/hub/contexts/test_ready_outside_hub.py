@@ -37,7 +37,7 @@ from agent_hub import features, github_access
 from agent_hub.operations import limits
 from agent_hub.prflow import live
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside_read, outside_ready, outside_write
+from agent_hub.records import outside_merge, outside_read, outside_ready, outside_write, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -46,6 +46,7 @@ from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops, tag
 from tests.platform.hub.operations.test_readying_register import EveryOrg
 from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
+from tests.platform.hub.tasks.support import audit_rows
 
 TYPE = "github.update_pull_request"
 NUMBER = 544
@@ -398,6 +399,41 @@ def test_a_refusal_of_the_writer_is_its_outcome(ops: Ops) -> None:
     accepted(ops)
     assert carried(ops, Lifecycle(error=live.WriteRefused("not_found"))) == {"refused:not_found": 1}
     assert marks(ops) == [(HEAD, OWN, "refused:not_found", True)]
+
+
+def shown(ops: Ops) -> tuple[Any, Any] | None:
+    """The hold the first page of the records names (`store.Outside.api`): its reason and who goes on."""
+    org = UUID(str(ops.desk.org))
+    with ops.hub.pool.connection() as connection:
+        row = store.outside_of(connection, org, REPO.lower(), NUMBER)
+        assert row is not None
+        hold = row.api(outside_merge.merger_of(connection, org, row))["hold"]
+    return None if hold is None else (hold["reason"], hold["merged_by"])
+
+
+def refusals_audited(ops: Ops) -> list[tuple[Any, ...]]:
+    """The reason and who goes on of each `pr.merge_held` on the row, by the hub."""
+    row = str(ops.desk.rows("SELECT id FROM hub.pull_record_pull WHERE number = %s", NUMBER)[0][0])
+    rows = audit_rows(ops.desk, outside_write.AUDIT)
+    assert {(kind, target, detail["number"]) for kind, _actor, target, detail in rows} <= {("hub", row, NUMBER)}
+    return [(detail["reason"], detail["merged_by"]) for *_who, detail in rows]
+
+
+def test_a_repository_the_app_may_not_write_to_is_named_once_and_not_tried_again(ops: Ops) -> None:
+    """GitHub refuses the Ready: the page says that a person goes on, the audit names it once, and no later pass sends
+    the write again; out of draft, or at a newer head, the page names it no more."""
+    accepted(ops)
+    assert shown(ops) is None
+    refusing = Lifecycle(error=live.WriteRefused("github_403"))
+    assert carried(ops, refusing) == {"refused:github_403": 1}
+    assert carried(ops, refusing) == {}
+    assert shown(ops) == ("ready_refused", "person")
+    assert refusals_audited(ops) == [("ready_refused:github_403", "person")]
+    read(ops, {**CLEAN, "draft": False})
+    assert shown(ops) is None
+    read(ops)
+    ops.desk.execute("UPDATE hub.pull_record_pull SET head_sha = %s", NEWER)
+    assert shown(ops) is None
 
 
 UNDECIDED = live.WriteRefused(live.SCOPE_UNKNOWN, unsent=True)

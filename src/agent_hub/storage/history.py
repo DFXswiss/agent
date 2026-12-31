@@ -1004,8 +1004,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
-        # nothing but its times keeps nothing
-        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
+        # nothing but its times keeps nothing (`proven_at`: 20261231132600_core_pull_facts_proven_at)
+        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at", "proven_at")),),
         # the stored decision of a pull request (E-93, ADR-1869 part 1, 20261222132748_e93_pull_decision): a pass that
         # changes nothing but its times keeps nothing; the number of the blockers never changes without them
         # (20261229125830_decision_blockers_total), and what the page shows of facts too old to decide on decides
