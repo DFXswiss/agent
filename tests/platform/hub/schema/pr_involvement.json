@@ -19,7 +19,8 @@
     "(wg_id, epoch, tag, task_id, at) INCLUDE (id, role)",
     "(wg_id, epoch, tag, at, id) INCLUDE (task_id, session_id) WHERE (role = 'reviewed'::text)",
     "(wg_id, epoch, tag, at, id) WHERE (role = 'pushed'::text)",
-    "(wg_id, epoch, tag, at, id) WHERE ((role = ANY (ARRAY['created'::text, 'adopted'::text])) AND (session_id IS NOT NULL))"
+    "(wg_id, epoch, tag, at, id) WHERE ((role = ANY (ARRAY['created'::text, 'adopted'::text])) AND (session_id IS NOT NULL))",
+    "(created_at, id) WHERE (role = ANY (ARRAY['created'::text, 'adopted'::text]))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -34,7 +35,8 @@
       "each task of a pull request once (LISTS-TOOK-PART, migration 20261227055625_pr_involvement_part)",
       "the reviews of a pull request in their order (LISTS-TOOK-PART, migration 20261229013500_pr_involvement_reviewed)",
       "who pushed to a pull request last (ADR-4487, migration 20261230123107_review1_implementer)",
-      "the sessions that made a pull request, in their order (LISTS-TOOK-PART-MADE, migration 20261229033300_pr_involvement_made)"
+      "the sessions that made a pull request, in their order (LISTS-TOOK-PART-MADE, migration 20261229033300_pr_involvement_made)",
+      "the pull requests the platform created, in the order they reached the hub (ADR-4675, migration 20261231064600_pr_involvement_created)"
     ]
   }
 }

@@ -532,6 +532,9 @@ smallest ID, so mostly on the device it had just failed on.
 
 ## Fourth addendum (2026-12-31): a reconnect renews no protection
 
+The fifth addendum below replaces the rules of a silence, of the 45 s and of what ends an unsteady contact; no release had them.
+The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that was away and the word from before a connection stay.
+
 ### Finding
 - Every connect cleared `reported_states` and began 45 s in which a session no frame names was not judged.
   A device that connected every 30 s kept a session it had lost for good, although its complete heartbeats left the session out.
@@ -560,6 +563,40 @@ smallest ID, so mostly on the device it had just failed on.
   The old watchdog does not read `before`, so it holds back a session no frame of the connection named for the first 45 s, as after a connect of its own.
   A row the old release wrote has no `unsteady`; the new watchdog holds such a session back for 45 s from the connect too (`watchdog._heard_sql`).
   A device that connects again and again through the old release therefore hides a lost session until the rollout ends.
+
+## Fifth addendum (2026-12-31): only a complete heartbeat says that a device lost a session
+
+### Finding
+- Any frame counted as contact, also one that named a part of the sessions before its connection broke off.
+  A session at work, named at 0 s, was ended at 46 s, after such a frame at 21 s and a reconnect at 45 s, before the new connection could name it.
+- Protection hung on the time since a connect or a frame, so a pattern of connections could renew it.
+  In cycles of 90 s with frames for 45 s, every pass of the watchdog fell into a protected time, each cycle began the 60 min anew, and a lost session stayed for good.
+
+### Decision
+- **A heartbeat is complete once a frame at least 10 s after its first one came over the same connection** (`presence.APART_SECONDS`).
+  A connection delivers its frames in order, so a frame of a later heartbeat proves that every frame of the earlier one arrived.
+  Devices send a heartbeat every 15 s; an early one after a change of the VMs counts with the one before it.
+- **A session is judged as of the newest complete heartbeat** (`presence.WHOLE`, the time of its first frame), and a connect keeps that time.
+  What a complete heartbeat said stays said, however the device connects; a frame that broke off, a connect and a silence say nothing.
+- **What a frame named of a session holds until complete heartbeats left it out**: until the newest complete one is 30 s younger than that frame (`presence.NAMED_KEPT_SECONDS`, two heartbeats).
+  In a steady contact that is 45 s after the frame, as before; no time alone ends it.
+- **For a session no frame names, the limit runs out later by the age of the newest complete heartbeat** (`Heard.late`).
+  A session of a device that sent no complete heartbeat yet is not judged.
+- **Once no heartbeat was complete for 60 min** (`presence.UNSTEADY`, `HELD_SECONDS`), the newest frame counts instead, or the present when that frame is as old.
+  That time counts from the last proof of a complete heartbeat, or from the first connect after 5 min without contact.
+
+### Consequences
+- A lost session of a device whose connections carry complete heartbeats is ended however often it connects; in steady contact at most about 30 s later than its limit.
+- A device whose connections all end before a second heartbeat hides a lost session up to 60 min; a session it goes on naming stays safe.
+  After these 60 min a session its frames name only in part may be judged between two frames of one heartbeat.
+- A device that is away over 5 min between such connections begins the 60 min anew with each; while it is away, the rules for devices that are away count.
+- The frames of one heartbeat that arrive 10 s apart or more would count as two; the word of the frame before still holds for 30 s before the newest complete one.
+- In a row a hub process of an older release wrote there is no `whole`: the watchdog then holds a session no frame names back for 45 s from the connect, as that release does.
+- One more key in the JSON of `reported_states`; no migration, no change of the runner or of the contract.
+
+### Alternatives
+- **A mark in the frames that says which belong together**: it needs a new runner on every device, and the order of a connection already proves it.
+- **Longer times**: a longer protection covers more broken heartbeats, and hides a lost session in more patterns of connections.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

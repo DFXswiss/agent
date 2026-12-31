@@ -48,7 +48,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
    - the head only takes the base branch in, also with a conflict in nothing but Markdown and CSV files ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md));
    - its own commits since the reviewed head change nothing but CSV files (point 6);
    - it changes only screenshot baselines that a visual review approved ([ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md));
-   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)), since 2026-12-31 only while the review comments decide.
 6. A commit that only enters rows is the second of these cases, in the owner's words: «messzeilen sind csv dateien, csv datein zählen nicht als änderung. auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
    Its head needs the light checks again, the reviews are carried; the heavy runs do not run again for it.
 7. The three kinds of pull request whose light checks start without a Review 1 stay as they are: a release pull request a bot opened, that of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md)) and one no task leads (ADR-1921).
