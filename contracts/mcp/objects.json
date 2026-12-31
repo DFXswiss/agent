@@ -2421,11 +2421,16 @@
           "type": "string",
           "enum": [
             "to_vm",
-            "from_vm"
+            "from_vm",
+            "from_run"
           ]
         },
         "path": {
           "$ref": "../guest/objects.json#/$defs/rel_path"
+        },
+        "run_id": {
+          "$ref": "../ops/objects.json#/$defs/test_run_id",
+          "description": "with direction from_run, and only there: the earlier test.run of this task whose kept result files (files) below path come into the workspace"
         }
       },
       "required": [
@@ -2926,7 +2931,8 @@
           "type": "string",
           "enum": [
             "to_vm",
-            "from_vm"
+            "from_vm",
+            "from_run"
           ]
         },
         "path": {
@@ -2949,6 +2955,19 @@
           "$ref": "../common.json#/$defs/count"
         },
         "skipped": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "missing": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "description": "of from_run only: the first paths at, below or above path that the run named or found and did not keep, at most 100 and at most 16 KiB of them as JSON, whichever ends the list first; missing_count is of all"
+        },
+        "missing_count": {
           "$ref": "../common.json#/$defs/count"
         }
       },

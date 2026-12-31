@@ -216,9 +216,11 @@
     "agent_runner.selfcheck.check": {
       "HOUR_S": "MI-42",
       "OWN_SHARE": "MI-42",
+      "PLANNED_WAIT_S": "MI-42",
       "PROBE_S": "MI-42",
       "RESTART_AFTER_S": "MI-42",
-      "SelfCheck._decide": "MI-42"
+      "SelfCheck._decide": "MI-42",
+      "WAIT_LEFT_S": "MI-42"
     },
     "agent_runner.selfcheck.tasks": {
       "SAVE_TIMEOUT_S": "MI-42"
@@ -258,6 +260,7 @@
       "RETAIN_S": "CT-28"
     },
     "agent_runner.sync.push": {
+      "BATCH_HEADROOM": "CT-25",
       "HEDGE_FACTOR": "CT-25",
       "HEDGE_MIN_S": "CT-25",
       "HEDGE_SPACING_S": "CT-25",

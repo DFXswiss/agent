@@ -1,7 +1,7 @@
-"""scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889, ADR-902): the heavy suites run only on
-an explicit manual start, alone or as part of `heavy-results.yml` (ADR-2559), the light
-checks start on a pull request only through the gate `ci after review 1` (no label starts them), and every old gate
-copy stays held. The whole rule is enforced by test_ci_start_rule.py."""
+"""scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889, ADR-902): no workflow runs a heavy
+suite, not on an order either (ADR-4554), the light checks start on a pull request only through the gate
+`ci after review 1` (no label starts them), and every old gate copy stays held. The whole rule is enforced by
+test_ci_start_rule.py."""
 
 from __future__ import annotations
 
@@ -23,10 +23,17 @@ hold = importlib.util.module_from_spec(SPEC)
 sys.modules["review_hold"] = hold
 SPEC.loader.exec_module(hold)
 
-HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-"""The heavy suites: only `workflow_dispatch` starts them, or a call of the run a person ordered."""
-HEAVY_RESULTS = "heavy-results.yml"
-"""The one caller of the heavy suites, started only by hand (ADR-2559)."""
+HEAVY = (
+    "due-tests.yml",
+    "heavy-results.yml",
+    "platform-guest-linux.yml",
+    "platform-hub-volume.yml",
+    "platform-runner.yml",
+    "platform-web-e2e.yml",
+    "platform-web.yml",
+    "test.yml",
+)
+"""The removed workflows of the heavy suites: none of them comes back, and no workflow calls one (ADR-4554)."""
 FAST = ("platform-static.yml",)
 """The second light check the gate dispatches after Review 1, required like platform-pr-check.yml (ADR-1921)."""
 REQUIRED = "platform-pr-check.yml"
@@ -74,49 +81,15 @@ def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
 # --- the triggers of the workflows ----------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", HEAVY)
-def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
-    # by hand, or called by a workflow a person starts (test_no_other_workflow_starts_a_heavy_suite)
-    assert set(triggers(name)) == {"workflow_dispatch", "workflow_call"}
-    started = triggers(name)["workflow_dispatch"]
-    if name == "platform-runner.yml":  # with one choice, the files of a storage comparison (test_ci_plan.py)
-        assert set(started) == {"inputs"}
-        assert set(started["inputs"]) == {"storage_comparison"}
-    else:
-        assert started is None
-    jobs = workflow(name)["jobs"]
-    assert not {"scope", "review-1", "docs"} & set(jobs)
-    assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")
-
-
-def test_the_guest_tests_start_only_through_a_manual_run() -> None:
-    assert set(triggers("platform-guest-linux.yml")) == {"workflow_call", "workflow_dispatch"}
-    assert triggers("platform-guest-linux.yml")["workflow_dispatch"] is None
-    job = workflow("platform-runner.yml")["jobs"]["guest-linux"]
-    assert job["uses"] == "./.github/workflows/platform-guest-linux.yml"
-    assert job["with"] == {"commit": "${{ inputs.commit }}", "suite": "platform-runner (workflow_dispatch)"}
-
-
-def test_no_other_workflow_starts_a_heavy_suite() -> None:
-    """Only platform-runner.yml calls the guest tests, and only `heavy-results.yml` calls a heavy suite, each once, and
-    it starts only by hand (ADR-2559; tests/platform/test_results_workflow.py). No other workflow names one in
-    `uses`."""
-    called = []
-    for path in sorted(WORKFLOWS.glob("*.y*ml")):
-        for job_name, job in (workflow(path.name).get("jobs") or {}).items():
-            uses = job.get("uses", "")
-            if path.name == "platform-runner.yml" and job_name == "guest-linux":
-                continue
-            if path.name == HEAVY_RESULTS and "uses" in job:
-                called.append(uses)
-                continue
-            # by the called file name, without a ref (`owner/repo/.github/workflows/x.yml@v1`): the canceller's links
-            # (ci-cancel-<suite>.yml) only hold a suite's group
-            called_file = uses.split("@", 1)[0].rsplit("/", 1)[-1]
-            assert called_file not in (*HEAVY, "platform-guest-linux.yml"), (path.name, job_name)
-    suites = (*HEAVY, "platform-hub-volume.yml")
-    assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in suites)
-    assert set(triggers(HEAVY_RESULTS)) == {"workflow_dispatch"}
+def test_no_workflow_of_a_heavy_suite_exists_or_is_called() -> None:
+    """The commands of every job are judged by tests/platform/test_ci_start_rule.py."""
+    names = sorted(path.name for path in WORKFLOWS.glob("*.y*ml"))
+    assert [name for name in names if name in HEAVY] == []
+    for name in names:
+        for job_name, job in (workflow(name).get("jobs") or {}).items():
+            # by the called file name, without a ref (`owner/repo/.github/workflows/x.yml@v1`)
+            called = job.get("uses", "").split("@", 1)[0].rsplit("/", 1)[-1]
+            assert called not in HEAVY, (name, job_name)
 
 
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])
@@ -163,7 +136,7 @@ def test_the_required_check_runs_for_every_reviewed_pull_request_and_push() -> N
     }
     assert lifecycle.get("conditional_workflows", []) == []
     assert config["workflow_approval"]["workflows"] == [f".github/workflows/{name}" for name in (REQUIRED, *FAST)]
-    # the canceller of the heavy suites (ci-cancel.yml, ignored by the lifecycle) names them; nothing else does
+    # the lifecycle ignores the cancellers (ci-cancel*.yml), the removed links of the heavy suites included
     ignored = lifecycle.pop("ignored_workflows")
     assert all(name.startswith((".github/workflows/a38-", ".github/workflows/ci-")) for name in ignored)
     named = json.dumps(config)

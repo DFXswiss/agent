@@ -43,6 +43,7 @@ from agent_runner.ci.area import REPORT_KIND, Area, Owner, bearer
 from agent_runner.ci.link import serve
 from agent_runner.ci.links import HubPulls
 from agent_runner.ci.placed import Placer, keys_of
+from agent_runner.ci.reports import HubReports
 from agent_runner.ci.repos import repo_name
 from agent_runner.ci.starts import HubStarts
 from agent_runner.github import budgets as github_budgets
@@ -152,7 +153,7 @@ def placer_for(context: Any, env: Any) -> Placer | None:
 
 
 def starts_for(context: Any) -> HubStarts | None:
-    """The hub's starts of heavy checks of the device's organizations (`ci.starts`,
+    """The hub's starts of checks of the device's organizations (`ci.starts`,
     docs/platform/pull-request-records.md "The comments end"); None while the device is not enrolled."""
     from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
 
@@ -160,6 +161,17 @@ def starts_for(context: Any) -> HubStarts | None:
     if contexts is None:
         return None
     return HubStarts(contexts.hub, lambda text: _line(context, text))
+
+
+def reports_for(context: Any) -> HubReports | None:
+    """The hub's record of what the controller reported on a commit (`ci.reports`, ADR-4550); None while the device is
+    not enrolled."""
+    from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the session service
+
+    contexts = contexts_for(context)
+    if contexts is None:
+        return None
+    return HubReports(contexts.hub, lambda text: _line(context, text))
 
 
 def emitter(env: Any) -> Emit:
@@ -214,7 +226,8 @@ async def run_ci(context: Any) -> None:
         emit=emitter(env),
         budgets=lambda body: github_budgets.exchange(context, body),  # ADR-1051: the controller's budgets
         placer=placer_for(context, env),  # ML-20: a check without room here goes to a device with room
-        starts=starts_for(context),  # the hub's starts of heavy checks (agent_hub.cistart)
+        starts=starts_for(context),  # the hub's starts of checks (agent_hub.cistart)
+        reports=reports_for(context),  # the controller's own reports as the hub holds them (agent_hub.ghmirror)
         keep=kept_files(context, workvms),  # a restart of the runner hands its checks over (ADR-1929)
     )
     await area.take_up()  # before the socket answers: a check asked for meanwhile would count as lost

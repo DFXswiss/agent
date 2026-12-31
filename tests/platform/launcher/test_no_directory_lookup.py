@@ -75,8 +75,9 @@ def test_the_built_binary_imports_no_directory_function() -> None:
 
 def test_the_platform_tests_of_the_light_job_skip_the_guard_of_the_build(monkeypatch: pytest.MonkeyPatch) -> None:
     """The platform tests of the part `platform` are told not to read the launcher's build (`CHECK_SKIPPED`): the
-    guard of the built binary is skipped there instead of building one, which would fetch the Go toolchain; the job
-    `e2e static` of platform-web.yml runs it on the build of `make launcher-check`. Any other value skips nothing."""
+    guard of the built binary is skipped there instead of building one, which would fetch the Go toolchain; the heavy
+    test run `web/static checks of the end-to-end tests` runs it on the build of `make launcher-check`. Any
+    other value skips nothing."""
     name, value = source.CHECK_SKIPPED
     monkeypatch.setenv(name, value)
     assert source.check_skipped()

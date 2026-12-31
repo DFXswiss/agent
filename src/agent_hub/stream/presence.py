@@ -17,7 +17,14 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   time gets access orders that count for its live sessions (`agent_hub.models.access.adopt`, ADR-818 section 7);
 - `heartbeat`: the heartbeat time and `device.capacity` are updated - only while the row still belongs to this
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
-  a newer one, expired, or the device was decertified or removed, and the socket closes). A heartbeat that carries a
+  a newer one, expired, or the device was decertified or removed, and the socket closes). The states of the sessions
+  it names go to `reported_states` (session ID to state and the hub's time of the frame; a connect clears it): they do
+  not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
+  (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
+  split into several, and an entry goes `NAMED_KEPT_SECONDS` after the last frame that named the session. `worked_at`
+  keeps for each session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; a connect
+  keeps it), so the watchdog also sees a turn that ended again (`agent_hub.failover.watchdog.Heard`). Both hold at most
+  `KEPT_SESSIONS`. A heartbeat that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
@@ -76,6 +83,33 @@ PRESENCE_SIGNAL = "device.presence"
 CAPACITY_SIGNAL = "device.capacity"
 SIGNALS = (PRESENCE_SIGNAL, CAPACITY_SIGNAL)
 CHANNEL_DETAIL = {"channel": "ws"}
+WORKING = "working"
+WORKED_KEPT_SECONDS = 7200
+"""How long `worked_at` keeps the time a heartbeat last named a session `working`: longer than the watchdog holds an
+undelivered prompt back (`agent_hub.failover.watchdog.HELD_SECONDS` after `PROMPT_SECONDS`), and no longer, so
+the column stays small."""
+NAMED_KEPT_SECONDS = 45
+"""How long `reported_states` keeps what a frame named: three heartbeats. A session its device still has is named again
+every 15 s, in whichever frame of the heartbeat; one it has no more goes after this time."""
+KEPT_SESSIONS = 2_000
+"""How many sessions `reported_states` and `worked_at` hold at most, the ones named last: two full frames (03-api.md
+section 6.2). A device names its sessions itself and the hub does not check them here, so without a bound a faulty one
+could make every heartbeat and every read of the watchdog slow."""
+
+
+def _kept(column: str, at: str) -> str:
+    """SQL: the entries of a JSON object column joined with a frame's (the first parameter), without those named at or
+    before a time (the second), the newest first and at most so many (the third). `at`: the time of an entry `e`; one
+    without it goes."""
+    return (
+        "(SELECT COALESCE(jsonb_object_agg(k.key, k.value), '{}'::jsonb) FROM (SELECT e.key, e.value"
+        f" FROM jsonb_each(COALESCE({column}, '{{}}'::jsonb) || %s) e WHERE {at} > %s ORDER BY {at} DESC LIMIT %s) k)"
+    )
+
+
+# an entry of `reported_states` a hub process of the release before wrote is the state alone and has no time
+_NAMED = _kept("reported_states", "CASE WHEN jsonb_typeof(e.value) = 'array' THEN (e.value ->> 1)::float8 END")
+_WORKED = _kept("worked_at", "e.value::float8")
 
 
 @dataclass(frozen=True)
@@ -165,7 +199,7 @@ def connect(
         "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at, runner_reported)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (device_id) DO UPDATE SET hub_instance = EXCLUDED.hub_instance,"
         " connected_at = EXCLUDED.connected_at, last_heartbeat_at = EXCLUDED.last_heartbeat_at, inbox_drained = NULL,"
-        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported",
+        " disconnected_at = NULL, runner_reported = EXCLUDED.runner_reported, reported_states = NULL",
         (device_id, instance, now, now, runner is not None),
     )
     connection.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", (device_id,))
@@ -233,16 +267,32 @@ def heartbeat(
     connected_at: datetime,
     now: datetime,
     capacity: Mapping[str, Any],
+    states: Mapping[str, str] | None = None,
 ) -> Heartbeat:
-    """Record a heartbeat of this connection, the reported capacity and its load measurement, if it carries one
+    """Record a heartbeat of this connection, the session states it names (`states`, by session ID), the reported
+    capacity and its load measurement, if it carries one
     (`record_load`; lock order: device row, presence row - the same as `connect`)."""
     # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
     # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
     device = _device(connection, device_id, "NO KEY UPDATE")
+    at = now.timestamp()
+    named = {session: [state, at] for session, state in (states or {}).items()}
+    worked = {session: at for session, state in (states or {}).items() if state == WORKING}
     owned = connection.execute(
-        "UPDATE hub.device_presence SET last_heartbeat_at = %s"
+        f"UPDATE hub.device_presence SET last_heartbeat_at = %s, reported_states = {_NAMED}, worked_at = {_WORKED}"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
-        (now, device_id, instance, connected_at),
+        (
+            now,
+            Jsonb(named),
+            at - NAMED_KEPT_SECONDS,
+            KEPT_SESSIONS,
+            Jsonb(worked),
+            at - WORKED_KEPT_SECONDS,
+            KEPT_SESSIONS,
+            device_id,
+            instance,
+            connected_at,
+        ),
     ).fetchone()
     if owned is None or device is None or not device[0]:
         return Heartbeat(current=False)

@@ -5,6 +5,7 @@ compares them."""
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
@@ -20,6 +21,28 @@ FAILURE = frozenset({"failed", "timed_out"})
 WORDS = {"failed": "failed", "timed_out": "timed out", "cancelled": "cancelled", "error": "error"}
 STATES = {"passed": "success", "failed": "failure", "timed_out": "failure", "cancelled": "error", "error": "error"}
 """The state of the commit status of a finished check."""
+QUEUED, IN_PROGRESS, COMPLETED = "queued", "in_progress", "completed"
+"""What a check run says: the check waits, it runs, it ended."""
+CANCELLED = "cancelled"
+NEUTRAL = "neutral"
+"""The end of a check the definition of the head no longer names: no check of the head any more."""
+TITLES = {
+    QUEUED: "queued",
+    IN_PROGRESS: "running",
+    "success": "passed",
+    "failure": "failed",
+    CANCELLED: "cancelled",
+    NEUTRAL: "removed",
+}
+"""The word of a check run's title by its conclusion, or its phase while it has none."""
+REMOVED = "no check of this head any more: the definition does not name it"
+REPLACED = "no result of its own: the newer report of this name counts"
+LEFT = "no result: the controller that reported this check stopped"
+STAMP = re.compile(r"\[[0-9a-f]{12}\] ")
+RUNNING = re.compile(r"running|[1-9][0-9]* of [0-9]+ running")
+"""The start of the words of a check that runs, its own and the aggregate's."""
+BETWEEN = re.compile(r"0 of [0-9]+ running")
+"""The start of the aggregate's words while no check runs and one waits."""
 
 
 def shorten(text: str, room: int = DESCRIPTION_MAX) -> str:
@@ -30,6 +53,17 @@ def stamped(digest: str, text: str) -> str:
     """The description under the definition `digest`, as the merge gate reads it."""
     stamp = f"[{digest}] "
     return stamp + shorten(text, DESCRIPTION_MAX - len(stamp))
+
+
+def phase(context: str, state: str, description: str, before: str | None) -> tuple[str, str | None]:
+    """Status and conclusion of the check run that says `state` and `description` (`agent_runner.ci.github.run_phase`
+    and `AppGitHub._phase`). `error` ends as `cancelled`: it is no result of the check. The aggregate of a head whose
+    checks began stays `in_progress` (`before`) between two of them."""
+    text = STAMP.sub("", description, count=1)
+    if state != "pending":
+        return COMPLETED, CANCELLED if state == "error" else state
+    between = context == AGGREGATE and before == IN_PROGRESS and BETWEEN.match(text) is not None
+    return IN_PROGRESS if between or RUNNING.match(text) else QUEUED, None
 
 
 def aggregate(checks: Sequence[tuple[str, str]], *, held: bool, records: bool) -> tuple[str, str]:

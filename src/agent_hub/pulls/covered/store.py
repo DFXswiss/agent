@@ -1,0 +1,591 @@
+"""The state of the pull requests of the covered repositories (`hub.covered_pull`, ADR-4518).
+
+Two writers bring values here: a stored webhook delivery (`agent_hub.pulls.covered.delivery`) and a read of GitHub
+(`agent_hub.pulls.covered.reader`). Both write through `put`, which works out what follows from the values
+(`agent_hub.pulls.derive`, as for the core repositories) and moves `changed_at` only when a value a list shows changed.
+
+**The next read** (`due_at`): a delivery makes a pull request due at once, or `READ_SECONDS` after GitHub was last asked
+for it (`mark`), so GitHub is asked at most once a minute for one pull request. A read claims it (`claim`) for
+`CLAIM_SECONDS`, and what comes meanwhile makes it due again.
+
+**Reviews** (`reviews`): per run the record of the platform that decides for the head
+(`agent_hub.records.outside.REVIEWS`, only read), else the newest review comment of the pull request. The records are
+read only while the hub keeps them for pull requests outside the core repositories (`outside.kept`), as every reader of
+them does; without them the comments decide.
+
+**The responsible task** (`TASKS`), for display only: the task that registered the pull request
+(`hub.pull_record_pull`), else the one of its newest open link (`hub.pr_link_pull`), else the one its title names. No
+row of `hub.core_pull_task` is written.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, LiteralString, cast
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.pulls import a38_reviews, derive, shown
+from agent_hub.pulls import store as core
+from agent_hub.pulls.graphql import Comment, Pull
+from agent_hub.pulls.rules import ReviewComment
+from agent_hub.pulls.sync import new_id
+
+READ_SECONDS = 60
+"""GitHub is asked at most once in this time for one pull request."""
+CLAIM_SECONDS = 300
+"""When a claimed read that wrote nothing is tried again."""
+PAGE = 200
+"""The open pull requests one statement of `refresh` looks at."""
+
+
+@dataclass(frozen=True)
+class Repo:
+    """A covered repository as the reader and the delivery need it."""
+
+    id: UUID
+    org_id: UUID
+    full_name: str
+    default_branch: str | None
+    state: str = "covered"
+    interval_seconds: int = 1800
+    due_at: datetime | None = None
+
+
+_REPO: LiteralString = "c.id, c.org_id, c.full_name, c.default_branch, c.state, c.interval_seconds, c.due_at"
+READ_STATES: LiteralString = "c.state IN ('covered', 'forbidden')"
+"""The states the reader reads: a refused repository is asked again, so a lifted refusal shows."""
+READABLE: LiteralString = (
+    "SELECT " + _REPO + " FROM hub.covered_repo c WHERE c.org_id = %s AND " + READ_STATES + " ORDER BY c.due_at, c.id"
+)
+NAMED: LiteralString = "SELECT " + _REPO + " FROM hub.covered_repo c WHERE c.full_name = %s AND " + READ_STATES
+
+
+def readable(connection: Any, org_id: UUID | str) -> list[Repo]:
+    """The repositories of the organization the reader reads, the one due first in front."""
+    return [Repo(*row) for row in connection.execute(READABLE, (org_id,)).fetchall()]
+
+
+def named(connection: Any, full_name: str) -> list[Repo]:
+    """The rows of a repository, one per organization that covers it."""
+    return [Repo(*row) for row in connection.execute(NAMED, (full_name,)).fetchall()]
+
+
+# --------------------------------------------------------------------------------------------------------- the facts
+
+FACTS: LiteralString = (
+    "SELECT p.id, p.org_id, p.repo_id, p.number, p.created_at, coalesce(p.changed_at, p.read_at), p.release, tt.id,"
+    " tt.wg_id, "
+    + shown.PERSON
+    + ", jsonb_build_object('draft', p.draft, 'mergeable', p.mergeable, 'mergeable_current', p.mergeable_current,"
+    " 'ci', p.ci, 'release', p.release, 'title', p.title, 'labels', p.labels, 'merge_ready', p.merge_ready,"
+    " 'review1_result', p.review1_result, 'review1_on_head', p.review1_on_head, 'review2_result', p.review2_result,"
+    " 'review2_on_head', p.review2_on_head) FROM hub.covered_pull p LEFT JOIN hub.task tt ON tt.id = p.responsible_task"
+    " WHERE p.id = ANY(%(ids)s) AND p.state = 'open'"
+)
+"""The open ones among the pull requests, in the column order of `agent_hub.pulls.shown.FACTS`."""
+
+
+def facts(connection: Any, ids: Collection[UUID]) -> list[tuple[Any, ...]]:
+    """The rows of `FACTS`, each one that `agent_hub.pulls.shown.facts_of` takes."""
+    return cast(list[tuple[Any, ...]], connection.execute(FACTS, {"ids": list(ids)}).fetchall())
+
+
+# --------------------------------------------------------------------------------------------------------- the writes
+
+_VALUES = (
+    "title",
+    "author",
+    "draft",
+    "labels",
+    "state",
+    "base",
+    "head",
+    "head_sha",
+    "created_at",
+    "updated_at",
+    "merged_at",
+    "closed_at",
+    "mergeable",
+    "mergeable_current",
+    "ci",
+    "rollup",
+    "comments",
+    "review1_result",
+    "review1_head_sha",
+    "review1_on_head",
+    "review2_result",
+    "review2_head_sha",
+    "review2_on_head",
+    "merge_ready",
+    "release",
+    "changed_at",
+    "read_at",
+    "asked_at",
+    "due_at",
+)
+_SILENT = frozenset({"created_at", "updated_at", "rollup", "changed_at", "read_at", "asked_at", "due_at"})
+"""What moves without a change a list shows."""
+_NEW: Mapping[str, Any] = {
+    "mergeable": None,
+    "mergeable_current": False,
+    "ci": "none",
+    "rollup": None,
+    "comments": 0,
+    "review1_result": None,
+    "review1_head_sha": None,
+    "review2_result": None,
+    "review2_head_sha": None,
+    "read_at": None,
+    "asked_at": None,
+    "due_at": None,
+}
+_NAMES: LiteralString = (
+    "title, author, draft, labels, state, base, head, head_sha, created_at, updated_at, merged_at, closed_at,"
+    " mergeable, mergeable_current, ci, rollup, comments, review1_result, review1_head_sha, review1_on_head,"
+    " review2_result, review2_head_sha, review2_on_head, merge_ready, release, changed_at, read_at, asked_at, due_at"
+)
+_FOUND: LiteralString = "SELECT " + _NAMES + " FROM hub.covered_pull WHERE repo_id = %s AND number = %s FOR UPDATE"
+_PUT: LiteralString = (
+    "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, "
+    + _NAMES
+    + ") VALUES (%(id)s, %(org)s, %(repo)s, %(number)s, %(title)s, %(author)s, %(draft)s, %(labels)s, %(state)s,"
+    " %(base)s, %(head)s, %(head_sha)s, %(created_at)s, %(updated_at)s, %(merged_at)s, %(closed_at)s, %(mergeable)s,"
+    " %(mergeable_current)s, %(ci)s, %(rollup)s, %(comments)s, %(review1_result)s, %(review1_head_sha)s,"
+    " %(review1_on_head)s, %(review2_result)s, %(review2_head_sha)s, %(review2_on_head)s, %(merge_ready)s, %(release)s,"
+    " %(changed_at)s, %(read_at)s, %(asked_at)s, %(due_at)s) ON CONFLICT ON CONSTRAINT covered_pull_number"
+    " DO UPDATE SET ("
+    + _NAMES
+    + ") = (EXCLUDED.title, EXCLUDED.author, EXCLUDED.draft, EXCLUDED.labels, EXCLUDED.state, EXCLUDED.base,"
+    " EXCLUDED.head, EXCLUDED.head_sha, EXCLUDED.created_at, EXCLUDED.updated_at, EXCLUDED.merged_at,"
+    " EXCLUDED.closed_at, EXCLUDED.mergeable, EXCLUDED.mergeable_current, EXCLUDED.ci, EXCLUDED.rollup,"
+    " EXCLUDED.comments, EXCLUDED.review1_result, EXCLUDED.review1_head_sha, EXCLUDED.review1_on_head,"
+    " EXCLUDED.review2_result, EXCLUDED.review2_head_sha, EXCLUDED.review2_on_head, EXCLUDED.merge_ready,"
+    " EXCLUDED.release, EXCLUDED.changed_at, EXCLUDED.read_at, EXCLUDED.asked_at, EXCLUDED.due_at) RETURNING id"
+)
+
+
+def found(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
+    """The stored values of a pull request, held to the end of the transaction; None for one the hub does not hold."""
+    row = connection.execute(_FOUND, (repo.id, number)).fetchone()
+    return None if row is None else dict(zip(_VALUES, row, strict=True))
+
+
+def put(
+    connection: Any, repo: Repo, number: int, values: Mapping[str, Any], *, before: dict[str, Any] | None, now: datetime
+) -> None:
+    """Write `values` over the stored ones (`before`, of `found`) with what follows from them."""
+    after = {**(before or _NEW), **values}
+    told = derive.derive(
+        derive.Facts(
+            state=after["state"],
+            draft=after["draft"],
+            title=after["title"],
+            labels=after["labels"],
+            base=after["base"],
+            head=after["head"],
+            head_sha=after["head_sha"],
+            mergeable=after["mergeable"],
+            mergeable_current=after["mergeable_current"],
+            ci=after["ci"],
+            review1_result=after["review1_result"],
+            review1_head_sha=after["review1_head_sha"],
+            review2_result=after["review2_result"],
+            review2_head_sha=after["review2_head_sha"],
+        ),
+        repo.default_branch,
+    )
+    after |= {
+        "merge_ready": told.merge_ready,
+        "release": told.release,
+        "review1_on_head": told.review1_on_head,
+        "review2_on_head": told.review2_on_head,
+    }
+    if before is None:
+        after["changed_at"] = min(now, after["updated_at"])
+    elif any(before[name] != after[name] for name in _VALUES if name not in _SILENT):
+        after["changed_at"] = now
+    if after["state"] != "open":
+        after["due_at"] = None
+    keys = {"id": new_id(now), "org": repo.org_id, "repo": repo.id, "number": number}
+    row = connection.execute(_PUT, {**keys, **after}).fetchone()
+    if before is None or before["title"] != after["title"]:
+        connection.execute(TASKS, {"ids": [row[0]]})
+
+
+# ------------------------------------------------------------------------------------------------- what is read next
+
+_SOON: LiteralString = (
+    "LEAST(coalesce(p.due_at, 'infinity'), GREATEST(%(now)s, coalesce(p.asked_at + make_interval(secs => %(every)s),"
+    " %(now)s)))"
+)
+MARK: LiteralString = (
+    "UPDATE hub.covered_pull p SET due_at = "
+    + _SOON
+    + " WHERE p.repo_id = %(repo)s AND p.state = 'open' AND p.number = ANY(%(numbers)s)"
+)
+MARK_HEAD: LiteralString = (
+    "UPDATE hub.covered_pull p SET due_at = "
+    + _SOON
+    + " WHERE p.repo_id = %(repo)s AND p.state = 'open' AND p.head_sha = %(head)s"
+)
+DUE: LiteralString = (
+    "SELECT p.repo_id, p.number FROM hub.covered_pull p WHERE p.org_id = %(org)s AND p.state = 'open'"
+    " AND p.due_at <= %(now)s AND p.repo_id = ANY(%(repos)s) ORDER BY p.due_at, p.id LIMIT %(limit)s"
+)
+CLAIM: LiteralString = (
+    "UPDATE hub.covered_pull SET asked_at = %(now)s, due_at = %(again)s WHERE repo_id = %(repo)s"
+    " AND number = %(number)s AND state = 'open'"
+)
+OPEN: LiteralString = (
+    "SELECT p.number, p.updated_at, p.head_sha, p.mergeable, p.mergeable_current, p.rollup, p.comments,"
+    " p.read_at IS NOT NULL FROM hub.covered_pull p WHERE p.repo_id = %s AND p.state = 'open'"
+)
+
+
+def soon(before: Mapping[str, Any] | None, now: datetime) -> datetime:
+    """When GitHub may be asked next for a pull request a delivery changed (`MARK` for one row at hand)."""
+    asked = None if before is None else before["asked_at"]
+    at = now if asked is None else max(now, asked + timedelta(seconds=READ_SECONDS))
+    due = None if before is None else before["due_at"]
+    return at if due is None else min(at, due)
+
+
+def mark(connection: Any, repo: Repo, numbers: Collection[int], now: datetime) -> None:
+    """The pull requests are due for a full read (module docstring)."""
+    if numbers:
+        asked = {"repo": repo.id, "numbers": sorted(numbers), "now": now, "every": READ_SECONDS}
+        connection.execute(MARK, asked)
+
+
+def mark_head(connection: Any, repo: Repo, head_sha: str, now: datetime) -> None:
+    """The open pull requests with this head are due: one of its checks changed."""
+    connection.execute(MARK_HEAD, {"repo": repo.id, "head": head_sha, "now": now, "every": READ_SECONDS})
+
+
+def due(
+    connection: Any, org_id: UUID | str, repos: Collection[UUID], now: datetime, limit: int
+) -> list[tuple[UUID, int]]:
+    """The pull requests of `repos` that are due, the longest waiting first."""
+    asked = {"org": org_id, "repos": list(repos), "now": now, "limit": limit}
+    return [(cast(UUID, repo), int(number)) for repo, number in connection.execute(DUE, asked).fetchall()]
+
+
+def claim(connection: Any, repo: Repo, number: int, now: datetime) -> datetime:
+    """GitHub is asked for the pull request now; the time it is due again unless the read is written."""
+    again = now + timedelta(seconds=CLAIM_SECONDS)
+    connection.execute(CLAIM, {"repo": repo.id, "number": number, "now": now, "again": again})
+    return again
+
+
+@dataclass(frozen=True)
+class Open:
+    """The stored values the reconciliation compares with GitHub's list."""
+
+    number: int
+    updated_at: datetime
+    head_sha: str
+    mergeable: str | None
+    mergeable_current: bool
+    rollup: str | None
+    comments: int
+    read: bool
+
+
+def open_pulls(connection: Any, repo: Repo) -> dict[int, Open]:
+    return {row[0]: Open(*row) for row in connection.execute(OPEN, (repo.id,)).fetchall()}
+
+
+# ------------------------------------------------------------------------------------------------- a read of GitHub
+
+OUTSIDE: LiteralString = "SELECT q.id FROM hub.pull_record_pull q WHERE q.org_id = %s AND q.repo = %s AND q.number = %s"
+_ROLLUP = re.compile(r"[A-Z_]{1,32}")
+MERGE_STATES = {"MERGEABLE": "clean", "CONFLICTING": "conflict"}
+
+
+def rollup_of(value: str | None) -> str | None:
+    """GitHub's rollup state as the row keeps it."""
+    return value if value is not None and _ROLLUP.fullmatch(value) else None
+
+
+def reviews(connection: Any, repo: Repo, pull: Pull, comments: Iterable[Comment]) -> dict[str, Any]:
+    """The review columns of a read (module docstring)."""
+    from agent_hub.records import outside  # noqa: PLC0415 - the records import the pulls area
+
+    model = core.review2_model(repo.full_name, pull.base)
+    read = [(comment, a38_reviews.read_comment_once(comment.body)) for comment in comments]
+    of_comments = [(comment, review) for comment, review in read if review is not None]
+    row = None
+    if outside.kept():
+        row = connection.execute(OUTSIDE, (repo.org_id, repo.full_name, pull.number)).fetchone()
+    records = [] if row is None else connection.execute(outside.REVIEWS, (row[0], pull.head_sha)).fetchall()
+    values: dict[str, Any] = {}
+    for run in (1, 2):
+        result, head = _of_comments(of_comments, run, model)
+        for of_run, blockers, models, _at in records:
+            if of_run == run:
+                held = run == 1 or model is None or model in (models or ())
+                result, head = (("defects" if blockers else "no_defect") if held else None), pull.head_sha
+        values |= {f"review{run}_result": result, f"review{run}_head_sha": head if result is not None else None}
+    return values
+
+
+def _of_comments(
+    reviewed: Sequence[tuple[Comment, a38_reviews.Review]], run: int, model: str | None
+) -> tuple[str | None, str | None]:
+    """The result and head of the newest review comment of a run; none for a Review 2 of another model than the
+    policy's (`agent_hub.pulls.store.counted_review`)."""
+    own = [(comment, review) for comment, review in reviewed if review.run == run]
+    if not own:
+        return None, None
+    comment, review = max(own, key=lambda pair: (pair[0].at, pair[0].comment_id))
+    if run == 2 and not core.counted_review(review, model):
+        return None, None
+    newest = ReviewComment(comment.comment_id, review.run, review.head, review.result, comment.at)
+    return newest.result, newest.head
+
+
+NO_CHECKS: Mapping[str, Any] = {"ci": "none", "rollup": None, "mergeable": None, "mergeable_current": False}
+"""What a head has before GitHub was asked for it."""
+STALE: LiteralString = (
+    "UPDATE hub.covered_pull SET asked_at = %(asked)s, due_at = LEAST(CASE WHEN due_at = %(again)s THEN NULL"
+    " ELSE due_at END, %(later)s) WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
+)
+"""A read that is older than the stored state wrote nothing: the pull request is read again after `READ_SECONDS`, or
+when a delivery asked for it meanwhile (`LEAST` passes over the null of a claim nothing followed)."""
+
+
+def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, again: datetime, now: datetime) -> None:
+    """Store a full read GitHub was asked for at `asked`. Its next read is none, unless one was asked for since
+    (`due_at` is no longer the claim's `again`) or GitHub still works out the merge state: then once after
+    `READ_SECONDS` and every `CLAIM_SECONDS` from there on.
+
+    A delivery that came while GitHub answered may hold a newer state than the answer: one that closed the pull request,
+    or one with a new head. The answer is older when its `updated_at` is before the stored one, as a delivery is
+    (`agent_hub.pulls.covered.delivery`). Nothing of it is written then, so no closed pull request comes back and no
+    head goes back; an open one is read again (`STALE`)."""
+    before = found(connection, repo, pull.number)
+    if before is not None and before["updated_at"] > pull.updated_at:
+        later = asked + timedelta(seconds=READ_SECONDS)
+        given = {"repo": repo.id, "number": pull.number, "asked": asked, "again": again, "later": later}
+        connection.execute(STALE, given)
+        connection.execute(READ, (now, repo.id))
+        return
+    merge = MERGE_STATES.get(pull.mergeable)
+    counted = [
+        derive.CheckRow(check.kind, check.workflow, check.name, check.github_id, check.conclusion)
+        for check in pull.checks
+        if derive.counts_as_check(check.kind, check.name)
+    ]
+    values: dict[str, Any] = {
+        "title": pull.title,
+        "author": pull.author,
+        "draft": pull.draft,
+        "labels": list(pull.labels),
+        "state": pull.state,
+        "base": pull.base,
+        "head": pull.head,
+        "head_sha": pull.head_sha,
+        "created_at": pull.created_at,
+        "updated_at": pull.updated_at,
+        "merged_at": pull.merged_at,
+        "closed_at": pull.closed_at,
+        "mergeable": merge or (None if before is None else before["mergeable"]),
+        "mergeable_current": merge is not None,
+        "ci": derive.rollup(derive.counted_results(counted))[0],
+        "rollup": rollup_of(pull.rollup),
+        "comments": pull.comment_count,
+        **reviews(connection, repo, pull, pull.comments),
+        "read_at": now,
+        "asked_at": asked,
+    }
+    waits = before is not None and before["read_at"] is not None and not before["mergeable_current"]
+    later = asked + timedelta(seconds=CLAIM_SECONDS if waits else READ_SECONDS)
+    due_at = None if merge is not None else later
+    since = None if before is None or before["due_at"] == again else before["due_at"]
+    values["due_at"] = min((at for at in (due_at, since) if at is not None), default=None)
+    put(connection, repo, pull.number, values, before=before, now=now)
+    connection.execute(READ, (now, repo.id))
+
+
+def write_unread(
+    connection: Any, repo: Repo, number: int, listed: Pull | None, *, asked: datetime, now: datetime
+) -> bool:
+    """The full read GitHub was asked for at `asked` failed; whether the hub holds the pull request. A stored one keeps
+    its state, with a merge state that is not current, so it is never shown as ready. One the hub does not hold gets
+    what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. So does one the
+    hub holds as ended that GitHub lists as open again (reopened), unless the stored state is the newer one: its
+    repository would count as read completely without it. It is read again `CLAIM_SECONDS` after `asked` (`claim`)."""
+    before = found(connection, repo, number)
+    reopened = (
+        before is not None
+        and before["state"] != "open"
+        and listed is not None
+        and listed.state == "open"
+        and listed.updated_at >= before["updated_at"]
+    )
+    if before is not None and not reopened:
+        if before["mergeable_current"]:
+            put(connection, repo, number, {"mergeable_current": False}, before=before, now=now)
+        return True
+    if listed is None:
+        return False
+    unknown: dict[str, Any] = {}
+    if before is not None:  # reopened: a new head has no check yet, and the merge state is of before it ended
+        unknown = dict(NO_CHECKS) if before["head_sha"] != listed.head_sha else {"mergeable_current": False}
+    values: dict[str, Any] = {
+        **unknown,
+        "title": listed.title,
+        "author": listed.author,
+        "draft": listed.draft,
+        "labels": list(listed.labels),
+        "state": listed.state,
+        "base": listed.base,
+        "head": listed.head,
+        "head_sha": listed.head_sha,
+        "created_at": listed.created_at,
+        "updated_at": listed.updated_at,
+        "merged_at": None,
+        "closed_at": None,
+        "asked_at": asked,
+        "due_at": asked + timedelta(seconds=CLAIM_SECONDS),
+    }
+    put(connection, repo, number, values, before=before, now=now)
+    return True
+
+
+READ: LiteralString = "UPDATE hub.covered_repo SET read_at = %s WHERE id = %s AND state = 'covered'"
+"""GitHub answered a read of one pull request. It says nothing of a failed read of the repository's list, which only the
+next answered list takes back (`LISTED`), and nothing of whether the count is current (`RECONCILED`)."""
+GONE: LiteralString = (
+    "UPDATE hub.covered_pull SET state = 'closed', closed_at = %(now)s, changed_at = %(now)s, read_at = %(now)s,"
+    " due_at = NULL, merge_ready = false WHERE repo_id = %(repo)s AND number = %(number)s AND state = 'open'"
+    " AND due_at IS NOT DISTINCT FROM %(again)s"
+)
+
+
+def write_gone(connection: Any, repo: Repo, number: int, *, again: datetime, now: datetime) -> None:
+    """GitHub answered that it has no such pull request (moved with its repository, or removed): it is open no more.
+    Not when something came for it since the read was claimed (`due_at` is no longer the claim's `again`): a delivery
+    may have stored a newer state than this answer, so the read it asked for decides."""
+    connection.execute(GONE, {"repo": repo.id, "number": number, "now": now, "again": again})
+
+
+LISTED: LiteralString = (
+    "UPDATE hub.covered_repo SET github_id = %(github_id)s, private = %(private)s,"
+    " default_branch = coalesce(%(default_branch)s, default_branch), state = 'covered', read_at = %(now)s,"
+    " read_error = NULL, read_failure = NULL WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
+)
+INCOMPLETE: LiteralString = (
+    "UPDATE hub.covered_repo SET incomplete_since = coalesce(incomplete_since, %(started)s) WHERE id = %(id)s"
+    " AND state = 'covered'"
+)
+RECONCILED: LiteralString = (
+    "UPDATE hub.covered_repo SET reconciled_at = %(started)s, incomplete_since = NULL,"
+    " interval_seconds = %(interval)s, due_at = %(due)s WHERE id = %(id)s AND state = 'covered'"
+)
+REFUSED: LiteralString = (
+    "UPDATE hub.covered_repo SET state = CASE WHEN %(error)s = 'forbidden' THEN 'forbidden' ELSE 'not_installed' END,"
+    " read_at = %(now)s, read_error = %(error)s, read_failure = NULL, interval_seconds = 1800, due_at = %(due)s"
+    " WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
+)
+FAILED: LiteralString = "UPDATE hub.covered_repo SET read_failure = %(code)s, due_at = %(due)s WHERE id = %(id)s"
+PAUSED: LiteralString = (
+    "UPDATE hub.covered_repo SET read_failure = CASE WHEN id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
+    " WHERE org_id = %(org)s AND state = 'covered' AND reconciled_at IS NULL"
+    " AND (id = ANY(%(held)s::uuid[])) <> (read_failure IS NOT DISTINCT FROM 'rate_limited')"
+)
+
+
+def write_listed(
+    connection: Any, repo: Repo, *, github_id: int, private: bool, default_branch: str | None, now: datetime
+) -> None:
+    """GitHub answered the first page of the repository's open pull requests, with these facts of it."""
+    values = {"id": repo.id, "github_id": github_id, "private": private, "default_branch": default_branch, "now": now}
+    connection.execute(LISTED, values)
+
+
+def write_incomplete(connection: Any, repo: Repo, started: datetime) -> None:
+    """GitHub's list of the reconciliation begun at `started` names pull requests the hub does not hold yet: until each
+    is stored (`write_reconciled`) the repository has no current count, whatever the hub read of it before and also
+    after a restart, which forgets what waits. The time of the first such reconciliation stays."""
+    connection.execute(INCOMPLETE, {"id": repo.id, "started": started})
+
+
+def write_reconciled(connection: Any, repo: Repo, started: datetime, interval: int) -> None:
+    """Every open pull request of the reconciliation begun at `started` is stored; its next one follows the lane. The
+    count is current from here on, for as long as `repos.COUNTABLE` says."""
+    due_at = started + timedelta(seconds=interval)
+    connection.execute(RECONCILED, {"id": repo.id, "started": started, "interval": interval, "due": due_at})
+
+
+def write_refused(connection: Any, repo: Repo, error: str, now: datetime) -> None:
+    """GitHub does not show the repository (`graphql.repository_error`): it is shown as not readable."""
+    due_at = now + timedelta(seconds=1800)
+    connection.execute(REFUSED, {"id": repo.id, "error": error, "now": now, "due": due_at})
+
+
+def write_failed(connection: Any, repo: Repo, code: str, now: datetime) -> None:
+    """A read of the repository failed (`code` of the App client, every kind of `core.FAILURES`; any other one is an
+    invalid answer): the repository has no current count until its list is read."""
+    known = code if code in core.FAILURES else "invalid_answer"
+    due_at = now + timedelta(seconds=CLAIM_SECONDS)
+    connection.execute(FAILED, {"id": repo.id, "code": known, "due": due_at})
+
+
+def write_paused(connection: Any, org_id: UUID | str, held: Collection[UUID]) -> None:
+    """The budget holds the reader before the first complete reconciliation of the repositories `held`, and of no other
+    one of the organization any more: `rate_limited`, the one failure `write_failed` never gets, since a held read is no
+    failed one. A repository that was read once shows a pause by the age of its count."""
+    connection.execute(PAUSED, {"org": org_id, "held": list(held)})
+
+
+# --------------------------------------------------------------------------------------- what other tables say of them
+
+TASKS: LiteralString = (
+    "UPDATE hub.covered_pull u SET responsible_task = f.task FROM (SELECT p.id, coalesce("
+    "(SELECT q.task_id FROM hub.pull_record_pull q WHERE q.org_id = p.org_id AND q.repo = c.full_name"
+    " AND q.number = p.number),"
+    " (SELECT l.task_id FROM hub.pr_link_pull n JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch"
+    " AND l.tag = n.tag WHERE n.repo = c.full_name AND n.number = p.number AND n.org_id = p.org_id"
+    " AND l.outcome IS NULL ORDER BY l.created_at DESC, l.task_id LIMIT 1),"
+    " (SELECT (array_agg(z.id))[1] FROM (SELECT t.id FROM hub.task t WHERE t.org_id = p.org_id AND t.id BETWEEN"
+    " CASE WHEN p.title ~ '^[0-9a-f]{8} - ' THEN (left(p.title, 8) || '-0000-0000-0000-000000000000')::uuid END"
+    " AND CASE WHEN p.title ~ '^[0-9a-f]{8} - ' THEN (left(p.title, 8) || '-ffff-ffff-ffff-ffffffffffff')::uuid END"
+    " LIMIT 2) z HAVING count(*) = 1)) AS task"
+    " FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.id = ANY(%(ids)s)) f"
+    " WHERE u.id = f.id AND u.responsible_task IS DISTINCT FROM f.task"
+)
+"""The responsible task of the pull requests (module docstring), each source one probe of its key per row; the title
+rule is that of `agent_hub.pulls.tasks.title_task`."""
+RECORDED: LiteralString = (
+    "UPDATE hub.covered_pull p SET due_at = "
+    + _SOON
+    + " FROM hub.covered_repo c, hub.pull_record_pull q WHERE p.id = ANY(%(ids)s) AND c.id = p.repo_id"
+    " AND q.org_id = p.org_id AND q.repo = c.full_name AND q.number = p.number AND p.due_at IS NULL"
+    " AND (SELECT max(x.at) FROM hub.pull_record x WHERE x.pull_id = q.id AND x.head_sha = p.head_sha"
+    " AND x.kind IN ('review', 'carried_review')) > p.asked_at"
+)
+"""The pull requests whose head got a review record since GitHub was last asked: the next read takes it over."""
+PAGES: LiteralString = (
+    "SELECT p.id FROM hub.covered_repo c JOIN hub.covered_pull p ON p.repo_id = c.id AND p.state = 'open'"
+    " WHERE c.org_id = %s AND c.state = 'covered' ORDER BY p.id"
+)
+
+
+def refresh(context: Any, org_id: UUID) -> None:
+    """Take over what the links, tasks and review records of the platform say of the open pull requests, `PAGE` per
+    transaction; the review records only while the hub keeps them (`outside.kept`)."""
+    from agent_hub.records import outside  # noqa: PLC0415 - the records import the pulls area
+
+    with transaction(context.pool) as connection:
+        ids = [row[0] for row in connection.execute(PAGES, (org_id,)).fetchall()]
+    for start in range(0, len(ids), PAGE):
+        asked = {"ids": ids[start : start + PAGE]}
+        with transaction(context.pool) as connection:
+            connection.execute(TASKS, asked)
+            if outside.kept():
+                connection.execute(RECORDED, {**asked, "now": context.clock(), "every": READ_SECONDS})

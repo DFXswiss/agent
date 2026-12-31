@@ -178,7 +178,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1516 sections 9 and 15 (the feature `pulls_one_page`): the overview "Pull Requests" at the address of the entry
   // while the feature is on; the workgroup pages lead there then, and their sub-pages are lists its figures lead to
   OnePullsPage: 'src/ui/screens/open-pulls/routes.tsx',
-  // ADR-1516 section 12: every open pull request, the list page of the one page
+  // ADR-1516 sections 12 and 15: every open pull request, a list page of the overview
   EveryOpenScreen: 'src/ui/screens/open-pulls/routes.tsx',
   // ADR-1516 section 15: the linked pull requests whose state the hub does not know, `?held=unknown` of the list page
   // of a workgroup's linked ones (`SUB_PAGES`), and the one link that leads there with the hub's number of them
@@ -209,9 +209,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   PullNotesAllScreen: 'src/ui/screens/github-pull/routes.tsx',
   MergeGrantsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   MergeManagersSection: 'src/ui/merges/MergeGrantsSection.tsx',
-  // ADR-1821: the first use of the one-step production release of DFXswiss/agent - the card on the workgroup's pull
-  // request page (the person's two approval keys are `SHARED`), and the one release action of a release pull request,
-  // on that pull request's page only
+  // ADR-1821: the one release action of a release pull request of DFXswiss/agent, on that pull request's page only; the
+  // card of the first use (`ReleaseCard`) and the person's approval keys are `SHARED`
   ReleaseSections: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   // docs/a38.md, "Stage 3": the release review and the security review of a release, on that pull request's page only
   ReleaseReviews: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
@@ -488,7 +487,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     reason:
       "the approval keys of the one-step release (no page to manage keys, the owner's order; the page of every key " +
       '`/o/:org/w/:wg/pulls/release-keys` lists them and chooses the one offered first): in the dialog of the ' +
-      "card on the workgroup's pull request page while no release pull request is open, and inline in the release " +
+      'entry of the production release (`ReleaseCard`), also while none is open, and inline in the release ' +
       'action of the release pull request, open without a usable key and closed otherwise - one component, the ' +
       'same read of `GET /v1/me/approval-passkeys`, never both on one page; and in the same way on the approval ' +
       'page of a production deploy request (ADR-849 section 7)',
@@ -1583,7 +1582,7 @@ const SUB_PAGES: Readonly<
   // ADR-1516 as a calm page (owner decision of 2026-12-18), below the one entry "Pull Requests" (owner decision of
   // 2026-12-19): every repository of the open pull request overview, and one repository's open pull requests
   '/o/:org/pulls/repos': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
-  // every open pull request of these repositories, below the ten of the one page (ADR-1516 section 12)
+  // every open pull request of these repositories, the list the figures of the overview lead to (ADR-1516 section 15)
   '/o/:org/pulls/open': { landing: '/o/:org/pulls', module: 'src/ui/screens/open-pulls/EveryOpenScreen.tsx' },
   '/o/:org/pulls/repos/:owner/:name': {
     landing: '/o/:org/pulls',

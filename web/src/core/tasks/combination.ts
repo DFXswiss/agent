@@ -10,6 +10,8 @@
 // - `loadAgentSetup`: `GET /v1/workgroups/{wg}` - the default and the allowed combinations (each read anew; no cache).
 // - `setAgentDefault`: `PUT /v1/workgroups/{wg}/agent-default` (workgroup admins; `403` for anybody else).
 // - `taskCombination`: the pinned `combination` of a task answer; null from a hub that sends none.
+// - `programOf`: the agent program of a task as the hub names it for every task (`agent_program` of the task row); the
+//   client never takes a task without a combination for one of a program of its own choice.
 // - `combinationBody`: the four fields of `POST /v1/tasks` for a chosen combination.
 // - `combinationKey` / `sameTriple`: one text per triple for a select, and the comparison of two triples.
 // - `familyModels`: the models of the organization's list that belong to a family, as the hub names it per model
@@ -31,17 +33,16 @@ import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import type { StoreState } from '../store';
 import type { TaskRow } from '../store/slices/tasks';
+import { SUBSCRIPTIONS } from '../subscriptions/kinds';
 import { featureOn } from '../work/features';
 import type { OrgModels } from './models';
 
 export const MULTI_AGENT = 'multi_agent';
 
-/** The program a task of a hub without ADR-1027 runs. */
-export const CLAUDE_CODE = 'claude-code';
-
 /** Whether the agent program runs every session type (the hub's `combinations.FULL_PROGRAMS`, ADR-1027 section 13): an
- *  orchestrator session runs only such a program, and the hub refuses another one. */
-export const fullProgram = (program: string): boolean => program === CLAUDE_CODE || program === 'codex-app-server';
+ *  orchestrator session runs only such a program, and the hub refuses another one. These are the programs of the
+ *  registry, each the same. */
+export const fullProgram = (program: string): boolean => SUBSCRIPTIONS.some((entry) => entry.program === program);
 
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
@@ -200,12 +201,19 @@ export function combinationBody(combination: Combination): Combination {
 /** The pinned combination of a task row (null from a hub without ADR-1027 or a malformed value). */
 export const taskCombination = (row: TaskRow): Combination | null => combinationOf(row.combination);
 
-/** The agent program a task runs: the pinned one, else the first. */
-export const programOf = (row: TaskRow): string => taskCombination(row)?.agent_program ?? CLAUDE_CODE;
+/** The agent program a task runs, as the hub names it for every task (`agent_program` of the task row,
+ *  contracts/changes/TASK-AGENT-PROGRAM.md). A row of an older hub names none: then the pinned one, and without a pin
+ *  null - the client assumes no program (ADR-3383). */
+export const programOf = (row: TaskRow): string | null =>
+  isText(row.agent_program) ? row.agent_program : (taskCombination(row)?.agent_program ?? null);
 
 /** Whether the task's page has the tab that shows its text protocol as the agent's terminal does (`?tab=terminal`):
- *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat. */
-export const terminalTab = (row: TaskRow): boolean => fullProgram(programOf(row));
+ *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat.
+ *  A task whose program no hub named has the tab, as a task of every registered program has. */
+export function terminalTab(row: TaskRow): boolean {
+  const program = programOf(row);
+  return program === null || fullProgram(program);
+}
 
 /** The pinned accesses a login of the task's owner gives, of either agent program (`agent_hub.sessions.model_kinds`). */
 const LOGIN_FAMILIES: readonly string[] = ['claude', 'openai'];

@@ -3,7 +3,9 @@
 - The newest input of a person is the one definition of the attention record and of the system's booking
   (`agent_hub.attention.store.person_input`): a prompt event or a turn a person typed into the pane; a prompt of the
   platform is none.
-- The turn end is the newest `idle` of the newest main session after its newest `working` that has no reason: the
+- The turn end is the newest `idle` of the newest main session after its newest `working` that has no reason, or the
+  reason of a turn the model provider refused (`MODEL_STOP_REASONS`, ADR-4581: such a turn ended without a reason
+  before the runner named its class, and the supervision goes on as it did): the
   guest's `Stop` hook ends a turn so (`agent_guest.hook_addons.idle`); a credit, budget or quota pause, a cut of the
   device and an ended start carry a reason, and a stop of a person ends the session (`stopping`, `stopped`).
 - A stop or an interrupt of a person is read as the platform's failover reads it (`agent_hub.sessions.failover.held`).
@@ -69,6 +71,7 @@ from agent_hub.coordinator.store import left_to_task, review2_unread, reviews_of
 from agent_hub.pulls import review_source
 from agent_hub.pulls.overview import NO_JIT
 from agent_hub.sessions import failover
+from agent_hub.sessions.derive import MODEL_STOP_REASONS
 
 from .rules import Facts, Pull
 
@@ -81,9 +84,13 @@ _TASK = (
     " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state = ANY(%s))"
     " FROM hub.task t WHERE t.id = %s"
 )
+_STOPS = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
+"""The reasons of an `idle` that ended a turn the model provider refused (ADR-4581): a turn end like one without a
+reason, as it was before the runner named the class."""
 _SESSION = (
     "SELECT s.id, s.state, (SELECT i.received_at FROM hub.session_transition i WHERE i.session_id = s.id"
-    " AND i.state = 'idle' AND i.reason IS NULL AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
+    f" AND i.state = 'idle' AND (i.reason IS NULL OR i.reason IN ({_STOPS}))"
+    " AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
     " WHERE w.session_id = s.id AND w.state = 'working'), 0) ORDER BY i.seq DESC LIMIT 1)"
     " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
 )

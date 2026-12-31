@@ -1,4 +1,4 @@
-"""Routes of the starts of heavy checks (docs/platform/pull-request-records.md, "The comments end"; feature
+"""Routes of the starts of checks (docs/platform/pull-request-records.md, "The comments end"; feature
 `ci_start_action`; `agent_hub.cistart.store`):
 
 - `POST /v1/workgroups/{wg}/ci-starts` (`wg:write` or an admin of the organization, never a session): a
@@ -25,13 +25,15 @@ import psycopg
 from fastapi import Query
 
 from agent_hub.auth.keys import Principal
-from agent_hub.cicontrol import lead
+from agent_hub.cicontrol import PLAN_JOB, lead
+from agent_hub.device.access import DeviceView
 from agent_hub.device.keys import ActiveDevice
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.jobs import wake
 from agent_hub.modes.choice import session_agent
 from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.records import outside
@@ -140,7 +142,9 @@ def _create(context: HubContext, principal: Principal, wg: UUID, body: StartRequ
 
 @router.post(STARTS, auth="browser", right="wg:write", feature=CI_START_ACTION)
 async def post_ci_start(context: Context, principal: CurrentPrincipal, wg: str, body: StartRequest) -> dict[str, Any]:
-    return await asyncio.to_thread(_create, context, principal, path_id(wg), body)
+    made = await asyncio.to_thread(_create, context, principal, path_id(wg), body)
+    wake(PLAN_JOB)  # the hub's CI controller takes the start now, not at its next interval (KONZEPT E-105)
+    return made
 
 
 @router.get(DEVICE, auth="device", right="device:wg", read_resource="device.ci_starts", feature=CI_START_ACTION)
@@ -148,10 +152,14 @@ async def get_device_ci_starts(context: Context, principal: ActiveDevice) -> dic
     from agent_hub.contexts.routes import _device_work  # noqa: PLC0415 - the contexts routes import the features
 
     now = context.clock()
-    answer = await _device_work(
-        context, principal, lambda connection, view, _device: store.open_starts(connection, view, now), read=True
-    )
-    await asyncio.to_thread(lead.heard, context.pool, now)  # the hub's own controller waits while a device's one asks
+
+    def work(connection: Any, view: DeviceView, device: UUID) -> tuple[dict[str, Any], UUID, set[str]]:
+        starts = store.open_starts(connection, view, context.clock)
+        return starts, device, {org for org, _wg in view.assigned()}
+
+    answer, device, orgs = await _device_work(context, principal, work, read=True)
+    # the hub's own controller waits while one of a platform device asks
+    await asyncio.to_thread(lead.heard, context.pool, device, orgs, now)
     return answer
 
 

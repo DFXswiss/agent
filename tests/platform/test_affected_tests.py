@@ -6,14 +6,12 @@ from __future__ import annotations
 
 import importlib.util
 import os
-import re
 import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-import yaml
 
 from tests.platform import timing_guard
 
@@ -262,7 +260,7 @@ def test_a_change_the_selection_cannot_classify_runs_everything(tmp_path: Path) 
     # fail closed: a workflow, a build file, a file of no known kind, also next to a change it could narrow - all
     # shards of the whole suite, the guest tests and the whole gate
     for unknown in (
-        ".github/workflows/platform-runner.yml",
+        ".github/workflows/platform-static.yml",
         "Makefile",
         ".coveragerc-platform",
         "new/thing.bin",
@@ -417,13 +415,6 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
         room = count * SCRIPT.SHARD_SECONDS - total
         added = [f"new/test_{index}.py" for index in range(int(room // SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) + 1)]
         assert SCRIPT.shard_count([*files, *added], seconds, split=True) > count
-    # the job `runner` starts `SHARD_WORKERS` workers and splits the files above `SHARD_SECONDS` as `plan` counts them
-    workflow = (REPO_ROOT / ".github/workflows/platform-runner.yml").read_text(encoding="utf-8")
-    assert re.findall(r"-p pytest_shard -n (\d+)\s+--ignore=tests/platform/tool/realhub", workflow) == [
-        str(SCRIPT.SHARD_WORKERS)
-    ]
-    env = yaml.safe_load(workflow)["jobs"]["runner"]["env"]
-    assert float(env[SCRIPT.SHARD_PLUGIN.SPLIT_VARIABLE]) == SCRIPT.SHARD_SECONDS
     # The bounds below were measured with four workers per shard: a shard's time follows the worker-seconds each worker
     # holds, so they are checked for a shard of four workers holding as much per worker as one of `SHARD_WORKERS`
     # (`four`), at most 360 / 4 per worker. The heaviest shard of the plan, a piece of a split file included, keeps

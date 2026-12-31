@@ -24,14 +24,15 @@ sources. Whoever merged does not matter: the facts decide.
 
 **Read** (`facts_rank`, `waits_for_facts`, `hub.merge_review`): the hub decides which facts the device reads. The
 device of this change carries `reviews` with every merged item: the facts it read when the hub asked for them, else
-`unread`; for a base whose rule asks no A38 reviews both words are `none` (the release pull requests, a repository
-the approval policy does not serve). The hub keeps them per link (`hub.merge_review`, append-only: a first row without
-words while nothing was read, then every change of the read words). Its answer asks the device to read the facts of a
-merged link (`read_reviews`) while none were read, and again while the link's obligation waits for its reviews or its
-instruction - at most `FACTS_PER_ANSWER` links per answer, the links never read first (`NEVER_READ`), so re-reads
-never keep a link waiting for its first facts. A merged link of a device that reads facts and whose facts
-were never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as
-clean reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
+`unread`; for a base whose rule asks no A38 reviews both words are `none` (the release pull requests, a repository the
+approval policy does not serve). The hub keeps them per link (`hub.merge_review`, append-only: a first row without
+words while nothing was read, then every change of the read words; and once a second row without words when a device
+reports a merge booked before and its facts are still not read, `confirmed`). Its answer asks the device to read the
+facts of a merged link (`read_reviews`) while none were read, and again while the link's obligation waits for its
+reviews or its instruction - at most `FACTS_PER_ANSWER` links per answer, the links never read first (`NEVER_READ`), so
+re-reads never keep a link waiting for its first facts. A merged link of a device that reads facts and whose facts were
+never read keeps its task open (`waits_for_facts`, waiting `reviews`): the absence of facts is never taken as clean
+reviews. An older device sends no `reviews`; its merged link opens nothing and keeps nothing open.
 
 **Opened** (`observe`, `observe_core`): a merged pull request of a task whose facts are not complete and clean -
 `review1` other than `ok`, or `review2` other than `clean` - opens one obligation (`hub.merge_obligation`;
@@ -542,7 +543,7 @@ class Known:
     obligations: dict[Key, Obligation]
     reviews: dict[Key, tuple[int, str | None, str | None]]
     unsaved: list[tuple[UUID, int, str, int, datetime, str | None, str | None]] = field(default_factory=list)
-    """The rows of `hub.merge_review` the report's facts add (`_remember`), written together by `save_reviews`: one
+    """The rows of `hub.merge_review` a report adds (`_remember`, `confirmed`), written together by `save_reviews`: one
     statement for a page of `MAX_ITEMS` merged items instead of one per item (ADR-1191)."""
     page: Page | None = field(default=None, repr=False)
     """The page these links belong to (`page_sent`), None for the one link of a caller without a page (`known`)."""
@@ -728,9 +729,20 @@ def _remember(link: Link, facts: Facts, now: datetime, kept: Known) -> None:
     kept.reviews[_key(link)] = (seq, *words)
 
 
+def confirmed(link: Link, facts: Facts | None, now: datetime, kept: Known) -> None:
+    """Keep that a device reported a merge that was booked before, with facts that are not read or none (`_remember`
+    keeps no row for these): one second row without words in `hub.merge_review`, once per link. The first row without
+    words does not say whether the hub or a device's own first report booked the merge, and neither does the time of
+    the outcome, so it is kept for both. The hub writes only the first row, so every later row is a device's
+    (`agent_hub.records.todos.OUTSIDE_PULL`). The link waits for its facts as before. Called before `observe`."""
+    if (facts is None or facts.unknown) and kept.reviews.get(_key(link)) == (1, None, None):
+        kept.unsaved.append((link.wg_id, link.epoch, link.tag, 2, now, None, None))
+        kept.reviews[_key(link)] = (2, None, None)
+
+
 def save_reviews(connection: Connection, kept: Known) -> None:
-    """Write the rows `_remember` kept (`Known.unsaved`) in one statement, in their order; nothing without one. A
-    report calls it after its items and before anything reads `hub.merge_review` again (`holds_all`)."""
+    """Write the rows `_remember` and `confirmed` kept (`Known.unsaved`) in one statement, in their order; nothing
+    without one. A report calls it after its items and before anything reads `hub.merge_review` again (`holds_all`)."""
     if not kept.unsaved:
         return
     columns = list(zip(*kept.unsaved, strict=True))
@@ -832,8 +844,8 @@ NEVER_READ, REREAD = 0, 1
 def facts_rank(kept: Known, link: Link) -> int | None:
     """Whether the answer asks the device to read the review facts of a merged link (`read_reviews`, module docstring,
     "Read"), and how urgently: `NEVER_READ` while none were read yet, `REREAD` while its obligation waits for its
-    reviews or its instruction, None otherwise; from what the report knows of its links (`known`). Only the first row
-    of a link holds no words (`_remember`), so its facts were read when its newest row has words."""
+    reviews or its instruction, None otherwise; from what the report knows of its links (`known`). Only the first rows
+    of a link hold no words (`_remember`, `confirmed`), so its facts were read when its newest row has words."""
     newest = kept.reviews.get(_key(link))
     if newest is None or newest[1] is None:
         return NEVER_READ

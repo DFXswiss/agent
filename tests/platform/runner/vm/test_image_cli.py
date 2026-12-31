@@ -27,8 +27,8 @@ from agent_runner.cli import run_cli
 from agent_runner.errors import RunnerError
 from agent_runner.store.cluster import ClusterTools
 from agent_runner.store.migrate import MigrationResult
+from agent_runner.vm import building, golden
 from agent_runner.vm import cli as image_cli
-from agent_runner.vm import golden
 from tests.platform.runner import decided
 
 from .conftest import CLAUDE, GUEST, STATE_ENV, FakeLimactl, install_binary
@@ -162,6 +162,26 @@ class TestBuild:
         document = json.loads(out)
         assert document["ok"] is True
         assert document["facts"][0]["lima_name"] == built["lima_name"]
+
+    def test_a_build_holds_a_planned_restart_back(
+        self, run: Any, fake_limactl: FakeLimactl, control_server: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The daemon sees the build until its record is written (`vm.building`, `selfcheck.tasks.ask`)."""
+        fake_limactl.fixed_dir = control_server
+        run.env.fake.save(run.env.state)
+        home = Path(run.env.values["AGENT_RUNNER_HOME"])
+        build = golden.Builder.build
+        seen: list[bool] = []
+
+        def watched(*args: Any, **kwargs: Any) -> Any:
+            built = build(*args, **kwargs)
+            seen.append(building.running(home))
+            return built
+
+        monkeypatch.setattr(golden.Builder, "build", watched)
+        assert run("image", "build", "--claude-version", CLAUDE)[0] == 0
+        assert seen == [True]
+        assert building.running(home) is False
 
     def test_build_without_the_hubs_decisions_is_refused_before_anything_starts(
         self, run: Any, stops: list[Path]

@@ -69,7 +69,7 @@ OUTSIDE_PULL = (
     " WHERE a.task_id = l.task_id AND a.target_id = l.tag AND a.action = 'pr.outcome' AND a.actor_kind = 'device'"
     " AND a.wg_id = l.wg_id AND (a.detail ->> 'epoch')::int = l.epoch AND a.detail ->> 'outcome' = 'merged')"
     " OR EXISTS (SELECT 1 FROM hub.merge_review f WHERE f.wg_id = l.wg_id AND f.epoch = l.epoch AND f.tag = l.tag"
-    " AND f.review1 IS NOT NULL)))"
+    " AND (f.seq > 1 OR f.review1 IS NOT NULL))))"
     " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request outside the core repositories by its key (`pull_record_pull_key`): its ID, head, task and
@@ -82,8 +82,9 @@ hub books an outcome also from its read of the pull request a link is named by a
 pull request, and a member may name, mark and remove links; such a booking stays when the name or the mark is gone. So
 the outcome alone says nothing here, nor does the link's watch, which those reads settle as well. A device's report
 does, whatever a member did to the link: its audit row (`pr.outcome` with the device as actor, one range of
-`audit_link_outcome`) or, when the hub had booked the merge before the report, the review facts the device read at the
-merged head (`hub.merge_review`, by its key; the hub's own first row there has no words)."""
+`audit_link_outcome`) or, when the hub had booked the merge before the report, a row of `hub.merge_review` (by its key)
+that only a device's report writes: one with the review facts it read, or any after the first
+(`agent_hub.tasks.obligations.confirmed`; the hub's own booking writes only a first row without words)."""
 MERGED = "merged"
 LOCK_AUDIT = "SELECT pg_advisory_xact_lock(%s)"
 """The global audit lock (`AUDIT_LOCK`), taken first by a person's write (module docstring)."""

@@ -11,11 +11,10 @@ job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of
 merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: its one job starts a
-chain of links `ci-cancel-<target>.yml`, each entering the group of one light workflow or heavy suite of the branch and
-calling the next, ending in `ci-cancel-nothing.yml`, whose job is skipped by `if: false`; a heavy suite a person
-started by hand on develop, staging or main runs to its end). A heavy suite starts only on a person's order, by hand or
-as part of `heavy-results.yml`: no push, pull request, schedule or gate starts one, and no release needs one on its head
-(ADR-2559; `RELEASE_GATE_STARTS` is empty); the deploy workflows keep their serialization.
+chain of links `ci-cancel-<target>.yml`, each entering the group of one light workflow of the branch and calling the
+next, ending in `ci-cancel-nothing.yml`, whose job is skipped by `if: false`). No workflow runs or starts a heavy suite,
+on no event and on no order of a person either (ADR-4554, `_heavy_breaches`): the CI only judges the rows of the heavy
+runs, and no release needs one on its head (ADR-2559); the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -44,7 +43,7 @@ from typing import Any
 import pytest
 import yaml
 
-from agent_runner.ci.definition import HEAVY, LIGHT, parse
+from agent_runner.ci.definition import LIGHT, parse
 from tests.platform import dispatch_status, harness_text
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -64,21 +63,21 @@ an event within the default CI budget of 10 runner-minutes in total (tests/platf
 `platform` and `web` of platform-pr-check, its first job `begin` beside them and its required job `check` after them
 (ADR-1998, amendment on runners of their own)."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
-HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
-"""The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
-newer commit of develop, staging or main does not (the run reports on the commit it started on)."""
-CALLED_SUITES = HEAVY_SUITES | {"platform-guest-linux.yml", "platform-hub-volume.yml"}
-"""Every workflow that runs heavy tests: the suites above, the guest tests that `platform-runner.yml` calls and the
-volume run of the hub."""
-HEAVY_RESULTS_FILE = "heavy-results.yml"
-"""The one workflow that runs every heavy suite, on a person's order, and enters the results (ADR-2559)."""
-DUE_TESTS_FILE = "due-tests.yml"
-"""The one workflow that runs single heavy test runs, the ones a branch touches, on a person's order (ADR-2968)."""
-BY_ORDER = CALLED_SUITES | {HEAVY_RESULTS_FILE, DUE_TESTS_FILE}
-"""Every workflow that runs heavy tests on a hosted runner; only an order of a person starts one."""
-HEAVY_RUNNER = {"group": "heavy-runner-${{ github.ref_name }}", "queue": "max"}
-"""The group every job of a heavy workflow waits in: one hosted runner per branch, and so per pull request. Without
-`queue: max` a third waiting job would silently cancel the second one."""
+HEAVY_REMOVED = frozenset(
+    {
+        "test.yml",
+        "platform-runner.yml",
+        "platform-guest-linux.yml",
+        "platform-web.yml",
+        "platform-web-e2e.yml",
+        "platform-hub-volume.yml",
+        "heavy-results.yml",
+        "due-tests.yml",
+    }
+)
+"""The workflows that ran heavy suites on a person's order, removed by ADR-4554: heavy tests never run in the CI, on no
+event and on no order. One of them added again is a breach, and so is any other workflow that runs, calls or starts a
+heavy suite (`_heavy_breaches`)."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -91,17 +90,8 @@ only this job lists a check."""
 CANCEL_USES = f"./.github/workflows/{CANCEL_NOTHING}"
 CANCEL_JOB = "cancel"
 """The one job of the canceller and of each link of its chain."""
-CANCEL_CHAIN = (
-    "test.yml",
-    "platform-runner.yml",
-    "platform-web.yml",
-    "platform-web-e2e.yml",
-    "platform-static.yml",
-    "platform-pr-check.yml",
-)
-"""The targets in the order of the chain: the heavy suites first, so a light run the hub dispatches in the seconds the
-chain runs, which cancels the link that holds its group and the links after it, never keeps a heavy suite's older run
-going; its own group cancels the older light run."""
+CANCEL_CHAIN = ("platform-static.yml", "platform-pr-check.yml")
+"""The targets in the order of the chain: the light workflows, the only ones a branch runs (ADR-4554)."""
 
 
 def stem(target: str) -> str:
@@ -110,7 +100,7 @@ def stem(target: str) -> str:
 
 
 def link(target: str) -> str:
-    """The workflow file of the chain's link of `target` (`test.yml` -> `ci-cancel-test.yml`)."""
+    """The workflow file of the chain's link of `target` (`x.yml` -> `ci-cancel-x.yml`)."""
     return f"ci-cancel-{stem(target)}.yml"
 
 
@@ -125,7 +115,7 @@ CANCEL_CALLS = dict(
 )
 """What the job of the canceller and of each link calls: the next link, the last one `ci-cancel-nothing.yml`."""
 CANCELLERS = frozenset({CANCEL_FILE, CANCEL_NOTHING, *CANCEL_LINKS})
-CANCEL_TARGETS = LIGHT_FILES | HEAVY_SUITES
+CANCEL_TARGETS = LIGHT_FILES
 ADR_957 = "957-fewer-ci-runs-per-head.md"
 """The ADR of one canceller run per push, the release pull requests' light results from the push runs of their heads
 and the guard's filtered `workflow_run`."""
@@ -169,9 +159,9 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "075c63ef24d07aeedd43554b1f045c1c9239006fd8364173d131f68e0f63a854",
-    "scripts/heavy_tests.py": "e177d05e282d6f3a0883ab9b3ad1ab40f0f1c537a702990ffb1b5ed186fb4dcd",
-    "scripts/last_test_results.py": "1960f727b85decddc9b6ca15e6231726e023c9b79cc89ece9707462f398f86b4",
-    "scripts/list_entries.py": "d3eabdd05cfaddbea211888ed6f0f0cccb90d8c81ad80fb0897647ef8b981989",
+    "scripts/heavy_tests.py": "d78681529f85fd2fa65d5f0668e75a473808f99994a52caa9cd8f2d3bd9f4f34",
+    "scripts/last_test_results.py": "1bd3b5ac26ce22ffbdc7259afc34fa395381151cb5560b234f090d1f8fd2f137",
+    "scripts/list_entries.py": "306197d9b82860cd5f6b2601331ee7a7ffcb0c29cf79c15b4e301fccf4202d1f",
     "scripts/measure_response_time.py": "fa884ae322d6c7e3845caf7577fd2d9857a6ca93adf1f15f6ca8b95d964d0966",
     "scripts/response_times.py": "e375fcd6d3b5498dba32c557b1920acae32e216df5fa91a3f6a42287e2fbff3d",
     "scripts/response_times_check.py": "fef7290c5e0836a501bac7f302d0aef993904a0c938ef0e89a601d4be661fc37",
@@ -196,16 +186,12 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "534186ad76e2c960bef1e5e6fcd4d5d37037c66ec717cbb1b4779e00a9307725",
-    f"{WF}ci-cancel.yml": "fd670803a0737b160a50c2133b68332ba166e8092f55e4a4ea2843efb803dde6",
-    f"{WF}ci-cancel-test.yml": "c235e196adcce7163a125049754cce0d9492f04497aa64299f6876d8fb48dbcf",
-    f"{WF}ci-cancel-platform-runner.yml": "a4b1e28bbccec9b0c7306e7cd03d699c425f76c8f53770ed64d6ab682775c14e",
-    f"{WF}ci-cancel-platform-web.yml": "d8124c2f3d0c79615fd7d147c20f607faf43bc784eb927b9b2a2cc1b96ea656c",
-    f"{WF}ci-cancel-platform-web-e2e.yml": "a305b9817f482e288dcde794d9dea792509caf8f5f8531fd9884dfc0f682d195",
+    f"{WF}ci-cancel.yml": "12d32ba08a6b395dd4f7bbc5b89013b67ba25bf8ec059d1efa434fa9d938887d",
     f"{WF}ci-cancel-platform-static.yml": "b0a902181b8d4b23de1977ab811f8ecd0d3253d3600e2f1733ba1c06bd15d00c",
     f"{WF}ci-cancel-platform-pr-check.yml": "efce5080f7d673c84c2d7a54b20146a6c45ee59a104abdda0c07023d1c7f1d87",
     f"{WF}ci-cancel-nothing.yml": "b14273d0af1bed28f763d0c98775c3f74dac1c1167a6db25c1655c0bc8b91a52",
     f"{WF}platform-release-source.yml": "c4366135712ad60192a854ecaf78e2286f862afdf3d8d9595d4137d09537fd27",
-    f"{WF}{RELEASE_GATE_FILE}": "c558e94640e2395d47ebe46f4317b97204727a49f41942065b493230f66e149d",
+    f"{WF}{RELEASE_GATE_FILE}": "e73f60bf68e422307a1a7cbaa488f891a57942afdd17e913340228100261a8fb",
     f"{WF}{HEAVY_CHECK_FILE}": "88506157aae811b50d21df538667e1c225c66d42d94796d3ded7e1d2cfbb28b9",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -309,8 +295,6 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     # 51043233105 of #1997, `ready_for_review`, cancelled by the approved attempt 2 of the `opened` run 51037535471);
     # every run and attempt ends within its minute and reports on its own head
     "platform-release-source.yml": None,
-    # one run at a time on every branch: two runs would enter results in the same file next to each other
-    "heavy-results.yml": "heavy-results",
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
 pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
@@ -331,13 +315,13 @@ CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly
 """The push trigger of the canceller: every branch, nested names included, but exactly develop, staging and main and
 the merge queue's branches (ADR-957, addendum; ADR-1458). A push to develop, staging or main starts no canceller run,
 so it shows no cancel check and cancels nothing: the push runs of these branches are the light checks and the release
-pull requests' results, and a heavy suite a person started there runs to its end. The queue's run of a light workflow
+pull requests' results. The queue's run of a light workflow
 is keyed by its branch, and a canceller of the queue's push would join that group and cancel the run. A filter of
 branches alone starts no run for a tag push. Only a push that changes a file starts one (`CANCEL_PATHS`)."""
 CANCEL_CLOSE = {"types": ["closed"], "branches-ignore": ["staging", "main"]}
 """The close trigger of the canceller: the close of a pull request into any base but the release bases. A release pull
 request's close ran on its head, the tip of develop or staging - the head of a release pull request - and keyed its own
-`refs/pull/<n>/merge`, in which no light workflow or heavy suite runs, so it cancelled nothing (ADR-957, addendum "No
+`refs/pull/<n>/merge`, in which no light workflow runs, so it cancelled nothing (ADR-957, addendum "No
 canceller run on a release commit")."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
@@ -425,12 +409,12 @@ PR_EVENTS = frozenset(
 FORBIDDEN_EVENTS = frozenset({"pull_request_target", "pull_request_review", "pull_request_review_comment"})
 GROUP = "${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
 """The exact concurrency group `_concurrency_breaches` demands of a workflow with a `pull_request` trigger that is
-neither light, heavy nor serialized: today only the release signal of the consumer example
+neither light nor serialized: today only the release signal of the consumer example
 (`examples/a38-pr-event.yml`). It was also the group of the release refusal (`platform-release-source.yml`, `REFUSAL`),
 which has no group since #2001 (`SERIALIZED_GROUPS`); the mutation cases `K-release-source-gets-a-group...` give it
 this group and expect a breach."""
 REF_GROUP = "${{ github.workflow }}-${{ github.ref }}"
-"""The exact concurrency group of every other workflow that is not serialized (a heavy suite: by branch)."""
+"""The exact concurrency group of every other workflow that is not serialized."""
 PER_HEAD_KEY = "${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}"
 """The superseded key of a light workflow, a group per head of develop, which kept the runs of older heads alive
 (ADR-957, addendum "A newer head of develop cancels the light runs of older heads"); refused."""
@@ -459,13 +443,20 @@ GATE_DISPATCH = 'gh workflow run platform-release-gate.yml --ref "$head" -f pr="
 gate, whose status would be missing until a person approved the held run."""
 SOURCE_DISPATCHERS = frozenset({"auto-release-pr.yaml/create-release-pr"})
 """The jobs that may run `SOURCE_DISPATCH` and `GATE_DISPATCH`: the release automation's only job."""
+GAP = r"(?:[ \t]|\\\n)+"
+"""Between two words of one shell command: blanks, or a line continued with a backslash."""
+OPTIONS = rf"""(?:{GAP}-[^\s;&|]*(?:{GAP}(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|"'-][^\s;&|]*))?)*"""
+"""Any options of a package manager, each with or without a value (`-s`, `--prefix web`)."""
 HEAVY_COMMAND = re.compile(
     r"\bpytest\b|python3?\s+-m\s+pytest|agent_ci_check\.py\s+(?:platform|legacy|web)\b|test:e2e|playwright\s+test"
-    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|web(?!-check\b))\S*"
-    r"|\b(?:npm|pnpm|yarn)\s+(?:run\s+)?test\b"
-    r"|\bvitest\b"
+    r"|\bmake\b[^\n]*\bplatform-(?:test|ci|e2e|volume|web(?!-check\b))\S*"
+    r"|\bmake\b[^\n]*\blauncher-check\b|light_consistency\.py\s+launcher\b"
+    r"|\bdue_tests\.py\s+run\b|\bmeasuring_setup\.sh\b|\bcoverage\s+run\b"
+    rf"""|\b(?:npm|pnpm|yarn){OPTIONS}{GAP}(?:run(?:-script)?{OPTIONS}{GAP})?["']?(?:test|tst|t)\b"""
+    r"|\b(?:vitest|jest)\b"
 )
-"""The commands of the heavy suites (`make PYTHON=python3 platform-lint platform-types` stays light, and so does
+"""The commands of the heavy suites and of the tools that renew their rows (`make PYTHON=python3 platform-lint
+platform-types` stays light, and so does
 `python3 -I scripts/light_consistency.py platform|web` of `platform-pr-check`, which runs only the fast consistency
 tests of tests/platform/light-consistency.json, pinned by tests/platform/test_light_consistency.py, and
 `make platform-web-check`, the release build checks of the web client in `platform-pr-check`: about a minute, no
@@ -516,7 +507,7 @@ CANCEL_EXPRESSION = (
     "|| github.ref"
 )
 CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
-"""The key of every canceller group, light and heavy: the pushed ref of a feature branch (the trigger `CANCEL_PUSH`
+"""The key of every canceller group: the pushed ref of a feature branch (the trigger `CANCEL_PUSH`
 starts no run for develop, staging, main or the merge queue), or for a closed pull request the ref of its head branch
 in this repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request,
 fork pull request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge`
@@ -617,10 +608,6 @@ def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
     return _matches(include, name)
 
 
-CALL_TRIGGER = {"inputs": ["commit"]}
-"""The call of a heavy suite; the input is the commit of develop that `heavy-results.yml` tests."""
-HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": CALL_TRIGGER}
-"""A heavy suite: by hand, or called by the workflow a person started (`HEAVY_RESULTS_FILE`)."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
@@ -629,14 +616,6 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     **{name: {"workflow_call": {}} for name in CANCEL_LINKS},
-    # by hand only: every heavy suite on one commit of develop, and the pull request with their results
-    "heavy-results.yml": {"workflow_dispatch": {"inputs": ["commit"]}},
-    # by hand only: the heavy test runs a branch touches, or the ones the input names (ADR-2968)
-    DUE_TESTS_FILE: {"workflow_dispatch": {"inputs": ["runs"]}},
-    # its caller names its own commit status, which a repeat of the failed guest tests alone takes off (ADR-3794)
-    "platform-guest-linux.yml": {"workflow_dispatch": {}, "workflow_call": {"inputs": ["commit", "suite"]}},
-    # the volume run of the hub: by hand, with the name of its own branch from the hub, or called by `heavy-results.yml`
-    "platform-hub-volume.yml": {"workflow_dispatch": {"inputs": ["ref"]}, "workflow_call": CALL_TRIGGER},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {
         "pull_request": {"branches": ["staging", "main"], "types": RELEASE_SOURCE_TYPES},
@@ -652,12 +631,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     },
     # by hand only: the heavy results check of the release pull request develop -> staging (ADR-2559)
     HEAVY_CHECK_FILE: {"workflow_dispatch": {}},
-    # by hand also with the test files of a storage comparison
-    "platform-runner.yml": HEAVY_TRIGGER_SET | {"workflow_dispatch": {"inputs": ["storage_comparison"]}},
     "platform-static.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
-    "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
-    "platform-web.yml": HEAVY_TRIGGER_SET,
-    "test.yml": HEAVY_TRIGGER_SET,
 }
 """The complete trigger set of EVERY workflow (`trigger_set`): its events with their branches, ignored branches,
 types, paths, followed workflows, crons and dispatch input names. A new workflow, a new event, a new branch or type,
@@ -747,18 +721,6 @@ def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     return found
 
 
-def _heavy_group_breaches(name: str, data: dict[Any, Any], group: str | None, cancel: Any) -> list[str]:
-    """A heavy suite's group names it in words: in a run `heavy-results.yml` calls, `github.workflow` is the caller's
-    name, which would put all four suites into one group with the caller (a deadlock, and suites that cancel each
-    other); by hand it is the same group as `REF_GROUP`, the one the canceller of its branch joins."""
-    want = f"{data.get('name')}-${{{{ github.ref }}}}"
-    if group != normal(want):
-        return [f"{name}: concurrency group is not {want}"]
-    if cancel is not True:
-        return [f"{name}: concurrency without cancel-in-progress: true"]
-    return []
-
-
 def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
     """K and E: the group and the cancel of every workflow."""
     concurrency = data.get("concurrency")
@@ -775,8 +737,6 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow's group changed")
         elif pinned is not None and cancel is not False:
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
-    elif name in HEAVY_SUITES:
-        found += _heavy_group_breaches(name, data, group, cancel)
     elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         if name in LIGHT_FILES:
@@ -1023,7 +983,7 @@ TESTING_SENTENCES = (
     "is a draft or has a merge conflict, since the light jobs check no draft and no label "
     "([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).",
     "The heavy suites (`test`, `platform-runner` with `platform-guest-linux`, `platform-web`, `platform-web-e2e`, "
-    "`platform-hub-volume`) run only on an explicit manual start",
+    "`platform-hub-volume`) never run in the CI, neither by themselves nor on a person's order",
     # the reviews of this repository are records: the hub dispatches on the record, the gate on a comment
     "dispatch by the hub on the Review 1 record of the head, or by the gate `ci after review 1` on its Review 1 "
     "comment, only for an open PR of this repository into `develop` (inputs",
@@ -1080,6 +1040,9 @@ TESTING_WRONG = (
     "so a person sets `ci`, which starts the real run that decides the merge",
     "its `pull_request` run ends `skipped`",
     "PR to `develop`, `staging` or `main` that changes",
+    # ADR-4554: no heavy suite runs in the CI, on an order either
+    "run only on an explicit manual start",
+    "A manual run of `platform-runner`",
     "`platform-review-hold.yml` and its signal are gone",
     "a pull request has up to two such groups",
     # ADR-871 phase 3: no guard sets Ready or approves held runs here any more
@@ -1191,7 +1154,7 @@ def test_only_the_close_of_a_release_pull_request_starts_no_canceller_run(base: 
 
 
 def test_no_target_runs_in_the_group_of_a_release_pull_request_s_close() -> None:
-    """Why leaving out the close of a release pull request loses no cancellation: no light workflow or heavy suite runs
+    """Why leaving out the close of a release pull request loses no cancellation: no light workflow runs
     on `pull_request`, so none of their runs is keyed `refs/pull/<n>/merge`."""
     workflows = committed()
     for target in sorted(CANCEL_TARGETS):
@@ -1258,8 +1221,7 @@ def test_the_push_filter_model_refuses_what_it_does_not_cover(pattern: str) -> N
 @pytest.mark.parametrize("name", sorted(CANCEL_TARGETS))
 def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> None:
     """No canceller job keeps a group of its own for a push of develop, staging or main any more: such a push starts
-    no run, so a heavy suite a person started there goes on; a newer manual run of the same suite still replaces its
-    older run. The newer push run of a light workflow cancels the older one itself, by its own group, on develop too."""
+    no run. The newer push run of a light workflow cancels the older one itself, by its own group, on develop too."""
     workflows = committed()
     on = triggers(workflows[CANCEL_FILE])
     for branch in sorted(BRANCHES):
@@ -1269,8 +1231,8 @@ def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> Non
     assert workflows[name]["concurrency"]["cancel-in-progress"] is True
 
 
-@pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
-def test_a_push_of_a_feature_branch_cancels_a_heavy_suite_started_there(name: str) -> None:
+@pytest.mark.parametrize("name", sorted(CANCEL_TARGETS))
+def test_a_push_of_a_feature_branch_cancels_a_light_run_dispatched_there(name: str) -> None:
     workflows = committed()
     push = _run_on("refs/heads/feature", "push")
     dispatched = evaluate(_resolved_group(workflows[name]) or "", _run_on("refs/heads/feature", "workflow_dispatch"))
@@ -1278,8 +1240,8 @@ def test_a_push_of_a_feature_branch_cancels_a_heavy_suite_started_there(name: st
 
 
 def test_no_two_targets_share_a_canceller_group() -> None:
-    """One group per target: a heavy suite a person started is never cancelled by the start of another suite or of a
-    light check, only by a newer commit, the close of its pull request or a newer manual run of the same suite."""
+    """One group per target: a light run is never cancelled by the start of the other light workflow, only by a newer
+    commit, the close of its pull request or a newer run of the same workflow."""
     workflows = committed()
     for event in (_run_on("refs/heads/feature", "push"), _closed(11, "feature", "develop")):
         groups = [evaluate(canceller_group(workflows, target), event) for target in sorted(CANCEL_TARGETS)]
@@ -1370,7 +1332,7 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         found.append(f"{name}: canceller with a workflow-level group (one run would cancel only one target)")
     jobs = data.get("jobs") or {}
     for job_name in sorted(set(jobs) - {CANCEL_JOB}):
-        found.append(f"{name}/{job_name}: cancels {job_name}, which is no light workflow or heavy suite")
+        found.append(f"{name}/{job_name}: cancels {job_name}, which is no light workflow")
     job = jobs.get(CANCEL_JOB)
     target = CANCEL_LINKS.get(name, CANCEL_CHAIN[0])
     if not isinstance(job, dict):
@@ -1480,8 +1442,6 @@ def _step_breaches(where: str, step: dict[str, Any], *, kind: str, name: str, au
         found.append(f"{where}: a step starts another workflow run")
     if "/.github/workflows/" in uses and not _light_workflow(uses):
         found.append(f"{where}: a step uses the workflow {uses}")
-    if HEAVY_COMMAND.search(run):
-        found.append(f"{where}: a step runs a heavy suite's command")
     if kind == "deploy":
         return found
     if DOCKER.search(run) or DOCKER_USES.search(uses) or uses.startswith("./.github/actions/docker"):
@@ -1721,30 +1681,27 @@ def example_breaches(name: str, data: dict[Any, Any]) -> list[str]:
 def _job_group_breaches(name: str, where: str, job: dict[str, Any]) -> list[str]:
     """The rule K on the job level: the workflow's group decides what a newer commit cancels, and a job's own group
     would keep the older run. Only the jobs of the canceller's links have one each, exactly their target's group
-    (`_canceller_job_breaches`, ADR-957), and the jobs of the heavy suites, which share the one runner of their
-    branch. The job `cancelled` of a suite tests nothing: it posts one status and would keep it back behind a heavy
-    run."""
-    if where == f"{name}/{dispatch_status.CANCELLED_JOB}":
-        return [f"{where}: the status of a cancelled run waits in a group"] if "concurrency" in job else []
-    if name in BY_ORDER:
-        return _heavy_runner_breaches(where, job, HEAVY_RUNNER)
+    (`_canceller_job_breaches`, ADR-957)."""
     if "concurrency" in job and name not in CANCEL_LINKS:
         return [f"{where}: job-level concurrency"]
     return []
 
 
-def _heavy_runner_breaches(where: str, job: dict[str, Any], group: dict[str, str]) -> list[str]:
-    """At most one hosted runner per pull request for all heavy suites together: every job that takes a runner waits in
-    the group of its branch, and a matrix hands in one job at a time, so its jobs never fill the queue of 100."""
+def _heavy_breaches(where: str, job: dict[str, Any]) -> list[str]:
+    """H, ADR-4554: no job of any workflow - on an event, called or started by hand alike - runs, calls or dispatches a
+    heavy suite. A workflow under a new name is found by its commands, and by the allowlist of the trigger sets."""
     found: list[str] = []
-    if "uses" in job:
-        # the calling job would hold the group its own called jobs wait for
-        if "concurrency" in job:
-            found.append(f"{where}: a calling job in a concurrency group waits for itself")
-    elif job.get("concurrency") != group:
-        found.append(f"{where}: not in the group of the one heavy runner of its branch")
-    if "strategy" in job and job["strategy"].get("max-parallel") != 1:
-        found.append(f"{where}: a matrix without max-parallel 1")
+    called = _workflow_file(str(job.get("uses") or ""))
+    if called in HEAVY_REMOVED:
+        found.append(f"{where}: calls the heavy suite {called}")
+    for step in job.get("steps") or []:
+        run, uses = str(step.get("run") or ""), _workflow_file(str(step.get("uses") or ""))
+        if HEAVY_COMMAND.search(run):
+            found.append(f"{where}: a step runs a heavy suite's command")
+        if uses in HEAVY_REMOVED:
+            found.append(f"{where}: calls the heavy suite {uses}")
+        if STARTS.search(run):
+            found += [f"{where}: starts the heavy suite {file}" for file in sorted(HEAVY_REMOVED) if file in run]
     return found
 
 
@@ -1779,6 +1736,7 @@ def _job_breaches(name: str, job_name: str, job: dict[str, Any], on: dict[str, A
         for step in job.get("steps") or []:
             found += _step_breaches(where, step, kind=kind, name=name, automatic=automatic)
     found += _job_group_breaches(name, where, job)
+    found += _heavy_breaches(where, job)
     # c) the exact light gate on every light job
     if light:
         found += _light_job_breaches(where, job, condition)
@@ -1826,6 +1784,8 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
         found.append(f"{GATE_FILE}: the gate is missing")
     for name in sorted(set(GUARD_REMOVED) & set(workflows)):
         found.append(f"{name}: the A38 guard workflows are removed (ADR-871 phase 3); the approval gate judges A38")
+    for name in sorted(HEAVY_REMOVED & set(workflows)):
+        found.append(f"{name}: a workflow of a heavy suite is back; no heavy suite runs in the CI (ADR-4554)")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
         if name in CONTROL:
@@ -2043,33 +2003,36 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
-    assert allowlisted | BY_ORDER | {HEAVY_CHECK_FILE} <= names
+    allowlisted = LIGHT_FILES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE, HEAVY_CHECK_FILE}
+    assert allowlisted == names
 
 
-def test_only_an_order_of_a_person_starts_a_heavy_suite() -> None:
-    """ADR-2559: by hand, or called by `heavy-results.yml`, which starts only by hand as well. No other workflow calls
-    one, and no step of any workflow dispatches one."""
+def test_no_workflow_runs_calls_or_starts_a_heavy_suite() -> None:
+    """ADR-4554: heavy tests never run in the CI, neither by themselves nor on a person's order. None of the removed
+    workflows is left, and no job of any workflow runs, calls or dispatches a heavy suite."""
     workflows = committed()
-    for name in sorted(BY_ORDER):
-        assert set(triggers(workflows[name])) <= MANUAL, name
-    called: dict[str, set[str]] = {}
+    assert not HEAVY_REMOVED & set(workflows)
     for name, data in workflows.items():
         for job_name, job in data["jobs"].items():
-            file = _workflow_file(str(job.get("uses") or ""))
-            if file in CALLED_SUITES:
-                called.setdefault(name, set()).add(file)
-            for step in job.get("steps") or []:
-                run = str(step.get("run") or "")
-                named = [file for file in BY_ORDER if file in run]
-                assert not (named and STARTS.search(run)), (name, job_name)
-    assert called == {
-        HEAVY_RESULTS_FILE: CALLED_SUITES - {"platform-guest-linux.yml"},
-        "platform-runner.yml": {"platform-guest-linux.yml"},
-    }
+            assert _heavy_breaches(f"{name}/{job_name}", job) == []
 
 
-@pytest.mark.parametrize("suite", sorted(CALLED_SUITES))
+@pytest.mark.parametrize("name", [*sorted(HEAVY_REMOVED), "nightly-tests.yml"])
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_call", "push", "schedule"])
+def test_a_workflow_with_a_heavy_suite_added_again_is_a_breach(name: str, event: str) -> None:
+    """Whatever starts it - a person by hand, another workflow, a push or a schedule - and whatever it is called."""
+    workflows = committed()
+    steps = [{"run": "python -m pytest -n 4"}]
+    jobs = {"suite": {"runs-on": "ubuntu-latest", "steps": steps}}
+    workflows[name] = {True: {event: None}, "name": "x", "jobs": jobs}
+    found = violations(workflows)
+    assert f"{name}/suite: a step runs a heavy suite's command" in found
+    assert any(line.startswith(f"{name}: trigger set not allowlisted") for line in found)
+    back = f"{name}: a workflow of a heavy suite is back; no heavy suite runs in the CI (ADR-4554)"
+    assert (back in found) is (name in HEAVY_REMOVED)
+
+
+@pytest.mark.parametrize("suite", sorted(HEAVY_REMOVED))
 @pytest.mark.parametrize("name", sorted(CONTROL | LIGHT_FILES | {GATE_FILE}))
 def test_an_automatic_workflow_that_starts_a_heavy_suite_is_a_breach(name: str, suite: str) -> None:
     """A call and a dispatch alike, in every workflow that an event starts."""
@@ -2088,7 +2051,8 @@ def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
     config = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     ignored = set(config["lifecycle"]["ignored_workflows"])
     # the six cancellers of a branch created before ADR-957 still run on its heads until it takes develop
-    old = [f"ci-cancel-{target}" for target in sorted(CANCEL_TARGETS)]
+    names = ("test", "platform-runner", "platform-web", "platform-web-e2e", "platform-static", "platform-pr-check")
+    old = [f"ci-cancel-{name}.yml" for name in names]
     for name in [GATE_FILE, *sorted(CANCELLERS), *old]:
         assert f".github/workflows/{name}" in ignored, name
 
@@ -2120,7 +2084,7 @@ SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9c
 SETUP_NODE_ACTION = "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce"
 CACHE_RESTORE_ACTION = "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 CACHE_SAVE_ACTION = "actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
-"""The restore and the save half of actions/cache v6.1.0, the commit the heavy workflows pin: each one's `runs` is
+"""The restore and the save half of actions/cache v6.1.0, pinned by its commit: each one's `runs` is
 `main` alone, no `pre` and no `post` (ADR-2775)."""
 LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     # ADR-2775: the static checks run in the part `platform` of platform-pr-check; the job `static` checks out nothing
@@ -2313,7 +2277,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("status", "platform-pr-check.yml"),
             ("check_suite", "platform-release-source.yml"),
             ("check_run", "agent-core-dev.yaml"),
-            ("merge_group", "test.yml"),  # only the two light workflows of QUEUE_FILES run on the queue (ADR-1921)
+            ("merge_group", HEAVY_CHECK_FILE),  # only the light workflows of QUEUE_FILES run on the queue (ADR-1921)
             ("repository_dispatch", "auto-release-pr.yaml"),
             ("deployment_status", "ci-after-review-1.yml"),
         )
@@ -2378,30 +2342,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
-        "D-heavy-suite-pushed",
-        "platform-web.yml",
-        lambda d: d[True].update({"push": {"branches": ["staging"]}}),
-        "trigger set changed",
-    ),
-    (
-        "D-heavy-results-on-a-schedule",
-        HEAVY_RESULTS_FILE,
-        lambda d: d[True].update({"schedule": [{"cron": "0 3 * * *"}]}),
-        "trigger set changed",
-    ),
-    (
-        "D-heavy-results-on-develop",
-        HEAVY_RESULTS_FILE,
-        lambda d: d[True].update({"push": {"branches": ["develop"]}}),
-        "trigger set changed",
-    ),
-    (
-        "D-heavy-results-on-pull-request",
-        HEAVY_RESULTS_FILE,
-        lambda d: d[True].update({"pull_request": {"branches": ["main"]}}),
-        "trigger set changed",
-    ),
-    (
         "D-heavy-check-on-pull-request",
         HEAVY_CHECK_FILE,
         lambda d: d[True].update({"pull_request": {"branches": ["staging"]}}),
@@ -2424,12 +2364,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         RELEASE_GATE_FILE,
         lambda d: d[True].update({"schedule": [{"cron": "*/15 * * * *"}]}),
         "trigger set changed",
-    ),
-    (
-        "K-heavy-group-of-the-caller",
-        "test.yml",
-        lambda d: d["concurrency"].update({"group": REF_GROUP}),
-        "concurrency group is not",
     ),
     (
         "D-release-source-into-develop-too",
@@ -2746,12 +2680,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "platform-static-${{ github.sha }}"}),
         "canceller group",
     ),
-    (
-        "X-heavy-group-differs",
-        link("test.yml"),
-        lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
-        "canceller group",
-    ),
     # the push-only guard of the former key is redundant since the trigger leaves those pushes out: one key for all
     *[
         (
@@ -2760,20 +2688,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             lambda d, job=job: d["jobs"][CANCEL_JOB]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
             "canceller group",
         )
-        for job in (
-            "platform-static",
-            "platform-pr-check",
-            "test",
-            "platform-runner",
-            "platform-web",
-            "platform-web-e2e",
-        )
+        for job in ("platform-static", "platform-pr-check")
     ],
     (
         "X-two-targets-share-a-group",
-        link("platform-web-e2e.yml"),
+        link("platform-pr-check.yml"),
         lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
-            {"group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("platform-web-e2e-", "platform-web-", 1)}
+            group=d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace("platform-pr-check-", "platform-static-", 1)
         ),
         "canceller group",
     ),
@@ -2785,7 +2706,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-no-group",
-        link("platform-runner.yml"),
+        link("platform-static.yml"),
         lambda d: d["jobs"][CANCEL_JOB].pop("concurrency"),
         "without cancel-in-progress",
     ),
@@ -2797,13 +2718,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-target-missing",
-        link("platform-web.yml"),
-        lambda d: d["jobs"][CANCEL_JOB].update({"uses": f"./.github/workflows/{link('platform-static.yml')}"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": CANCEL_USES}),
         "canceller job runs",
     ),
     (
         "X-link-without-its-job",
-        link("platform-web-e2e.yml"),
+        link("platform-pr-check.yml"),
         lambda d: d["jobs"].pop(CANCEL_JOB),
         "has no canceller job",
     ),
@@ -2821,7 +2742,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-link-on-push",
-        link("test.yml"),
+        link("platform-static.yml"),
         lambda d: d[True].update({"push": None}),
         "is not workflow_call alone",
     ),
@@ -2829,18 +2750,18 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "X-unknown-target",
         CANCEL_FILE,
         lambda d: d["jobs"].update({"lint": dict(d["jobs"][CANCEL_JOB])}),
-        "which is no light workflow or heavy suite",
+        "which is no light workflow",
     ),
     (
         "X-job-runs-on-a-runner",
-        link("test.yml"),
+        link("platform-static.yml"),
         lambda d: d["jobs"][CANCEL_JOB].update({"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}),
         "canceller job runs",
     ),
     (
         "X-job-calls-another-workflow",
-        link("platform-runner.yml"),
-        lambda d: d["jobs"][CANCEL_JOB].update({"uses": "./.github/workflows/platform-runner.yml"}),
+        link("platform-static.yml"),
+        lambda d: d["jobs"][CANCEL_JOB].update({"uses": "./.github/workflows/platform-static.yml"}),
         "canceller job runs",
     ),
     (
@@ -2887,7 +2808,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-other-name",
-        link("platform-web.yml"),
+        link("platform-pr-check.yml"),
         lambda d: d["jobs"][CANCEL_JOB].update({"name": "test"}),
         "canceller job name",
     ),
@@ -2905,7 +2826,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # the canceller's trigger is every branch but exactly develop, staging, main and the merge queue's
     # `gh-readonly-queue/**` (ADR-957 addendum, ADR-1458): a push of a long-lived branch would show cancel checks and,
-    # with the simplified key, cancel the light push run or a heavy suite there; a queue push would cancel the queue's
+    # with the simplified key, cancel the light push run there; a queue push would cancel the queue's
     # check; a tag or a narrower filter would change which feature pushes cancel
     *[
         (
@@ -2988,7 +2909,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ),
             "canceller group",
         )
-        for job in ("platform-pr-check", "test")
+        for job in ("platform-pr-check", "platform-static")
     ],
     *[
         (
@@ -3004,7 +2925,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ),
             "canceller group",
         )
-        for job in ("platform-static", "platform-runner")
+        for job in ("platform-static", "platform-pr-check")
     ],
     # D3) the race of a moved head fails closed
     (
@@ -3441,7 +3362,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "X-closed-fork-joins-a-branch",
-        link("platform-runner.yml"),
+        link("platform-static.yml"),
         lambda d: d["jobs"][CANCEL_JOB]["concurrency"].update(
             {
                 "group": d["jobs"][CANCEL_JOB]["concurrency"]["group"].replace(
@@ -3491,14 +3412,14 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}),
         "got a concurrency group",
     ),
-    # a) a heavy job on a pull request or a push
+    # a) a job a person starts by hand, on a pull request or a push
     (
-        "a-heavy-on-pr",
-        "test.yml",
+        "a-check-by-hand-on-pr",
+        HEAVY_CHECK_FILE,
         lambda d: d.update({True: {"pull_request": {"branches": ["main"], "types": RELEASE_TYPES}}}),
         "is not LIGHT",
     ),
-    ("a-heavy-on-push", "platform-runner.yml", lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
+    ("a-check-by-hand-on-push", HEAVY_CHECK_FILE, lambda d: d.update({True: {"push": None}}), "is not LIGHT"),
     # b) a service, a Docker build or a browser in a light job
     ("b-service", "platform-static.yml", lambda d: d["jobs"]["static"].update({"services": {"db": {}}}), "services"),
     ("b-docker", "platform-static.yml", lambda d: _step(d["jobs"]["static"], {"run": "docker build ."}), "Docker"),
@@ -3649,6 +3570,47 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         ),
         "calls the workflow",
     ),
+    # H) no heavy suite in any workflow, in one that starts only by hand neither (ADR-4554)
+    *[
+        (
+            f"H-by-hand-{command.replace(' ', '-')}",
+            HEAVY_CHECK_FILE,
+            lambda d, command=command: _step(d["jobs"]["check"], {"run": command}),
+            "heavy suite's command",
+        )
+        for command in (
+            "python -m pytest tests/platform/hub",
+            "python3 scripts/due_tests.py run 'hub/tasks'",
+            "bash scripts/measuring_setup.sh",
+            "coverage run -m unittest",
+            "make platform-volume",
+            "make PYTHON=python3 platform-web",
+            "make launcher-check",
+            "npx playwright test",
+            "npm run 'test'",
+            "npm run -s test",
+            "npm --prefix web run test",
+            "npx jest",
+        )
+    ],
+    (
+        "H-by-hand-calls-a-suite",
+        HEAVY_CHECK_FILE,
+        lambda d: d["jobs"].update({"suite": {"uses": "./.github/workflows/platform-web.yml"}}),
+        "calls the heavy suite platform-web.yml",
+    ),
+    (
+        "H-by-hand-dispatches-a-suite",
+        HEAVY_CHECK_FILE,
+        lambda d: _step(d["jobs"]["check"], {"run": "gh workflow run platform-runner.yml --ref develop"}),
+        "starts the heavy suite platform-runner.yml",
+    ),
+    (
+        "H-deploy-runs-a-suite",
+        "agent-core-dev.yaml",
+        lambda d: _step(next(iter(d["jobs"].values())), {"run": "npx vitest run"}),
+        "heavy suite's command",
+    ),
     # K) exact groups
     (
         "K-release-source-gets-a-group",
@@ -3677,9 +3639,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "concurrency group is not",
     ),
     (
-        "K-heavy-group",
-        "platform-web.yml",
-        lambda d: d["concurrency"].update({"group": "platform-web-${{ github.sha }}"}),
+        "K-group-of-a-check-by-hand",
+        HEAVY_CHECK_FILE,
+        lambda d: d.update({"concurrency": {"group": "x-${{ github.sha }}", "cancel-in-progress": True}}),
         "concurrency group is not",
     ),
     ("K-no-cancel", "platform-static.yml", lambda d: d["concurrency"].update({"cancel-in-progress": False}), "cancel"),
@@ -3706,66 +3668,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "platform-static.yml",
         lambda d: d["jobs"]["static"].update({"concurrency": {"group": "static", "cancel-in-progress": False}}),
         "job-level concurrency",
-    ),
-    (
-        "K-light-job-in-the-heavy-queue",
-        "platform-static.yml",
-        lambda d: d["jobs"]["static"].update({"concurrency": dict(HEAVY_RUNNER)}),
-        "job-level concurrency",
-    ),
-    (
-        "K-heavy-job-without-the-group",
-        "platform-guest-linux.yml",
-        lambda d: d["jobs"]["linux-root"].pop("concurrency"),
-        "not in the group of the one heavy runner",
-    ),
-    (
-        "K-due-tests-without-the-group",
-        DUE_TESTS_FILE,
-        lambda d: d["jobs"]["due-tests"].pop("concurrency"),
-        "not in the group of the one heavy runner",
-    ),
-    (
-        "K-due-tests-beside-an-older-run-of-the-branch",
-        DUE_TESTS_FILE,
-        lambda d: d["concurrency"].update({"cancel-in-progress": False}),
-        "without cancel-in-progress",
-    ),
-    (
-        "D-due-tests-on-pull-request",
-        DUE_TESTS_FILE,
-        lambda d: d[True].update({"pull_request": {"branches": ["develop"]}}),
-        "trigger set changed",
-    ),
-    (
-        "K-heavy-job-that-cancels-a-waiting-one",
-        HEAVY_RESULTS_FILE,
-        lambda d: d["jobs"]["enter"]["concurrency"].pop("queue"),
-        "not in the group of the one heavy runner",
-    ),
-    (
-        "K-heavy-job-in-a-group-of-its-own",
-        "platform-hub-volume.yml",
-        lambda d: next(iter(d["jobs"].values()))["concurrency"].update({"group": "heavy-runner-${{ inputs.ref }}"}),
-        "not in the group of the one heavy runner",
-    ),
-    (
-        "K-calling-job-in-the-group-of-its-jobs",
-        HEAVY_RESULTS_FILE,
-        lambda d: d["jobs"]["test"].update({"concurrency": dict(HEAVY_RUNNER)}),
-        "waits for itself",
-    ),
-    (
-        "K-status-of-a-cancelled-run-in-the-heavy-queue",
-        "test.yml",
-        lambda d: d["jobs"]["cancelled"].update({"concurrency": dict(HEAVY_RUNNER)}),
-        "waits in a group",
-    ),
-    (
-        "K-heavy-matrix-side-by-side",
-        "test.yml",
-        lambda d: next(job for job in d["jobs"].values() if "strategy" in job)["strategy"].update({"max-parallel": 2}),
-        "a matrix without max-parallel 1",
     ),
     # P) the control workflows are pinned
     (
@@ -6390,10 +6292,11 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
         "head;",
         "(3) then only the light checks start automatically, a draft only with the label `ci`.",
-        "(4) heavy suites never start automatically, only by hand",
+        "(4) no heavy suite runs in the CI, neither by itself nor on an order: the heavy runs happen outside it, and "
+        "the CI only checks their rows",
         "(5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per "
         "push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its "
-        "runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end;",
+        "runs the same way;",
         "The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, "
         "`staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and "
         "keep their light checks without a Review 1 comment.",
@@ -6417,20 +6320,19 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
         "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
         "or a forced push to a commit with the same tree).",
-        "A heavy suite a person started by hand on develop, staging or main runs to its end: a newer commit of that "
-        "branch does not cancel it, and the suite reports on the commit it started on.",
+        "never run in the CI, neither by themselves nor on a person's order",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
         "who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, "
         "or by an allowlisted platform App,",
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
-        "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
-        "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
+        "Then only the light checks start automatically (a draft only with the label `ci`); no heavy suite runs in the "
+        "CI, neither by itself nor on an order (ADR-4554).",
+        "A newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
         "section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push "
-        "to a "
-        "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
-        "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
+        "to a branch created before this rule, a push that changes no file); the deploy workflows keep their "
+        "serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a "
         "measuring run wrote gets them from the hub without a review "
         "([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).",
@@ -6442,8 +6344,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
-one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
+the gate, a new commit voids it, a draft also needs `ci`, no heavy suite runs in the CI, a newer commit cancels the
+older one apart from the five cases of the cancellers' limits, and the release pull requests and the pull request of a
 measuring run (ADR-2852) are the two exceptions to the Review 1 hold."""
 EXCEPTION_WRONG = (
     "The only exception: the bot-opened",
@@ -6683,13 +6585,13 @@ OLD_BRANCH_CLOSE_WRONG = (
     "starts no workflow for that commit",
 )
 """Review 1 at 6d03e219: the base groups of a run started by hand on an older branch are the ones the close's
-cancellers join (`test-refs/heads/<branch>`, `platform-static-refs/heads/<branch>`), so the close does cancel it; a skip
+cancellers join (`platform-static-refs/heads/<branch>`), so the close does cancel it; a skip
 instruction skips only `push` and `pull_request` workflows."""
 
 
 def test_the_base_groups_of_a_run_started_by_hand_are_the_close_canceller_s() -> None:
     """Evidence for the corrected limit: every target's group on a branch is `<workflow name>-<ref>` (the base files
-    key the light workflows by `github.event.pull_request.number || github.ref`, the heavy suites by `github.ref`; a
+    key the light workflows by `github.event.pull_request.number || github.ref`; a
     dispatch has no pull request number), and the canceller of a close keys a same-repository branch by
     `refs/heads/<head_ref>`, so both name `<workflow name>-refs/heads/<branch>`."""
     workflows = committed()
@@ -6761,14 +6663,12 @@ def test_the_docs_forbid_skip_markers(relative: str) -> None:
 
 GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
 """Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
-HEAVY_CANCEL_RULE = (
+LONG_LIVED_CANCEL_RULE = (
     "A push to develop, staging or main starts no canceller run (its trigger leaves out exactly these three branches "
     "and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing "
-    "through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a "
-    "person started there runs to its end and reports on the commit it started on."
+    "through a canceller, because the push runs of these branches are the light checks themselves"
 )
-"""Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
-push there (ADR-957, addenda): since the second addendum the trigger leaves those pushes out."""
+"""Review 1 pass 7 (2) and the second addendum of ADR-957: the trigger leaves those pushes out."""
 LIGHT_PUSH_REPLACE_RULE = (
     "New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, "
     "through the light workflow's own group. Only the release head's own results count, and a cancelled run is no "
@@ -6812,8 +6712,8 @@ def test_the_docs_state_that_only_release_pull_request_runs_start_the_guard(rela
 
 
 @pytest.mark.parametrize("relative", ["docs/platform/adr/902-no-ci-before-review-1.md", "CONTRIBUTING.md"])
-def test_the_docs_state_the_heavy_cancellers_and_the_conflict_exception(relative: str) -> None:
-    assert normal(HEAVY_CANCEL_RULE) in _doc(relative)
+def test_the_docs_state_what_a_long_lived_branch_and_a_conflicted_close_cancel(relative: str) -> None:
+    assert normal(LONG_LIVED_CANCEL_RULE) in _doc(relative)
     assert normal(LIGHT_PUSH_REPLACE_RULE) in _doc(relative)
     assert normal(CONFLICT_CLOSE_RULE) in _doc(relative)
 
@@ -6878,7 +6778,7 @@ def test_a_feature_push_starts_one_canceller_run_without_a_runner() -> None:
 
 def test_the_canceller_lists_one_check_through_its_chain() -> None:
     """ADR-957, addendum "One canceller row": the canceller's run follows one chain of calls from `ci-cancel.yml`
-    through one link per target, heavy suites first, to `ci-cancel-nothing.yml`; only that skipped job lists a check, so
+    through one link per target to `ci-cancel-nothing.yml`; only that skipped job lists a check, so
     a head shows one canceller row (shown on #2526 at 1bc6fda0) instead of one per target, and the chain stays within
     the ten workflows GitHub nests."""
     workflows = committed()
@@ -6890,16 +6790,12 @@ def test_the_canceller_lists_one_check_through_its_chain() -> None:
             order.append(CANCEL_LINKS[name])
         name = job["uses"].removeprefix("./.github/workflows/")
     assert order == list(CANCEL_CHAIN)
-    assert [target for target in order if target in HEAVY_SUITES] == order[: len(HEAVY_SUITES)]
     assert len(rows) + 1 <= 10
     leaves = list(workflows[CANCEL_NOTHING]["jobs"].values())
     assert len(leaves) == 1
     assert leaves[0]["if"] is False
     row = " / ".join([*rows, leaves[0]["name"]])
-    assert row == (
-        "cancel older runs / test / platform-runner / platform-web / platform-web-e2e / platform-static / "
-        "platform-pr-check / nothing to run"
-    )
+    assert row == "cancel older runs / platform-static / platform-pr-check / nothing to run"
 
 
 GATE_PIN_RULE = (
@@ -7346,15 +7242,11 @@ def test_the_gate_documents_the_order_and_has_no_label_trigger() -> None:
 # --- .agent/ci.json ------------------------------------------------------------------------------------------------
 
 
-def test_every_check_of_the_definition_names_its_kind() -> None:
+def test_every_check_of_the_definition_names_its_kind_and_is_light() -> None:
+    """The CI runs no heavy check, on nobody's order: the definition names none."""
     raw = (ROOT / ".agent" / "ci.json").read_bytes()
-    for item in json.loads(raw)["checks"]:
-        assert item.get("kind") in (LIGHT, HEAVY), item["name"]
-    kinds = {check.name: check.kind for check in parse(raw)}
-    assert kinds["platform"] == HEAVY
-    assert kinds["legacy"] == HEAVY
-    assert kinds["web"] == HEAVY  # 4 to 7 minutes on GitHub's runners: borderline is heavy (ADR-889)
-    assert kinds["static"] == LIGHT
+    assert {item["name"]: item.get("kind") for item in json.loads(raw)["checks"]} == {"static": LIGHT}
+    assert {check.name: check.kind for check in parse(raw)} == {"static": LIGHT}
 
 
 # The release build checks of the web client before a merge (#1268). `npm run build:check` (reproducible build,
@@ -7363,8 +7255,9 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # the required light check `platform-pr-check`, which the gate dispatches for every pull request, now runs the release
 # build checks after its web checks when the change touches what that build reads, and every dispatch on develop or
 # main and every run of the merge queue of develop (ADR-1458) runs them. A push skips the part's steps, and so does a
-# dispatch on staging, which runs what the push run of staging runs (`ALONE_RULE`): the job `web` of platform-web.yml
-# runs the same commands on develop, and the release into main requires its fresh pass (ADR-2559). The job itself never
+# dispatch on staging, which runs what the push run of staging runs (`ALONE_RULE`): the heavy run `web/build lint and
+# types` runs the same commands on develop, outside the CI (ADR-4554), and the release into main requires its fresh pass
+# (ADR-2559). The job itself never
 # stands skipped (`NEED_CONDITION`).
 
 PARTS_JOBS = {"platform": "platform tests", "web": "web checks and release build"}
@@ -7387,7 +7280,7 @@ ALONE_RULE = [
 """The lines of the deciding step of the part `web` (`NEED_STEP`) that say which runs have the platform
 tests alone: a push of develop, staging or main (ADR-1998), and a dispatch on exactly `refs/heads/staging` (amendment of
 2026-12-24). A person starts that dispatch for a staging head whose push run did not end green, and the release gate
-counts it as the head's `check`; the gate requires a fresh pass of the jobs of platform-web.yml on develop, which run
+counts it as the head's `check`; the gate requires a fresh pass of the three heavy web runs on develop, which run
 the commands of the parts left out, before main (ADR-2559, tests/platform/test_release_gate.py). A dispatch on
 develop or main, like a feature run and the merge queue, runs every part. bash compares with
 case, so a dispatch on a branch `Staging` runs every part (tests/platform/test_light_consistency.py runs the step)."""
@@ -7402,11 +7295,11 @@ LAUNCHER_STEP_RUN = "make launcher-check"
 and added its 68 to 87 s to the job, which then ran into its limit on a push to staging (run 51534817605) and to main
 (run 51534931486); then a part of the light check of a feature run and of the merge queue, 88 to 120 s on a runner of
 its own (runs 51592347768 and 51547383463). No automatic job runs it any more (ADR-1998, amendment on runners of their
-own): the job `e2e static` of platform-web.yml, a heavy suite started by hand, runs it, and its row of
-docs/platform/test-results.csv documents the last result (tests/platform/test_release_gate.py). A broken launcher is
-no longer seen on a pull request."""
+own), and no workflow at all (ADR-4554): the heavy run `web/static checks of the end-to-end tests` runs it, and its row
+of docs/platform/test-results.csv documents the last result (tests/platform/test_release_gate.py). A broken launcher
+is no longer seen on a pull request."""
 LAUNCHER_GUARD_RUN = "python3 -I scripts/light_consistency.py launcher"
-"""The guard of tests/platform/launcher that reads the launcher's build, which the job `e2e static` runs right after
+"""The guard of tests/platform/launcher that reads the launcher's build, which the same heavy run starts right after
 the check wrote that build (`run_launcher` of scripts/light_consistency.py). The platform tests of the job `platform`
 skip it (`LAUNCHER_CHECK=skipped`): no light job builds the launcher."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -7526,8 +7419,8 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
     assert "nice" not in step["run"]
     # wherever the release build checks run, the web checks before them changed too, so they ran `npm ci`
     assert all(any(path == own or path.startswith(f"{own}/") for own in WEB_STATIC_PATHS) for path in WEB_CHECK_PATHS)
-    # A push never reaches this step: the part's deciding step skips it (`NEED_CONDITION`), and the job `web` of
-    # platform-web.yml runs the same check in an ordered run of the heavy suites (ADR-2559). So the part keeps no branch
+    # A push never reaches this step: the part's deciding step skips it (`NEED_CONDITION`), and the
+    # heavy run `web/build lint and types` runs the same check outside the CI (ADR-2559). So the part keeps no branch
     # for a push, and every run that reaches it goes to the comparison.
     lines = build.split("\n")
     assert lines[1:5] == ['if unchanged "${paths[@]}"; then', f'  echo "{BUILD_EQUAL.rstrip()}"', "  exit 0", "fi"]
@@ -7547,9 +7440,56 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
 def test_the_web_check_is_light_and_the_other_web_suites_stay_heavy() -> None:
     assert not HEAVY_COMMAND.search("make platform-web-check")
     assert not HEAVY_COMMAND.search(_web_check_step()["run"])
-    for command in ("make platform-web", "make platform-web-e2e", "make platform-web-check platform-web"):
+    for command in ("make platform-web", "make platform-volume", "make platform-web-check platform-web"):
         assert HEAVY_COMMAND.search(command), command
     assert violations(committed()) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm test",
+        "npm t",
+        "npm run test",
+        "npm run 'test'",
+        'npm run "test"',
+        "npm run -s test",
+        "npm run --workspace web test",
+        "npm run test:coverage",
+        "npm --prefix web test",
+        "npm --prefix web run test",
+        "npm --prefix 'web' --silent run-script test",
+        "npm --prefix=web run \\\n  test",
+        "cd web && pnpm run test",
+        "yarn test",
+        "npx jest",
+        "node_modules/.bin/jest --ci",
+        "npx vitest run",
+    ],
+)
+def test_a_test_command_of_a_package_manager_is_heavy_in_every_spelling(command: str) -> None:
+    assert HEAVY_COMMAND.search(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm ci --prefix web",
+        "npm ci --no-audit --no-fund && npm run build:check",
+        "npm --prefix web run build:check",
+        "npm run lint && npm run typecheck",
+        "npm run -s lint",
+        "npm --version\ntest -f web/package.json",
+        "npm ci --prefix web; test -d web/node_modules",
+        "make PYTHON=python3 platform-lint platform-types",
+        "make -j4 --output-sync=target PYTHON=python3 platform-static-web",
+        "make platform-web-check",
+        "python3 -I scripts/light_consistency.py platform",
+        "python3 -I scripts/light_consistency.py web",
+    ],
+)
+def test_a_light_command_is_no_heavy_one(command: str) -> None:
+    assert not HEAVY_COMMAND.search(command)
 
 
 def test_without_the_web_check_step_the_pin_fails() -> None:
@@ -7650,8 +7590,8 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     pinned Python install (ruff, mypy), on a runner of its own. A feature run whose branch changes nothing these checks
     read runs only the Python checks of the E2E harness (`WEB_STATIC_SKIP`,
     `test_the_web_checks_run_for_their_paths_and_fail_closed` runs the part). A push run skips its steps: only light
-    checks run automatically (owner decision of 2026-12-22, ADR-1998), and platform-web.yml runs them in an ordered
-    run of the heavy suites, whose result main requires (ADR-2559). The push run of `static` runs Python lint
+    checks run automatically (owner decision of 2026-12-22, ADR-1998), and the heavy web runs hold them outside
+    the CI, whose results main requires (ADR-2559). The push run of `static` runs Python lint
     and types alone, the same work as on every other event."""
     steps = _pr_check_steps(job="web")
     step = _web_static_step()
@@ -7745,11 +7685,6 @@ def test_without_the_web_static_step_the_pin_fails() -> None:
         _web_static_step(workflows)
 
 
-LAUNCHER_SUITE = ("platform-web.yml", "e2e-static")
-"""The one job that runs the check of the launcher and the guard of its build: `e2e static` of platform-web.yml, a
-heavy suite a person starts by hand (or a run of all heavy suites, heavy-results.yml)."""
-
-
 def _launcher_steps(workflows: dict[str, dict[Any, Any]]) -> list[tuple[str, str, str]]:
     """Every step of every workflow that runs the check of the launcher or the guard of its build, by file, job and
     command."""
@@ -7762,24 +7697,19 @@ def _launcher_steps(workflows: dict[str, dict[Any, Any]]) -> list[tuple[str, str
     ]
 
 
-def test_no_automatic_job_runs_the_launcher_check_and_a_suite_started_by_hand_does() -> None:
-    """ADR-1998, amendment on runners of their own: no automatic job runs the check of the launcher or the guard of its
-    build - not the light check of a pull request, not the merge queue, not a push - so a broken launcher is no longer
-    seen on a pull request. The job `e2e static` of platform-web.yml, which starts only by hand, runs the check and
-    right after it the guard, as plain steps; tests/platform/heavy-suites.json lists both commands for its run, whose
+def test_no_workflow_runs_the_launcher_check_and_a_heavy_run_does() -> None:
+    """ADR-1998, amendment on runners of their own, and ADR-4554: no workflow runs the check of the launcher or the
+    guard of its build - not the light check of a pull request, not the merge queue, not a push, not a start by hand -
+    so a broken launcher is no longer seen on a pull request. The heavy run of the static checks of the end-to-end tests
+    runs the check and right after it the guard (tests/platform/heavy-suites.json lists both commands); its
     row of docs/platform/test-results.csv documents the last result (tests/platform/test_release_gate.py). The part
     `web` of platform-pr-check decides with one merge base for both its checks."""
     workflows = committed()
-    found = _launcher_steps(workflows)
-    assert found == [(*LAUNCHER_SUITE, LAUNCHER_STEP_RUN), (*LAUNCHER_SUITE, LAUNCHER_GUARD_RUN)]
-    assert set(triggers(workflows[LAUNCHER_SUITE[0]])) == {"workflow_dispatch", "workflow_call"}
-    steps = workflows[LAUNCHER_SUITE[0]]["jobs"][LAUNCHER_SUITE[1]]["steps"]
-    check = steps.index({"run": LAUNCHER_STEP_RUN})
-    assert steps[check + 1] == {"run": LAUNCHER_GUARD_RUN}
+    assert _launcher_steps(workflows) == []
     assert LAUNCHER_GUARD_RUN.split()[2:] == ["scripts/light_consistency.py", "launcher"]
     assert light_tool().LAUNCHER_GUARD.startswith("tests/platform/launcher/")
     definition = json.loads((ROOT / "tests" / "platform" / "heavy-suites.json").read_text(encoding="utf-8"))
-    [kind] = [kind for kind in definition["kinds"] if kind["job"] == "e2e static"]
+    [kind] = [kind for kind in definition["kinds"] if LAUNCHER_STEP_RUN in kind["commands"]]
     assert kind["commands"][-2:] == [LAUNCHER_STEP_RUN, LAUNCHER_GUARD_RUN]
     # the part `web`: one decision for both its checks, each over its own paths, and one fetch before the first
     step = _web_check_step()
@@ -7803,7 +7733,7 @@ def test_a_launcher_check_back_in_an_automatic_job_fails_the_pin() -> None:
         workflows = committed()
         workflows["platform-pr-check.yml"]["jobs"]["web"]["steps"].append({"run": command})
         assert ("platform-pr-check.yml", "web", command) in _launcher_steps(workflows)
-        assert len(_launcher_steps(workflows)) == 3
+        assert len(_launcher_steps(workflows)) == 1
 
 
 DISPATCH = "workflow_dispatch"

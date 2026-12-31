@@ -2,7 +2,7 @@
 
 Scope: installing the CI controller next to `agent-runner` on one macOS pool device, creating the GitHub App "agent
 CI" without the platform browser, starting it and checking that the pull requests of a configured repository get their
-commit statuses (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
+commit statuses or check runs (`agent/ci` and/or `agent/<name>`, §9), whichever pool device created them, and that its release pull requests open by themselves ([16 §18](../spec/16-ci-runners.md) with §17.9, §18.6 and
 §18.7).
 Placeholders in angle brackets; nothing here names a device.
 
@@ -11,7 +11,8 @@ Placeholders in angle brackets; nothing here names a device.
 > is a plain, interchangeable VM host; it carries no service, token or configuration of its own.
 > This runbook only
 > serves to update and restart the CI controller that already runs, with its repositories and rules unchanged (section
-> 6), and to remove it (section 8).
+> 6), to let it report check runs instead of commit statuses (section 9, "Check runs instead of statuses"), and to
+> remove it (section 8).
 > Add no repository, release rule, build rule, App key or registry token; section 10
 > does not apply any more.
 
@@ -211,7 +212,7 @@ The controller reads its configuration at its start, so restart it afterwards (`
 
 From then on a pull request from the repository's own `develop` (never a fork, whatever its branch is called) into
 `main` is checked whoever opened it, under the fixed task, and its checks are not held for a Review 1 comment.
-On the pull request of the rule `staging>main` the heavy checks start by themselves as well, once per head (§11, ADR-1929).
+No rule starts a heavy check (§11, [ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
 The log
 shows `ci.head_accepted number=<n> checks=<k> task_id=<fixed task id> rule=release_rule`, the audit an `accepted`
 row with basis `repository_task` and reason `release_rule`.
@@ -444,8 +445,7 @@ Who may read the task reads the page; nobody else.
 - **`/agent-ci run` of an agent:** the command counts only from an account of type `User` with write access to the
   repository (`AppGitHub.orders`); the controller ignores the platform's App and every other bot, and a task's GitHub
   identity without write access (a fork account) as well.
-  This stays: heavy suites start only by a person's hand (ADR-863, ADR-902), the controller cannot tell an agent's
-  `User` account from a person's, and a red check's tail is enough to diagnose it; a light check runs again with the
+  This stays: the controller cannot tell an agent's `User` account from a person's, and a red check's tail is enough to diagnose it; a light check runs again with the
   next head.
   A member runs ended checks of a head again with `agent-platform task ci-rerun` ([ADR-889](../adr/889-one-ci-start-rule.md), amendment of 2026-12-29).
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
@@ -538,11 +538,12 @@ Who may read the task reads the page; nobody else.
   A head whose checks are all heavy shows
   `ci.head_without_started_checks number=<n> heavy=<k> light=1` instead.
   After a manual command (§11):
-  `ci.order number=<n> checks=<k|heavy>`, `ci.checks_added number=<n> checks=<k> heavy=<k>`, then - while Review 1 is
-  missing - nothing more for the heavy checks (their statuses read "waiting for the defect-free Review 1 comment of
+  `ci.order number=<n> checks=<k>`, `ci.checks_added number=<n> checks=<k>`, then - while Review 1 is
+  missing - nothing more for these checks (their statuses read "waiting for the defect-free Review 1 comment of
   this head"; a release rule's pull request, `rule=release_rule`, is not held), then
   `ci.review_found number=<n> source=runner` (posted on this device) or `source=github` (posted on another device) and
-  the start and end lines of the heavy checks.
+  their start and end lines.
+  A command without a name shows `ci.order_dropped number=<n> reason=no_heavy_checks`.
 - The runner's log shows `runner.ci pull_found source=hub task_id=<task> session_id=<session>` for a pull request of
   another device, `runner.ci check_started`, `runner.ci vm_ready` and `runner.ci check_ended`.
 - The audit of the workgroup on agent.dfx.swiss shows `ci.job` rows under the pull request's task with the opaque
@@ -572,7 +573,6 @@ Who may read the task reads the page; nobody else.
 A check whose Review 1 comment is there but that does not start says why in its status and in the aggregate `agent/ci`, with the time since when it waits (UTC); nothing waits silently as a plain "queued".
 `agent_ci_checks_waiting_by_reason{reason}` counts the waiting checks by the same closed codes.
 
-- `queued: another heavy check of this pull request runs since HH:MM UTC` (`heavy`): a pull request has at most one heavy check running at a time; the next one starts when it ended.
 - `queued: no room for a <n>-core CI VM on this device (<reason>) since HH:MM UTC` (`room`): the device's admission keeps the VM; `<reason>` is `cpu`, `memory`, `disk`, `macos` or `turn` of the admission, `slot` (every slot taken) or `image` (no ready image and boundary); without `(<reason>)` the runner is older and answers only whether it fits.
   The check starts on the first tick (10 s) on which the device has room; a check is never moved to another device (ADR-631), so free room elsewhere does not help.
   Look at the device's VMs and its admission in the runner's log.
@@ -610,7 +610,8 @@ settings.
 
 Since #4534 the hub runs the controller itself ([16 §18.1c](../spec/16-ci-runners.md), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P11a and P11b).
 It leads once no device's controller has asked it for starts for 5 minutes, so nobody switches anything on; time in which the hub was down itself does not count.
-A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so both statuses end.
+A controller cut off from the hub for longer than that, but not from GitHub, runs its open heads beside the hub until it reaches the hub again; the hub then brings the heads it took to their end, so the check runs of both end.
+The hub reports check runs without a setting ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)); a commit status goes out only for a name of which one stands on the head already.
 Keep this order; the checks pause for the 5 minutes of step 4 and for nothing else.
 
 1. **Release**: the hub, the central executor and the runner of every device run a release with #4534.
@@ -632,6 +633,8 @@ Keep this order; the checks pause for the 5 minutes of step 4 and for nothing el
 
    No controller follows the checks that still ran there: their VMs go at the end of their time at the latest, and the hub runs the open heads again.
    A head whose checks had ended is checked once more by the hub.
+   Check runs the controller left unfinished are ended by the hub as `cancelled` once it leads: on a head it checks after its own `agent/ci` stands there, on an open head it does not check after an hour.
+   It does so for the repositories it checks itself; for any other one do the last point of section 9 before this step.
 5. **Prove it**, from 5 minutes later on, before anything else goes:
    - an open pull request of a repository the platform checks has `agent/ci` with a time after step 4, and its page shows the checks on any device;
    - `sudo launchctl print system/swiss.dfx.agent-ci` on the device answers that there is no such service;
@@ -649,19 +652,19 @@ The hub falls silent with the first question of the controller.
 
 The controller reports the checks of a head to GitHub as one aggregated status `agent/ci` (spec 16 §18.1 step 6):
 `pending` while a check waits for Review 1, is queued or runs, and "N light not started" while a light check of the
-definition has no run on the head (`Head.unstarted`: a draft without the label `ci` on which a command ran only a heavy
-check), `failure`/`error` as soon as one check ended other than `passed` (the description names it), `success` only
+definition has no run on the head (`Head.unstarted`: a draft without the label `ci` on which a command ran only some of
+them), `failure`/`error` as soon as one check ended other than `passed` (the description names it), `success` only
 once every check that ran passed and every light check of the definition has a run that passed, `error` "superseded by
 a newer head" when the head is superseded while a check was open or while its checks had ended but a light check never
 ran.
-The checks keep running separately, the light ones in parallel and the heavy ones of a pull request one after the other; their detail stays on the platform.
+The checks keep running separately and in parallel; their detail stays on the platform.
 Per repository of the configuration, `statuses` decides what GitHub gets:
 
 | `statuses` | GitHub gets |
 |---|---|
 | `checks` | one status per check, `agent/<name>` (the behaviour before the aggregate) |
 | `both` (default) | `agent/ci` and one status per check |
-| `aggregate` | `agent/ci`, and `agent/<name>` of each heavy check that has a run on the head (ADR-889, §11) |
+| `aggregate` | `agent/ci` alone |
 
 `both` is the default so that nothing that requires an `agent/<name>` context breaks when this version is deployed: it
 adds one status (`agent/ci`) and removes none.
@@ -679,8 +682,8 @@ Preconditions before any repository is switched to `aggregate`:
   checks and, after the end, their counts and the size of their output (no full log, ADR-080 addendum of
   2026-12-12).
   Until then a failed check shows only its name in the description of `agent/ci`.
-- The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
-  that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
+- The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch (a heavy one counts
+  nowhere, ADR-4552) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
   the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7).
   A
   repository switched to `aggregate` therefore passes the gate.
@@ -703,39 +706,116 @@ Then switch a repository to `aggregate` in this order:
 3. Set `"statuses": "aggregate"` on the repository's entry in `/var/agent-ci/config.json` - or run install again with
    `--repository ...,statuses=aggregate` (install writes the whole entry from its options) - and restart the
    controller (`sudo launchctl kickstart -k system/swiss.dfx.agent-ci`).
-   New heads get `agent/ci` and, for each heavy
-   check started by hand, its `agent/<name>` (§11); statuses already on a commit stay there.
+   New heads get `agent/ci` alone; statuses already on a commit stay there.
+
+### Check runs instead of statuses
+
+A commit status has no state for "running", so GitHub draws a running check as the yellow dot of a waiting one.
+With `"reports": "check_runs"` the controller reports check runs of the App instead: queued, running with the turning symbol, and ended with its result ([ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md)).
+Without the key the controller reports statuses, so an update of the controller alone changes nothing.
+The target is `check_runs` for each repository the controller serves, that is for each entry of `repositories` in its configuration.
+`both` keeps the yellow dot beside the check run and is no target.
+The key is for the controller of a device only: where the hub runs the checks itself (section 8.1) it always reports check runs.
+
+The configuration `/var/agent-ci/config.json` exists on the controller's host only and is versioned nowhere, so nothing in a repository shows or changes this setting.
+
+Carry the steps out in this order:
+
+1. **The hub first.**
+   Production runs a release with ADR-4550, whose hub reads the App's check runs beside its statuses.
+   An older hub reads the start of the light checks from the status `agent/ci` alone and would order them again and again.
+2. **Then the controller.**
+   Install a commit with ADR-4550 (section 6, "Update to the next release") and check it ("Check the running commit").
+   An older controller leaves unfinished check runs behind at each restart.
+3. **No branch rule requires a status.**
+   A required check `agent/<name>` or `agent/ci` that is bound to the App is met by its check run as well; one that names another source is changed first.
+4. **Set the key** in each entry of `repositories` of the configuration, as the controller's account, and keep a copy of the file beside it:
+
+   ```json
+   "reports": "check_runs"
+   ```
+
+   With `install` instead, the option is part of the repository's whole entry, so repeat its `statuses=` and `release=`:
+
+   ```sh
+   sudo <program> --config /var/agent-ci/config.json install \
+     --repository 'repo=<owner>/<name>,org=<org id>,wg=<workgroup id>,task=<fixed task id>,session=<its main session id>,statuses=<as before>,reports=check_runs' \
+     --start
+   ```
+5. **Restart** (`install --start` did it already): `sudo launchctl kickstart -k system/swiss.dfx.agent-ci`.
+   Here and in step 2 the controller has to run again within 5 minutes; after a longer silence the hub leads until the controller asks again (section 8.1).
+6. **Verify** on a pull request of DFXswiss/backend whose head was pushed after the restart, while a check runs:
+
+   ```sh
+   gh pr view <n> --repo DFXswiss/backend --json statusCheckRollup \
+     --jq '.statusCheckRollup[] | select((.name // .context) | startswith("agent/")) | [.__typename, .name // .context, .status // .state, .conclusion] | @tsv'
+   ```
+
+   - The running check and `agent/ci` are each a `CheckRun` with `IN_PROGRESS`, a waiting one a `CheckRun` with `QUEUED`.
+   - No `StatusContext` `agent/<name>` or `agent/ci` is `PENDING`.
+   - Each name is listed once, and not as `CANCELLED` while its check runs.
+   - The page of the pull request in a browser shows the turning symbol at the running check.
+   - After the end, each is `COMPLETED` with its result, and the head's light checks were ordered once only.
+   - The result of each name is that of its newest check run, the one with the highest ID, also where an older one ended later:
+
+     ```sh
+     gh api 'repos/DFXswiss/backend/commits/<sha>/check-runs?filter=all&per_page=100' \
+       --jq '[.check_runs[] | select(.name | startswith("agent/"))] | group_by(.name)[] | max_by(.id) | [.name, .id, .status, .conclusion] | @tsv'
+     ```
+
+     A name whose newest run here is `success` but that the page shows as `CANCELLED` had the end of its replaced run taken late.
+     The hub counts the newest run then (ADR-4550, "What the hub reads"); only GitHub's page is wrong, until the next push.
+
+What to expect and to look for:
+
+- **A head from before the change** keeps its statuses, which nobody can delete.
+  The controller keeps them up to date beside the check runs, so the yellow dot stays there until the check ends or the next push.
+- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository, and the result went out as a status.
+  The installation needs Checks: Read and write (section 5, and ADR-871 section 10); the check runs come back by themselves after that.
+- **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
+- **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
+  Look at the space and the rights of the spool.
+  Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
+  That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
+  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
+- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
+- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
+- **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
+  It holds no merge.
+- **Back to statuses:** set `"reports": "statuses"` and restart.
+  The controller posts statuses again.
+  On a commit that has a check run already it keeps that run up to date beside the status, so nothing cancelled is left behind; the next push has statuses alone.
+- **Before a repository is taken out of the configuration, or the controller is uninstalled**, set it back to `statuses`, restart and wait for one poll.
+  Otherwise its unfinished check runs stay until the hub leads and ends them (section 8.1), and in a repository the hub does not check until GitHub ends them after 14 days.
 
 ## 10. A public repository whose suites run on the platform CI (ADR-817, ADR-863)
 
 `DFXswiss/agent` can let the platform CI check the heads of its pull requests: its `.agent/ci.json` runs
 `scripts/agent_ci_check.py`.
-Its GitHub workflows no longer hand anything over: since ADR-863 their heavy suites have
-no pull request trigger and run only on a manual start, so there is no gate that holds or delegates a head and no
+Its GitHub workflows no longer hand anything over: none of them runs a heavy suite, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md)), so there is no gate that holds or delegates a head and no
 release workflow (`platform-review-hold.yml` is gone; `CONFIG.platform_ci` of `scripts/review_hold.py` no longer
 exists).
 No release needs them on its head ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 No push, no gate and no pull request event starts them.
-The platform CI of the repository is built switched off; switching it on would run the suites on every pull request head again, which ADR-863
-leaves to an explicit start, and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
+The platform CI of the repository is built switched off; switching it on would run its light check on every pull request head (never a suite, ADR-4552) and narrows KONZEPT E-54 for the repository: both are the owner's decision (ADR-817
 section 6).
 After that decision:
 
 1. Install the app on the repository (section 5) and give the repository an entry with `statuses=aggregate` (or
    `checks`) and the release rules of the repository:
    `--repository repo=DFXswiss/agent,org=…,wg=…,task=…,session=…,statuses=aggregate,release=develop>staging`.
-   Never add `release=staging>main` to this repository's entry: that rule starts every heavy check by itself (§11, ADR-1929), and here a heavy suite starts only on a person's order ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+   No entry of any repository starts a heavy check ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)).
    The release gate reads the light workflows of GitHub and needs no platform check of that pull request.
 2. Verify on one pull request a session opened and labelled `ci`: `agent/ci` appears within a poll and the light check
-   `static` runs; the heavy checks `platform`, `legacy` and `web` start only on the command of §11, after the head's
-   Review 1 comment, and the page of the head shows their logs.
-   That holds for the head of the release pull request `staging` -> `main` as well, since the entry has no rule for it.
+   `static` runs after the head's Review 1, and the page of the head shows its log.
    A commit status that is not `success` keeps the pull
    request from becoming ready.
 
 To switch off, remove the repository's entry (no new `agent/ci`; a head that already shows `pending` needs a new push).
 
-## 11. The CI start rule and the manual start of heavy checks (ADR-889, ADR-902, ADR-1929)
+## 11. The CI start rule and the start of a check by hand (ADR-889, ADR-902, ADR-4552)
 
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
@@ -745,9 +825,8 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.
 - A task in the working mode `coordinator` is no exception to the next point ([ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) as amended on 2026-12-24).
-- **No CI before Review 1** (ADR-902): no check of a pull request head, light or heavy,
-  starts before the defect-free Review 1 comment of exactly that head exists (the same detection as for the heavy
-  checks: the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
+- **No CI before Review 1** (ADR-902): no check of a pull request head
+  starts before the defect-free Review 1 comment of exactly that head exists (the runner's record of this device, `ci.review_found source=runner`, else the A38 guard's count at GitHub,
   `source=github`).
   Until then its status reads "waiting for the defect-free Review 1 comment of this head" - where the review records
   decide (docs/platform/pull-request-records.md) "waiting for a clean Review 1 record of this head", and only that
@@ -760,6 +839,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   `ci.release_dropped` says that an admin's release ended while its check waited; the check's status says so too, and an admin starts it again.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
+  When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.
   Only a release rule's pull request is not held (`rule=release_rule`).
@@ -781,36 +861,28 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   While that run is not listed within `GATE_RUN_CREATED_S` (600 s) of the comment, or still runs, nothing is started.
   A run not listed once that window has passed never comes, and the gate is dispatched once for the head.
   The started heads are kept in the ledger (`gated`); a refused start logs `ci.github_failed call=gate` and is asked again on a later poll (the App's installation needs Actions).
-- A heavy check that no command ordered has no run, so it posts no status at all: neither its `agent/<name>` nor a
-  `pending` in `agent/ci` (the aggregate counts only the checks with a run), and the guard's "every status `success`"
-  rule for Ready is not held by it.
-- No heavy check starts by itself - not after a Review 1 comment, not on the head of any other release rule, not on a
-  label or ready for review - with one exception (next point).
-- **The release pull request `staging` -> `main`** ([ADR-1929](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), the owner's decision of 2026-12-21): the head of the pull request of the release rule `staging>main` (own `staging`, no fork, into `main`) queues every heavy check of `main`'s `.agent/ci.json` by itself, as `/agent-ci run <head sha>` would.
-  Each heavy check runs once per head and posts its `agent/<name>`; `agent/ci` counts them, and the merge gate requires them.
-  One exception: a check that a restart of the runner cut (`runner_restarted`) runs again on the same head by itself, each time (`heavy` and `uncounted` of `ci_retry`).
-  A running check normally outlives the restart: the next runner goes on with it in its VM.
-  The log shows `ci.release_heavy number=<n> sha=<head> checks=<k>` once when the heavy checks of the head are first queued: at its acceptance, or when a head accepted as a draft leaves draft or gets the label `ci`.
-  A newer head (a further merge into `staging`) ends the older head's checks (`superseded`) and starts them all on the new head.
-  Like the light checks they start only while the release pull request is no draft or carries the label `ci`: on a draft without it a queued one waits and a running one is stopped, and a command there starts only what it names.
-  A restart of the controller restores the end of such a heavy check and does not run it again; a person's new command does.
-  The release pull request `develop` -> `staging`, every other release rule and every other pull request keep the manual start.
-  A repository needs the rule `release=staging>main` in its `--repository` entry (section 2, "Release rule"); nothing else is configured.
-  The entry of `DFXswiss/agent` never gets it (section 10, [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+- **No heavy check runs in the CI** ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md), the owner's decision of 2026-12-30): not by itself, not on a release head, not on a command, a start or a rerun, in no repository.
+  It has no run and posts no status, `agent/ci` does not count it, and the merge gate neither requires nor counts its `agent/<name>`.
+  A heavy check a controller from before this rule left running, queued or waiting for a retry ends with the first poll: its status reads "stopped: heavy checks never run in the CI".
+  A release rule (section 2) serves the light checks of its head only.
+  **Mixed versions:** a controller from before ADR-4552 still starts heavy checks: those of a release head, those a comment names, and a start or rerun of the hub that names one.
+  Stop or upgrade every such controller; only then does the rule hold.
+  The hub refuses a start that names a heavy check (`unknown_check`) only where its kept facts of the head name the check heavy; without them it hands the start on.
+  That the hub sends no retry schedule for heavy checks (`ci_retry.heavy`) ends only their automatic retries.
+- A running check normally outlives a restart of the runner: the next runner goes on with it in its VM.
+  One the restart still cut (`runner_restarted`) runs again on the same head by itself, each time (`uncounted` of `ci_retry`).
 - A newer head ends every check of the older head in the same poll (`superseded`).
 
-**Start a heavy check by hand.**
+**Start a light check by hand.**
 A person with write access to the repository - or a session on that person's
 explicit order - comments on the pull request, on a line of its own:
 
 ```text
-/agent-ci run <40-hex head sha>
-/agent-ci run <40-hex head sha> platform legacy
+/agent-ci run <40-hex head sha> format lint
 ```
 
-Give the command only when every light check of the head is green ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the controller does not check that.
-The first form starts every heavy check of the base's `.agent/ci.json` on that head, the second the named checks
-(light ones too).
+It starts the named light checks of the base's `.agent/ci.json` on that head; a heavy check it names starts nothing,
+and a command without a name is dropped (ADR-4552).
 The SHA should be the pull request's current head (`gh pr view <n> --json headRefOid`); a command for
 another head starts nothing while that head is not the current one (`ci.order_dropped number=<n> reason=not_the_head`,
 logged once), but it is read again every poll and applies once that head is the head again (a push back, or a head
@@ -819,22 +891,20 @@ The account must be a person's
 (`user.type` `User`, never a bot or an app) with the collaborator permission `admin`, `maintain` or `write`; other
 comments are ignored.
 The controller reads the newest 100 comments of each repository once per poll,
-so the checks start within `poll_seconds`; a heavy check then waits for the defect-free Review 1 comment of the head
-(ADR-655) unless the pull request is a release rule's. A check that already ran on the head is not started again
+so the checks start within `poll_seconds` once the defect-free Review 1 comment of the head exists
+(ADR-902), at once when the pull request is a release rule's. A check that already ran on the head is not started again
 by this command (a member's rerun does that on the same head, `agent-platform task ci-rerun`) - except one whose run ended `error`, a fault of the platform (no CI VM, a lost VM,
 a runner restart): a new command that names it runs it again under a new key (`ci.check_ordered_again
 number=<n> check=<name>`).
 A check whose status reads `error` "cancelled (...)", such as after used-up credit, runs again the same way.
-A heavy check that ended `failure` runs again the same way, by the command or by `agent-platform pr ci-start --check <name>`.
-A light check that ended `failure` or `success` is never run again by a command, also after
-a restart of the controller; a heavy one that ended `success` neither within one run of the controller, but after a
-restart a new command runs a heavy check again whatever its end (below).
+A check that ended `failure` or `success` is never run again by a command, also after
+a restart of the controller.
 Nothing runs again by itself except by the hub's retry schedule.
 
 **Automatic runs after an infrastructure fault** (contracts/changes/CI-RETRY.md): the hub sends the schedule in the
 device state (`ci_retry`: 3 runs, 60 s and then 300 s, the closed reasons such as `workvm_unavailable`, `vm_lost`,
-`upstream_error`); the controller carries it out for light checks.
-A heavy check has its own part of it (`ci_retry.heavy`): one a restart of the runner cut (`runner_restarted`) runs again each time, its status `pending` "retry 1/2 after runner_restarted", because such an end counts as no run (`ci_retry.uncounted`; a controller older than this counts it and stops after the second); after every other `error` it runs again only by a new command (ADR-902).
+`upstream_error`); the controller carries it out.
+An end a restart of the runner caused (`runner_restarted`) counts as no run (`ci_retry.uncounted`), so such a check runs again each time.
 Such a check's status reads `pending` "retry 2/3 after vm_lost"
 (log `ci.check_again number=<n> check=<name> run=<k> reason=<reason> wait_s=<s>`), and after the last run `error`
 "... after 3 attempts"; a restart of the controller keeps the count, the rest of the wait (at most 3600 s) and the
@@ -865,8 +935,7 @@ definition of the base with `error` "superseded by a changed .agent/ci.json on t
 Where the pull request is followed again and already reports one of these statuses under the new definition, for example
 because the check runs again, that status stays and gets no such `error`.
 Where another pull request has the same commit, the statuses it reports get no such `error` either: it posts its own
-again, but no `success` older than a `failure` GitHub took on that check, and nothing older while the `failure` of a
-heavy check still waits for GitHub after a changed definition.
+again, but no `success` older than a `failure` GitHub took on that check.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 
@@ -877,9 +946,6 @@ The label `ci`
 or ready for review starts it again under the key `<repo>#<n>@<sha>/<digest>/<name>#<k>` (`k`: how often it was
 stopped), so the runner never joins the stopped check.
 
-Every heavy check that has a run on a head gets its own status `agent/<name>` on GitHub, in every setting of `statuses`
-(§9), also `aggregate`.
-
 **After a restart of the controller** (an update, `launchctl kickstart`): a replay never starts a check again; only a
 new comment does.
 The ledger (`open-heads.json` in the spool) keeps every handled command (`orders`: comment ID, head
@@ -887,27 +953,17 @@ and names) as long as the read of the newest 100 comments returns it - also whil
 head is pushed over, since a reopen or a push back makes that head current again - and every command not applied yet
 (`pending`); the restarted controller skips the comments it names (no `ci.order` line for them) and applies the
 pending ones once.
-A heavy check that was queued
+A check a command ordered that was queued
 or running at the restart comes back from the ledger's heads (the heads with open checks), also on a draft without the
 label `ci`: the restarted controller follows it again and it ends with its result (`ci.orphan_resumed`).
-One that had
-ended is not started again, also when the runner no longer knows its key: the restarted controller starts the head's
-light checks alone, and `agent/ci` reports them alone - after they passed a `success` ("1 of 1 passed") under the same
-digest.
-A light check that ended under a later key than its first (a run again after an infrastructure fault) - a
+A heavy check in the ledger of a controller from before ADR-4552 does not come back: it is cancelled and ends (above).
+A check that ended under a later key than its first (a run again after an infrastructure fault) - a
 `success`, a `failure` or a final `error` - or ended `cancelled` under any key, is restored from the ledger's `ended` as ended with its status and starts
 nothing, also when the runner no longer keeps its key: a success after a retry stays a success.
-A new command runs such a light check again only after an `error` or a `cancelled`, as within one run of the controller.
-The heavy check's own `agent/<name>` from before the restart stays on
-the commit, and that is what blocks: the merge gate finds it (a heavy check with a status of the app under the base's
-digest ran) and a `failure`, `error` or `pending` there refuses the merge whatever `agent/ci` says.
-A repository that
-requires only `agent/ci` in its GitHub branch protection does not see that `agent/<name>`; there only the merge gate of
-`github.merge` holds it.
-To run the heavy check again, post the command again: after a restart a new command runs it again whatever its end
-(the escape hatch of #889 - its red status otherwise keeps blocking the merge), under its next key (the ledger's
-`ended` keeps the key and end of every run of a heavy or ordered check), so the runner never joins the old end.
-Without a new command nothing runs again: a light check that ended for good (a success after a retry, a final `error`, a `cancelled`) is
+A new command runs such a check again only after an `error` or a `cancelled`, as within one run of the controller,
+under its next key (the ledger's `ended` keeps the key and end of every run of an ordered check), so the runner never
+joins the old end.
+Without a new command nothing runs again: a check that ended for good (a success after a retry, a final `error`, a `cancelled`) is
 restored as ended with its status.
 A command for another head applies once
 that head is the head again, as above.
@@ -926,9 +982,8 @@ applying it (`ci.orders_seeded commands=<n>`), so the deploy starts no check aga
 seeding, also across restarts, and applies no command.
 A command posted shortly before that start, whose checks had not
 started yet, is not applied either: post it again.
-GitHub Actions' heavy suites start separately with
-`gh workflow run <workflow>.yml --ref <branch>` (CONTRIBUTING.md, "Heavy test suites").
+On GitHub Actions no heavy suite starts, neither by itself nor on an order
+([ADR-4554](../adr/4554-no-workflow-runs-a-heavy-suite.md); CONTRIBUTING.md, "Heavy test suites").
 
-**The merge gate** (spec 16 §18.1 step 7) requires every light check, and a heavy check only when it ran for the head
-(the app posted a status `agent/<name>` under the base's digest); a heavy check that ran and failed blocks the merge,
-also behind a green `agent/ci`.
+**The merge gate** (spec 16 §18.1 step 7) requires every light check; a status of a heavy check, from a run before
+ADR-4552, is neither required nor counted, whatever it says.

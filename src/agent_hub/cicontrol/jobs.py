@@ -1,16 +1,23 @@
 """The passes of the hub's CI controller (ADR-1316 P11a and P11b). Each runs in every hub process. While a device's
 CI controller still asks for its starts the hub takes no head (`lead`); it takes over by itself once that one is gone.
-When one comes back, the hub brings the heads it took to their end: it follows their checks and writes their statuses.
+When one comes back, the hub brings the heads it took to their end: it follows their checks and reports them.
 
 - `cicontrol.plan` reads the open pull requests from the hub's own records, takes their heads (`store.open_head`), ends
   those that were pushed over or closed, follows the checks on the devices, carries out the starts and fills the queue.
   GitHub is asked only for `.agent/ci.json` of a base it has not read yet (`definition`), outside every transaction.
 - `cicontrol.links` fetches the short-lived download link of the head for each placed check. The device downloads the
   code itself; the hub never holds it.
-- `cicontrol.statuses` writes the commit statuses `agent/<check>` and `agent/ci` (`statuses`).
+- `cicontrol.statuses` writes `agent/<check>` and `agent/ci` as check runs, and while the hub leads ends those a
+  device's controller left (`statuses`, `checkruns`).
 - `cicontrol.migrations` writes the commit status `agent/migrations` (`migrations`).
 - `cicontrol.releases` opens the release pull requests (`releases`).
-"""
+
+**Events begin the passes** (KONZEPT E-105, `agent_hub.jobs.wake`). The report of a device that a check began or ended
+(`agent_hub.ciplace.routes`) wakes `cicontrol.statuses` after its commit; that pass takes the state of the placements
+into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
+`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`), and a plan that changed something
+wakes `cicontrol.statuses`. The intervals are only the net for an event that was lost, as with a restart. The wake lives
+in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
@@ -20,11 +27,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
-from agent_hub.cicontrol import definition, lead, migrations, releases, statuses, store
+from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, definition, lead, migrations, releases, statuses, store
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.features import CI_START_ACTION, RECORDS_DECIDE
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, wake
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.stream.publish import hint
@@ -34,6 +41,8 @@ PLAN_SECONDS, LINKS_SECONDS, STATUS_SECONDS, MIGRATIONS_SECONDS, RELEASES_SECOND
 LINK_FRESH = timedelta(minutes=2)
 """How old a link may grow before a check that still waits for its device gets a new one; GitHub's end after five
 minutes."""
+TAKEN_S = 0.5
+"""How long `follow` waits where another pass changes the heads at this moment."""
 Definitions = dict[tuple[str, str], definition.Definition | None]
 
 
@@ -74,14 +83,16 @@ def _definitions(pulls: Iterable[store.Pull]) -> Definitions:
 
 
 class Pass:
-    """One pass of `cicontrol.plan`: what it read, and one transaction for each head it changes."""
+    """One pass of `cicontrol.plan`: what it read, and one transaction for each head it changes. GitHub is asked between
+    the two, so another hub process may be ahead: a change to a head is made only while its pull request still stands as
+    this pass read it (`_change`), else it is left to the next pass."""
 
     def __init__(self, context: Any) -> None:
         self.context = context
         self.done = 0
-        records = context.config.features.enabled(RECORDS_DECIDE)
+        self.records = context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
-            found = store.pulls(connection, records)
+            found = store.pulls(connection, self.records)
             self.bearers = store.bearers(connection, found)
         self.pulls = {pull.key: pull for pull in found}
         self.definitions = _definitions(found)
@@ -106,21 +117,21 @@ class Pass:
         return None
 
     def heads(self, *, led: bool) -> None:
-        """End the heads that are over; a hub that leads also takes new ones and lets the reviewed ones go."""
+        """End the heads that are over and let the reviewed ones go; a hub that leads also takes new ones."""
         now = self.context.clock()
         for head in self._standing().values():
             reason = self._over(head)
             if reason is not None:
-                self._change(store.end_head, head.id, reason, now)
-            elif led and self.pulls[head.key].cleared:
-                self._change(store.clear, head.id)
+                self._change(store.end_head, head.id, reason, now, of=head.key)
+            elif self.pulls[head.key].cleared:
+                self._change(store.clear, head.id, of=head.key)
         if not led:
             return
         taken = self._standing()
         for key, pull in self.pulls.items():
             found, bearer = self.wanted(pull), self.bearers.get(key)
             if key not in taken and found is not None and bearer is not None:
-                self._change(store.open_head, pull, bearer, found, now)
+                self._change(store.open_head, pull, bearer, found, now, of=key, new=True)
 
     def starts(self) -> None:
         now, standing = self.context.clock(), self._standing()
@@ -132,9 +143,9 @@ class Pass:
                 continue  # over: `cistart.ended` ends it
             found = self.wanted(pull)
             if start.key not in self.bearers:
-                self._change(store.refuse, start, "not_from_session", now)
+                self._change(store.refuse, start, "not_from_session", now, of=start.key, new=True)
             elif head is not None and head.sha == start.sha and found is not None and found.digest == head.digest:
-                self._change(store.take, start, head, found, cleared=pull.cleared, now=now)
+                self._change(store.take, start, head, found, cleared=pull.cleared, now=now, of=start.key, new=True)
 
     def follow(self) -> None:
         self._change(store.follow, self.context.clock())
@@ -146,12 +157,18 @@ class Pass:
         with transaction(self.context.pool) as connection:
             return {head.key: head for head in store.open_heads(connection)}
 
-    def _change(self, work: Any, *args: Any, **named: Any) -> None:
+    def _change(
+        self, work: Any, *args: Any, of: tuple[UUID, int] | None = None, new: bool = False, **named: Any
+    ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
-        process makes its changes. A failure is logged and never stops the other heads."""
+        process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
+        or start is taken only while the hub still leads (`lead.holds`): a device's controller may have come back since
+        this pass began. A failure is logged and never stops the other heads."""
         try:
             with transaction(self.context.pool) as connection:
-                if not store.locked(connection):
+                if not store.locked(connection) or (new and not lead.holds(connection)):
+                    return
+                if of is not None and store.pull(connection, self.records, of) != self.pulls.get(of):
                     return
                 told = work(connection, *args, **named)
         except Exception:
@@ -176,11 +193,14 @@ def plan(context: Any) -> int:
     if led:
         found.starts()
     found.queue()
+    if found.done:
+        wake(STATUSES_JOB)
     return found.done
 
 
 def links(context: Any) -> int:
-    """Fetch the download link of every placed check that has none or an old one; the number fetched."""
+    """Fetch the download link of every placed check that has none or an old one; the number fetched. One that never got
+    any for `sources.GIVE_UP` leaves its device."""
     now = context.clock()
     with transaction(context.pool) as connection:
         waiting = store.without_link(connection, now - LINK_FRESH)
@@ -196,6 +216,10 @@ def links(context: Any) -> int:
                 LOG.warning("cicontrol.links check=%s not_fetched=%s", check, error.code)
         url = known[commit]
         if url is None:
+            with transaction(context.pool) as connection:
+                freed = store.give_up_link(connection, check, now - sources.GIVE_UP, now)
+            if freed is not None:
+                _tell([freed])
             continue
         with transaction(context.pool) as connection:
             kept = store.keep_link(connection, check, url, now)
@@ -205,8 +229,26 @@ def links(context: Any) -> int:
     return count
 
 
+def follow(context: Any) -> None:
+    """Take what the devices reported into the checks, before their check runs are written. While another pass changes
+    the heads the reports are written without it, and once more right after."""
+    try:
+        with transaction(context.pool) as connection:
+            free = store.locked(connection)
+            if free:
+                store.follow(connection, context.clock())
+    except Exception:
+        LOG.exception("cicontrol.statuses follow failed")
+        return
+    if not free:
+        wake(STATUSES_JOB, after=TAKEN_S)
+
+
 def write_statuses(context: Any) -> int:
-    return statuses.write(context) if able(context) else 0
+    if not able(context):
+        return 0
+    follow(context)
+    return statuses.write(context, led=leads(context))
 
 
 def write_migrations(context: Any) -> int:
@@ -218,9 +260,9 @@ def open_releases(context: Any) -> int:
 
 
 JOBS = (
-    Job("cicontrol.plan", PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS),
+    Job(PLAN_JOB, PLAN_SECONDS, plan, initial_delay_seconds=PLAN_SECONDS, wakeable=True),
     Job("cicontrol.links", LINKS_SECONDS, links, initial_delay_seconds=LINKS_SECONDS),
-    Job("cicontrol.statuses", STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS),
+    Job(STATUSES_JOB, STATUS_SECONDS, write_statuses, initial_delay_seconds=STATUS_SECONDS, wakeable=True),
     Job("cicontrol.migrations", MIGRATIONS_SECONDS, write_migrations, initial_delay_seconds=MIGRATIONS_SECONDS),
     Job("cicontrol.releases", RELEASES_SECONDS, open_releases, initial_delay_seconds=RELEASES_SECONDS),
 )

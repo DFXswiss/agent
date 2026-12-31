@@ -18,7 +18,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
-import type { LinkQuery } from '../../src/core/pulls/queries';
+import { END_REREAD_MS, type LinkQuery } from '../../src/core/pulls/queries';
 import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
@@ -755,7 +755,8 @@ describe('row variants', () => {
   });
 
   it.each([
-    ['not_kept', 'The hub keeps a state only for the core repositories of the organization'],
+    ['not_kept', 'The hub keeps no state for this repository: it is no core repository'],
+    ['not_open', 'The hub lists no open pull request with this number in this repository.'],
     ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
     ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
     ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
@@ -773,13 +774,14 @@ describe('row variants', () => {
   });
 
   it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
-    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
+    const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     const until = Date.parse('2026-11-24T15:30:00Z');
     await rows([
       [refs[0]!, ready(refs[0]!, { reader: { state: 'throttled', reset_at: '2026-11-24T15:30:00Z' } })],
       [refs[1]!, ready(refs[1]!, { reader: { state: 'throttled', reset_at: null } })],
       [refs[2]!, ready(refs[2]!, { reader: { state: 'not_configured' } })],
       [refs[3]!, ready(refs[3]!)],
+      [refs[4]!, ready(refs[4]!, { reader: { state: 'failing' } })],
     ]);
     const line = (ref: PullRef) => within(item(ref)).getByTestId('pulls.reader');
     expect(line(refs[0]!)).toHaveAttribute('data-reader', 'throttled');
@@ -793,6 +795,11 @@ describe('row variants', () => {
     expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
     expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
     expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();
+    // the states route's reader of a repository outside the core ones (ADR-4518)
+    expect(line(refs[4]!)).toHaveAttribute('data-reader', 'failing');
+    expect(line(refs[4]!)).toHaveTextContent(
+      "The hub's newest read of this repository failed: this is the read before it, and the hub tries again by itself.",
+    );
     // the row's state is the hub's, never a device's
     expect(item(refs[3]!)).toHaveAttribute('data-source', 'hub');
   });
@@ -800,7 +807,7 @@ describe('row variants', () => {
   it("has German words for the hub's reader (ADR-1316)", () => {
     const german = pullsDe as Record<string, string>;
     const english = pullsEn as Record<string, string>;
-    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured']) {
+    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured', 'reader.failing']) {
       expect(german[key], key).toMatch(/Hub/);
       expect(german[key]).not.toBe(english[key]);
     }
@@ -1382,6 +1389,98 @@ describe('situation view line', () => {
     expect(entry).toHaveTextContent('Merged');
     expect(hubReads(t)).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+});
+
+describe('an end the live channel brings to a row held as open', () => {
+  const TASK_PATH = '/o/:org/t/:task';
+  const VIEWS = {
+    'the workgroup’s list': 'pulls.item',
+    'the task’s tab': 'pulls.item',
+    'the compact line': 'attention.pull',
+  } as const;
+  type View = keyof typeof VIEWS;
+
+  /** The row in `view`, loaded as stored `open` with its read answered. */
+  async function shown(view: View) {
+    const t = await taskWorld();
+    const task = taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 1 }) as TaskRow;
+    base(t, [task]);
+    const kept = (state: string, checked_at: string) => ({
+      state,
+      checked_at,
+      conflict_since: null,
+      told_at: null,
+      current: true,
+    });
+    const open = { state: 'open', state_reason: null, opened_at: ENDED_AT, opened_known: true };
+    const row = { ...(await sealedRow(t, { task: TASK, ref: A })), ...open, watch: kept('clean', ENDED_AT) };
+    let answer: Record<string, unknown> = row;
+    const route = `GET /v1/workgroups/${t.wg}/pr-links`;
+    t.client.on(route, () => ({ items: [answer], next_cursor: null }));
+    statuses(t, [[A, ready(A, { mergeable: true })]]);
+    if (view === 'the workgroup’s list') mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+    else {
+      const element =
+        view === 'the task’s tab' ? (
+          <PullsTab orgId={t.org} taskId={TASK} />
+        ) : (
+          <PullLine org={t.org} task={task} writer={false} />
+        );
+      mount(t, [{ path: TASK_PATH, element }], `/o/${t.org}/t/${TASK}`);
+    }
+    const state = () => screen.getByTestId(VIEWS[view]).dataset.state;
+    await waitFor(() => expect(state()).toBe('open'));
+    const later = '2026-11-25T09:00:00.000Z';
+    return {
+      t,
+      state,
+      reads: () => t.client.of(route).length,
+      /** The end as the frame brings it, and the hub's row from then on. */
+      end(end: string, next: Record<string, unknown>) {
+        answer = { ...row, watch: kept(end, later), ...next };
+        const frame = { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch: kept(end, later) };
+        act(() => void applyFrame(t.store, 'pr_watch', frame, 0));
+      },
+      stored: () => t.store.getState().pulls.links[`${t.wg} ${row.epoch} ${row.tag}`]?.state,
+    };
+  }
+
+  /** Runs `step` and lets the time of the reread pass. */
+  async function afterReread(step: () => void) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    step();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(END_REREAD_MS)));
+    vi.useRealTimers();
+  }
+
+  it.each(
+    (Object.keys(VIEWS) as View[]).flatMap((view) =>
+      (['merged', 'closed'] as const).map((end) => [end, view] as const),
+    ),
+  )('shows %s at once in %s and reads the list again for the stored state', async (end, view) => {
+    const { t, state, reads, end: sendEnd, stored } = await shown(view);
+    const before = reads();
+    await afterReread(() => {
+      sendEnd(end, { state: 'ended', state_reason: end });
+      expect(state()).toBe(end);
+      expect(stored()).toBe('open');
+      expect(reads()).toBe(before);
+    });
+    await waitFor(() => expect(stored()).toBe('ended'));
+    expect(state()).toBe(end);
+    expect(reads()).toBe(before + 1);
+    // the end is the hub's: the row asked for no read of its own
+    expect(hubReads(t)).toHaveLength(0);
+  });
+
+  it('shows a row loaded afterwards as open with the kept end as open', async () => {
+    const { state, end } = await shown('the workgroup’s list');
+    await afterReread(() => {
+      end('closed', {});
+      expect(state()).toBe('closed');
+    });
+    await waitFor(() => expect(state()).toBe('open'));
   });
 });
 

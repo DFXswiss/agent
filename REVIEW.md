@@ -9,6 +9,23 @@ The sentence in the review prompt that names these files is a reminder.
 It is not proof that a review ran.
 Sentences after it do not remove the task.
 
+## Hard rule: every event reaches the user in under one second
+
+This is a rule of the owner ([KONZEPT E-105](docs/platform/KONZEPT.md#e-105), [CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-every-event-reaches-the-user-in-under-one-second-event-based)), and every review has to check it.
+It says what a change must do, not what is built everywhere: many pages and several jobs of the hub still work by an interval today, and a Reload orders no comparison yet.
+Follow every piece of news the diff touches from its source to the page: where a step the diff adds or changes waits for an interval (a scheduled job, a timer, repeated polling) instead of being pushed, the change breaks the rule.
+Report that as a finding of the class `merge_blocker` with the harm `rule`.
+Each of these is such a finding as well:
+
+- The change replaces a push by an interval, or shortens an interval where the source can send an event.
+- The change adds an open connection of the frontend that stays down until the user acts, or that does not deliver at once what was missed meanwhile.
+- The change adds or changes a Reload that merely returns the stored state, that hides that the comparison is in progress, or that makes the request wait for the source.
+- The change adds a periodic comparison the user depends on, or one that finds a lost event without logging it as a defect of the event path.
+- The change connects a source that provides no events, and the pull request lacks one of the four things point 7 asks for: the source, the evidence, the fastest way that remains or the owner's decision.
+
+Not a defect: a periodic comparison beside a working event path that logs what it finds, a timer that only redraws what the page already holds (a countdown, the age of a value), a retry after a failure, and the sampling of a measured load, which is no event.
+Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
+
 ## Use what already exists
 
 This rule covers a new endpoint, a user-interface control, a visible error text, a clock or time window, and a permission check.
@@ -255,7 +272,7 @@ For a change of the web client each of these is a defect:
   The open pull request overview `/o/:org/pulls` (the one entry "Pull Requests" since the owner's decision of 2026-12-19, ADR-1516 section 5) has no exception to C2 or C3: the owner's decision of 2026-12-18 withdrew it ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4).
   Its one exception to C14 is the owner's order of 2026-12-19: its chart "Open pull requests over time" stands at the very top, and the summary follows it directly (ADR-796 section 10, ADR-1516 section 8); that is no defect.
   While the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures and may be higher than C2 allows on the desktop, not on the phone (ADR-796 section 12, ADR-1516 section 15); that is no defect.
-  Its lists have no exception to C3: each has at most 10 entries there and a list page of its own, and a whole or windowed list on that page is a defect.
+  That overview holds no list of pull requests or repositories: each has a list page of its own, which the figures lead to, and such a list on the overview is a defect, whatever its length.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"
@@ -680,6 +697,7 @@ Each of these is a defect of a change:
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
 Anything wider is a defect.
+Not a defect either: a user's Reload that orders the central synchronizer to compare at once, in the background and outside the request ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 
 ## A page shows only what the database holds (E-101)
 
@@ -693,6 +711,7 @@ Each of these is a defect of a change:
 - The change lets the hub ask GitHub, a log store or any other system while it answers a request a page reads.
 - The change shows a value that is stored nowhere in the hub database in the form the page shows.
 - The change lets a page wait for a computation or a fetch, or start one, in order to have something to show.
+  A user's Reload that orders a comparison in the background, while the page keeps the stored state, is none of it ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 - The change hides a failed or missing background fetch instead of showing the stored state with its time and outcome.
 - The change adds an exception the owner did not decide, or cites an older text as a permission to compute or fetch at request time.
 

@@ -197,6 +197,8 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
         (OPEN, "create-release-pr"): (10, "51635180184"),
         # the release pull request into staging that the push updates
         (SOURCE, "source"): (29, "51637569614"),
+        # the gate the automation dispatches where this push has it open the release pull request into main (`started`)
+        (GATE, "gate"): (40, "52480487882"),
     },
     # staging and main hold the step scripts/due_tests.py check only after the next release: a push run there measures
     # it then and replaces its figure
@@ -223,11 +225,23 @@ INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
 """Every automatic job of every event with its longest measured running time in seconds and the run that measured it
 (the running time of the job on GitHub's run page, without queue time and without GitHub's rounding to a whole billed
 minute), or an estimate of `ESTIMATES`. A longer measurement replaces its figure; a total above `BUDGET_SECONDS` is no
-reason to lower an estimate or to raise the budget: work beyond the budget moves to the manual suites
+reason to lower an estimate or to raise the budget: work beyond the budget moves to the heavy test runs
 (CONTRIBUTING.md)."""
-SUMS = {"pull_request": 530, "develop": 467, "staging": 455, "main": 277}
-"""The sum of each event, as docs/ci-runner-budget.md names it, each of a cold run: measured for a pull
-request update but its job `begin`, estimates for a push since ADR-2775 until the first push runs measure them."""
+REPEATED: dict[str, tuple[str, str]] = {"develop": (SOURCE, "source")}
+"""The job an event runs a second time, which counts with its figure of `INVENTORY` once more: a push to develop that
+has the automation open both release pull requests dispatches the release source check for each of them (ADR-1821
+section 15). The step `BUDGET_STEP` counts it once: it only warns."""
+
+
+def repeated_seconds(event: str) -> int:
+    """The figure of the job `event` runs a second time; 0 where there is none."""
+    return INVENTORY[event][REPEATED[event]][0] if event in REPEATED else 0
+
+
+SUMS = {"pull_request": 530, "develop": 536, "staging": 455, "main": 277}
+"""The sum of each event, as docs/ci-runner-budget.md names it, with the job of `REPEATED`, each of a cold run: measured
+for a pull request update but its job `begin`, estimates for a push since ADR-2775 until the first push runs measure
+them."""
 PUSHES = ("develop", "staging", "main")
 DISPATCHED = (CHECK, STATIC)
 """The workflows the gate `ci-after-review-1.yml` dispatches after the Review 1 comment of a head (ADR-1921)."""
@@ -358,8 +372,12 @@ def test_600_seconds_pass_601_fail_and_an_unknown_time_never_counts() -> None:
 
 
 def test_every_event_stays_within_the_budget() -> None:
-    """The sum of the longest measured running times of all automatic jobs of each event stays within 10 minutes."""
-    spent = {event: total_of(seconds for seconds, _run in jobs.values()) for event, jobs in INVENTORY.items()}
+    """The sum of the longest measured running times of all automatic jobs of each event stays within 10 minutes, the
+    job an event runs a second time counted twice."""
+    spent = {
+        event: total_of([*(seconds for seconds, _run in jobs.values()), repeated_seconds(event)])
+        for event, jobs in INVENTORY.items()
+    }
     assert all(within_budget(total) for total in spent.values()), spent
     assert spent == SUMS
     # the merge queue of develop is off (ci_workflows.MERGE_QUEUE): no event starts a merge_group run; once it is on,
@@ -542,6 +560,14 @@ def documented() -> list[tuple[str, tuple[str, ...], Rows]]:
                 (EVENT_NAMES[event], f"`{workflow}`", job_cell(job), str(seconds), basis_cell(run))
                 for event, jobs in INVENTORY.items()
                 for (workflow, job), (seconds, run) in jobs.items()
+            ],
+        ),
+        (
+            "## Seconds per job",
+            ("Job that runs a second time", "Event of both runs", "Seconds more", "Run of its figure"),
+            [
+                (job_cell(key[1]), EVENT_NAMES[event], str(repeated_seconds(event)), run_link(INVENTORY[event][key][1]))
+                for event, key in REPEATED.items()
             ],
         ),
         (
@@ -777,7 +803,9 @@ def _update_starts(doc: dict[str, Any], base: str) -> bool:
 def started(files: dict[str, Any], event: str) -> set[str]:
     """The workflows an event starts by itself: a push to its branch, a new commit of the pull request it updates (a
     feature pull request into develop, the release pull request a push to develop or staging updates), the Review 1
-    comment and the gate's dispatch of a feature pull request, and every follow-up of these runs (workflow_run)."""
+    comment and the gate's dispatch of a feature pull request, and every follow-up of these runs (workflow_run). A push
+    to develop also starts the release gate: the automation it starts may open the release pull request into main and
+    then dispatches the gate for it (ADR-1821 section 15)."""
     live = {
         name: doc
         for name, doc in files.items()
@@ -794,6 +822,8 @@ def started(files: dict[str, Any], event: str) -> set[str]:
             for name, doc in live.items()
             if _push_starts(doc, event) or (updated is not None and _update_starts(doc, updated))
         }
+        if event == "develop" and OPEN in found:
+            found.add(GATE)
     names = {str(live[name].get("name")): name for name in found}
     for name, doc in live.items():
         followed = (ci_workflows.events_of(doc).get("workflow_run") or {}).get("workflows") or []
@@ -838,7 +868,9 @@ def test_the_skipped_runs_take_no_runner(files: dict[str, Any]) -> None:
 
 def other_work(events: tuple[str, ...]) -> int:
     """The longest measured automatic work of these events outside the two light workflows: the gate's dispatch of a
-    pull request update, the release pull request, the release source check and the release gate of a push."""
+    pull request update, the release pull request, the release source check and the release gate of a push, each once:
+    a push that opens both release pull requests runs the source check twice, which the sum of the event counts
+    (`REPEATED`)."""
     return max(
         sum(s for (name, _job), (s, _run) in INVENTORY[event].items() if name not in (CHECK, STATIC))
         for event in events
@@ -860,9 +892,10 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
-    dispatch) and 79 s for a push (10 + 29 + 40 on staging); static counts its figure where its run cannot be read, 2 s
-    measured for a dispatch, the same figure applied to the merge queue, which is off and so has no measurement of its
-    own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own line."""
+    dispatch) and 79 s for a push (10 + 29 + 40, on develop and staging); static counts its figure where its run
+    cannot be read, 2 s measured for a dispatch, the same figure applied to the merge queue, which is off and so has no
+    measurement of its own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own
+    line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
     push = (other_work(PUSHES), static_work(PUSHES))
     assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (79, 5))
@@ -1077,10 +1110,8 @@ def test_no_unaccounted_automatic_or_heavy_work(files: dict[str, Any]) -> None:
     assert automatic == {CHECK, STATIC, REVIEW, OPEN, SOURCE, GATE}
     assert {name for jobs in INVENTORY.values() for name, _job in jobs} == automatic | {CANCEL}
     assert not ci_workflows.PLATFORM_CI
-    # neither the run of every heavy suite, the check of its results (ADR-2559) nor the heavy test runs a branch touches
-    # (ADR-2968) cost an event a minute
-    for name in ("due-tests.yml", "heavy-results.yml", "platform-heavy-results-check.yml"):
-        assert set(ci_workflows.triggers(files[name])) == {"workflow_dispatch"}, name
+    # the check of the heavy results costs an event no minute (ADR-2559)
+    assert set(ci_workflows.triggers(files["platform-heavy-results-check.yml"])) == {"workflow_dispatch"}
     assert files[GATE]["permissions"]["actions"] == "read"
     # the pull request into main alone starts it, and once the automation that opened that pull request, whose own run
     # GitHub holds (ADR-1821 section 15): an event of develop or of a pull request into develop costs nothing

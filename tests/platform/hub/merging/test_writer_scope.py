@@ -67,7 +67,7 @@ def github(monkeypatch: pytest.MonkeyPatch) -> Iterator[GitHub]:
 
 
 def _listed(writer: psycopg.Connection[Any], clock: FixedClock) -> None:
-    repos = tuple(CoreRepo(name, None, ("develop", "main"), ()) for name in LISTED)
+    repos = tuple(CoreRepo(name, None, ("develop", "main")) for name in LISTED)
     with writer.transaction():
         sync.write_list(writer, TENANT, repos, {}, clock() - timedelta(seconds=1))
 

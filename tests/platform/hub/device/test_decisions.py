@@ -22,10 +22,12 @@ from agent_hub.device import decisions
 from agent_hub.models import decisions as model_decisions
 from agent_hub.registry import DECISION_FIELDS, OPERATION_DECISION_FIELDS, SESSION_DECISION_FIELDS, RegistryError
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
-from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
 from tests.platform.hub.measured import measured
 from tests.platform.hub.orgs.support import World
+from tests.platform.hub.scheduler.test_runner_version_timing import V7
+from tests.platform.hub.tasks.support import Desk
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
@@ -241,6 +243,21 @@ def test_the_guest_changes_of_the_models_come_from_the_catalog_and_need_no_state
     assert model_decisions.FIELDS[model_decisions.GUEST_CHANGES] is model_decisions.guest_changes
 
 
+def test_the_idle_times_of_session_vms_give_way_while_sessions_wait_for_room() -> None:
+    """A longer stored time is cut to `PRESSURE_IDLE_SECONDS`, a shorter one stays, and the other idle times are not
+    touched (that the hub knows of the waiting sessions: `tests/platform/hub/failover/test_replaced_start.py`)."""
+    stored = {"idle.session_s": 1800, "idle.vm_s": 120, "idle.workvm_s": 600}
+
+    def named(*, waits: bool) -> object:
+        request = decisions.DecisionRequest(cast(Any, None), stored, "platform", None, waits=waits)
+        return decisions.FIELDS["idle"](request)
+
+    assert named(waits=False) == {"session_s": 1800, "vm_s": 120, "workvm_s": 600}
+    assert named(waits=True) == {"session_s": decisions.PRESSURE_IDLE_SECONDS, "vm_s": 120, "workvm_s": 600}
+    for name in decisions.GIVES_WAY:
+        decisions.check(f"idle.{name}", decisions.PRESSURE_IDLE_SECONDS)  # within the bounds a device takes
+
+
 def test_compose_of_an_unknown_device_names_nothing(fleet: Fleet) -> None:
     """A device the hub does not know (removed between the request's check and the read) gets no decisions."""
     with fleet.hub.pool.connection() as connection:
@@ -368,13 +385,37 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
 
-def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
-    """ADR-1191: one statement per device state, three index lookups; with 2,000 other devices' overrides (8,000 rows,
-    in a transaction that is rolled back, so no device row is needed for them). Its time is printed and judged by no
-    test (ADR-3753)."""
-    device = _platform(fleet)
+WAITING = 2_000
+"""The attempts and the first children each that `_SESSIONS` adds, all for another reason than room: the read passes
+over every one of them, its worst case."""
+ENDED = 20_000
+"""The ended sessions beside them; production holds far more of them than waiting ones."""
+_SESSIONS = f"""
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, parent_session_id, retry_of, state, state_reason,
+  created_at, ended_at)
+SELECT {V7}, m.task_id, m.org_id, m.wg_id, m.owner_id, 1, m.id,
+  CASE WHEN i <= %(waiting)s THEN m.id END,
+  CASE WHEN i <= 2 * %(waiting)s THEN 'requested' ELSE 'stopped' END,
+  CASE WHEN i <= 2 * %(waiting)s THEN 'device_offline' END,
+  m.created_at, CASE WHEN i > 2 * %(waiting)s THEN m.created_at END
+FROM hub.session m, generate_series(1, 2 * %(waiting)s + %(ended)s) i WHERE m.id = %(main)s
+"""
+
+
+def test_the_read_goes_by_an_index_with_many_devices_and_overrides(
+    world: World, fleet: Fleet, migrated_db: HubDatabase
+) -> None:
+    """ADR-1191: one statement per device state, index lookups only; with 2,000 other devices' overrides (8,000 rows,
+    in a transaction that is rolled back, so no device row is needed for them) and many waiting and ended sessions of
+    the workgroup the device serves (`WAITING`, `ENDED`). Its time is printed and judged by no test (ADR-3753)."""
+    desk = Desk(org_device_scene(world))
+    device = desk.scene.device.id
+    desk.online(desk.scene.device)
+    _task, main = desk.started()
     _write(fleet, "idle.session_s", 3600, device_id=UUID(device))
     with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction(force_rollback=True):
+        connection.execute(_SESSIONS, {"waiting": WAITING, "ended": ENDED, "main": main})
+        connection.execute("ANALYZE hub.session")
         connection.execute("ALTER TABLE hub.device_decision DROP CONSTRAINT device_decision_device_id_fkey")
         with connection.cursor() as cursor:
             cursor.executemany(
@@ -391,6 +432,7 @@ def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet,
             str(row[0]) for row in connection.execute("EXPLAIN " + decisions.STORED_SQL, (UUID(device),)).fetchall()
         )
         assert "Seq Scan on device_decision" not in plan, plan
+        assert "Seq Scan on session" not in plan, plan
         worst = 0.0
         for _ in range(20):
             started = time.perf_counter()
@@ -398,8 +440,9 @@ def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet,
             worst = max(worst, time.perf_counter() - started)
         assert row is not None
         assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
+        assert row[3] is False  # every waiting session was read, and none waits for room
     # the row `WORK decisions.STORED_SQL` of the response times judges it
-    measured("decisions.STORED_SQL", worst, "the slowest of 20 reads among 8,000 overrides")
+    measured("decisions.STORED_SQL", worst, "the slowest of 20 reads among 8,000 overrides and 4,000 waiting sessions")
 
 
 def test_the_hub_keeps_no_number_of_vms_of_an_enrollment() -> None:

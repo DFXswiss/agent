@@ -11,22 +11,21 @@
 # seconds. The web and E2E static
 # checks and the web consistency and UI tests run here for the merge queue and for a pull request that changes what
 # they read (ADR-2546; the Python checks of the E2E harness for every pull request); a push runs none of them
-# (only light checks run automatically, ADR-1998), and develop gets them in platform-web.yml of an ordered run of the
-# heavy suites, of which the release into main requires a fresh pass (ADR-2559). The check of the launcher (`make
-# launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs in no automatic job (ADR-1998,
-# amendment on runners of their own): the job `e2e static` of platform-web.yml, started by hand, runs it and the guard
-# of its build, its run `web/static checks of the end-to-end tests` of tests/platform/heavy-suites.json holds the row
-# of docs/platform/test-results.csv, and a pull request shows no broken launcher.
+# (only light checks run automatically, ADR-1998), and develop gets them in the heavy web runs outside the CI
+# (ADR-4554), of which the release into main requires a fresh pass (ADR-2559). The check of the launcher (`make
+# launcher-check`, ADR-2020: format, vet, its Go tests and its darwin build) runs in no workflow: the run `web/static
+# checks of the end-to-end tests` of tests/platform/heavy-suites.json runs it and the guard of its build and holds the
+# row of docs/platform/test-results.csv, and a pull request shows no broken launcher.
 # When the change touches what the release build of the web client reads, it also runs the release build checks
 # (`make platform-web-check`: reproducible build, CSP/SRI, the guide's bytes, the first-load budget of
 # web/build/budget.ts; about a minute), on a dispatch on develop or main and every run of the merge queue of
 # develop (ADR-1458) always, so a pull request that crosses the budget cannot be merged. A dispatch on staging runs
 # what the push run of staging runs (ADR-1998, amendment of 2026-12-24). A push runs no release build
-# check (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of
-# platform-web.yml, of which the release into main requires a fresh pass (ADR-2559), and every release build runs
+# check (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the heavy run `web/build lint and
+# types`, of which the release into main requires a fresh pass (ADR-2559), and every release build runs
 # build-check.mjs itself and refuses a build that fails it (web/scripts/build.mjs), so no environment deploys such a
-# build. The heavy suites (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an
-# explicit manual start, and no release needs one on its head (ADR-2559).
+# build. No heavy suite runs in the CI, on an order of a person neither (ADR-4554), and no release needs one on its
+# head (ADR-2559): this check only judges the rows of the heavy runs.
 #
 # The parts run on runners of their own (ADR-1998, amendment on runners of their own): the job `platform` (`platform
 # tests`) and the job `web` (`web checks and release build`: the web checks, then the release build checks, on one
@@ -418,8 +417,8 @@ jobs:
         id: static
         run: make -j2 --output-sync=target PYTHON=python3 MYPY_WORKERS=2 platform-types platform-lint
       # One guard of tests/platform/launcher reads the launcher's build. The platform tests never run it here
-      # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): no light job builds the launcher, and the job
-      # `e2e static` of platform-web.yml runs it right after `make launcher-check`, on that build
+      # (`LAUNCHER_CHECK=skipped`, tests/platform/launcher/source.py): no light job builds the launcher, and the
+      # heavy run of the static checks of the end-to-end tests runs it right after `make launcher-check`, on that build
       # (`scripts/light_consistency.py launcher`).
       - name: The fast consistency tests of the platform
         env:
@@ -502,14 +501,14 @@ jobs:
           took=$(($(date -u +%s) - PART_START))
           echo "${PART} took ${took} s"
           if [ "$took" -gt 420 ]; then
-            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the heavy runs outside the CI before it nears the safety net of 10 minutes"
           fi
 
   # The web part: on a feature run and in the merge queue the web and E2E static checks and the web and UI tests, then
   # the release build checks of the web client, on one runner with one checkout, one Python and one Node setup and one
   # `npm ci` (ADR-1998, amendment on runners of their own). A push needs no web part (ADR-1998), and neither does a
-  # dispatch on staging (amendment of 2026-12-24): an ordered run of the heavy suites runs them on develop
-  # (platform-web.yml), and the release into main requires a fresh pass of its jobs `web`, `vitest` and `e2e static`
+  # dispatch on staging (amendment of 2026-12-24): the three heavy web runs run them on develop outside the CI, and
+  # the release into main requires a fresh pass of each
   # (ADR-2559). A dispatch on develop or main runs this part, as a feature run and the queue do. The job runs on every
   # run of the light check and never stands skipped: the release gate judges every job of the run, and a skipped job is
   # no `success`. Its second step decides in bash, with case, whether the run needs its work; where not, every later
@@ -524,9 +523,9 @@ jobs:
   # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`), so
   # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
   # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both
-  # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the job `web` of platform-web.yml, of which
-  # the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself and
-  # refuses a failing build (web/scripts/build.mjs).
+  # (ADR-1998): develop gets the same `npm ci` and `npm run build:check` in the heavy run `web/build lint and types`, of
+  # which the release into main requires a fresh pass (ADR-2559), and every release build runs build-check.mjs itself
+  # and refuses a failing build (web/scripts/build.mjs).
   #
   # `unchanged` compares with the merge base, not with the tip of develop: what develop changed meanwhile was checked
   # with the pull request that brought it, and the merge result has develop's bytes at every path the branch did not
@@ -597,7 +596,7 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           # A push (ADR-1998) and a dispatch on staging (amendment of 2026-12-24) have the platform tests alone; develop
-          # gets this part's work in the heavy suites (ADR-2559). bash compares with case, as the first step does.
+          # gets this part's work in the heavy web runs (ADR-2559). bash compares with case, as the first step does.
           alone=no
           if [ "$EVENT" = push ]; then alone=yes; fi
           if [ "$EVENT" = workflow_dispatch ] && [ "$REF" = refs/heads/staging ]; then
@@ -790,7 +789,7 @@ jobs:
           took=$(($(date -u +%s) - PART_START))
           echo "${PART} took ${took} s"
           if [ "$took" -gt 420 ]; then
-            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the manual suites before it nears the safety net of 10 minutes"
+            echo "::warning title=${PART}::took ${took} s, over 7 minutes; move work to the heavy runs outside the CI before it nears the safety net of 10 minutes"
           fi
 
   # The required check `check` (.github/pr-guard.json, the rulesets of staging and main, .github/a38.json, the release
@@ -1201,7 +1200,7 @@ jobs:
           total=$((took + static + other))
           echo "this run ${took} s, platform-static ${static} s (${basis}), the other automatic jobs at most ${other} s (measured): ${total} s of the 600 s of the event"
           if [ "$total" -gt "$limit" ]; then
-            echo "::warning title=CI budget::the automatic jobs of this event ran about ${total} s, over ${limit} s of its 600 s (10 runner-minutes); move work to the manual suites (CONTRIBUTING.md, Default CI budget)"
+            echo "::warning title=CI budget::the automatic jobs of this event ran about ${total} s, over ${limit} s of its 600 s (10 runner-minutes); move work to the heavy runs outside the CI (CONTRIBUTING.md, Default CI budget)"
           fi
       # A part cancelled by a newer commit or by its time limit makes the run cancelled, not failed.
       - name: Report the result of the dispatched run as a commit status

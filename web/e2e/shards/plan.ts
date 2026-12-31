@@ -1,9 +1,9 @@
-// The shards of the Playwright suite in CI (07-testing.md, `platform-web-e2e.yml`): each shard is a job on a runner of
-// its own with its own PostgreSQL and its own hubs (the lanes of `fixtures/env.ts` that its projects need), so no lane
-// shares the runner's four cores with a lane of another shard. The job `merge` then proves that the shards together
-// ran the whole suite, every test exactly once (`inventoryGaps`), and runs the gates of the global teardown over the
-// merged data of all shards: the merged coverage gate and the volume gate (`merge.ts`). Nothing here imports
-// Playwright, so Vitest checks it (`tests/scripts/e2e-shards.test.ts`).
+// The shards of the Playwright suite (07-testing.md; no workflow runs them, ADR-4554): each shard is meant for a runner
+// of its own with its own PostgreSQL and its own hubs (the lanes of `fixtures/env.ts` that its projects need), so no
+// lane shares the runner's four cores with a lane of another shard. The checks below say of the outputs of all shards
+// together whether they ran the whole suite, every test exactly once (`inventoryGaps`), and whether each left what the
+// gates of a whole run read (`coverageProblems`, `mergeVolume`). Nothing here imports Playwright, so Vitest checks it
+// (`tests/scripts/e2e-shards.test.ts`).
 //
 // A shard names Playwright projects and, for a lane too long for one runner, a part of them (`--shard i/n`): Playwright
 // deals the tests of the named projects out to the parts, and each part brings its own hub of the lane (and, for a
@@ -12,7 +12,7 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-/** One job of the matrix: its name (the matrix value) and the arguments of `playwright test`. */
+/** One shard: its name and the arguments of `playwright test`. */
 export interface Shard {
   readonly name: string;
   readonly args: readonly string[];
@@ -24,10 +24,9 @@ const projects = (...names: string[]): string[] => names.map((name) => `--projec
 const PERFORMANCE = ['performance', 'performance-mobile', 'performance-mobile-iphone'];
 
 /**
- * The shards, in the order of the workflow's matrix. The volume lanes and the desktop device lane run one test at a time
+ * The shards, in their fixed order. The volume lanes and the desktop device lane run one test at a time
  * (one worker each) and took the longest; they are split in parts. The time to interactive runs alone, on a quiet
- * runner (`--no-deps`: its dependency on the rest of the suite is replaced by the job `merge`, which fails when any
- * shard failed).
+ * runner (`--no-deps`: the rest of the suite runs in the other shards, and `shardFailures` names what failed there).
  */
 export const SHARDS: readonly Shard[] = [
   ...[1, 2, 3].map((part) => ({ name: `volume-${part}`, args: [...projects('volume'), `--shard=${part}/3`] })),
@@ -62,8 +61,8 @@ export const projectsOf = (shard: Shard): string[] =>
 
 /**
  * The shards that run only such projects, so they leave no browser coverage: the time to interactive and the volume
- * shards. Every other shard must leave it, or the job `merge` fails (a lost coverage upload would otherwise only show
- * as a gap if no other shard covers the same code).
+ * shards. Every other shard must leave it, or `coverageProblems` names it (lost coverage would otherwise only show as a
+ * gap if no other shard covers the same code).
  */
 export const WITHOUT_COVERAGE: readonly string[] = SHARDS.filter((shard) =>
   projectsOf(shard).every((project) => WITHOUT_COVERAGE_PROJECTS.includes(project)),
@@ -116,7 +115,7 @@ export function coverageState(dir: string): CoverageState {
 
 /**
  * The browser coverage problems of the shards `names` (`state`: what a shard left): a required shard (not in
- * `WITHOUT_COVERAGE`) must leave valid coverage; the merged gate gets only valid outputs (`merge.ts`).
+ * `WITHOUT_COVERAGE`) must leave valid coverage.
  */
 export function coverageProblems(names: readonly string[], state: (name: string) => CoverageState): string[] {
   return names
@@ -128,21 +127,18 @@ export function coverageProblems(names: readonly string[], state: (name: string)
     });
 }
 
-/** The shard of a matrix value; an unknown name throws (a matrix entry without a plan would test nothing). */
+/** The shard `name`; an unknown name throws (a shard without a plan would test nothing). */
 export function shardOf(name: string): Shard {
   const shard = SHARDS.find((entry) => entry.name === name);
   if (!shard) throw new Error(`unknown shard ${name}; known: ${SHARDS.map((entry) => entry.name).join(', ')}`);
   return shard;
 }
 
-/** The environment variable that marks a run as one shard: its global teardown keeps the data for `merge`. */
+/** The environment variable that marks a run as a part of the suite: its global teardown runs no gate. */
 export const SHARD_VARIABLE = 'WEB_E2E_SHARD';
 
-/** What a shard leaves for `merge`, below `web/` (no hidden directory, so the artifact upload takes everything). */
-export const SHARD_OUT = 'shard-out';
-export const REPORT_FILE = 'report.json';
-export const COVERAGE_OUT = 'coverage-raw';
-export const VOLUME_OUT = 'volume';
+/** The volume files in the output directory of a shard. */
+const VOLUME_OUT = 'volume';
 
 /** A test of a Playwright JSON report (`--list` or a run): its project, place and title, and whether it ran. */
 export interface ListedTest {
@@ -203,8 +199,8 @@ export function testsOf(report: Report): ListedTest[] {
 }
 
 /**
- * The inventory check of `merge`: every test of the whole suite (`expected`, `playwright test --list`) must have run in
- * exactly one shard. Returns one line per problem: a test no shard ran, a test that ran in more than one shard or more
+ * The inventory check: every test of the whole suite (`expected`, `playwright test --list`) must have run in exactly
+ * one shard. Returns one line per problem: a test no shard ran, a test that ran in more than one shard or more
  * than once in one, a test of a shard that the whole suite does not list, and a shard without any test.
  */
 export function inventoryGaps(expected: readonly ListedTest[], shards: Readonly<Record<string, Report>>): string[] {
@@ -239,7 +235,7 @@ export function shardFailures(shards: Readonly<Record<string, Report>>): string[
   ]);
 }
 
-/** The shards of `SHARDS` without an output directory in `present` (the names of the downloaded shard outputs). */
+/** The shards of `SHARDS` without an output directory in `present` (the names of the shard outputs). */
 export function missingShards(present: readonly string[]): string[] {
   return SHARDS.map((shard) => shard.name).filter((name) => !present.includes(name));
 }

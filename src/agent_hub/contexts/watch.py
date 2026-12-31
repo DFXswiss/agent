@@ -79,7 +79,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   is listed, coordinated and read without an error by a reader that is `ok` (the repository conditions of
   `_PULL_STATE`), and whose stored state is not `merged` and differs from the reader's: it stores the reader's
   `merged` or `closed`, or `checking` when the stored state is `closed` and the reader keeps the pull request open
-  again (reopened), and clears the conflict columns and the reason. A stored `merged` is final. Any other link of a
+  again (reopened), and clears the conflict columns and the reason. Where the hub's records tie the links marked as one
+  with it to different pull requests it stores no end, and `checking` only by the tie of the link's own watch row.
+  A stored `merged` is final. Any other link of a
   closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
@@ -171,18 +173,18 @@ itself. It decides centrally **who** watches what and keeps the result:
   error or failure), the item carries `pull` with the **hub's** state of the link (`_derived`: `merged` or `closed`,
   `checking` while GitHub's merge state is not computed for the current head and base, else `conflict` or `clean`),
   the branches, the head, the base tip of a conflict and whether the title and text are due to be judged again
-  (`text_due`: the reader's head, base, base tip or GitHub's `updated_at` moved since the mark the last judgement was
-  made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and reads GitHub only
-  for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its keeper's merge for a
-  conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose judgement it reports
-  with the mark (`Item.text_mark`). While the switch `rounds_from_hub` or `pr_outcomes_book` is on (ADR-2032) the
-  assignment reads three more columns of the rows it joins already (`_ASSIGNED_ENDS`), and while the reader's row is at
-  most `pulls.device_pull.FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`) `pull` names `ended_at`
-  (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`), which the device's outcome
-  round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is on, `pull` also names
-  `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close only from a current
-  row, `_covered`): the hub books the outcome of the link itself (`agent_hub.tasks.hub_booking`), and the device
-  reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
+  (`text_due`: the reader's head, base, GitHub's recorded base or its `updated_at` moved since the mark the last
+  judgement was made under, `text_mark` on the watch row). The device decides none of it: it reports that state, and
+  reads GitHub only for what the hub asks it to - the title and text while `text_due` (P7; an older runner also its
+  keeper's merge for a conflict's files, which ADR-1316 P9a removed: a newer one tells a conflict with no read), whose
+  judgement it reports with the mark (`Item.text_mark`). While the switch `rounds_from_hub` or `pr_outcomes_book` is
+  on (ADR-2032) the assignment reads three more columns of the rows it joins already (`_ASSIGNED_ENDS`), and
+  while the reader's row is at most `pulls.device_pull.FRESH_S` old (ADR-1490's `GREATEST(read_at, reconciled_at)`)
+  `pull` names `ended_at` (GitHub's `merged_at` of a merge, else null) and `served_until` (that time plus `FRESH_S`),
+  which the device's outcome round takes instead of its own read until then (`_pull_state`). While `pr_outcomes_book` is
+  on, `pull` also names `covered` and `covered_ended_at` (GitHub's time of a merge whatever the row's age, of a close
+  only from a current row, `_covered`): the hub books the link's outcome itself (`agent_hub.tasks.hub_booking`), and
+  the device reads nothing of it at GitHub. A current row also names the hub's own judgement of a due title and text
   (`agent_hub.contexts.watch_text`): `text_kept` where the facts of auto-merge say that they keep the rule, which the
   device reports under the mark with no read, `text_due` false while the hub's build of those facts is outstanding, and
   `changed_files`, the reader's count for the head. Both off, the statement and the item are those of before. Every item
@@ -219,6 +221,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.access import DeviceView
 from agent_hub.features import PR_OUTCOMES_BOOK, ROUNDS_FROM_HUB, Switches
+from agent_hub.merging import requests as merge_requests
 from agent_hub.models.limits import RUNNER_REFUSED_TIME
 from agent_hub.pulls import held as reader_rule
 from agent_hub.pulls.device_pull import FRESH_S
@@ -443,10 +446,17 @@ outcome comparison of ADR-1316 P8 (`agent_hub.tasks.hub_outcomes`), so it covers
 reader's state for, with no second copy of the conditions."""
 PULL_COLUMNS = (
     "cr.full_name, cp.number, cp.state, cp.head, cp.head_sha, cp.base, cp.mergeable, cp.mergeable_head_sha,"
-    " cp.mergeable_base_sha, cp.mergeable_current, cp.updated_at, w.text_mark"
+    " coalesce((SELECT b.head_sha FROM hub.core_branch b WHERE b.repo_id = cp.repo_id AND b.name = cp.base"
+    " AND b.unlisted_at IS NULL), cp.mergeable_base_sha), cp.mergeable_current, cp.updated_at, w.text_mark,"
+    " cp.mergeable_base_sha"
 )
 """The columns of `_PULL_STATE` an assignment item's `pull` is made of (`_pull_state`), in this order: the reader's row
-and the mark of the last judgement of the title and text (`text_mark`)."""
+and the mark of the last judgement of the title and text (`text_mark`). The base tip is the head the hub keeps of the
+listed base branch (one probe of the unique key of `hub.core_branch`): the base GitHub records with its answer
+(`mergeable_base_sha`) does not follow the branch, so a conflict told for it would hide the next one of the same head.
+It stands in only for a base the hub lists no branch of (ADR-3826, #4601). The last column is that recorded base, for
+`text_mark` alone: under the listed tip each push to a base would make the title and text of every open pull request
+into it due again."""
 END_COLUMNS = "cp.merged_at, cp.closed_at, GREATEST(cp.read_at, cr.reconciled_at)"
 """The three columns the assignment reads after `PULL_COLUMNS` only while the switch `rounds_from_hub` or
 `pr_outcomes_book` is on (`_ASSIGNED_ENDS`, ADR-2032): GitHub's time of a merge and of a close, and how current the
@@ -611,15 +621,15 @@ def _derived(
 
 def text_mark(head_sha: str, base: str, updated: datetime, base_sha: str | None) -> str:
     """What a judgement of the title and text of a pull request the hub's reader keeps depends on, as the hub sees it:
-    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base tip (a rule
-    changed on the base) and the version of the check itself (`hubfacts.TEXT_VERSION`), as one SHA-256 in hex (module
-    docstring, "The state from the hub's reader")."""
+    the head, the base branch, GitHub's `updated_at` (an edit of the title or text moves it), the base GitHub recorded
+    with its answer (`base_sha`; it does not move with each push to the branch) and the version of the check itself
+    (`hubfacts.TEXT_VERSION`), as one SHA-256 in hex (module docstring, "The state from the hub's reader")."""
     seen = "\n".join((head_sha, base, format_time(updated), base_sha or "", hubfacts.TEXT_VERSION))
     return hashlib.sha256(seen.encode()).hexdigest()
 
 
 def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: bool = False) -> dict[str, Any] | None:
-    """`pull` of an assignment item (`PULL_COLUMNS`, the last twelve columns of `row`), None while the hub keeps no
+    """`pull` of an assignment item (`PULL_COLUMNS`, the last 13 columns of `row`), None while the hub keeps no
     current state of a pull request its records tie to the link (module docstring, "The state from the hub's reader"):
     the hub's own state of the link (`_derived`), the branches, the head, the base tip of a conflict, and whether the
     title and text are due to be judged again (`text_due`: the reader's state moved since the mark of the last
@@ -637,14 +647,14 @@ def _pull_state(row: Sequence[Any], *, now: datetime | None = None, covered: boo
     if now is not None:
         row = row[: -watch_text.WIDTH]
     ends = row[-3:] if now is not None else (None, None, None)
-    columns = row[-15:-3] if now is not None else row[-12:]
+    *columns, recorded = row[-16:-3] if now is not None else row[-13:]
     repo, number, state, head, head_sha, base, mergeable, merge_head, merge_base, current, updated, kept = columns
     if repo is None or number is None:
         return None
     derived = _derived(
         state, mergeable, head_sha=head_sha, merge_head=merge_head, merge_base=merge_base, current=bool(current)
     )
-    mark = text_mark(head_sha, base, updated, merge_base)
+    mark = text_mark(head_sha, base, updated, recorded)
     found: dict[str, Any] = {
         "repo": repo,
         "number": number,
@@ -1937,6 +1947,12 @@ READER_ENDED_MAX = 200
 _READER_TARGET = "CASE WHEN cp.state = 'open' THEN 'checking' ELSE cp.state END"
 """The watch state `reader_ended` stores: the reader's `merged` or `closed`, and `checking` for a pull request the
 reader keeps open again - reopened after a pass stored `closed` - so the link is open again."""
+_ONE_PULL = reader_rule.TIED.format(
+    wg="l.wg_id",
+    root="(coalesce(l.same_epoch, l.epoch), coalesce(l.same_tag, l.tag))",
+    pull="cr.org_id, cr.full_name, w.number",
+).replace("{newest}", merge_requests.NEWEST_ROW.format(alias="n", wg="g.wg_id", epoch="g.epoch", tag="g.tag"))
+"""Whether every tie of the links marked as one with `l` says the pull request its watch row names."""
 _READER_ENDED = (
     "WITH ended AS (SELECT w.ctid AS row_id, c.state, c.org_id FROM hub.pr_link_watch w"
     f" CROSS JOIN LATERAL (SELECT {_READER_TARGET} AS state, t.org_id FROM hub.pr_link l"
@@ -1945,9 +1961,10 @@ _READER_ENDED = (
     " AND cr.read_error IS NULL AND cr.read_failure IS NULL AND cr.reader = 'ok'"
     " JOIN hub.core_pull cp ON cp.repo_id = cr.id AND cp.number = w.number"
     " WHERE l.wg_id = w.wg_id AND l.epoch = w.epoch AND l.tag = w.tag AND l.outcome IS NULL AND t.state = 'closed'"
-    " AND ((cp.state IN ('merged', 'closed') AND w.state <> cp.state) OR (cp.state = 'open' AND w.state = 'closed'))"
-    " AND EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
-    " AND x.task_id = l.task_id) OFFSET 0) c"
+    " AND CASE WHEN (cp.state IN ('merged', 'closed') AND w.state <> cp.state)"
+    " OR (cp.state = 'open' AND w.state = 'closed') THEN"
+    " EXISTS (SELECT 1 FROM hub.core_pull_task x WHERE x.repo_id = w.repo_id AND x.number = w.number"
+    f" AND x.task_id = l.task_id) AND (cp.state = 'open' OR {_ONE_PULL}) END OFFSET 0) c"
     " WHERE w.repo_id IS NOT NULL AND w.state <> 'merged'"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
     " UPDATE hub.pr_link_watch w SET state = e.state, conflict_key = NULL, conflict_since = NULL,"
@@ -1959,9 +1976,12 @@ _READER_ENDED = (
 watch row names a pull request (`repo_id`, `number`) the hub's own records tie to the link's own task
 (`hub.core_pull_task`) in a repository the reader keeps current (the repository conditions of `_PULL_STATE`; the hub's
 state, never a device's word), and whose kept state is not `merged` and differs from the reader's: ended (`merged`,
-`closed`), or open again after a stored `closed` (reopened). It sets `state`, `checked_at` and
-`polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
-(`SKIP LOCKED`). The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
+`closed`), or open again after a stored `closed` (reopened). Where a tie of a link marked as one with it, or its own
+newest one, says another pull request, it is not known which one the links are, and no end is stored (`_ONE_PULL`,
+looked up only for a link that would end); open again needs no more than the row's own tie, because the links are open
+while one of these pull requests is. It sets `state`, `checked_at` and `polled_at` and clears the conflict columns and
+`reason`. A row another writer holds is left to the next pass (`SKIP LOCKED`).
+The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
 watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
 `pr_link_watch_reader` (migration `20261222225014_pr_link_watch_reader`), each one's link, task, repository, pull
 request and tie by primary or unique key in a lateral subquery the planner keeps per row (`OFFSET 0`), and the update

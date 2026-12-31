@@ -75,11 +75,12 @@ The owner's decision of 2026-12-18 on release #1560 (finding B2) replaces the pa
 - For coordination a repository with `coordinated` false is what an unlisted one was before: one moved from `core_repos.json` into the setting keeps its rows and task links (E-66), and no coordination acts on them any more.
 - The reads of ADR-1137 section 7 read `coordinated` rows only as well: the summary, the list, one pull request, the change feed and the ignore list; only the counts of section 3 take the other rows.
 - The job reads the setting under the lock of the list, so a change that commits while a pass waits for that lock is the one the pass writes.
-- Amendment for ADR-1191 V51 (proposed by #1889 for the owner's confirmation, this route only): the save no longer writes the list in its transaction, which made it wait for the lock of the list and, before that, for the global audit lock.
+- Amendment for ADR-1191 V51 (proposed by #1889 for the owner's confirmation, for this route): the save no longer writes the list in its transaction, which made it wait for the lock of the list and, before that, for the global audit lock.
   - The job `pulls.sync_overview` writes the list within a second once it lags the setting, taking the lock of the list only with a try that answers at once.
   - A repository the save removes is out of effect at the save's commit: the authorized scope of ADR-1778, the reader's reads and the webhook hand-off take a row the list holds only for the setting while the committed setting still names it (`github_access.IN_EFFECT`); the setting adds nothing by itself.
   - `list_pending` in the answer of `GET` and `PUT` says whether the list still lags the setting.
-  - The save's audit row and the write log's first row of a key of this route wait for their place in `hub.audit_read_wait` while another transaction holds the global audit lock, as the read log's rows do (ADR-063 section 3); every other route's rows are appended as before.
+  - The save's audit row and the write log's first row of a key of this route wait for their place in `hub.audit_read_wait` while another transaction holds the global audit lock, as the read log's rows do (ADR-063 section 3).
+  - Later changes of develop let further write routes take the same way (`readwait.ORDERED`, `readwait.ROUTES`); the rows of every route outside those lists are appended as before.
 - So `core_repos.json` stays the one list of A38 coordination, and the existing views stay as they are.
 - The setting of any other organization lists nothing: the App reads for the core organization only.
 
@@ -113,6 +114,7 @@ The owner's order of 2026-12-19 adds the one exception of the chart of section 8
 - Both pages read the counts with every visit and again on every frame `pulls` of the organization, so they follow every write of the reader and every change of the setting without a reload.
 - One read of an organization runs at a time: a frame, "Reload" or the fallback that comes while one runs asks for at most one follow-up read, started when the running one ends; an answer for another organization, of an older read or after the page closed is dropped.
 - As a fallback beside the frames, a page reads the same endpoint again every 20 seconds while it is visible, at once when it becomes visible again or its window gets the focus (one read per return to the page), and after a reconnect of the live channel, through the shared `useFreshReload`.
+  Amended on 2026-12-30 by [E-105](../KONZEPT.md#e-105): the frames have to be the way an event reaches the page, and these 20 seconds may only be a safety net.
 - The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open pull requests", the line "Agent API · HH:MM:SS · every 20 s" with the time of the newest answer, and the three-column table in its card at most 680 px wide.
 - That look replaces the prototype's tiles, search card, sorting and "Manage the list" on the landing page; the search stays on the sub-page and the setting in the navigation of the organization.
 - E-61 holds without an exception: the count of this page is GitHub's count of open pull requests of the setting's repositories, and no other page shows it.
@@ -447,7 +449,7 @@ It replaces what sections 9 and 11 say about how the workgroup's links, their fi
 - A close is not final: a pull request whose links are all closed is open again once the hub read it as open strictly after the newest close, of the outcome and of the conflict watch alike.
 - Which pull request several links marked as one are is decided over all of them first: the one the hub's own records tie any of them to, else the one their names say.
   A name of another pull request says nothing of them, so a wrong name does not end links one of which the hub's records tie to their own pull request, and no name stores an end on a conflict watch against such a tie or another name.
-  A member's corrected name takes back what the wrong one stored on the other links while nothing tied them; the contract names the two ends this rule does not reach.
+  A member's corrected name takes back what the wrong one stored on the other links while nothing tied them; the contract names the one end this rule does not reach.
 - Everything else follows the rules of before; the contract lists the five differences, and a table test holds the combinations of the facts against them (`tests/platform/hub/contexts/test_pr_link_states_table.py`).
 - Every other link is unknown, with one reason of a closed list: the hub does not read the repository, nobody named the pull request to the hub, it is not read yet, or its read failed.
   An unknown link is in no open figure and no open list; it has a figure and a list of its own.
@@ -480,6 +482,8 @@ The page `/o/:org/pulls` is an overview:
 
 - It shows no pull request, only figures, and every figure is the link to the list it counts, with the same person, age and workgroup.
 - Every figure is one value the hub stored; the page adds, subtracts and compares none, also not the gaps and the age of the chart, and a figure the hub does not hold is "–".
+  "–" is a link as well: the list exists without the number and says there what is missing, a repository without a current read or a failed read.
+  The number of the repositories without a current read is no link, because the hub has no list of exactly these.
 - "Open" is what the hub knows as open.
   A linked pull request whose state the hub does not know has a figure of its own, with one figure per reason, and is in no figure of open pull requests.
 - From top to bottom: the heading with the time of the count, the filters "Responsible person" and "Age", the chart, the figures, the pull requests linked to tasks, and the closed lookup "Who worked on a pull request?".
@@ -490,6 +494,7 @@ The page `/o/:org/pulls` is an overview:
 - With a person chosen every figure counts within one workgroup, as the hub counts a person; the workgroup tabs then stand above all of them, else above the linked ones, which alone depend on the workgroup.
 - What acts on a list stands on that list: "Link a pull request" on the open linked ones, the entry of the production release on the release pull requests.
 - An address with a filter, an order or a search of a former list on the page leads to that list page, and one with the fragment of a former section shows the part that took its place.
+  Where it names choices of several lists, the list it opens offers a link to each other one with its choices.
 - It may be higher than C2 allows on the desktop only: measured on 2026-12-30 it is 1 157 px high there and 2 047 px on the phone, and with the card of the four reasons of an unknown state up to 1 430 px and 2 332 px.
 
 The list pages:

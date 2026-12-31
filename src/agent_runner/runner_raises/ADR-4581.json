@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reports the idle transition of a turn the model provider refused without a reason, so the hub cannot name the stop on the session and its task"}

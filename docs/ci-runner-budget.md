@@ -26,7 +26,7 @@ The time a job waits for a runner counts toward none of them.
 | Event | Seconds |
 | --- | ---: |
 | Feature pull request update after Review 1 | 530 |
-| Push to `develop` | 467 |
+| Push to `develop` | 536 |
 | Push to `staging` | 455 |
 | Push to `main` | 277 |
 
@@ -44,6 +44,7 @@ The sum of a push is partly estimated, because its jobs changed after their last
 Every automatic job of every event stands here with its longest measured running time, or with an estimate until a run measures it.
 A longer measurement replaces its figure, and a shorter one lowers it only when the job itself changed in kind.
 A push to `develop` or `staging` also updates the open release pull request, so the jobs that run for that update count toward the push.
+A push to `develop` counts the release gate in full, though it runs only when the automation then opens the release pull request into `main` and dispatches the gate for it.
 
 | Event | Workflow | Job | Seconds | Run or basis |
 | --- | --- | --- | ---: | --- |
@@ -61,6 +62,7 @@ A push to `develop` or `staging` also updates the open release pull request, so 
 | Push to `develop` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `develop` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
+| Push to `develop` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `staging` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `platform tests` | 348 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
@@ -74,6 +76,13 @@ A push to `develop` or `staging` also updates the open release pull request, so 
 | Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `main` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
+
+A push to `develop` that has the automation open both release pull requests runs the release source check for each of them.
+The sum of that push counts the second run too; the warning of `check` counts one.
+
+| Job that runs a second time | Event of both runs | Seconds more | Run of its figure |
+| --- | --- | ---: | --- |
+| `source` | Push to `develop` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
 
 ## Basis of the estimates
 
@@ -120,7 +129,7 @@ The budget counts the cold figures; the warm run stands beside them and changes 
 
 ## What does not count
 
-- The heavy suites, which only a person starts, one by one or all together with `heavy-results.yml` ([Heavy test suites](../CONTRIBUTING.md#heavy-test-suites-manual-start-only)).
+- The heavy suites, which never run in the CI ([Heavy test suites](../CONTRIBUTING.md#heavy-test-suites-never-in-the-ci)).
 - Every other run a person starts by hand, and every retry.
 - The time a job waits for a runner.
 - A job its condition skips, and a cancellation that takes no runner.

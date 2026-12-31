@@ -32,7 +32,8 @@
         "skills_unavailable",
         "conflict_untold",
         "urgency_hold",
-        "pulls_unfinished"
+        "pulls_unfinished",
+        "model_refused"
       ]
     },
     {

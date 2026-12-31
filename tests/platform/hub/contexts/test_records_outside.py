@@ -31,6 +31,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import Switches
 from agent_hub.operations import limits, review_records
 from agent_hub.records import review
+from agent_hub.sessions import taskstate
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.feature_switches import without
@@ -401,11 +402,84 @@ def test_a_merge_is_known_after_the_key_of_the_workgroup_changed(ops: Ops) -> No
     assert marked(ops, stranger, todo)["todo"]["state"] == "done"
 
 
-def test_only_a_devices_report_makes_the_merge_of_a_link(ops: Ops) -> None:
+def booked_by_the_hub(ops: Ops, task: str) -> None:
+    """The merge of the task's link `TAG` as the hub books it from the watch (`completion.settle_watched`), at its own
+    time of the read."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at)"
+        " VALUES (%s, 1, %s, 'merged', date_trunc('milliseconds', now()), now())"
+        " ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET state = 'merged', checked_at = EXCLUDED.checked_at",
+        ops.scene.wg,
+        TAG,
+    )
+    with transaction(ops.hub.pool) as connection:
+        found = (UUID(ops.scene.wg), 1, TAG, UUID(task))
+        assert completion.watched_outcomes(connection) == [found]
+        completion.settle_watched(connection, found, ops.hub.clock(), Effects())
+    assert ops.desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
+
+
+def booked_at(ops: Ops) -> str:
+    """The stored time of the outcome of the link `TAG`, as a device names one."""
+    [(at,)] = ops.desk.rows("SELECT outcome_at FROM hub.pr_link WHERE tag = %s", TAG)
+    return format_time(at)
+
+
+KEPT = "SELECT seq, review1, review2 FROM hub.merge_review WHERE tag = %s ORDER BY seq"
+
+
+def test_a_report_proves_the_merge_of_a_closed_task_at_the_stored_time(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`completion._quiet`: the report of a merge the hub had booked, with the very time the link has and without
+    review facts, changes nothing else of a closed task; it is still kept, once, and only then locks nothing."""
+    task, session = ops.session()
+    _other, stranger = ops.session()
+    assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
+    device = ops.fleet.client(ops.device)
+    link = {"session_id": session, "epoch": 1, "tag": TAG}
+    assert error(device.post("/v1/device/pr-links", json=link))[0] == 200
+    todo = added(ops, stranger)
+    ops.hub.clock.advance(1)
+    booked_by_the_hub(ops, task)
+    assert ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={}).status_code == 200
+    assert marked(ops, stranger, todo) == {"error": "not_found", "reason": "pull"}
+    locked: list[list[str]] = []
+    lock = taskstate.lock_tasks_sent
+
+    def spied(connection: Any, task_ids: Any, **options: Any) -> Any:
+        locked.append([str(task_id) for task_id in task_ids])
+        return lock(connection, task_ids, **options)
+
+    monkeypatch.setattr(completion, "lock_tasks_sent", spied)
+    item = {**link, "outcome": "merged", "at": booked_at(ops)}
+    for _ in range(2):
+        reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
+        assert reported.status_code == 200, reported.text
+        assert reported.json()["items"][0]["task"] == {"task_id": task, "state": "closed"}
+        assert ops.desk.rows(KEPT, TAG) == [(1, None, None), (2, None, None)]
+    assert locked == [[task], []]
+    assert marked(ops, stranger, todo)["todo"]["state"] == "done"
+
+
+@pytest.mark.parametrize("same_time", [False, True], ids=["another-time", "same-time"])
+@pytest.mark.parametrize(
+    ("reviews", "rows"),
+    [
+        ({}, [(1, None, None), (2, None, None)]),
+        ({"reviews": {"review1": "unread", "review2": "unread"}}, [(1, None, None), (2, None, None)]),
+        ({"reviews": {"review1": "ok", "review2": "clean"}}, [(1, None, None), (2, "ok", "clean")]),
+    ],
+    ids=["none", "unread", "read"],
+)
+def test_only_a_devices_report_makes_the_merge_of_a_link(
+    ops: Ops, reviews: dict[str, Any], rows: list[tuple[Any, ...]], same_time: bool
+) -> None:
     """`todos.OUTSIDE_PULL`: the hub books a link's outcome and settles its watch from its read of the pull request the
     link is named by and from the links marked as the same one, and the booking stays when the name or the mark is
     gone. So an outcome the hub booked says nothing, with or without them; a device's report does, also of a link a
-    member named or marked, and also when the hub had booked the merge before."""
+    member named or marked, and also when the hub had booked the merge before, whether it names the time the link has
+    already or another one."""
     task, session = ops.session()
     _other, stranger = ops.session()
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
@@ -422,17 +496,18 @@ def test_only_a_devices_report_makes_the_merge_of_a_link(ops: Ops) -> None:
     )
     assert marked(ops, stranger, todo) == refusal  # the watch alone says nothing
     ops.hub.clock.advance(1)
-    now = ops.hub.clock()
-    with transaction(ops.hub.pool) as connection:
-        found = (UUID(ops.scene.wg), 1, TAG, UUID(task))
-        assert completion.watched_outcomes(connection) == [found]
-        completion.settle_watched(connection, found, now, Effects())
-    assert ops.desk.rows("SELECT outcome FROM hub.pr_link WHERE tag = %s", TAG) == [("merged",)]
+    booked_by_the_hub(ops, task)
     assert marked(ops, stranger, todo) == refusal  # booked by the hub, no name and no mark (left)
-    # the device reports the same merge later: no change of the outcome, but its read of the review facts
-    item = {**link, "outcome": "merged", "at": format_time(now), "reviews": {"review1": "ok", "review2": "clean"}}
-    reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
-    assert reported.status_code == 200, reported.text
+    assert ops.desk.rows(KEPT, TAG) == [(1, None, None)]
+    # the device reports the same merge later, its review facts not read or, by an older one, not named: no change of
+    # the outcome, but the hub keeps once that a device reported it
+    other_time = format_time(ops.hub.clock())
+    assert other_time != booked_at(ops)
+    item = {**link, "outcome": "merged", "at": booked_at(ops) if same_time else other_time, **reviews}
+    for _ in range(2):
+        reported = device.post("/v1/device/pr-outcomes", json={"items": [item]})
+        assert reported.status_code == 200, reported.text
+    assert ops.desk.rows(KEPT, TAG) == rows
     named(ops, TAG, 545, "member")
     second = {**link, "tag": OTHER}
     assert error(device.post("/v1/device/pr-links", json=second))[0] == 200

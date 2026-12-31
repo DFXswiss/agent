@@ -3,10 +3,11 @@
 // answer, the refresh, several organizations and a failed read. What the page of a pull request shows of them, linked by
 // a task or not, is tested with the page (`github-pull.test.tsx`). Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
+import { frames } from '../../src/core/store/slices/repos';
 import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
@@ -74,7 +75,11 @@ async function section(
 
 const rows = () => screen.findAllByTestId('release.reviews.row');
 const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+/** The hub's live frame `pulls`: a pull request of `org` changed. */
+const frame = (t: TaskWorld, org = t.org) => act(() => frames.pulls(t.store, { org_id: org }));
 const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(route(t.org))).toHaveLength(reads));
+
+afterEach(() => void vi.useRealTimers());
 
 describe('the reviews of a release', () => {
   it('shows each state in words, with its findings, time, head and task', async () => {
@@ -313,7 +318,21 @@ describe('the reviews of a release', () => {
     expect(row).toHaveAttribute('data-state', 'passed');
   });
 
-  it('keeps asking an organization whose older read answers late that it keeps no release', async () => {
+  it('shows the answer that is on its way although a new frame asks again before it arrives', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    const [row] = await rows();
+    let first: (value: unknown) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (first = resolve));
+    frame(t);
+    await settled(t, 2);
+    given.now = () => new Promise(() => undefined);
+    frame(t);
+    await settled(t, 3);
+    await act(async () => first(answer(t.wg, {}, { state: 'running', can_start: false })));
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+  });
+
+  it('keeps the release when an older read answers late that the organization keeps none', async () => {
     const { t, given } = await section((w) => answer(w.wg));
     const [row] = await rows();
     let late: (error: HubError) => void = () => undefined;
@@ -339,11 +358,65 @@ describe('the reviews of a release', () => {
     expect(none.t.client.calls).toEqual([]);
     const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
-    // an organization that keeps no such release is not asked again
+    // it is asked again when the page becomes visible and on its own frame, and still shows nothing; a frame of another organization asks for nothing
     again();
+    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(2));
+    frame(t, OTHER_ORG);
+    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(3));
+    frame(t);
     await act(async () => undefined);
-    expect(t.client.of(route(OTHER_ORG))).toHaveLength(1);
+    expect(t.client.of(route(OTHER_ORG))).toHaveLength(3);
     expect(screen.queryByTestId('release.reviews')).toBeNull();
+  });
+
+  it('shows a release the hub learned of after the page opened by its live frame alone', async () => {
+    const told: (readonly GrantPlace[])[] = [];
+    const { t, given } = await section(
+      () => {
+        throw new HubError('not_found', 404);
+      },
+      { onPlaces: (places) => void told.push(places) },
+    );
+    await waitFor(() => expect(told).toEqual([[]]));
+    expect(screen.queryByTestId('release.reviews')).toBeNull();
+    given.now = () => answer(t.wg);
+    frame(t);
+    expect(await rows()).toHaveLength(2);
+    expect(t.client.of(route(t.org))).toHaveLength(2);
+    expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]);
+  });
+
+  it('leaves an organization without the release out of the timer, which starts no read beside another', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { t, given } = await section((w) => answer(w.wg), { orgs: (w) => [OTHER_ORG, w.org] });
+    const [row] = await rows();
+    const reads = () => [t.client.of(route(OTHER_ORG)).length, t.client.of(route(t.org)).length];
+    const tick = () => act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(reads()).toEqual([1, 1]);
+    let end: (value: unknown) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (end = resolve));
+    await tick();
+    expect(reads()).toEqual([1, 2]);
+    // that read still runs: the timer starts no other
+    await tick();
+    expect(reads()).toEqual([1, 2]);
+    await act(async () => end(answer(t.wg, {}, { state: 'running', can_start: false })));
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+    // only the frame brings the release of the other one
+    given.now = () => answer(t.wg);
+    t.client.on(route(OTHER_ORG), () => answer(t.wg));
+    frame(t, OTHER_ORG);
+    await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
+    // a read that hangs stops the timer only until a newer one is shown
+    given.now = () => new Promise(() => undefined);
+    frame(t);
+    const [other, own] = reads();
+    given.now = () => answer(t.wg);
+    frame(t);
+    await waitFor(() => expect(reads()).toEqual([other! + 1, own! + 1]));
+    await act(async () => undefined);
+    await tick();
+    expect(reads()).toEqual([other! + 2, own! + 2]);
   });
 
   it('tells several organizations apart by their name, in their order', async () => {

@@ -1290,6 +1290,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.github_mirror_ci_reports",
+      "group": "read"
+    },
+    {
       "action": "read.device.github_mirror_runs",
       "group": "read"
     },
@@ -2271,6 +2275,10 @@
     },
     {
       "action": "read.org.pull_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_states",
       "group": "read"
     },
     {

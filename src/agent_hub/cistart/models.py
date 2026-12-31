@@ -1,4 +1,4 @@
-"""The request bodies of the starts of heavy checks (`agent_hub.cistart`), strict like their contracts: an unknown field
+"""The request bodies of the starts of checks (`agent_hub.cistart`), strict like their contracts: an unknown field
 or value is `400 request_invalid`."""
 
 from __future__ import annotations
@@ -18,23 +18,24 @@ CHECKS_MAX = 20
 
 class StartRequest(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/ci-starts`: the checks `checks` of exactly `head_sha` of pull request `number`
-    of `repo`, light or heavy, as the comment command names them; no names (absent or empty) start every heavy check
-    of the base's definition. `rerun`: the named checks ended and run again on the same head, whatever their end
-    was; it needs at least one name. `past_review`: an admin starts them although the head's Review 1 is missing
-    (ADR-4463); a rerun needs none, so the two exclude each other."""
+    of `repo`, as the comment command names them, at least one: a start without names once meant every heavy check, and
+    none runs in the CI (ADR-4552; a named heavy one is refused `unknown_check`, by the hub where it knows the kind,
+    else by the controller). `rerun`: the named checks ended and run again on the same head, whatever their end was.
+    `past_review`: an admin starts them although the head's Review 1 is missing (ADR-4463); a rerun needs none, so the
+    two exclude each other."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
     number: int = Field(ge=1, le=2_147_483_647)
     head_sha: Sha
-    checks: list[CheckName] = Field(default_factory=list, max_length=CHECKS_MAX)
+    checks: list[CheckName] = Field(min_length=1, max_length=CHECKS_MAX)
     rerun: bool = False
     past_review: bool = False
 
     @model_validator(mode="after")
-    def _rerun_names_checks(self) -> StartRequest:
-        if self.rerun and (not self.checks or self.past_review):
-            raise ValueError("a rerun names the checks that run again and needs no Review 1")
+    def _rerun_needs_no_review(self) -> StartRequest:
+        if self.rerun and self.past_review:
+            raise ValueError("a rerun needs no Review 1")
         return self
 
 

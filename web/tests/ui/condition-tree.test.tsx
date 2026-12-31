@@ -77,11 +77,47 @@ describe('the tree of the merge conditions', () => {
     expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent('All 10 points met');
     unmount();
     const unknown = metPoints().map((point) => ({ ...point, state: 'unknown', children: [] }));
-    show(unknown, '/', { judged: false });
+    show(unknown, '/', { judged: false, facts_built_at: null });
     expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent(
       '0 of 10 met – missing: Open and ready, Source and target, No conflict, Title and text and 6 more',
     );
     expect(screen.getByTestId('merge.conditions.unjudged')).toBeVisible();
+  });
+
+  it('says what the hub reads again, with its time, and counts it apart from what is missing', () => {
+    const text = leaf('text', 'running', 'text_ok', { refreshing: true });
+    const files = group('files', [
+      leaf('migrations', 'running', 'migrations_ok', { refreshing: true }),
+      leaf('protected_paths', 'open', 'paths_protected', { refreshing: true }),
+    ]);
+    const { unmount } = show(pointsWith(text), '/?merge=text', { facts_outdated: true });
+    expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent('9 of 10 met – 1 being refreshed');
+    expect(within(row('text')).getByTestId('merge.met')).toHaveTextContent('Being refreshed');
+    expect(short('text')).not.toBe('');
+    expect(within(item('text')).getByTestId('merge.condition.read_at')).toBeVisible();
+    // what "Being refreshed" means stands behind the (i) beside the time, and nowhere on the page before
+    expect(screen.queryByText(/does not count as met/)).toBeNull();
+    fireEvent.click(within(item('text')).getByTestId('merge.condition.refreshing'));
+    expect(screen.getByTestId('merge.condition.refreshing.text')).toHaveTextContent('it does not count as met');
+    fireEvent.click(screen.getByTestId('merge.condition.refreshing.close'));
+    expect(isOpen('text')).toBe(true);
+    expect(screen.getByTestId('merge.conditions.facts_at')).toBeVisible();
+    expect(screen.queryByTestId('merge.conditions.unjudged')).toBeNull();
+    unmount();
+    // a point that fails by these facts is missing; its three counts add up to all points
+    show(pointsWith(text, files), '/', { facts_outdated: true });
+    expect(screen.getByTestId('merge.conditions.head')).toHaveTextContent(
+      '8 of 10 met – missing: Changed files – 1 being refreshed',
+    );
+    expect(within(row('files')).getByTestId('merge.met')).toHaveTextContent('Not met');
+  });
+
+  it('says that a check runs although other entries of its group are read again', () => {
+    const running = check(1, 'unit tests', 'running', 'check_running');
+    const rule = leaf('all_checks', 'running', 'checks_green', { refreshing: true });
+    show(pointsWith(checks(rule, [running])), '/', { facts_outdated: true });
+    expect(within(row('checks')).getByTestId('merge.met')).toHaveTextContent('Running');
+    expect(within(row('checks.all_checks')).getByTestId('merge.met')).toHaveTextContent('Being refreshed');
   });
 
   it('says the finding that holds a group', () => {

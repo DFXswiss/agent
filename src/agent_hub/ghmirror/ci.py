@@ -23,13 +23,18 @@ GitHub Actions run (App `github-actions`, whose suite always belongs to a workfl
 mirror does not hold makes the state `unknown` (`unsettled`) until that workflow run is held, and so does one
 whose held workflow run names no readable file (`checks._workflow_run` keeps a missing, empty or too long
 `path` as none), until a workflow run of the suite with a file is held; a run of
-another App has no workflow, as the pull reader keeps it too. The hub's own statuses (`derive.HUB_STATUSES`) are in the
-list of the statuses and never count, as the pull reader leaves them out (`derive.counts_as_check`, ADR-2915). A check
-run of the hub's App that only shows a run (`agent_hub.dfx_app.display`, ADR-3794) is in the list of the runs, once per
-name at its newest, and never counts either: not in the state, the counts, the times or the reasons. A run's
-result is its conclusion and none before it completed, a status's its state and none while `pending`. The state is
-`success`, `failure` or `pending` only while the facts are current, and `unknown` with its `reasons` otherwise, the
-lists then empty:
+another App has no workflow, as the pull reader keeps it too. A run that does not prove who posted it
+(`agent_hub.dfx_app.display.unproven`: its App contradicts itself or names no ID) neither supersedes another nor is
+superseded (`derive.apart`), so its success hides no other App's failure. The hub's own statuses
+(`derive.HUB_STATUSES`) are in the list of the statuses and never count, as the pull reader leaves them out
+(`derive.counts_as_check`, ADR-2915). The status a heavy check of an earlier CI controller left
+(`agent_hub.pulls.leftovers`, ADR-4552) does count here: the mirror keeps heads, not the base's definition. On such a
+head its counts differ from the stored ones, so whoever compares the two asks GitHub instead, as after any difference.
+A check run of the hub's App that only shows a run (`agent_hub.dfx_app.display`,
+ADR-3794) is in the list of the runs, once per name at its newest, and never counts either: not in the state, the
+counts, the times or the reasons. A run's result is its conclusion and none before it completed, a status's its state
+and none while `pending`. The state is `success`, `failure` or `pending` only while the facts are current, and `unknown`
+with its `reasons` otherwise, the lists then empty:
 
 - `switch_off`: the switches `github_mirror` and `github_mirror_checks_model` are not both on (`enabled`, `enabled_in`);
 - `not_projected`: S4's events were not projected over the whole stored range - the projector took a delivery with the
@@ -53,15 +58,17 @@ lists then empty:
 - `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
 
 **The state is a witness, no verdict.** It repeats the pull reader's rollup so that the two can be compared, and that
-rollup knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it
-(ADR-2032, amendment of 2026-12-30). So whoever decides about a commit judges `runs`, which names every run of the
-commit whose delivery the mirror stored, the superseded ones too, and leaves out older displays alone. Every consumer
-does, each with a witness beside the rows. For a head, `agent_hub.automerge.mirrored`,
-`agent_hub.automerge.heldchecks` and `agent_hub.ghmirror.sessionchecks` compare the state and the counts with the
-reader's; for GitHub's merge commit `mirrored.Mirrored.merge_of` compares the rows with `hub.core_check` and relies on
-the delivery ledger. Neither the rows nor the state name a run whose delivery was lost, so each of them also asks the
-ledger's gaps for one. A stricter state would only make the two differ and send the consumer to GitHub's lists, where a
-run the rows count may be read as a display and be dropped: a failure the consumer sees today would be lost that way.
+rollup knows no App: a newer passed run hides a failed or unfinished one of its name also where another App posted it,
+but for a run that does not prove who posted it (ADR-2032, amendment of 2026-12-30). So whoever decides about a commit
+judges `runs`, which names every run of the commit whose delivery the mirror stored, the superseded ones too, and leaves
+out older displays alone. Every consumer does, each with a witness beside the rows. For a head,
+`agent_hub.automerge.mirrored`, `agent_hub.automerge.heldchecks` and `agent_hub.ghmirror.sessionchecks` compare the
+state and the counts with the reader's; for GitHub's merge commit `mirrored.Mirrored.merge_of` compares the rows with
+`hub.core_check` and relies on the delivery ledger. Neither the rows nor the state name a run whose delivery was lost,
+so each of them also asks the ledger's gaps for one. A stricter state would only make the two differ and send the
+consumer to GitHub's lists, where a run the rows count may be read as a display and be dropped: a failure the consumer
+sees today would be lost that way.
+Where a run that proves no poster makes them differ, `mirrored.load` therefore keeps the rows beside GitHub's lists.
 
 Missing or outdated data never counts as green: a gate takes the rows only of a commit that is not `unknown`, and
 `unknown` blocks like `pending` (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None
@@ -253,16 +260,21 @@ def counted_runs(rows: Sequence[derive.CheckRow]) -> list[str | None]:
     a higher ID whose workflow is the same or where either workflow is empty. So a run with a workflow `w` is superseded
     exactly when the highest ID among its name's runs of workflow `w` or of the empty workflow is above its own, and a
     run with the empty workflow exactly when the highest ID among all its name's runs is above its own; both highest
-    IDs are found in one pass (a run's own ID is among them and never above itself)."""
+    IDs are found in one pass (a run's own ID is among them and never above itself). A run that stands apart
+    (`derive.apart`) is in neither and always counts."""
     by_workflow: dict[tuple[str, str], int] = {}
     by_name: dict[str, int] = {}
     for row in rows:
+        if row.workflow.startswith(derive.APART):
+            continue
         key = (row.name, row.workflow)
         by_workflow[key] = max(by_workflow.get(key, 0), row.github_id)
         by_name[row.name] = max(by_name.get(row.name, 0), row.github_id)
     results: list[str | None] = []
     for row in rows:
-        if row.workflow:
+        if row.workflow.startswith(derive.APART):
+            newest = row.github_id
+        elif row.workflow:
             newest = max(by_workflow[row.name, row.workflow], by_workflow.get((row.name, ""), 0))
         else:
             newest = by_name[row.name]
@@ -328,7 +340,11 @@ def head_checks(
     results = counted_runs(
         [
             derive.CheckRow(
-                "check_run", row[9] or "", str(row[3]), int(row[0]), row[6] if row[5] == "completed" else None
+                "check_run",
+                derive.apart(row[0]) if display.unproven(*row[1:3]) else row[9] or "",
+                str(row[3]),
+                int(row[0]),
+                row[6] if row[5] == "completed" else None,
             )
             for row in runs
         ]

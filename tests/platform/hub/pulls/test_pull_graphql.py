@@ -389,6 +389,16 @@ def test_checks_runs_suites_and_statuses() -> None:
     assert all(len(check.name.encode()) <= 1024 for check in long)
 
 
+@pytest.mark.parametrize("parse", [graphql.parse_checks, graphql.branch_checks])
+def test_of_two_runs_of_one_name_the_one_with_the_higher_id_is_kept(parse: Any) -> None:
+    """The CI controller may start a check of a head anew. Red on the old state: the run GitHub listed last was kept."""
+    older = check_run("agent/ci", 5, workflow=None)
+    newer = check_run("agent/ci", 9, workflow=None, status="IN_PROGRESS", conclusion=None)
+    for nodes in ([older, newer], [newer, older]):
+        found = [check for check in parse(nodes) if check.kind == "check_run"]
+        assert [(check.github_id, check.status) for check in found] == [(9, "in_progress")]
+
+
 def page_answer(**change: Any) -> GraphQLAnswer:
     repository: dict[str, Any] = {
         "databaseId": 4242,

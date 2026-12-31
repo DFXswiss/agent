@@ -922,6 +922,7 @@ def _image_log(config: Config) -> Callable[[str], None]:
 
 def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
     from agent_runner.identity import ensure_private_dir  # noqa: PLC0415 - `main` runs without the runner's packages
+    from agent_runner.vm import building  # noqa: PLC0415 - as above
     from agent_runner.vm import cli as vm_cli  # noqa: PLC0415 - as above
     from agent_runner.workvm import image, service  # noqa: PLC0415 - as above
 
@@ -933,6 +934,7 @@ def cmd_image_build(args: argparse.Namespace, ctx: Any) -> int:
         ctx.out.fact(name, fields)
 
     with (
+        building.building(config.home),
         vm_cli.store(config, ctx) as dsn,
         tempfile.TemporaryDirectory(dir=config.tmp_dir, prefix="workvm-image-") as scratch,
     ):

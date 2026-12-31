@@ -131,7 +131,9 @@ def test_full_reports_of_ends_in_a_large_workgroup(
     checkpoints: Checkpoints, large: int, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reports of `MAX_ITEMS` ends each until every open link has ended, merged with a missing review and closed by
-    turns; every link has its stored row, every report ends pull requests of all the sessions."""
+    turns; every link has its stored row, every report ends pull requests of all the sessions. Then reports of as many
+    links whose groups say different pull requests, which the report works out by all rules, a batch before its
+    answer."""
     hub, desk, now = checkpoints.outbox.hub, checkpoints.outbox.desk, datetime.now(UTC)
     sessions = [checkpoints.outbox.session() for _ in range(REPORTING)]
     query = "SELECT tag FROM hub.pr_link WHERE outcome IS NULL AND linked_by IS NULL ORDER BY tag"
@@ -170,7 +172,36 @@ def test_full_reports_of_ends_in_a_large_workgroup(
         assert stored(checkpoints, 0) == [(large - first - completion.MAX_ITEMS,)]
     owed = "SELECT links FROM hub.pr_link_figure WHERE figure = 'obligation' AND age_hours = 0 AND links > 0"
     assert max(desk.rows(owed)) == (large // 2,)
-    assert len(timer.seen) == len(storing) == large // completion.MAX_ITEMS
+
+    # the closed links again, two and two marked as one although each says a pull request of its own, all closed by
+    # their watch and read as open since: each report names one link of `MAX_ITEMS` such pull requests
+    closed, clock = links[1::2], hub.clock()
+    roots = [closed[place - place % 2] for place in range(len(closed))]
+    desk.execute(
+        "UPDATE hub.pr_link l SET outcome = NULL, outcome_at = NULL, outcome_seen_at = NULL,"
+        " same_epoch = CASE WHEN n.root <> n.tag THEN 1 END, same_tag = nullif(n.root, n.tag)"
+        " FROM unnest(%s::text[], %s::text[]) n(tag, root) WHERE l.tag = n.tag",
+        *(closed, roots),
+    )
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET state = 'closed', conflict_key = NULL, conflict_since = NULL, conflict_at = NULL,"
+        " checked_at = %s WHERE tag = ANY(%s)",
+        *(clock - timedelta(hours=1), closed),
+    )
+    read = "UPDATE hub.pr_link_pull SET state = 'open', read_at = %s WHERE tag = ANY(%s)"
+    desk.execute(read, clock - timedelta(minutes=1), closed)
+    with hub.pool.connection() as connection:
+        linkstates.refresh(connection, UUID(checkpoints.scene.wg), [(1, link) for link in closed], clock, 90)
+    pulls = len(closed) // 2
+    assert stored(checkpoints, 0) == [(pulls,)]
+    quiet(migrated_db, *SEEDED)
+    session_of = dict(zip(links, (session for _task, session in owners), strict=True))
+    split = [link for link in closed if link not in roots]
+    for turn, first in enumerate(range(0, pulls, completion.MAX_ITEMS), start=1):
+        named = split[first : first + completion.MAX_ITEMS]
+        assert report(checkpoints, *(item(session_of[link], "closed", tag=link) for link in named))[0] == 200
+        assert stored(checkpoints, 0) == [(pulls - turn * (linkstates.BATCH // 2),)]  # the others in the woken pass
+    assert len(timer.seen) == len(storing) == (large + pulls) // completion.MAX_ITEMS
     kept = [each for each in figures.snapshot().statements if each.owner == "POST /v1/device/pr-outcomes"]
     longest = max(kept, key=lambda each: each.largest)
     what = f"the slowest of {len(timer.seen)} reports of {completion.MAX_ITEMS} ends, {LINKS} links"

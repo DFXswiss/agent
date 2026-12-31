@@ -1,6 +1,6 @@
 # ADR-048: Outbox pushes are paced start to start; the hub paces each device with a token bucket
 
-Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more)
+Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more); amended 2026-12-30 (section "Amendment: a batch fits what the hub stores of it")
 
 - [KONZEPT](../KONZEPT.md): §6, §14.6
 - Deviates from DESIGN.md: no
@@ -91,3 +91,27 @@ Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Amendment: a batch fits what the hub stores of it
+
+2026-12-30, a repair of the outbox push; it changes the batch limits of decision 1 for a device with a backlog.
+
+Context: since [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) the hub stores at most four parts of a push and acknowledges those.
+A part ends where an event meets an item that may wait for a lock, so for a queue that mixes events with session transitions, audit rows and operations four parts may be a few items.
+The runner sent its next 500 items (at most 4 MiB) with every push all the same, and the hub read, checked and hashed all of them, the digests while it held the device's stream row.
+So a push of a device with a backlog cost the most and moved the queue the least.
+
+Decision:
+
+1. After a push the hub stored only in part, the runner's next batch holds four times the stored items (`agent_runner.sync.push.BATCH_HEADROOM`), at least 32 (`BATCH_LEAST`).
+2. Once the hub stored a batch of that full size completely, the next one holds up to the 500 items of decision 1 again; the limit of 4 MiB stays.
+   The cost: a long run of items the hub would take as one part, behind a push of short parts, needs one push more than before, at least 100 ms.
+   A slower growth, such as doubling, would need up to four pushes for it.
+3. A `reseal` changes nothing, because it says nothing about the size.
+   A restarted runner begins with 500 items.
+
+Rejected:
+
+- More parts per push at the hub: eight parts took longer than the maximum of the request allows (`agent_hub.outbox.process.PARTS`).
+- A size the hub names in its answer: a new field of the contract for what `acked_through` says already.
+- Sending exactly what was stored: the parts of two pushes differ in length, so the hub would often store less than it can.

@@ -56,9 +56,9 @@ from tests.platform.hub.pulls.github_double import FakeBranch, FakePull, FakeRep
 
 HOST = "github-double.test"
 API = f"https://{HOST}"
-ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"), ())
-BETA = CoreRepo("synthetic-org/beta", None, ("main",), ())
-GAMMA = CoreRepo("synthetic-other/gamma", None, ("main",), ())
+ALPHA = CoreRepo("synthetic-org/alpha", None, ("develop", "main"))
+BETA = CoreRepo("synthetic-org/beta", None, ("main",))
+GAMMA = CoreRepo("synthetic-other/gamma", None, ("main",))
 ENVIRONMENTS = ("dev", "stg", "prd", "local")
 HEAD = "a" * 40
 QUERY = "query { rateLimit { remaining resetAt } repository(owner: $owner, name: $name) { id } }"
@@ -253,6 +253,49 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     now[0] += github_access.INSTALLED_SECONDS
     scope.refresh_installed()
     assert len(scope.installed) == github_access.MAX_INSTALLED  # a failed read keeps the last answer
+    source.close()
+
+
+def test_the_installation_s_listing_keeps_the_facts_of_its_newest_complete_answer() -> None:
+    """ADR-4518 (review of #4518): the reader App's listing dropped everything but the names, so the set of covered
+    repositories never learned that one is archived. It keeps GitHub's facts of the newest complete answer, by the name
+    in lower case; a failed ask keeps the ones before."""
+    answers: list[Any] = [
+        [
+            {"full_name": "Synthetic-Org/Old", "id": 71, "private": True, "archived": True, "default_branch": "main"},
+            {"full_name": "synthetic-org/live", "id": 72, "private": False, "archived": False},
+            {"id": 73, "archived": True},  # no name: nothing to keep
+        ],
+        None,
+        [{"full_name": "synthetic-org/live", "id": 72, "private": False, "archived": True, "default_branch": "dev"}],
+    ]
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            granted = json.loads(request.content)["permissions"]
+            body = {"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z", "permissions": granted}
+            return httpx.Response(201, json={**body, "repository_selection": "selected"})
+        listed = answers.pop(0)
+        if listed is None:
+            return httpx.Response(503, json={"message": "unavailable"})
+        return httpx.Response(200, json={"repositories": listed})
+
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    source = github_access.InstalledRepositories(found, transport=httpx.MockTransport(github))
+    scope = github_access.Scope(ORG_A, source)
+    assert scope.facts() == {}  # before the first answer
+    assert source() == frozenset({"synthetic-org/old", "synthetic-org/live"})
+    first = scope.facts()
+    assert (first["synthetic-org/old"].archived, first["synthetic-org/old"].github_id) == (True, 71)
+    assert (first["synthetic-org/old"].private, first["synthetic-org/old"].default_branch) == (True, "main")
+    assert (first["synthetic-org/live"].archived, first["synthetic-org/live"].default_branch) == (False, None)
+    assert source() is None
+    assert scope.facts() == first
+    assert source() == frozenset({"synthetic-org/live"})
+    assert {name: (fact.archived, fact.default_branch) for name, fact in scope.facts().items()} == {
+        "synthetic-org/live": (True, "dev")
+    }
     source.close()
 
 
@@ -1187,6 +1230,21 @@ def test_the_linked_pull_requests_are_read_in_every_repository_the_installation_
     assert client._scope is not None
     assert client._scope("synthetic-org/beta")
     assert github_access.linked_client_for(_context(pool, FixedClock(), "prd", org=None).config) is None
+
+
+def test_the_covered_repositories_are_read_with_the_reads_alone_wherever_the_installation_reaches(pool: Any) -> None:
+    """ADR-4518 (`covered_client_for`): the same installation and token of exactly the reads as the linked pull
+    requests, bound to what the installation reaches; what the organization lists stays as it is."""
+    context = _context(pool, FixedClock(), "prd")
+    client, scope = github_access.covered_client_for(context.config), github_access.scope_of(context)
+    assert client is not None
+    assert scope is not None
+    scope.set_installed(frozenset({"Synthetic-Org/Beta"}))
+    assert client._permissions == dict(READ_PERMISSIONS)
+    assert client._scope is not None
+    assert (client._scope("synthetic-org/beta"), client._scope("synthetic-other/gamma")) == (True, False)
+    assert not scope.covers("synthetic-org/beta")
+    assert github_access.covered_client_for(_context(pool, FixedClock(), "prd", org=None).config) is None
 
 
 @pytest.mark.parametrize("case", ["exact", *EXCHANGE_CASES])

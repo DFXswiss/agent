@@ -49,6 +49,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import core_repos, overview
@@ -124,7 +125,7 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
         lower = name.lower()
         if lower not in taken:
             taken.add(lower)
-            found.append(CoreRepo(lower, None, (), ()))
+            found.append(CoreRepo(lower, None, ()))
     return found
 
 
@@ -283,14 +284,16 @@ def _locked_setting(connection: Any, org_id: UUID | str) -> list[str]:
     return overview.setting(connection, org_id)
 
 
-_PENDING = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
+_LAGGING = (
+    "(EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
     " WHERE o.org_id = %(org)s AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = o.org_id"
     " AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)))"
     " OR EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND NOT r.coordinated"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
-    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name))"
+    " WHERE o.org_id = r.org_id AND lower(s.name) = r.full_name)))"
 )
+"""The condition of `_PENDING`, also read inside the answer of the setting (`_ANSWER`)."""
+_PENDING = "SELECT " + _LAGGING
 """Whether the reader's list lags the overview setting of the organization: a repository of the setting without a
 listed row of its name, or a listed row the list holds only for the setting (`coordinated` false) whose name the setting
 no longer names. Read by the unique index `core_repo_listed_name` and the organization's few listed rows; one
@@ -347,6 +350,29 @@ def pending(connection: Any, config: Any, org_id: UUID) -> bool | None:
     if config.core_repos_org is None or str(org_id) != str(config.core_repos_org):
         return None
     return _lags(connection, org_id)
+
+
+_ANSWER = (
+    "SELECT (SELECT repos FROM hub.core_pull_overview WHERE org_id = %(org)s),"
+    " (SELECT set_at FROM hub.core_pull_overview WHERE org_id = %(org)s),"
+    " CASE WHEN %(fed)s THEN " + _LAGGING + " END"
+)
+"""The setting, its time and the state of the reader's list in one statement, so one snapshot: a save that commits
+between two statements cannot pair the list of one setting with the state of another (Review 2 of #1889)."""
+
+
+def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
+    """The answer of `GET` and `PUT /v1/orgs/{org}/pull-overview`: `{repos, set_at, list_pending}` from one statement
+    (`_ANSWER`); `list_pending` as `pending` says, null for an organization whose setting feeds no list."""
+    fed = config.core_repos_org is not None and str(org_id) == str(config.core_repos_org)
+    row = connection.execute(_ANSWER, {"org": org_id, "fed": fed}).fetchone()
+    assert row is not None
+    repos, set_at, lagging = row
+    return {
+        "repos": [] if repos is None else list(repos),
+        "set_at": None if set_at is None else format_time(set_at),
+        "list_pending": None if lagging is None else bool(lagging),
+    }
 
 
 def _log(result: SyncResult) -> None:

@@ -265,7 +265,9 @@ What existed before this decision:
   Until Review 1 of #4464 the same circle stayed open where the approval's device request expired an older request of the person or replaced an unwritten one: their rows were appended at once (`requests.store.audit_state`), and now they are kept back as well.
   Note 14: new with the follow-up of #4452 (point 3), decided anew with its second analysis (point 3).
   Decision: one merge has exactly one record, owned by exactly one release text (the unique index `release_request_merge` over the owners, `merge_owner`); a later valid text of the same pull request and head that rolls the merge out refers to that record without owning it (`merge_owner` false, migration `20261230120000_release_request_refers`).
-  It is refused `request_ordered` only while the owning text can still be carried out: its merge still decides, or its text is still valid for the rollout of the merge (`approvals._order`, `_OWNED`); the release page offers the rollout again once every text that ordered it expired (`personacts.release._ORDERED`).
+  It is refused `request_ordered` while the owning text can still be carried out - its merge still decides, or its text is still valid for the rollout of the merge - and while a text that refers to it is still valid (`approvals._order`, `_HOLDING`); the release page offers the rollout again once every text that ordered it expired (`personacts.release._ORDERED`).
+  So one valid approval allows exactly one rollout, whatever text asks (follow-up of #4464); before, the approval read the owner alone, and a third text was ordered beside a valid one that referred to the merge.
+  The trigger `release_request_one_rollout` (migration `20261230215000_release_request_one_rollout`) refuses the same write of a hub that still reads the owner alone, during a rolling start or after a way back.
   Reason: the device refuses an update under an expired approval and the stale sweep voids only open requests, so with a refusal for ever a merge whose rollout did not end within its text's validity could never be rolled out again.
   Referring keeps both texts' records true and the merge's record single, and the device updates under the valid text that ordered the rollout (`release.update`).
   The refusal rolls the approval back whole.
@@ -273,6 +275,7 @@ What existed before this decision:
   Note 15: decided with the second analysis of the follow-up of #4452 (point 1): no unique index on the `merged` requests of a pull request and head.
   The rows of earlier hub code may already hold two records of one merge (the defects of notes 8 and 13), and such an index would stop the migration and with it the start of the hub; a partial one over new rows alone would not hold either, since an older live request may end `merged` after a newer one.
   The rule above is the safety: one transaction decides under the pull request's advisory lock and the live request's row lock, ends that request or refuses, and reads the record a settlement committed first (`merge_request_merged_head`, an index that is not unique).
+  A hub from before that rule reads without the row lock; the trigger `merge_request_one_rollout_record` (migration `20261230215100_merge_request_one_rollout_record`, follow-up of #4464) refuses its rollout record, a `merged` request of the origin `release` beside a record or a live request of the same head, so it writes no second record during a rolling start or after a way back either.
   Note 16: new with the second analysis of the follow-up of #4452 (point 4); before, `executor._back` put a request whose writer did not know the scope yet back without an attempt before it looked at the cancel, and the request never ended.
   Note 17: new with the second analysis of the follow-up of #4452 (point 5): the work of a pass and of an approval is bounded.
   A pass looks at `executor.TRIED_WINDOW` (200) requests with an attempt for their proof, a window that moves on from pass to pass (`_TRIED_AFTER`, index `merge_request_tried` in its order).
@@ -428,6 +431,7 @@ It then only moves its `looked_at` in the executor's passes (every 10 seconds, `
 A waiting request holds back no younger request of its base: the same pass takes the next one (up to `PENDING_PER_BASE` waiting requests per base and pass).
 It claims it at once, so that `revalidate` ends it, when the reader's row no longer holds its head, base or open state or its authority ends.
 After 30 minutes from its creation (`FACTS_WAIT_SECONDS`) it is refused `assessment_failed` with the blocker `facts_pending`.
+A request whose assessed facts moved before its write waits in the same way: the second check and the check right before every send ask for exactly the facts assessed (#4601, [ADR-3826](3826-the-hub-judges-the-database-change-notice.md), second amendment of 2026-12-30).
 The reader builds the facts of a pull request a live request names first (ADR-695, addendum of 2026-12-15, amendment of 2026-12-22).
 
 ## Amendment (2026-12-28): a person's own act beside the merge request
