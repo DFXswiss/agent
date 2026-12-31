@@ -14,8 +14,10 @@ from uuid import UUID
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, pending
+from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER, SUBAGENT_RETRY
+from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
@@ -28,7 +30,8 @@ from tests.platform.hub.models.pending_support import drained, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _log
 from tests.platform.hub.models.test_choice import _record
-from tests.platform.hub.models.test_review_child import ASTRA, _accepted, _main, _review
+from tests.platform.hub.models.test_occasions import _mark
+from tests.platform.hub.models.test_review_child import ASTRA, CODEX_RUNTIME, _accepted, _features, _main, _review
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import frames, hints
 
@@ -122,7 +125,7 @@ def test_the_registration_decides_and_announces_the_child_whatever_the_queue_hol
 
     with real_decisions(keys.hub):
         try:
-            worker.queue(held)
+            worker.queue(held, worker.DECISIONS)
             assert stuck.wait(10)
             child, answer = _registered(parent)
             assert answer["child_model"] == {"model_id": ASTRA, "required": True}
@@ -365,6 +368,55 @@ def test_a_child_that_fails_or_is_held_stops_no_other(
     assert _lines(caplog) == [f"first_start.held session={broken} age_seconds=0.0 path=queue"]
     assert first_start.run(keys.hub) == 1
     _started_once(keys, published, broken)
+
+
+@pytest.mark.parametrize("path", ["the registration", "the net"])
+def test_a_login_stored_before_a_child_counts_for_its_first_decision(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
+    """A stored own login ends the blocks of the one before, in its row of the queue. The child does not wait for that
+    row: whoever decides it ends the blocks first, and the row stays open for the live sessions."""
+    session, _ops = parent
+    writer = keys.bill.scene.writer.id
+    key = limits.own_key(writer, "openai")
+    lost = _lost(keys, parent, monkeypatch, queued=True) if path == "the net" else None
+    _mark(keys, key, "blocked", session)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", keys.hub.clock())
+    if lost is None:
+        child, _answer = _registered(parent)
+    else:
+        child = lost
+        assert first_start.run(keys.hub) == 1
+    _started_once(keys, published, child)
+    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", key) == [(0,)]
+    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
+def test_a_start_an_older_hub_left_is_named_to_its_person_and_its_parents_device(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`GET /v1/me` counts it, a person with a platform role sees it of everybody, and the parent's device names the
+    wait of the child and reads its state again once it is over."""
+    child = _lost(keys, parent, monkeypatch, queued=True)
+    none = {"pending": 0, "oldest_requested_at": None}
+    waiting = {"pending": 1, "oldest_requested_at": format_time(keys.hub.clock())}
+
+    def served(person: str) -> dict[str, Any]:
+        with keys.hub.pool.connection() as connection:
+            return pending.open_count(connection, UUID(person), platform=True)
+
+    writer, admin = keys.bill.scene.writer.id, keys.bill.scene.admin.id
+    assert (served(writer)["children"], served(writer)["all_children"]) == (waiting, waiting)
+    assert (served(admin)["children"], served(admin)["all_children"]) == (none, waiting)
+    _features(keys, keys.device, MODEL_ACCESS_ORDER, CAPACITY_MOVE, CODEX_RUNTIME, SUBAGENT_RETRY)
+    assert [item.get("reason") for item in keys.state(keys.device)["remote_children"]] == [pending.UNDECIDED]
+    published.clear()
+    assert first_start.run(keys.hub) == 1
+    assert keys.device.id in [str(item.audience.id) for item in published.items() if item.frame == "reconcile"]
+    assert ["reason" in item for item in keys.state(keys.device)["remote_children"]] == [False]
+    assert (served(writer)["children"], served(writer)["all_children"]) == (none, none)
+    _started_once(keys, published, child)
 
 
 def test_a_child_stopped_before_its_start_gets_no_access(

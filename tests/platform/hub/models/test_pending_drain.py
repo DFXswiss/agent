@@ -275,7 +275,7 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
     looked: list[UUID] = []
     looked = _looked(monkeypatch, lambda _session: None if looked else _reported(keys, [late]))
     queued: list[Any] = []
-    monkeypatch.setattr(pending.worker, "queue", queued.append)
+    monkeypatch.setattr(pending.worker, "queue", lambda *work: queued.append(work))
     monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
     finds: list[str] = []
     real = pending.asked
@@ -289,7 +289,7 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
         assert pending.drain(keys.hub) == 2
     assert looked == [sessions[0], behind]
     assert " held=0 failed=0 more=1 " in _line(caplog)
-    assert queued == [pending.after_answer]
+    assert queued == [(pending.after_answer, pending.worker.DECISIONS)]
     pending.drain(keys.hub)
     assert looked == [sessions[0], behind, late, sessions[1]]
     while open_count(keys):

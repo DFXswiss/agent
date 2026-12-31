@@ -647,7 +647,8 @@ def test_a_child_goes_to_a_device_with_room_when_its_parents_device_is_short(
     ) == [(ops.device.id,)]
     assert hints(published, ops.scene.other_device, "session.start") == [{"type": "session.start", "session_id": child}]
     assert hints(published, ops.device, "session.start") == []
-    assert reconciled(published) == [ops.device.id]
+    # the parent's device reads its state after the registration, and again once the child's access is decided
+    assert reconciled(published) == [ops.device.id] * 2
     # the child's device starts it with the request as its first instruction
     listed = {entry["session_id"]: entry for entry in _state(ops, ops.scene.other_device)["sessions"]}
     params = ops.desk.rows("SELECT params_event_id::text FROM hub.operation WHERE id = %s", operation)[0][0]

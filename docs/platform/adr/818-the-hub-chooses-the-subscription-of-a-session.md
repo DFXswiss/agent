@@ -353,17 +353,26 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   For a child that waits without a device it decides in the transaction that places it (`agent_hub.sessions.child_retry.place`).
   The first answer names `child_access: null` for either, a repeated registration the order as it stands then, and the state of its device lists the child only once the order exists.*
 
+  *Amended 2026-12-31 by #4719: a decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
+  A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
+  The decisions made again have a thread of their own beside the notifications.
+  While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.
+  The lane, the signal and the job this amendment gave the first decisions of subagents ended with #4724 (below): no such decision is left for after an answer any more, and the two names show only a row an older hub left.*
+
   *Amended 2026-12-31 by #4724: the step after the answer shared one queue and one worker with every other decision, and children waited 14 to 24 minutes behind them in production.
   The registration therefore decides the access of a child on another device in its own transaction again, as for one on its parent's device, and its first answer names that order.
   The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
   A child that waits without a device keeps its named reason and is decided where it is placed.
   The queue of the other decisions keeps up (`agent_hub.models.pending`): a drain reads its list once and decides each row at the version the row has when its turn comes, claimed so that no second drain decides it as well;
   it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and every wait for a lock is bounded.
-  The notification worker tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
+  The thread of these decisions tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
   Once a holder stopped three decisions in a row, the rest of that try takes only locks that are free.
   A row takes its turn for at most a second; what is left of its sessions goes on in the next drain, behind the rows not begun yet.
   Without that bound a subscription stored again, which names every live session of its owner, held up the whole queue three times on 2026-12-31, for 11 to 18 minutes each, although it changed no order.
-  Its sessions are found once, with the blocks a renewed subscription ends, under the locks and in the order of before.
+  Its sessions are found once.
+  A renewed own subscription still ends the blocks of the one before under the lock of the audit chain and the task rows, in the order of before, but whether there is one to end is read without a lock first, so a login that ends none takes neither.
+  A login stored before a child counts for the child's first decision also while its row is open: whoever decides the child ends those blocks first (`agent_hub.models.occasions.end_stored`).
+  What a drain read of the hub's state holds for the rows that were open before it read it; a row opened later is decided by a new reading.
   The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
   Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
   The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.

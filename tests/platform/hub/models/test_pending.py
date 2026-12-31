@@ -18,20 +18,22 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import access, jobs, occasions, pending
+from agent_hub.models import access, jobs, limits, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
+from agent_hub.subscriptions import shared
 from tests.platform.hub.conftest import real_decisions
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _current, _further, _log
+from tests.platform.hub.models.test_access import _current, _decide, _further, _log, _session, _settings
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
 
-ME_NONE = {"pending": 0, "oldest_requested_at": None, "failed": 0}
+NO_CHILD = {"pending": 0, "oldest_requested_at": None}
+ME_NONE = {"pending": 0, "oldest_requested_at": None, "failed": 0, "children": NO_CHILD}
 
 
 def _now(keys: Keys) -> datetime:
@@ -75,7 +77,7 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
 
     body = {"model_access": "auto", "model_id": None, "locale": "en"}
     with real_decisions(keys.hub):
-        worker.queue(held)
+        worker.queue(held, worker.DECISIONS)
         assert started.wait(10)
         answered = writer.browser.put(
             "/v1/me/settings", json={**body, "fallback": {"own_to_dfx": True, "operator_to_platform": True}}
@@ -83,13 +85,51 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
         assert answered.status_code == 200, answered.text
         # answered, not decided yet: the order stays, and the person sees the open decision with its request's time
         assert _current(keys, session)[0] == 2
-        assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
+        assert _me(keys) == {**ME_NONE, "pending": 1, "oldest_requested_at": format_time(_now(keys))}
         gate.set()
         worker.wait()
     assert _me(keys) == ME_NONE
     assert _current(keys, session)[1:5] == ("subscription", SHARED, pooled, None)
     assert _log(keys, session)[-1][1] == access.SETTING
     assert model_signals.SUBSCRIBERS[pending.SIGNAL] == [pending.on_pending]
+
+
+def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: every row of a reading looked at every waiting session again and read the releases again, so the
+    work was rows times sessions. One read of rows looks at a session once and reads the releases once."""
+    writer = keys.bill.scene.writer.id
+    _settings(keys, "subscription")  # there is none: the session has no access, and its order stays
+    session = _session(keys)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    read = [OWN(writer), limits.own_key(writer, "openai"), *(str(uuid7()) for _ in range(3))]
+    looked: list[UUID] = []
+    released: list[int] = []
+    real_changes, real_released = access.changes, shared.released_in
+
+    def changes(connection: Any, found: UUID, *args: Any, **options: Any) -> Any:
+        looked.append(found)
+        return real_changes(connection, found, *args, **options)
+
+    def released_in(*args: Any, **options: Any) -> Any:
+        released.append(1)
+        return real_released(*args, **options)
+
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.accesses(connection, Effects(), read, access.READING, _now(keys))
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+    monkeypatch.setattr(access, "changes", changes)
+    monkeypatch.setattr(occasions, "released_in", released_in)
+    assert pending.drain(keys.hub) == len(read) + 1
+    assert looked == [UUID(session)]
+    assert released == [1]
+    assert open_count(keys) == 0
+    # a later fact is looked at again
+    keys.hub.clock.advance(1)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+    assert pending.drain(keys.hub) == 1
+    assert looked == [UUID(session)] * 2
 
 
 def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
@@ -135,7 +175,6 @@ def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
     end however often a lock is held."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
-    monkeypatch.setattr(access, "changes", lambda *_args: True)
     first, second = sorted(_placed(keys)[0] for _ in range(2))
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.owner(connection, Effects(), UUID(writer), _now(keys))
@@ -149,6 +188,7 @@ def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
             raise psycopg.errors.LockNotAvailable
         return decide_again(connection, sessions, *args, **options)
 
+    monkeypatch.setattr(access, "changes", lambda *_args: True)  # the look before the lock finds a change in each
     monkeypatch.setattr(access, "decide_again", once_held)
     assert pending.left_over(keys.hub) == 1
     assert _me(keys)["pending"] == 1
@@ -172,10 +212,9 @@ def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:
         keys.hub.clock.advance(1)
         with connection.transaction():
             pending.owner(connection, Effects(), writer, _now(keys))
-        verified = access.platform_once(keys.hub.config.platform_root_key)
-        assert pending.decide(keys.hub, connection, row, verified) == []
+        assert pending.decide(keys.hub, connection, row) == []
     assert open_count(keys) == 1
-    assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
+    assert _me(keys) == {**ME_NONE, "pending": 1, "oldest_requested_at": format_time(_now(keys))}
     assert drained(keys) == []
     assert open_count(keys) == 0
     # writing nothing records nothing
@@ -204,7 +243,7 @@ def test_a_failure_is_logged_served_and_tried_again(
     failed = [record.getMessage() for record in caplog.records if "pending_failed" in record.getMessage()]
     assert failed == ["access.pending_failed occasion=owner trigger=setting error=RuntimeError"]
     requested = format_time(_now(keys))
-    assert _me(keys) == {"pending": 1, "oldest_requested_at": requested, "failed": 1}
+    assert _me(keys) == {**ME_NONE, "pending": 1, "oldest_requested_at": requested, "failed": 1}
     # not before its next try, then the same row again: a failing session now, the wait doubles
     assert drained(keys) == []
     keys.hub.clock.advance(pending.RETRY_SECONDS)
@@ -298,9 +337,9 @@ def test_the_job_decides_the_rows_left_over_at_a_time_not_long_past(
     asked: list[datetime] = []
     real = access.changes
 
-    def changes(connection: Any, session: UUID, now: datetime, verified: Any) -> bool:
+    def changes(connection: Any, found: UUID, now: datetime, verified: Any) -> bool:
         asked.append(now)
-        return real(connection, session, now, verified)
+        return real(connection, found, now, verified)
 
     monkeypatch.setattr(access, "changes", changes)
     requested = _now(keys)

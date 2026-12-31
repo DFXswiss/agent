@@ -1320,7 +1320,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `ci_wait` (migration `20261230110000_measuring_capacity_bound`)
   - Columns: (`source_id` → `device` on delete cascade, `wg_id`, `cpus` 1-64) PK, `asked_at`
   - Notes: the CI checks the hub had room for on no device (`POST /v1/device/ci-placements/room`): the controller's device, the workgroup, the size of the VM and when the hub last answered no.
-    Every further such answer renews `asked_at`; a row older than 60 seconds counts for nothing, so the measuring VMs let waiting checks go first (ADR-2852, `agent_hub.measuring.precedence`).
+    Every further such answer renews `asked_at`; a row older than 60 seconds counts for nothing, so the measuring VMs beyond the guaranteed share let waiting checks go first (ADR-2852, `agent_hub.measuring.precedence`).
     A momentary state: no history and not in the export.
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
@@ -2017,6 +2017,11 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `wg_hub_leads`
   - Columns: `wg_id` PK, `org_id`, `enabled`, `set_by`, `set_at`; indexes (`org_id`) and (`wg_id`) WHERE `enabled`
   - Notes: whether the hub leads the pull requests of the workgroup (ADR-1417, addendum "Whether the hub leads is a setting of the workgroup", migration `20261228084800_wg_hub_leads`): on while `enabled` is true, off without a row; an admin of the organization switches it (`PUT /v1/workgroups/{wg}/hub-leads`), the row stays and names the last change (rule E-66), every update kept in `row_history`
+- Table: `coordinator_figures`
+  - Columns: `id` PK, `org_id`, `wg_id`, `question` text (SHA-256 of the tasks and the period), `tasks` uuid[] (1 to 50), `since`, `until`, `asked_by`, `asked_at`, `state` (`asked`, `computed`, `failed`), `attempts` smallint, `computed_at` timestamptz NULL, `figures` jsonb NULL;
+    UNIQUE (`wg_id`, `question`) WHERE `state = 'asked'`; indexes (`wg_id`, `question`, `asked_at` DESC) and (`asked_at`, `id`) WHERE `state = 'asked'`
+  - Notes: a question for the figures of the pull request process of named tasks and its answer ([coordinator-figures.md](../coordinator-figures.md), migration `20261231080000_coordinator_figures`): asked by `POST /v1/workgroups/{wg}/coordinator-figures`, answered by the job `coordinator.figures`.
+    The answer holds figures, IDs of tasks, repositories with numbers of pull requests, commit IDs and codes, never a text of a person; the row stays (rule E-66), every update kept in `row_history`
 - Table: `auto_merge_order`
   - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (lower case `owner/name`), `base` text (never `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither); indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open orders (`wg_id`, `person_id`, `repo`)
   - Notes: a merge order of a person (ADR-1433, hub migration `20261216200512_auto_merge_orders`): the hub merges every pull request of the tasks of `person_id` in `repo` into `base`, opened before `until`, once the mechanical conditions of auto-merge hold, without a class (`agent_hub.automerge.orders`).
@@ -2549,9 +2554,13 @@ The backup exports none of them: a restored hub projects its audit again.
     (the hub's newest kept read of the default branch's ancestry, the newest sign of a step back and the newest break, bump columns of the history;
     ADR-695 addendum of 2026-12-30, hub migration `20261230100000_core_default_ancestry`, `agent_hub.automerge.heads`):
     the hub's time before the read asked, GitHub's ID, the default branch and its tip of the newest read that confirmed or broke the chain (`heads.answered`, an older read never replaces a newer one; the answers per base are rows of `core_default_answer`);
+    `ancestry_tip` is NULL after a break whose read GitHub failed on the default branch or its tip (`graphql.Page.default_read`, `graphql.Chain.default_read` false), when that break becomes the newest kept read:
+    such a read keeps the GitHub ID and the name it gave (else the kept one) and no tip, so no later read that asked a tip confirms that chain, and the next read starts it again;
+    a break that began before a newer kept read but commits after it only moves the void and keeps the newer tip (`heads._KEEP`);
     `ancestry_doubt_at` the hub's time of the newest sign, which suspends the answers: a push to the default branch that was not a plain forward push, a push of another GitHub ID (`heads.doubted`),
     a row in doubt of the hub of before (trigger `core_default_head_doubt`), a read that broke the chain, the reader's pass once the newest kept read is older than `heads.MAX_AGE_S` (`heads.expire`);
-    `ancestry_void_at` the hub's time of the newest read that broke the chain (the tip it asked outside the tip it found, another default branch or GitHub ID than the hub kept): no answer kept before counts any more;
+    `ancestry_void_at` the newest break (a read that found the tip it asked outside the tip it found, another default branch or GitHub ID than the hub kept, or no default branch), at the latest of three times:
+    the hub's time it kept that read, the read's own start and the start of the newest kept read before it (`heads._KEEP`, by the reader's clock): no answer kept before counts any more, also where a reader's clock runs ahead of the hub's;
     `ancestry_cursor` the number of the last open pull request the walk of the newest read took (`heads.wanted`, the next one goes on after it), `ancestry_cycle` the walk's round
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
@@ -2676,7 +2685,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: (`repo_id` → `core_repo`, `number`) PK, `org_id`, `head_sha` NULL, `base_ref` NULL,
     `facts` jsonb NULL (the facts of auto-merge in the words of `api/objects.json#/$defs/auto_merge_facts` without the keys, a link's named checks and `criteria`: flags, states, counts, the head's time, the merge methods; never a name, path or text; for a fork's head also `fork_approval`, six flags, ADR-1661 step 5),
     `checks_read` NULL (whether the check runs and statuses of the head and of GitHub's merge commit read),
-    `merge_sha` NULL (GitHub's merge commit of the head), `failure` NULL (the code of the newest build when it failed), `built_at`, `source_read_at` (the reader's newest time of the `core_pull` row, `read_at` or `changed_at`, the build followed)
+    `merge_sha` NULL (GitHub's merge commit of the head), `failure` NULL (the code of the newest build when it failed), `built_at`, `source_read_at` (the reader's newest time of the `core_pull` row, `read_at` or `changed_at`, the build followed),
+    `proven_at` NULL (until when the facts prove that a workflow of the head has no run, ADR-1661 section 5; null before the first build with it, which proves nothing; migration `20261231132600_core_pull_facts_proven_at`)
   - Keys: index (`built_at`); CHECK `head_sha`, `facts`, `checks_read` and `base_ref` all set or all null; CHECK `facts` or `failure` set
   - Notes: the facts of auto-merge the hub builds itself (migration `20261215213012_core_pull_facts`, `agent_hub.automerge.hubfacts`): one row per pull request a candidate link names, built by the job `pulls.read` with its read-only App when it has no row, its head moved, `core_pull.changed_at` is after `source_read_at`, or the build is older than 300 s.
     The flags of `fork_approval` (`hubfacts.FORK_APPROVAL`) are what the approval of a fork's held runs needs, among them `ci_unchanged`: the head changes no workflow, no action and not `.github/pr-guard.json`, and `reviews_on_head`: no review comment counts through the visual baseline carry of an earlier head.
@@ -2685,7 +2695,7 @@ The backup exports none of them: a restored hub projects its audit again.
     None runs in the CI, so the stored CI of the pull request, a workgroup's `checks_green` and a link's named checks leave their statuses out ([ADR-4552](../adr/4552-no-heavy-check-runs-in-the-ci.md)); without the key every status counts.
     The decision takes them only while they are fresh (`hubfacts.fresh`: exactly the current head, no failure, at most 600 s old, `changed_at` not after `source_read_at`, the reader not throttled, no read error, no failed read but GitHub's rate limit).
     The check runs and statuses are not copied here (E-67): a link's named checks are computed from `core_check` - the reader's rows of the head and the build's rows of `merge_sha`, written there once by the build.
-    Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`); in the clear like every table of ADR-1137 section 8.
+    Every overwrite is kept by `hub.keep_row()` (bump columns `built_at`, `source_read_at`, `proven_at`); in the clear like every table of ADR-1137 section 8.
 - Table: `core_pull_build_hour`
   - Columns: (`hour`, `job` CHECK in (`pulls.read`,`pulls.ready`), `trigger` CHECK in (`retry`,`moved`,`changed`,`aged`,`renewal`,`asked`), `mirror` CHECK in (`whole`,`part`,`checks`,`none`),
     `reason` (empty exactly for `whole`, else one of 17 fixed words), `missing` (empty except for `part`: a comma list of `comments`, `reviews`, `timeline`, `head`, `flows`),
@@ -2704,7 +2714,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`,
     `pull_id` NULL (GitHub's ID of the pull request a `created` or `adopted` row named, check `core_pull_task_pull_id_check`; migration `20261231054500_core_pull_task_pull_id`, ADR-695 addendum of 2026-12-31:
-    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time, without one only by the times, `at` being the hub's receive time of the end, with the gap the addendum names; a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
+    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time, without one only by the times, `at` being the hub's receive time of the end, with the gaps the addendum names; a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
     A row that makes the rule name a task sets `core_pull.claimed` of its pull request (trigger `core_pull_task_claims`); closing or reopening a task sets it anew for its working rows (trigger `task_core_pull_claims`).
@@ -3691,6 +3701,7 @@ may only read and insert; 08-monitoring.md section 4.1).
     Migration `20261214164819_routing_indexes` built it as `audit_pr_outcome`, and migration `20261215201500_audit_link_outcome` builds it again as `audit_link_outcome` and drops the old one, because no name of the hub names a pull request (KOR-33).
     The partial index `audit_task_action` (`task_id`, `action`, `seq`) holds the rows `task.placement`, of which the newest names who stored a task's device (`agent_hub.scheduler.load.task_pin`), and `task.queue_wait`, read once per task and outcome (`agent_hub.capacity.stuck.record`).
     All three are built concurrently (migration `20261214164819_routing_indexes`).
+    The partial index `audit_task_driver` (`task_id`, `action`, `at`, `seq`) holds the rows `task.mode_driver` and `github.quota_wait`, which the figures of the pull request process read by task and period (`agent_hub.coordinator.figurestore`; migration `20261231080001_audit_task_driver`).
     The partial index `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`) WHERE both are set and `seq > 0` serves an admin's list with the filter `target` (ADR-1660 amendment of 2026-12-18), which reads at most a window of the target's newest rows per request in the order `(- seq)` that only this index and the next return (`agent_hub.audit.query.target_window_statement`).
     The partial index `audit_org_target_action_newest` (`org_id`, `target_id`, `action`, `(- seq)`) WHERE both are set and `action IS NOT NULL` narrows that window to one action without dotted children; migration `20261218203702_audit_target_action` builds both concurrently and drops `audit_org_target` of migration `20261218190123_audit_target`.
     The partial index `audit_merge_history` (`org_id`, `target_id`, `(- seq)`, including `seq`, `at`, `wg_id` and `actor_id`) WHERE both are set, `action = 'pr.merge_request'` and `seq > 0` counts the decision history of a merge request for an admin (`agent_hub.audit.query.history_count`; migration `20261226220603_audit_merge_history`).
@@ -3955,6 +3966,7 @@ w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a c
 `org_release_branches` (ADR-3800: overwritten by an admin's next change, `20261229000500_org_release_branches`),
 `pull_person_wait` (ADR-1517 section 8: overwritten once by its end, `20261227120033_pull_person_wait`),
 `wg_hub_leads` (ADR-1417 addendum of 2026-12-28: overwritten by an admin's next change),
+`coordinator_figures` (each try of its job and its end, `20261231080000_coordinator_figures`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
@@ -4424,10 +4436,11 @@ are stripped (ADR-538 §6) -, `model_pause` – main sessions paused by an acces
 the hub's `until` and `dfx_choice`, kind `switch`); FIX-02 (migration 0041): `turn_retry` – turns a model rate
 limit ended and their continuation (`not_before`, migration `20261210235037_retry_not_before`: the provider's
 `Retry-After` after the refusal, before which the continuation is never due while the session stays on that access;
-`not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
+`not_before_seq` the access order the refusal came under, only a known, newer order without a wait releases it; migration `20261231100500_turn_retry_login`: also the turn of a subagent a refused login ended, `stop_error` `authentication_failed`), and the cause `retry` of `platform_prompt`; `dfx_key` – the sealed envelope of an org device's DFX key
 per organization, `dfx_key_issued` – the requests an issuing platform device answered; KOR-35: `usage_pending` – the
-usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migration `20261231130500_billing_item`):
-`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`),
+usage deltas of a session merged over 10 s before they become one outbox item `usage`, counts only, ADR-086; ADR-062 §3 (migrations `20261231130500_billing_item`, `20261231165000_billing_item_sharers`):
+`billing_item` – the runtime the meter measured and has not written yet, one row per combined outbox item `runtime` (`body`)
+with the number of sessions that share its VM (`sharers`),
 and `billing_meter.began`, when the meter saw the VM first; KOR-45:
 `subagent_instruction` – the instructions of a child session in their order of creation with their acting user and
 when each was handed over, accepted and its turn ended, no text, ADR-088 §1; ADR-631 §7 (migration

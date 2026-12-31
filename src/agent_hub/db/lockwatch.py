@@ -49,8 +49,8 @@ OWNER = "lock_watch"
 LOCK, QUEUE = "lock", "queue"
 QUEUE_SUBJECT = "access_pending"
 QUEUE_MODULE = "agent_hub.models.pending"
-WORKER_THREAD = "notifications"
-"""The name the notification worker's thread begins with (`agent_hub.notifications.signals`)."""
+WORKER_THREAD = "access-decisions"
+"""The name the thread of these decisions begins with (`agent_hub.notifications.signals.DECISIONS`)."""
 PLACE_FRAMES = 8
 """The innermost frames of the hub's own code that name the place of a thread."""
 PLACE_BYTES = 1024

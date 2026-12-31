@@ -121,8 +121,9 @@ review, for example) and `REVIEW_IDLE` passed since the job's delivery and since
 subagent - its turn ended without an answer, or no subagent was started at all - starts the run once more as its
 `REVIEW_WAIT` would (`_run_ended`), then asks; before, such a run waited 4 hours. A pending operation keeps the run
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
-subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`), so a review started on
-another order is not started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
+subagent created since the step began still runs, or, while the hub leads, a review the session started itself since the
+newest push (`_own_review`), at most `REVIEW_WAIT` (`_review_running`), so a review started on another order is not
+started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
 again the same way: the review job tells the session to give its subagent the run once more (`texts.REVIEW_LOOP`), and a
 run that ends without a result is started again.
 
@@ -244,9 +245,12 @@ every decision is the one above):
 - The first job of a finished head is `review_1`, at once (ADR-3486): no job comes before it, and no test run, check or
   test VM holds it. Only the head's own author does: the main session while its turn runs and it wrote this pull request
   last (`Facts.turn_ended`), or a subagent that wrote it (`Facts.writing`, the reason `work_running`). An author that
-  itself waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has one that
-  pushed nothing for `AUTHOR_WAIT`. Work of the task for another pull request, and work the hub can tie to none, never
-  holds it (`store.work_on`). A stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
+  itself waits for a test run or the checks of the pushed head (`Facts.testing`) has finished it, and so has a main
+  session that wrote no head for `OWN_TURN_WAIT` (`Facts.wrote_at`) while no subagent without a push may build it
+  (`Facts.building`), and each that pushed nothing for `AUTHOR_WAIT`.
+  Work of the task for another pull request, and work the hub can tie to none, never
+  holds it (`store.work_on`), but for a review the session started itself (`Facts.own_review_since`, `_beside`). A
+  stored job `quick_checks` of before is dropped, or counts as done once it was delivered.
 - The jobs of a task's pull requests are given side by side (`store._one_job`), each at once, also while the session's
   turn runs on another one. A job that writes the head waits for the end of the session's own turn on this pull request
   (`Order.parked`); a review never does.
@@ -453,9 +457,9 @@ nothing to its base (module docstring, "A head without change"), so `observe` wa
 and `done` names it as what keeps the hub from the merge;
 `merge_unknown` - GitHub's merge state of the head is not current (`Facts.mergeable` `unknown`) and the hub holds no
 answer to order the review on, for at most `MERGE_WAIT` (module docstring, point 4a);
-`review_running` - a subagent of the task started after the step began still runs, so the first job of a review run
-waits for its result instead of starting the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review
-that runs or ended")."""
+`review_running` - a subagent of the task started after the step began still runs, or a review the session started
+itself since the newest push (`_own_review`), so the first job of a review run waits for its result instead of starting
+the run a second time, for at most `REVIEW_WAIT` (module docstring, "A review that runs or ended")."""
 ROUNDS = 10
 REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
@@ -463,6 +467,11 @@ FIX_WAIT = timedelta(hours=2)
 AUTHOR_WAIT = 4 * DELIVERY_BOUND
 """How long the author of a head may work on without a new push before the head counts as finished and gets its Review 1
 (module docstring, "The hub leads"): one hour, the time ADR-1517 leaves between two orders of a head."""
+OWN_TURN_WAIT = timedelta(minutes=10)
+"""How long the main session's own turn on a pushed head holds its Review 1 after the head came and after the session's
+newest operation that writes a head (`Facts.wrote_at`), within `AUTHOR_WAIT` in all. The turn alone says nothing: the
+session may go on in it with other work. It is shorter than `DELIVERY_BOUND` after the push, when a session whose
+finished head got no job may start Review 1 itself (topic `mode-coordinator`), so the hub's job comes first."""
 CHECKS_WAIT = timedelta(hours=6)
 CARRIED, CHANGED, UNPROVEN = "carried", "changed", "unproven"
 OUTCOMES = (CARRIED, CHANGED, UNPROVEN)
@@ -805,6 +814,17 @@ class Facts:
     reviewing_since: datetime | None = None
     """As `helper_busy_since`, but only of a review the hub ties to this pull request (`store.work_on`), read only while
     the hub leads: only such a review holds the first job of a run (`_review_running`)."""
+    own_review_since: datetime | None = None
+    """When the newest running review was created that the session started without a job of the hub, after the newest
+    push to this pull request, and that may be of its head (`store.Working.own_review`), read only while the hub leads:
+    it holds the first job of a run (`_review_running`) and takes the place of one no session got yet (`_beside`)."""
+    wrote_at: datetime | None = None
+    """The newest operation of the main session on this pull request that writes a head (`store.AUTHOR_WRITES`), by its
+    end, or its start while it runs, or the end of a subagent that wrote no pull request, read only while the hub leads:
+    the session may still build the head."""
+    building: bool = False
+    """A subagent that is no review runs and wrote no pull request yet (`store.Work.building`), read only while the hub
+    leads: the session's own turn waits for it, so the head may still be built (`_own_turn_until`)."""
     gone: bool = False
     """The task's newest main session ended at least ADR-1517's `GUARD_AFTER` ago, or the task has none
     (`store.gone`): a job delivered to a session that ended is offered again (module docstring, "An interrupted
@@ -1616,13 +1636,23 @@ def _requested(stand: tuple[int, ...] | None, state: State) -> State:
 
 def _finished_in_turn(facts: Facts, state: State, now: datetime) -> bool:
     """The session finished the head although its turn on the pull request runs (module docstring, "The hub leads"): the
-    head has no Review 1 and no job, and the session waits for a test run or the checks of it (`Facts.testing`), or
-    pushed nothing for `AUTHOR_WAIT`."""
+    head has no Review 1 and no job, and the session waits for a test run or the checks of it (`Facts.testing`), or its
+    turn holds the head no longer (`_own_turn_until`)."""
     if facts.review1 is not None:
         return False
     if facts.head != state.head:
         return facts.testing
-    return state.step in (OBSERVE, QUICK) and (facts.testing or now - cast(datetime, state.since) > AUTHOR_WAIT)
+    return state.step in (OBSERVE, QUICK) and (facts.testing or now > _own_turn_until(facts, state))
+
+
+def _own_turn_until(facts: Facts, state: State) -> datetime:
+    """Until when the main session's own turn holds a head without a Review 1: `OWN_TURN_WAIT` after the head came and
+    after the newest operation of the session that writes a head, at the latest `AUTHOR_WAIT` after the head came; until
+    then while a subagent may still build the head (`Facts.building`)."""
+    since = cast(datetime, state.since)
+    if facts.building:
+        return since + AUTHOR_WAIT
+    return min(max(since, facts.wrote_at or since) + OWN_TURN_WAIT, since + AUTHOR_WAIT)
 
 
 def _parked(state: State, may_write: bool) -> State:
@@ -1654,11 +1684,8 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
         state = _anew(_withdrawn(state), now)
     elif hidden(facts, state):
         state = _hiding(facts, state, now)
-    elif state.waiting and _rows_over(facts, state):
-        state = _step(_withdrawn(state), CHECKS, now)
     elif state.waiting:
-        state = replace(state, order=_renewed(facts, cast(Order, state.order)))
-        state = _unconfirmed(facts, state, now)
+        state = _undelivered(facts, state, now)
     elif facts.gone:
         state = _interrupted(facts, state, now, make_id)
     if not facts.turn_ended and state.wait_reason is not None and not state.waiting:
@@ -1671,6 +1698,18 @@ def _decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId, w
     if state.step == ASKED and not (_asked_out(facts, state) or _cause_over(facts, state)):
         return _rested(facts, state, now, make_id) or state
     return _head(facts, state, now, make_id)
+
+
+def _undelivered(facts: Facts, state: State, now: datetime) -> State:
+    """The state with a job no session got yet: withdrawn where its cause is over, else offered with today's facts."""
+    order = cast(Order, state.order)
+    if _beside(facts, order):
+        # observed again since the job was ordered: the review that runs holds the run's first job now
+        # and stands for this start of the run, so the starts before it still count (`_first_tries`)
+        return replace(_withdrawn(state), step=OBSERVE, since=order.at, tries=max(state.tries - 1, 0))
+    if _rows_over(facts, state):
+        return _step(_withdrawn(state), CHECKS, now)
+    return _unconfirmed(facts, replace(state, order=_renewed(facts, order)), now)
 
 
 def _started(state: State, why: Why) -> State:
@@ -1773,6 +1812,27 @@ def _overtakes(facts: Facts, state: State) -> bool:
     if not facts.leads or facts.mergeable != "conflict":
         return False
     return not (facts.unchanged or facts.fix_open) and _urgent(facts, state)
+
+
+def _beside(facts: Facts, order: Order) -> bool:
+    """While the hub leads, a review the session started itself (`Facts.own_review_since`) is the one the undelivered
+    review job `order` asks for: hub and session acted at the same time, so the job is withdrawn and no second review of
+    the head starts. Only one started within `DELIVERY_BOUND` before the job or after it: an older one was known when
+    the job was ordered, which is then the run's next start after `REVIEW_WAIT`."""
+    if order.kind not in (REVIEW_1, REVIEW_2):
+        return False
+    own = _own_review(facts, cast(int, order.run))
+    return own is not None and own > order.at - DELIVERY_BOUND
+
+
+def _own_review(facts: Facts, run: int) -> datetime | None:
+    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`,
+    None without one. The hub knows no run of a review, but Review 2 starts only after the result of Review 1: one that
+    is older is the head's Review 1, whose subagent may run on for a moment after its result."""
+    own = facts.own_review_since
+    if not facts.leads or own is None:
+        return None
+    return None if run == 2 and facts.review1 is not None and own <= facts.review1.at else own
 
 
 def _rows_over(facts: Facts, state: State) -> bool:
@@ -2006,7 +2066,7 @@ def _turn_until(facts: Facts, state: State) -> datetime | None:
     """`State.wait_until` of the open turn of the author of a head without a Review 1 (`_finished_in_turn`); None for
     every other turn, which no time ends."""
     own = facts.leads and facts.review1 is None and state.step in (OBSERVE, QUICK) and not facts.unchanged
-    return cast(datetime, state.since) + AUTHOR_WAIT if own else None
+    return _own_turn_until(facts, state) if own else None
 
 
 def _reason(facts: Facts, state: State, now: datetime) -> str | None:
@@ -2309,7 +2369,7 @@ def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[dat
     if facts.mergeable == UNKNOWN and not _merge_open(facts) and _merge_conflicts(facts):
         return ends
     since = cast(datetime, state.since)
-    if _review_running(facts, state, now):
+    if _review_running(facts, state, run, now):
         ends.append(since + REVIEW_WAIT)
     if run == 1 and _authored(facts, state, now):
         ends.append(since + AUTHOR_WAIT)
@@ -2500,15 +2560,17 @@ def _run_until(facts: Facts, began: datetime) -> datetime:
     return review_again_at(began, facts.helper_quiet_since)
 
 
-def _review_running(facts: Facts, state: State, now: datetime) -> bool:
+def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool:
     """A review of the head may run already (module docstring, "A review that runs or ended"): a subagent of the task
     created since the step began still runs, within `REVIEW_WAIT` of the step's start - so the first job of a run does
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
-    (`Facts.reviewing_since`)."""
+    (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
+    head (`_own_review`)."""
     busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
-    return facts.helpers_read and busy is not None and busy >= since and now - since <= REVIEW_WAIT
+    runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
+    return facts.helpers_read and runs and now - since <= REVIEW_WAIT
 
 
 def _first_review(
@@ -2519,11 +2581,21 @@ def _first_review(
     unknown = _merge_unknown(facts, state, now, make_id)
     if unknown is not None:
         return unknown
-    if _review_running(facts, state, now):
+    if _review_running(facts, state, run, now):
         return replace(_waiting(state, (REVIEW_RUNNING, None, ())), held_run=run)
     if run == 1 and _authored(facts, state, now):
         return _waiting(state, (WORK_RUNNING, None, ()), cast(datetime, state.since) + AUTHOR_WAIT)
-    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=1)
+    tries = _first_tries(facts, state, run)
+    return _review_ordered(facts, state, run, now, make_id, reviews=reviews, tries=tries)
+
+
+def _first_tries(facts: Facts, state: State, run: int) -> int:
+    """The count of the start a first job of review run `run` is: 1, and more after a withdrawn later start of the same
+    run (`_undelivered`), whose own review of the session ended without a result. A result of Review 1 since then ends
+    the count of Review 1, so Review 2 starts with 1."""
+    first = facts.review1
+    ended = run == 2 and first is not None and first.at >= cast(datetime, state.since)
+    return 1 if state.step != OBSERVE or ended else state.tries + 1
 
 
 def _review_ordered(

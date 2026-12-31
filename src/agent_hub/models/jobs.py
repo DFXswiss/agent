@@ -12,8 +12,9 @@ any event, and the decision after a reported observation or refusal may have fai
 
 `models.access_pending` runs every 30 s: the open rows of `hub.access_pending` older than ten seconds, whose decision
 the notification worker did not make right after the answer (a hub process that stopped after the commit), are decided
-now (`agent_hub.models.pending.left_over`). Both jobs wait for a lock only for a moment and come back soon for what
-they left over (`agent_hub.jobs.turns`, ADR-4716 section 7).
+now (`agent_hub.models.pending.left_over`). These two jobs wait for a lock only for a moment and come back soon for what
+they left over (`agent_hub.jobs.turns`, ADR-4716 section 7). A missing first decision of a subagent is the job
+`sessions.first_start`'s (`agent_hub.sessions.first_start`).
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
