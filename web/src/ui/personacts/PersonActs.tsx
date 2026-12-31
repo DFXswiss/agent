@@ -7,6 +7,9 @@
 //   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible, and at once after GitHub
 //   confirmed the account. The runs of the branch and the start of a workflow are there for a kept repository only; for
 //   any other one the person names the run to run again (`OutsideRun`), and GitHub judges it.
+// - It reads on mount, on every live frame `pulls` of the organization, on a reconnect and when the page becomes visible
+//   again: also after a `404`, which a pull request the hub does not know yet answers, so a new release brings its
+//   workgroup to the open page at once. Only the timer below leaves such an organization out.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
 //   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
 //   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
@@ -51,6 +54,7 @@ import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useFreshReload } from '../hooks/useFreshReload';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -90,7 +94,8 @@ type Read = { readonly kind: 'loading' | 'absent' | 'failed' } | { readonly kind
 /** Whether the page asks the hub to read the pull request now: the organization does not keep it, or its last read is
  *  over; one that GitHub does not show the platform is asked for once per visit (`last` null: not yet). */
 function asksNow(answer: Answer | null, last: number | null): boolean {
-  if (answer === null || last === null) return answer === null || answer.outside?.waiting === false;
+  if (last === null) return answer === null || answer.outside?.waiting === false;
+  if (answer === null) return Date.now() - last >= ASK_MS;
   if (answer.outside === null || answer.outside.waiting || answer.outside.outcome === 'unknown') return false;
   return Date.now() - last >= ASK_MS;
 }
@@ -100,35 +105,50 @@ function asksNow(answer: Answer | null, last: number | null): boolean {
 function useActs(org: string, pull: PullRef) {
   const { app } = useAppEnv();
   const [read, setRead] = useState<Read>({ kind: 'loading' });
+  const changes = usePullChanges(org);
   const absent = useRef(false);
-  const newest = useRef(0);
   const asked = useRef<number | null>(null);
-  const reload = useCallback(() => {
-    if (absent.current) return;
+  // the reads started, and the one shown (as in `ReleaseReviews.tsx`): an older answer that arrives late never replaces a
+  // newer one, and a new frame never takes away the answer that is on its way
+  const newest = useRef(0);
+  const shown = useRef(0);
+  // the hub is being asked to read the pull request: a read beside it that finds nothing yet leaves the word to that one
+  const asking = useRef(false);
+  const load = useCallback(async () => {
     newest.current += 1;
     const mine = newest.current;
-    const load = async () => {
-      const answer = await loadActs(app.tasks, org, pull, OVERVIEW_LIMIT);
-      if (mine !== newest.current || !asksNow(answer, asked.current)) return answer;
-      asked.current = Date.now();
-      return askPull(app.tasks, org, pull, OVERVIEW_LIMIT);
-    };
-    load().then(
-      (answer) => {
-        if (mine !== newest.current) return;
-        absent.current = answer === null;
-        setRead(answer === null ? { kind: 'absent' } : { kind: 'ready', answer });
-      },
-      () => mine === newest.current && setRead({ kind: 'failed' }),
-    );
+    let next: Read;
+    try {
+      let answer = await loadActs(app.tasks, org, pull, OVERVIEW_LIMIT);
+      if (mine <= shown.current || (answer === null && asking.current)) return;
+      if (asksNow(answer, asked.current)) {
+        asked.current = Date.now();
+        asking.current = true;
+        answer = await askPull(app.tasks, org, pull, OVERVIEW_LIMIT).finally(() => {
+          asking.current = false;
+        });
+      }
+      next = answer === null ? { kind: 'absent' } : { kind: 'ready', answer };
+    } catch {
+      // an organization that knew nothing of the pull request says nothing of a failed read either
+      next = { kind: absent.current ? 'absent' : 'failed' };
+    }
+    if (mine <= shown.current) return;
+    shown.current = mine;
+    absent.current = next.kind === 'absent';
+    setRead(next);
   }, [app, org, pull]);
-  useEffect(() => {
-    reload();
-    return () => {
-      newest.current += 1;
-    };
-  }, [reload]);
-  useFreshReload(app.store, reload, EVERY_MS);
+  const reload = useCallback(() => void load(), [load]);
+  // no answer for another pull request counts any more
+  useEffect(
+    () => () => {
+      shown.current = newest.current;
+    },
+    [reload],
+  );
+  useEffect(() => reload(), [reload, changes]);
+  // the timer leaves an absent one out: a new pull request comes by the frame alone, so no timer hides a lost one
+  useFreshReload(app.store, reload, EVERY_MS, { timed: () => absent.current || reload() });
   const answer = read.kind === 'ready' ? read.answer : null;
   const waiting =
     answer !== null && (answer.outside?.waiting === true || answer.newest.some((item) => item.state === 'waiting'));

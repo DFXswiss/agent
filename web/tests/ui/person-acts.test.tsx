@@ -9,6 +9,7 @@ import de from '../../src/core/i18n/lazy/acts.de.json';
 import en from '../../src/core/i18n/lazy/acts.en.json';
 import { HubError } from '../../src/core/net/signedFetch';
 import { ACT_FAILURES, nameAccount, PROOF_MS } from '../../src/core/personacts/acts';
+import { frames } from '../../src/core/store/slices/repos';
 import { ASK_MS, EVERY_MS, PersonActs, WAITING_MS } from '../../src/ui/personacts/PersonActs';
 import { OWN } from '../../src/ui/personacts/words';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
@@ -124,6 +125,71 @@ describe('the section', () => {
     await act(async () => vi.advanceTimersByTimeAsync(2 * EVERY_MS));
     expect(reads(t)).toBe(1);
     expect(screen.queryByTestId('acts')).toBeNull();
+  });
+
+  it('appears by the live frame alone once the hub knows the pull request, and says nothing of a failed read before', async () => {
+    // red on the old state: the first 404 was kept until the page was opened anew
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer = (): unknown => {
+      throw new HubError('not_found', 404);
+    };
+    const t = await shown(() => answer());
+    const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+    await act(async () => undefined);
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    frame();
+    await waitFor(() => expect(reads(t)).toBe(2));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('acts')).toBeNull();
+    answer = () => {
+      throw new HubError('not_found', 404);
+    };
+    // many frames ask the hub for no read of its own again before `ASK_MS`
+    frame();
+    await waitFor(() => expect(reads(t)).toBe(3));
+    await act(async () => undefined);
+    expect(t.client.of(pullsRoute(t))).toHaveLength(1);
+    await act(async () => vi.advanceTimersByTimeAsync(ASK_MS));
+    expect(reads(t)).toBe(3);
+    frame();
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(2));
+    await act(async () => undefined);
+    answer = () => actsPage();
+    frame();
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+  });
+
+  it('keeps the newest answer when an older one arrives late or its request for a read does', async () => {
+    const none = () => {
+      throw new HubError('not_found', 404);
+    };
+    let answer: () => unknown = none;
+    let named: (page: unknown) => void = () => undefined;
+    const t = await shown(() => answer(), {
+      before: (world) => world.client.on(pullsRoute(world), () => new Promise((resolve) => (named = resolve))),
+    });
+    const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+    // a read beside the request finds nothing yet and leaves the word to it
+    frame();
+    await waitFor(() => expect(reads(t)).toBe(2));
+    await act(async () => undefined);
+    await act(async () => named(unreadPage()));
+    expect(await screen.findByTestId('acts.outside')).toHaveAttribute('data-state', 'waiting');
+    let late: (page: unknown) => void = () => undefined;
+    answer = () => new Promise((resolve) => (late = resolve));
+    const before = reads(t);
+    frame();
+    await waitFor(() => expect(reads(t)).toBeGreaterThan(before));
+    answer = () => actsPage();
+    frame();
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+    await act(async () => late(unreadPage()));
+    expect(screen.getByTestId('acts.offered')).toBeVisible();
+    expect(screen.queryByTestId('acts.outside')).toBeNull();
   });
 
   it('says a failed read, and reads again', async () => {

@@ -729,8 +729,9 @@ def of_page(
     """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
     with what holds it, and the newest acts, all as the jobs stored them (`offers`, KONZEPT E-101); every act is refused
     `facts_missing` until the first answer of the pull request is stored. A merge of a governed release is offered with
-    its approval instead, in the workgroup `release_wg`. For a repository the hub does not keep, `outside` says what
-    came of the read this person asked for. With `conditions` each of the newest acts holds only so many of those it
+    its approval instead, in the workgroup `release_wg`, which only the release itself names (`release.text.opens`): any
+    other branch into `main` has no approval. For a repository the hub does not keep, `outside` says what came of the
+    read this person asked for. With `conditions` each of the newest acts holds only so many of those it
     passed over (`view`); what an offered act passes over stays whole, since the person confirms exactly that list."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     right = rights.shown(connection, scope.person, scope.org, repo)
@@ -743,7 +744,7 @@ def of_page(
     place: UUID | None = None
     if page["base"] is not None:
         rows = connection.execute(_NEWEST, (scope.org, repo, number, SHOWN)).fetchall()
-        place = release_wg(connection, scope) if release_text.governs(repo, page["base"]) else None
+        place = release_wg(connection, scope) if release_text.opens(repo, page["base"], page["head"]) else None
     return {
         "repo": repo,
         "number": number,

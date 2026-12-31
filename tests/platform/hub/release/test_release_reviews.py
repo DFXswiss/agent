@@ -42,7 +42,7 @@ from tests.platform.hub.merging.support import (
 )
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.release.support import BASE, HEAD, NUMBER, Device, release_pull
+from tests.platform.hub.release.support import BASE, HEAD, NUMBER, Device, release_pull, trusted
 from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -942,6 +942,22 @@ def test_grants_that_release_nothing_hide_no_workgroup_with_a_deploy_target(page
     assert page.read()["start_in"] == others[:most]
     Device(page.desk, UUID(others[-1])).retire()
     target = Device(page.desk, UUID(page.desk.wg))
+    assert page.read()["start_in"] == [page.desk.wg, *others[: most - 1]]
+    target.retire()
+    assert page.read()["start_in"] == others[:most]
+
+
+def test_other_deploy_targets_do_not_hide_the_workgroup_of_the_bound_one(page: Page) -> None:
+    """Every other workgroup with a grant has a live deploy target too, more than the answer names and all before the
+    scene's one by ID: the scene's holds the bound production target and comes first. Red on the state before: ten
+    ordinary targets left it out. A retired bound target gives no place."""
+    most = review_page.START_IN_MAX
+    others = [granted_in(page, place) for place in range(most + 1)]
+    for wg in others:
+        Device(page.desk, UUID(wg))
+    target = Device(page.desk, UUID(page.desk.wg))
+    assert page.read()["start_in"] == others[:most]
+    trusted(target)
     assert page.read()["start_in"] == [page.desk.wg, *others[: most - 1]]
     target.retire()
     assert page.read()["start_in"] == others[:most]
