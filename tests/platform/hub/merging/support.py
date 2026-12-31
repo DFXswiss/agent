@@ -169,7 +169,8 @@ GITHUB_REPO_ID = 9001
 
 def merged_in_facts(checkpoints: Checkpoints, number: int, commit: str | None = "c" * 40, head: str = HEAD) -> None:
     """The hub's own facts show pull request `number` merged at `head` (KONZEPT E-93): the reader's row `merged` and,
-    with `commit`, the mirror's row of GitHub's delivery (`hub.gh_pull`) with that merge commit."""
+    with `commit`, the mirror's row of GitHub's delivery (`hub.gh_pull`) with that merge commit, created at the reader's
+    time (`hub.core_pull.created_at`), since both hold GitHub's creation time of the pull request."""
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", GITHUB_REPO_ID, repo_id(checkpoints))
     set_pull(checkpoints, number, state="merged")
@@ -180,13 +181,15 @@ def merged_in_facts(checkpoints: Checkpoints, number: int, commit: str | None = 
         " head_ref, head_sha, base_ref, base_sha, label_ids, labels, created_at, closed_at, merged_at, merge_sha,"
         " auto_merge, declared_switches, text_seq, text_digest, fact_digest, seq, as_of, written_at, source) VALUES"
         " (%s, 'dfxswiss', %s, %s, 'closed', true, false, 1, 'dev-one', 'feature', %s, 'develop', %s, '{}', '{}',"
-        " now(), now(), now(), %s, false, '{}', 1, decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1,"
-        " now(), now(), 'delivery')",
+        " (SELECT created_at FROM hub.core_pull WHERE repo_id = %s AND number = %s), now(), now(), %s, false, '{}', 1,"
+        " decode(repeat('00', 32), 'hex'), decode(repeat('00', 32), 'hex'), 1, now(), now(), 'delivery')",
         424_000 + number,
         GITHUB_REPO_ID,
         number,
         head,
         "a" * 40,
+        repo_id(checkpoints),
+        number,
         commit,
     )
 
