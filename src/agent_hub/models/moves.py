@@ -34,6 +34,7 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import rules
+from agent_hub.sessions.derive import continued_stop_sql
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
 
 Connection = psycopg.Connection[Any]
@@ -137,12 +138,20 @@ def stayed(
     return [] if cause == RENEWED else rules.switch_rule(connection, task.id, detail, now)
 
 
+_WAIT = (
+    "UPDATE hub.session SET wait_until = %(until)s, dfx_choice = %(choice)s, wait_at = %(now)s,"
+    " retry_wait_until = CASE WHEN %(until)s::timestamptz IS NULL AND state IN ('idle', 'suspended')"
+    f" AND {continued_stop_sql('hub.session.id')}"
+    " THEN GREATEST(retry_wait_until, %(now)s) ELSE retry_wait_until END WHERE id = %(session)s"
+    " AND (wait_until, dfx_choice) IS DISTINCT FROM (%(until)s::timestamptz, %(choice)s) RETURNING id"
+)
+
+
 def wait(connection: Connection, session: UUID, until: datetime | None, choice: bool, now: datetime) -> bool:
-    """Store the wait of a session as its order says (`until` None: it does not wait); True when it changed."""
+    """Store the wait of a session as its order says (`until` None: it does not wait); True when it changed. The end of
+    the wait starts the continuation of a turn the provider refused: until its runner names another time or the turn
+    begins, that is now (`agent_hub.sessions.derive.retry_until_sql`), so the task shows neither a wait for a person in
+    between nor gets a second continuation of the hub (ADR-4686)."""
     chosen = choice and until is not None
-    changed = connection.execute(
-        "UPDATE hub.session SET wait_until = %s, dfx_choice = %s, wait_at = %s WHERE id = %s"
-        " AND (wait_until, dfx_choice) IS DISTINCT FROM (%s::timestamptz, %s) RETURNING id",
-        (until, chosen, now, session, until, chosen),
-    ).fetchone()
+    changed = connection.execute(_WAIT, {"until": until, "choice": chosen, "now": now, "session": session}).fetchone()
     return changed is not None

@@ -57,8 +57,8 @@ that an open question (rule 3a) comes before the record of every other rule but 
    provider ended (the item `session_wait` with `cause: model_retry`, FIX-02 amendment 2026-12-11; a wake the hub
    planned, `agent_hub.sessions.model_wake`) → `blocked/model_retry` with the earliest such time and `since` the
    beginning of the wait: nobody needs to write to it, and nothing works either, so it is "Paused" and never "In
-   progress" (KONZEPT E-106, ADR-4686; before `working/model_retry`); a time that has passed counts as no wait, as in
-   3c. A task `working` shows its work: one part of it that really works is enough;
+   progress" (KONZEPT E-106, ADR-4686; before `working/model_retry`); a time that passed longer ago than the start of
+   the turn may take (`agent_hub.sessions.derive.RETRY_STARTS_S`) counts as no wait, as in 3c. A task `working` shows its work: one part of it that really works is enough;
 4. task `scheduling` → a waiting reason of `SCHEDULING_REASONS` (KOR-41) → its record, except `device_offline`
    (`WG_DEVICE_REASONS`), which yields to a missing assignment; else no active device assigned to the workgroup →
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;

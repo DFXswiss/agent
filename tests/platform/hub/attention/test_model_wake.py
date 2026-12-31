@@ -103,7 +103,7 @@ def test_the_hub_continues_a_refused_session_once(situation: Situation, publishe
     # the task shows that it goes on by itself, and until when
     assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
-        (due + model_wake.SHOWN,)
+        (due,)
     ]
     assert _run(situation) == {}  # decided once, also after a restart of the hub
     assert _notices(situation) == []
@@ -394,8 +394,6 @@ def test_the_refused_main_sessions_of_the_named_tasks_go_on(situation: Situation
     task, session = situation.working()
     for refusal in range(NAMED[case]):
         situation.step(session, "idle", RATE)
-        # the time shown for the last continuation passed before the hub looks at this stop
-        situation.hub.clock.advance(model_wake.SHOWN.total_seconds())
         _until(situation, _planned(situation, session))
         assert _wakes(situation, session)[-1][2] == refusal + 1
         _continued(situation, session)

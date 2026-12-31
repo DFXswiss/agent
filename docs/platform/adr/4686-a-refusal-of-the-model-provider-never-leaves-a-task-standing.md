@@ -84,6 +84,10 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - The hub derives and stores one record, and the page, the CLI and the API read it (`agent_hub.attention.derive`, `agent_hub.attention.store`).
 - While a continuation is due and nothing else of the task works, the record is `blocked/model_retry` with `wait_until` and `since`, the time of the stop: state word `paused`, overview `no_agent`.
   It is no occasion for a notification or for an event of the orchestrator, because nobody has to do anything.
+- A due continuation that is held behind the answer of another session or behind a limit names a new time: the runner reports the end of its hold, and the hub writes the known end of the limit or its next look, for at most 15 minutes past the due time.
+- For 60 seconds after its time a continuation counts as starting, and the hand-over and the end of an access wait keep that time, so the record does not turn into a wait for a person between the time and the turn.
+- After these bounds nothing says that the turn goes on, for example because the device is silent, and nothing prolongs the time.
+  The record is then `needs_decision/model_refused`, because no record for an unknown state exists yet.
 - A task in which another session or a machine works shows that work: one part in real work is enough.
 - Once nothing continues the turn, the record is `needs_decision/model_refused`: state word `question`, situation `decision`, a wait for a person.
 - `stop.continues` of the CLI follows the reason of the record, not its category.
@@ -106,5 +110,6 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 - `get_subagent_result` still answers `working` for a refused subagent on another device, whose retry the parent's device does not know.
 - The stored state of the task stays `idle` with the class of the refusal while the continuation is due; the record says that it waits.
   The storage of waits in `task.state` and the record `working/github_wait` belong to the code pull request of E-106.
+- The record for a device nobody hears from (unknown instead of waiting for a person) belongs to the same code pull request.
 - A runner shares an answer only among its own sessions, so each device asks for itself.
 - An access without a key, such as an API key, shares no answer.

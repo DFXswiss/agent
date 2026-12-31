@@ -23,6 +23,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import signals as session_signals
+from agent_hub.sessions.derive import RETRY_STARTS_S
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 from agent_hub.stream import presence
@@ -557,9 +558,12 @@ def test_the_task_names_the_continuation_whichever_record_wins(situation: Situat
     body = _get(situation, task)
     assert (body["attention"]["category"], body["attention"]["reason"]) == ("blocked", "quota_wait")
     assert body["retry_at"] == format_time(due)
-    # the hub's clock decides: at the time itself and after it nothing is due any more
+    # the hub's clock decides: from the time itself on the turn starts within a bounded time, after it nothing is due
     situation.hub.clock.advance(179)
     assert _get(situation, task)["retry_at"] == format_time(due)
+    for seconds in (1, RETRY_STARTS_S - 1):
+        situation.hub.clock.advance(seconds)
+        assert _get(situation, task)["retry_at"] == format_time(due + timedelta(seconds=RETRY_STARTS_S))
     situation.hub.clock.advance(1)
     assert _get(situation, task)["retry_at"] is None
 

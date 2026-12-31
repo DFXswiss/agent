@@ -855,6 +855,7 @@ FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
 turn of the session that a model error ended and the device time of that report (item `session_wait` with
 `cause: model_retry`); a live session's time that has not passed gives a task in which nothing works `blocked/model_retry` with that time (ADR-4686).
 The hub writes the time of its own continuation there as well (`model_wake`), and a transition to `working` clears it (ADR-4686).
+A time that passed at most 60 seconds ago still counts, because the turn starts at that moment; the report `null` of a refused session that rests keeps the time of its hand-over, and the end of an access wait writes the time it ended (ADR-4686).
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);

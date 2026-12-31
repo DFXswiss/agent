@@ -227,7 +227,7 @@ _INPUTS = (
     # never reports its end, and such a passed time must not hide a later wait of another session)
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
-    # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
+    # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
@@ -503,7 +503,7 @@ def _read(
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
-        # the query keeps only a time that has not passed
+        # the query keeps only a time that has not passed, or that the turn is starting at (`retry_until_sql`)
         retry_until=retry_until or continuation_expected(state, reason, state_at, now),
         pull=pull,
         conflict_untold=state == "idle" and untold,

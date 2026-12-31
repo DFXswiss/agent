@@ -239,6 +239,45 @@ def test_the_sessions_on_one_access_share_one_answer(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("child", [False, True])
+def test_the_hub_hears_the_end_of_every_hold_once(store_dsn: str, child: bool) -> None:
+    """A due continuation that is held names the end of the hold, else the hub would show a wait for a person although
+    the platform goes on (KONZEPT E-106)."""
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        env = found.kit.session_env
+        refused_at = {sid: T0 + n for n, sid in enumerate(await refused_together(found, ["operator:x"] * 2))}
+        if child:
+            async with found.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET depth = 1")
+        asks, waits_for = sorted(refused_at, key=lambda sid: due(sid, refused_at[sid], 0))
+        failed_at = refused_at[waits_for]
+        before = await waits(found)
+        assert await continued(found, T0 + 100) == 1
+        ends = at(T0 + 100) + timedelta(seconds=60 + 60 * retry._fraction(waits_for, at(failed_at)))
+        first_hold = shown(ends.timestamp())
+        assert (await waits(found))[len(before) :] == [(asks, None), (waits_for, first_hold)]
+        for later in (105, 110):  # the same hold is named once, and the row keeps its own time
+            assert await continued(found, T0 + later) == 1
+        assert len(await waits(found)) == len(before) + 2
+        assert (await row(found, waits_for) or ())[2:] == (due(waits_for, failed_at, 0), None)
+        retry._reported(env).clear()  # a restarted daemon names it once more
+        assert await continued(found, T0 + 115) == 1
+        assert (await waits(found))[-1] == (waits_for, first_hold)
+        found.wall.now = T0 + 120
+        await failed(found, asks)  # refused: the hold moves
+        assert await continued(found, T0 + 125) == 1
+        assert (await waits(found))[-1] == (waits_for, shown(T0 + 420))
+        assert await continued(found, T0 + 421) == 2
+        named = await waits(found)
+        assert (waits_for, None) in named[-2:]
+        await retry.report_hold(env, waits_for, at(T0 + 500))  # handed over meanwhile: nothing is held
+        assert await waits(found) == named
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("apart", ["other access", "no key", "overloaded", "older hub"])
 def test_what_shares_no_answer(store_dsn: str, apart: str) -> None:
     async def body(found: FKit) -> None:
@@ -260,17 +299,18 @@ def test_a_session_is_never_held_for_long_and_never_before_a_person(store_dsn: s
         found.wall.now = T0 + 800
         await failed(found, second)
         found.wall.now = T0 + 900
-        assert await retry.held(env, first)
+        own = (await row(found, first) or ())[2]
+        assert await retry.held(env, first) == own + timedelta(seconds=900)
         found.wall.now = T0 + 1000  # the longest wait past its own time
-        assert not await retry.held(env, first)
-        assert not await retry.held(env, session_id(9))  # nothing is due for it
+        assert await retry.held(env, first) is None
+        assert await retry.held(env, session_id(9)) is None  # nothing is due for it
         found.wall.now = T0 + 900
         async with found.env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
                 ("01a21df5-0000-7000-8000-0000000000aa", first),
             )
-        assert not await retry.held(env, first)
+        assert await retry.held(env, first) is None
         assert await retry._access_key(env, session_id(9)) is None
         async with found.env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET model_label = NULL WHERE id = %s", (second,))
@@ -302,6 +342,9 @@ def test_the_sessions_whose_wait_ended_together_share_one_answer(store_dsn: str,
             found.wall.now = now
             await fallback.run_once(found.deliverer)
             assert found.guest.texts() == [fallback.AVAILABLE] * texts
+            if texts == 1:  # the hub hears until when the other one is held
+                ends = (await waits(found))[-1][1]
+                assert ends is not None and shown(T0 + 3660) <= ends <= shown(T0 + 3720)
 
     with_kit(store_dsn, tmp_path, body)
 

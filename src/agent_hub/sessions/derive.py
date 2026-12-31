@@ -144,15 +144,37 @@ def model_stop_sql(task: str) -> str:
     )
 
 
+def continued_stop_sql(session: str) -> str:
+    """SQL, a boolean: the newest turn of the session whose ID is the SQL expression `session` was ended by a refusal
+    of the model provider the platform continues after (every class of `MODEL_STOPS` but the want of credit)."""
+    billing = MODEL_STOPS["billing_error"]
+    return (
+        f"COALESCE((SELECT n.state = '{IDLE}' AND n.reason <> '{billing}' FROM hub.session_transition n"
+        f" WHERE n.session_id = {session} AND (n.state = '{WORKING}' OR (n.state = '{IDLE}'"
+        f" AND n.reason IN ({_quoted(MODEL_STOP_REASONS)}))) ORDER BY n.seq DESC LIMIT 1), false)"
+    )
+
+
+RETRY_STARTS_S = 60
+"""How long after its named time a continuation still counts as due: the device hands it over, and the turn is reported,
+within this time. After it the device was silent past its bound, and nothing says any more that the turn goes on."""
+
+
 def retry_until_sql(now: str) -> str:
     """SQL, an aggregate over rows of `hub.session`: the earliest continuation of a turn a model error ended that the
     runner scheduled for a live session (`retry_wait_until`, the item `session_wait` with the cause `model_retry`) or
     the hub planned (`agent_hub.sessions.model_wake`) and that has not passed at the SQL expression `now`, NULL without
-    one. A runner restarted during the wait never reports its end, so a time that passed is none. The one rule of the
-    attention record's `blocked/model_retry`
+    one. One whose time passed at most `RETRY_STARTS_S` ago starts at this moment: it is named with the end of that
+    time, so the record does not turn into a wait for a person between the named time and the turn (KONZEPT E-106).
+    A runner restarted during the wait never reports its end, so a time that passed longer ago is none. The one rule of
+    the attention record's `blocked/model_retry`
     (`agent_hub.attention.store`) and of `retry_at` of `GET /v1/tasks/{task}` (`agent_hub.tasks.read.retry_at`), which
     names it whatever record wins (ADR-4581)."""
-    return f"min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now})"
+    starts = f"interval '{RETRY_STARTS_S} seconds'"
+    return (
+        f"min(CASE WHEN retry_wait_until > {now} THEN retry_wait_until ELSE retry_wait_until + {starts} END)"
+        f" FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > {now}::timestamptz - {starts})"
+    )
 
 
 def failover_cut_sql(failover_of: str) -> str:

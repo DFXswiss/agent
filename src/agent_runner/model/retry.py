@@ -48,7 +48,7 @@ idle until a person wrote again, although the instruction was not done.
   One answer tells it for every session on an access (`held`): while one continuation after a rate limit waits for its
   answer (`answer`) the others on the same access stay due, a refusal holds them for `refused` more, and one that goes
   on frees them all. A session is held for a refusal at most the longest wait past its own time, and never when a
-  person's prompt waits.
+  person's prompt waits. The hub hears the end of every hold (`report_hold`), so the task goes on naming its wait.
 - `run_once(deliverer)` (from the daemon task `model_fallback`, every `fallback.TICK_S`): every due row whose session
   is still idle (or suspended by the idle timer or a pause: a main session is resumed first) gets the continuation
   `CONTINUATION` with the platform's sender line `speaker.PLATFORM_RETRY` and a stable prompt ID per failure
@@ -134,6 +134,8 @@ PROVIDER_WAITS = "model_provider_waits"
 session and the order it came under (`note`)."""
 LOGIN_WAITS = "model_login_waits"
 """The attribute of the session environment with the refused sign-in each subagent waits on (`_LoginWait`)."""
+REPORTED = "model_retry_reported"
+"""The attribute of the session environment with the time each session's continuation was named to the hub (`_report`)."""
 
 
 def prompt_id(session_id: str, failed_at: datetime) -> str:
@@ -304,6 +306,19 @@ async def _report(env: Any, conn: AsyncConnection[Any], session_id: str, due: da
         "at": env.at(),
     }
     await env.outbox.enqueue(conn, "session_wait", body)
+    if due is None:
+        _reported(env).pop(session_id, None)
+    else:
+        _reported(env)[session_id] = due
+
+
+def _reported(env: Any) -> dict[str, datetime]:
+    """The time this daemon named to the hub last, per session with a continuation (`report_hold`)."""
+    found = getattr(env, REPORTED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(env, REPORTED, found)
+    return found
 
 
 async def handed_over(env: Any, conn: AsyncConnection[Any], session_id: str, at: datetime) -> None:
@@ -484,12 +499,13 @@ async def _access_key(env: Any, session_id: str) -> str | None:
     return limits.access_key(env, session, None) if found is None else found[1]
 
 
-async def held(env: Any, session_id: str, key: str | None = None) -> bool:
-    """The continuation of a rate-limited session waits for the answer another session on the same access gets (module
-    docstring); `key`: the access it is about to run on, by default the one it runs on."""
+async def held(env: Any, session_id: str, key: str | None = None) -> datetime | None:
+    """Until when the continuation of a rate-limited session waits for the answer another session on the same access
+    gets (module docstring), None when nothing holds it; `key`: the access it is about to run on, by default the one it
+    runs on."""
     given = policy.continuations(env.desired)
     if given is None:
-        return False
+        return None
     async with env.transaction() as conn:
         cursor = await conn.execute(
             "SELECT session_id::text, failed_at, due_at, continued_at FROM runner.turn_retry WHERE stop_error = %s",
@@ -498,21 +514,34 @@ async def held(env: Any, session_id: str, key: str | None = None) -> bool:
         rows = {row[0]: row[1:] for row in await cursor.fetchall()}
         person = await _person_waits(conn, session_id)
     if session_id not in rows or len(rows) == 1 or person:
-        return False
+        return None
     failed_at, due_at, _continued = rows.pop(session_id)
     key = key or await _access_key(env, session_id)
     others = [row for other, row in rows.items() if key is not None and await _access_key(env, other) == key]
     if not others:
-        return False
+        return None
     now = datetime.fromtimestamp(env.wall(), UTC)
     refused = max(row[0] for row in others)
     newest = max(refused, failed_at)
     started = [row[2] for row in others if row[2] is not None and row[2] > newest]
     if started:  # one that goes on frees the others, each at its own place in the first spread
         apart = given.waits[0][1] * _fraction(session_id, failed_at)
-        return min(started) + timedelta(seconds=given.answer + apart) > now
+        until = min(started) + timedelta(seconds=given.answer + apart)
+        return until if until > now else None
     until = min(refused + timedelta(seconds=given.refused), due_at + timedelta(seconds=given.waits[-1][0]))
-    return refused > failed_at and until > now
+    return until if refused > failed_at and until > now else None
+
+
+async def report_hold(env: Any, session_id: str, until: datetime) -> None:
+    """Tell the hub until when a due continuation is held (`held`), once per end: its named time has passed, and without
+    a new one the hub would take the turn for one nobody continues (KONZEPT E-106). `due_at` stays, because the longest
+    hold counts from it. A restarted daemon names the end once more."""
+    if _reported(env).get(session_id) == until:
+        return
+    async with env.transaction() as conn:
+        found = await _row(conn, session_id)
+        if found is not None and found[2] is None:
+            await _report(env, conn, session_id, until)
 
 
 async def run_once(deliverer: Any) -> None:
@@ -527,7 +556,9 @@ async def run_once(deliverer: Any) -> None:
         )
         due = [row[0] for row in await cursor.fetchall()]
     for session_id in due:
-        if await held(env, session_id):
+        until = await held(env, session_id)
+        if until is not None:
+            await report_hold(env, session_id, until)
             continue
         async with deliverer.lock(session_id):
             await _continue(deliverer, session_id)

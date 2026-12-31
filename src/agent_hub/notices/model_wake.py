@@ -23,8 +23,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError, busy
-from agent_hub.models import limits
-from agent_hub.sessions.model_wake import DELIVERED, Stop, Wake, accesses, write
+from agent_hub.sessions.model_wake import DELIVERED, Stop, Wake, holds, write
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task
 
 LOCK_WAIT_MS = 50
@@ -89,16 +88,9 @@ def listed(connection: Any, device: UUID, limit: int, now: datetime) -> list[dic
 
 
 def _paced(connection: Any, found: list[Any], now: datetime) -> list[Any]:
-    """The continuations of `found` that may start now: none on an access a limit holds, one per access."""
-    keys = accesses(connection, [row[1] for row in found]) if found else {}
-    taken = set(limits.states(connection, keys.values(), now))
-    chosen = []
-    for row in found:
-        key = keys.get(row[1])
-        if key is None or key not in taken:
-            chosen.append(row)
-            taken |= set() if key is None else {key}
-    return chosen
+    """The continuations of `found` that may start now: none on an access a limit holds, one per access (`holds`)."""
+    held = holds(connection, [row[1] for row in found], now)
+    return [row for row in found if row[1] not in held]
 
 
 def outcome(connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, now: datetime) -> dict[str, Any]:

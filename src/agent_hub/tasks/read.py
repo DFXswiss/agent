@@ -752,7 +752,7 @@ def urgency_hold(connection: Connection, task: UUID, now: datetime) -> dict[str,
     return urgency.task_hold(connection, task, now)
 
 
-RETRY_AT_SQL = f"SELECT {retry_until_sql('%s')} FROM hub.session WHERE task_id = %s"
+RETRY_AT_SQL = f"SELECT {retry_until_sql('%(now)s')} FROM hub.session WHERE task_id = %(task)s"
 """The statement of `retry_at`: one aggregate over the sessions of the task (`session_task`), however many it has."""
 
 
@@ -763,7 +763,7 @@ def retry_at(connection: Connection, task: UUID, now: datetime) -> str | None:
     (`agent_hub.sessions.derive.retry_until_sql`), served whatever record wins: under a quota wait or a blocking
     operation, which come first in the rules of the record, the continuation is still due, and a client reads here
     that the task goes on by itself. One statement for the task, never one per session."""
-    found = connection.execute(RETRY_AT_SQL, (now, task)).fetchone()
+    found = connection.execute(RETRY_AT_SQL, {"now": now, "task": task}).fetchone()
     return None if found is None else rows.as_json(found[0])
 
 
