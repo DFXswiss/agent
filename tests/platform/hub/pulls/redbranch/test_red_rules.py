@@ -410,6 +410,29 @@ def test_a_cause_of_the_rows_keeps_only_those_of_a_list_the_head_leaves_open() -
     assert found.kept == (held._replace(entries=(lost,)),)
 
 
+@pytest.mark.parametrize("reason", ["row_expired", "list_check_failed"])
+def test_a_read_list_tells_of_its_rows_where_its_check_has_no_result(reason: str) -> None:
+    checks = ("heavy results",) if reason == "list_check_failed" else ()
+    held = Held("rows", reason, ago(20), (Entry(ROW.list, ROW.entry),), checks)
+    # renewed: over, whatever stopped the check of the list
+    found = judge(WEB, rule=RULE, held=[held], known=KNOWN)
+    assert found is not None
+    assert (said(found), found.kept) == ([("code", "failed_check")], ())
+    # it still fails, and nothing else does
+    found = judge(run("types"), rule=RULE, held=[held], entries=[ROW], known=KNOWN)
+    assert found is not None
+    assert (found.state, found.kept) == ("red", (held,))
+    # not read: nothing tells
+    found = judge(WEB, rule=RULE, held=[held])
+    assert found is not None
+    assert found.kept == (held,)
+    # a row of the cause may still hide in the other list
+    both = held._replace(checks=("heavy results", "times"))
+    found = judge(WEB, rule=RULE, held=[both], known={ROW.list})
+    assert found is not None
+    assert [one.checks for one in found.kept] == [("heavy results", "times")]
+
+
 def test_a_head_that_names_rows_of_an_unread_list_leaves_the_others_open() -> None:
     held = Held("rows", "list_check_failed", ago(20), (Entry(ROW.list, ROW.entry),), ("heavy results",))
     assert unsure(*RED_LIST, rule=RULE, held=[held]) == {"rows"}

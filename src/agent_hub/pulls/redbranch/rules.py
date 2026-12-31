@@ -41,7 +41,7 @@ origin of its own; until then that one waits. For a defect of the code and a fai
   (`_Judge.hides`), and is over on a complete head, which no longer has that check.
 
 Of the rows those that came with the cause count in the same way: failing or in a list the hub could not read, it goes
-on. A cause no commit brought is over as well when a row fails beside it that did not expire: a commit brought that one.
+on; it is over where the check of their list passed or the hub read the list and none of them fails. A cause no commit brought is over as well when a row fails beside it that did not expire: a commit brought that one.
 A failure on a commit that was green before goes on on the next commits too, and a check failing beside it there is a
 defect of the code.
 
@@ -298,7 +298,9 @@ class _Judge:
         since = held.since if held is not None and held.reason == ROW_EXPIRED else None
         if status is not None and status.passed and (since is None or (status.at or self.facts.seen_at) >= since):
             return True
-        return name in self.facts.known and (since is not None or name not in self.rule.checked.values())
+        if name not in self.facts.known or any(entry.list == name for entry in self.facts.entries):
+            return False
+        return since is not None or name not in self.rule.checked.values()
 
     @property
     def open_lists(self) -> list[str]:
@@ -445,9 +447,14 @@ class _Judge:
         return tuple(found)
 
     def over(self, held: Held) -> bool:
-        """Whether the lists of this open cause of the rows pass here although the head leaves other rows open."""
+        """Whether this open cause of the rows is over although the head leaves other rows open: its lists pass here, or
+        the hub read them and none of the rows that came with it fails."""
         checked = self.rule.checked
         lists = {*(entry.list for entry in held.entries), *(checked[name] for name in held.checks if name in checked)}
+        first = {entry.key for entry in held.entries if not entry.late}
+        failing = {entry.key for entry in self.facts.entries}
+        if first and not held.more and lists <= self.facts.known and not first & failing:
+            return True
         return not (lists or set(LISTS)) & set(self.open_lists)
 
     def follow(self, cause: Cause) -> tuple[Cause, bool]:

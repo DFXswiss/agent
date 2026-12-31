@@ -238,6 +238,31 @@ def test_a_head_whose_lists_the_hub_could_not_read_clears_no_pull_request(world:
     assert second.came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
 
 
+def test_a_head_that_only_keeps_the_rows_open_clears_no_pull_request_either(world: World) -> None:
+    """Its static checks failed, so no status of a list stands there, and the hub did not read the lists."""
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(one=None)
+    world.platform_run("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    world.push("c", "b", pull=13)  # it may have brought the second row
+    world.platform_run("c", static="failure")
+    assert world.step(60)
+    assert world.causes()["rows"] == first
+    world.push("d", "c", pull=14)
+    world.runs(one=MINUTE, two=None)
+    world.platform_run("d", runs="failure")
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+    second = world.causes()["rows"]
+    assert second.id != first.id
+    assert second.came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
+
+
 def test_rows_read_first_on_a_later_head_may_have_come_with_it(world: World) -> None:
     world.rule()
     world.push("a")

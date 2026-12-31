@@ -84,14 +84,16 @@ The orders for open pull requests start from pull requests alone, and the note a
    | The rows that came with the cause | The cause |
    |---|---|
    | one still fails | goes on; the rows that fail beside it are marked as late |
-   | their list was not read | goes on with them, and the head proves nothing about any other row |
-   | all pass | is over |
+   | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
+   | the check of their list passed after they failed | is over |
+   | the check of their list has no result, and the list was read | is over once none of them fails there |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | they were never read, and a later head shows the rows | goes on, with the origin looked up again from that head |
 
    A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.
    An earlier head with a cause of the same kind need not have had this one, so its own stored checks tell: passed there, failed there, or not known.
+   For a row the head judged before counts as free of it only where the hub read the list there; else the way goes past that head.
    After a forced push or a lost delivery the hub says that it does not know, and names no pull request.
    When the first red commit of an open cause is no longer on the way back from a new head, the hub looks the origin up again from that head.
    No commit brought a cause that began on a commit that was green before, nor rows that had all expired by their age, on whatever head the hub noticed them.

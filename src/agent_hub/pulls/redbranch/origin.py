@@ -38,11 +38,11 @@ _GOOD: LiteralString = (
     "((h.green_at IS NOT NULL AND NOT (h.kinds = '{}' AND %(kind)s = ANY(h.unsure)))"
     " OR COALESCE(NOT %(kind)s = ANY(h.kinds) AND NOT %(kind)s = ANY(h.unsure), false)"
     " OR (COALESCE(h.head_sha = %(without)s::text, false)"
-    " AND NOT COALESCE(%(kind)s = ANY(h.kinds) AND %(kind)s = ANY(h.unsure), false)))"
+    " AND NOT (%(kind)s::text = 'rows' AND 'rows' = ANY(h.unsure))))"
 )
 """Whether a head was free of the cause: green once - unless its last verdict is still that green one and left the kind
-open -, judged without it, or known to the caller as free of it, unless its verdict named the kind and still left it
-open: rows of a list the hub could not read there."""
+open -, judged without it, or known to the caller as free of it, for rows only where its verdict left none open: the hub
+read their lists there."""
 CHAIN: LiteralString = (
     "WITH RECURSIVE chain AS ("
     "SELECT h.head_sha, h.before_sha, h.seen_at, h.green_at, " + _GOOD + " AS good, 0 AS step"
