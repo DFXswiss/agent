@@ -543,7 +543,9 @@ def newest_main(connection: Connection, task_id: UUID) -> Newest:
     """The task's newest main session (`Newest`)."""
     from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - the contexts area imports the pull request areas
 
-    return cast(Newest, connection.execute(openpulls._NEWEST, (task_id,)).fetchone())
+    row = connection.execute(openpulls._NEWEST, (task_id,)).fetchone()
+    # the columns after these four are the guard's own ("Waiting"), and the readers here unpack exactly four
+    return None if row is None else cast(tuple[Any, ...], row[:4])
 
 
 def gone(newest: Newest, now: datetime) -> bool:

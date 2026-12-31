@@ -521,7 +521,7 @@ def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
     until the next read of the repository the mirror still holds the old pull request under the old GitHub ID, and its
     author is the owner's confirmed account. No task created the present one and the owner's task published its head
     (`HEAD_OWN` holds), so only the author decides: the old pull request's author says nothing about the present one,
-    which keeps the protected path (red before: `owners._ACCOUNT` read the mirror's row by its number alone and the
+    which keeps the protected path (red before: `owners.AUTHOR` read the mirror's row by its number alone and the
     hub merged it)."""
     switched(checkpoints, facts(**PROTECTED), repo=OTHER)
     authored(checkpoints, owner_role, "confirmed", earlier=earlier)
