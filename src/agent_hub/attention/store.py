@@ -68,6 +68,7 @@ from agent_hub.attention.derive import (
     DONE,
     GITHUB_WAIT,
     IDLE,
+    LOGIN_STOP,
     MODEL_REFUSED,
     MODEL_RETRY,
     NO_AGENT_STEP,
@@ -233,7 +234,7 @@ _INPUTS = (
     # rule 6 (ADR-1490, ADR-4681): the task's newest row of the hub's supervision about its pull requests, or the one
     # about its to-dos, is an escalation under that newest input (`_ESCALATED`), or else the guard of open pull requests
     # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is the
-    # last column).
+    # last column but one).
     # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
     # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
     #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
@@ -277,7 +278,7 @@ _INPUTS = (
     " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
     " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL)),"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
-    f" {silent('t.id', 'm.id')}"
+    f" {silent('t.id', 'm.id')}, s.subagent_login"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -292,7 +293,11 @@ _INPUTS = (
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
-    f" {retry_until_sql('%(now)s')} AS retry_until"
+    f" {retry_until_sql('%(now)s')} AS retry_until,"
+    # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
+    # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
+    " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
+    f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )
@@ -544,7 +549,7 @@ def _read(
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[25:33]
-    wake_undelivered, wake_since, device_away, silent_since = row[33:37]
+    wake_undelivered, wake_since, device_away, silent_since, subagent_login = row[33:38]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -569,7 +574,7 @@ def _read(
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         # the query keeps only a time that has not passed
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now),
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=subagent_login),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),

@@ -658,10 +658,13 @@ def _state(ops: Ops, task: str) -> str:
     return str(ops.desk.rows("SELECT state FROM hub.task WHERE id = %s", task)[0][0])
 
 
-def _finish_running(ops: Ops, session: str) -> None:
-    """The device reports the end of every operation of the session: a task with a running one works (ADR-4581)."""
-    rows = ops.desk.rows("SELECT id::text FROM hub.operation WHERE session_id = %s AND state = 'accepted'", session)
-    for (operation,) in rows:
+def _answered(ops: Ops, session: str) -> None:
+    """The device reports the end of the session's to-do operations at once: the hub did their work at the
+    registration, and the executor only hands its answer on (`agent_runner.operations.executors.todo_answer`). An
+    operation left `accepted` would be one that still runs, which keeps its task `working` and so holds the booking
+    for itself (ADR-4581), not for the open to-do these tests are about."""
+    accepted = "SELECT id::text FROM hub.operation WHERE session_id = %s AND state = 'accepted' ORDER BY id"
+    for (operation,) in ops.desk.rows(accepted, session):
         ops.finish(operation)
 
 
@@ -669,19 +672,22 @@ def test_an_open_todo_refuses_task_complete_and_holds_the_booking(ops: Ops) -> N
     task, session = ops.session()
     _ours(ops, _repo(ops), task)
     todo = _added(ops, session)
-    _body, answer = _register(ops, session, "task.complete", task_todo={})
+    _answered(ops, session)
+    refused, answer = _register(ops, session, "task.complete", task_todo={})
     assert answer["todo"] == {"error": "params_invalid", "reason": "open_todos", "open_todos": 1}
+    # the device fails the refused report with the hub's error (`executors.book_done`)
+    ops.finish(refused["operation_id"], "failed", error_code="params_invalid", retryable=False)
     # a device that does not know the second condition is not asked; the hub's booking holds the task all the same
-    ops.decide(session, "task.complete")
-    _finish_running(ops, session)
+    older, _answer = ops.decide(session, "task.complete")
+    ops.finish(older)
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
-    # the next turn settles the to-do and reports again: at rest the first report would book the task at once
+    # the next turn of the session: it marks the to-do done and reports again
     ops.hub.clock.advance(1)
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     _done(ops, session, todo["id"])
-    _finish_running(ops, session)
+    _answered(ops, session)
     body, booked = _register(ops, session, "task.complete", task_todo={})
     assert "todo" not in booked
     ops.finish(body["operation_id"])
@@ -697,6 +703,7 @@ def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> No
     )
     assert response.status_code == 200, response.text
     todo = _added(ops, session)
+    _answered(ops, session)
     ops.hub.clock.advance(1)
     item = {"session_id": session, "epoch": 1, "tag": TAG, "outcome": "merged", "at": format_time(ops.hub.clock())}
     reported = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json={"items": [item]})
@@ -704,16 +711,16 @@ def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> No
     assert reported.json()["items"][0]["task"] == {"task_id": task, "state": "open", "waiting": "todos_open"}
     assert _state(ops, task) != "closed"
     # the job takes no task with a working session, so the turn ends first: from here the open to-do alone holds it
-    _finish_running(ops, session)
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 0
-    # the next turn settles it: an operation that ends at rest would be a step the hub wakes the session for (ADR-4685)
+    # the next turn of the session: it marks the to-do done, and the job books the task once that turn ended. An
+    # operation that ends at rest would be a step the hub wakes the session for (ADR-4685)
     ops.hub.clock.advance(1)
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     _done(ops, session, todo["id"])
-    _finish_running(ops, session)
+    _answered(ops, session)
     _end_turn(ops, session)
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
     assert _state(ops, task) == "closed"

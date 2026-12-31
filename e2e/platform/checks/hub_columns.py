@@ -741,14 +741,14 @@ covered_pull: coveredpulls | id:uuid org_id:uuid repo_id:uuid number:number titl
   closed_at:time mergeable:code mergeable_current:flag ci:code rollup:code comments:number review1_result:code
   review1_head_sha:code review1_on_head:flag review2_result:code review2_head_sha:code review2_on_head:flag
   merge_ready:flag release:flag responsible_task:uuid changed_at:time read_at:time asked_at:time due_at:time
-  platform:flag
+  platform:flag generation:number
 covered_pull_shown: coveredpulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code
   rank:number blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid
   created_at:time changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 covered_repo: coveredpulls | id:uuid org_id:uuid full_name:code github_id:number private:flag archived:flag
   default_branch:clear state:code read_at:time read_error:code read_failure:code reconciled_at:time
   interval_seconds:number due_at:time first_seen_at:time incomplete_since:time
-  only_created:flag
+  only_created:flag archive_told_at:time
 core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:number private:flag default_branch:clear
   listed_at:time unlisted_at:time read_at:time read_error:code open_issues:number reader:code reader_reset_at:time
   reconcile_seconds:number one_review_authors:clear read_failure:code read_failure_status:number
@@ -1066,7 +1066,8 @@ pull_record_pull: outsidepulls | id:uuid org_id:uuid wg_id:uuid repo:code number
   light_at:time light_outcome:code read_due_at:time merge_head:code merge_base:clear merge_facts:clear
   merge_failure:code merge_built_at:time merge_asked:code head_read_at:time head_seen_at:time
   head_confirmed_at:time head_moved_at:time left_read_at:time registered_at:time noted_by:uuid
-  head_observed:code head_observed_at:time
+  head_observed:code head_observed_at:time hold:code hold_at:time hold_by:code merge_by:code refused_by:code
+  hold_moved_at:time
 pull_record_wait: corepulls | operation_id:uuid org_id:uuid first_at:time
 push_key: notifications | id:number private_key:bytes public_key:bytes created_at:time
 push_subscription: notifications | id:uuid user_id:uuid endpoint:clear service:code p256dh:bytes auth:bytes lang:code

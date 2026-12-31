@@ -418,6 +418,8 @@ TABLES = {
         "continued_at",
         "not_before",
         "not_before_seq",
+        "undecided",
+        "login_attempts",
     ],
     # 0047 (HOT-34): workgroup VMs set aside after a failed restart, kept for the analysis
     "vm_broken": ["vm_id", "code", "marked_at"],
