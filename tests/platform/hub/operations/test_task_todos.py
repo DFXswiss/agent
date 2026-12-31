@@ -708,8 +708,13 @@ def test_an_open_todo_holds_the_booking_of_a_merged_pull_request(ops: Ops) -> No
     _end_turn(ops, session)
     assert _state(ops, task) == "idle"
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 0
+    # the next turn settles it: an operation that ends at rest would be a step the hub wakes the session for (ADR-4685)
+    ops.hub.clock.advance(1)
+    seq = ops.outbox.position() + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     _done(ops, session, todo["id"])
     _finish_running(ops, session)
+    _end_turn(ops, session)
     assert context_jobs.pulls_done(ops.hub.app.state.hub) == 1
     assert _state(ops, task) == "closed"
 

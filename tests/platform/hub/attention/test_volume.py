@@ -42,7 +42,7 @@ STEP = "interval '1 second'"
 RESTED: dict[str, tuple[str, str | None]] = {
     "idle": ("done", None),
     "end_unchecked": ("blocked", None),
-    "result_unread": ("blocked", None),
+    "result_unread": ("blocked", completion.UNREAD),
     "files_unsaved": ("blocked", "files_unsaved"),
     "files_unknown": ("blocked", "files_unknown"),
     "ended_early": ("blocked", completion.EARLY),

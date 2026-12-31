@@ -46,6 +46,7 @@ MISSION = {
     "D13": {"tool mission show", "tool mission set", "tool mission instructions add"},
     "D14": {"tool mission claim take", "tool mission claim handover", "tool mission claim show"},
     "D15": {"tool telegram ask"},
+    "D16": {"op github.release_rules", "tool pr release-rules"},
 }
 """The duties of the mission, each with the needs that must stand in the matrix whatever else changes there: the matrix
 cannot lose a duty or its decisive right without this list changing too."""
@@ -116,7 +117,8 @@ def test_each_operation_of_the_orchestrator_serves_a_duty_or_its_lookups(matrix:
     """The other direction: no write without a duty that needs it. The lookups of ADR-912 serve every duty."""
     wanted = {need for duty in MISSION for need in needs(section(matrix, duty)["Needs"])}
     used = {need.removeprefix("op ") for need in wanted if need.startswith("op ")}
-    assert model.ORCHESTRATOR_WRITES | model.ORCHESTRATOR_NOTES <= used <= model.ORCHESTRATOR_OPERATIONS
+    writes = model.ORCHESTRATOR_WRITES | model.ORCHESTRATOR_NOTES | model.ORCHESTRATOR_ONLY
+    assert writes <= used <= model.ORCHESTRATOR_OPERATIONS
 
 
 # ADR-2807 section 4: what a text the orchestrator reads can never reach, whatever the model makes of it.

@@ -95,6 +95,12 @@ def _woken_turn(ops: Ops, session: str, *done: str) -> None:
     """The device hands the listed wake; the session works, marks `done` as done and stops."""
     [notice] = [item for item in _notices(ops) if item["session_id"] == session]
     assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
+    _turn(ops, session, *done)
+
+
+def _turn(ops: Ops, session: str, *done: str) -> None:
+    """A turn the platform started marks `done` as done and ends; the grace after it is over. An operation that ended
+    after the turn would be a step the hub wakes the session for (ADR-4685)."""
     _wait(ops, 1)
     ops.desk.transition(session, "working", "platform_prompt")
     for todo in done:
@@ -210,8 +216,7 @@ def test_an_escalation_is_cleared_once_the_todos_are_done(ops: Ops) -> None:
     assert _sweep(ops) == 1
     _woken_turn(ops, session)
     assert _sweep(ops) == 0
-    _done(ops, session, todo)
-    _finish_all(ops, session)
+    _turn(ops, session, todo)
     assert _sweep(ops) == 0
     assert _events(ops, task)[-1] == ("cleared", None)
     assert _record(ops, task) == ("done", "idle")
@@ -253,8 +258,7 @@ def test_a_cleared_escalation_of_pull_requests_hides_none_of_the_todos(ops: Ops)
     with ops.hub.pool.connection() as connection, connection.transaction():
         attention.refresh(connection, UUID(task), ops.hub.clock(), Effects())
     assert _record(ops, task) == ("blocked", "pulls_unfinished")
-    _done(ops, session, todo)
-    _finish_all(ops, session)
+    _turn(ops, session, todo)
     assert _sweep(ops) == 0
     assert _events(ops, task)[-1] == ("cleared", None)
     assert _record(ops, task) == ("done", "idle")

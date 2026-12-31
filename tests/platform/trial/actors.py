@@ -395,6 +395,10 @@ def task_id(at: datetime, index: int, rng: random.Random) -> str:
     return str(uuid.UUID(int=value))
 
 
+NO_ORDER = "- Merge order: none - it can merge at any time"
+ORDER = re.compile(r"^- Merge order: .*$", re.MULTILINE)
+
+
 def body_of(name: str) -> str:
     """A pull request text that keeps the rules of `CONTRIBUTING.md`."""
     return (
@@ -408,7 +412,7 @@ def body_of(name: str) -> str:
         "## Depends on\n"
         "- Companion PRs: none - the change stands alone\n"
         "- PRs touching the same files or functions: none - no other one changes the file\n"
-        "- Merge order: none - it can merge at any time\n"
+        f"{NO_ORDER}\n"
     )
 
 
@@ -981,17 +985,50 @@ class Crew:
             made = self.ready(work)
             if given is not None:
                 given.worked = made
+        elif order.reason == machine.MERGE_RING:
+            made = self.unordered(work)
+            if given is not None:
+                given.worked = made
         else:
             self.fix(session, work, f"ask ({order.reason})", given)
 
+    def _cut_off(self, work: Work) -> bool:
+        """Whether the main session of `work` reaches GitHub not at all now."""
+        main = self.main_of(self.tasks[work.task])
+        return self.away() or (main is not None and main.device.id in self.lost)
+
+    def unordered(self, work: Work) -> bool:
+        """The session takes the merge order out of the text, so that no ring is left; whether it changed one now."""
+        pull = self.repo.pulls[work.number]
+        text = ORDER.sub(NO_ORDER, pull.body)
+        if text == pull.body or self._cut_off(work):
+            return False
+        self.github.edit(self.repo, pull, text)
+        self.effects["a job ended the ring of merge orders"] += 1
+        self.note(work, "the session took the merge order out")
+        return True
+
+    def _held(self, pull: Pull) -> bool:
+        """Whether a person other than the session's own account holds the draft: only such a person's Ready ends it
+        (ADR-1905)."""
+        others = [
+            one["event"]
+            for one in pull.timeline
+            if one["event"] in ("convert_to_draft", "ready_for_review")
+            and one["actor"]["type"] == "User"
+            and one["actor"]["login"] != self.author
+        ]
+        return others[-1:] == ["convert_to_draft"]
+
     def ready(self, work: Work) -> bool:
-        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298);
-        whether the session made it so now."""
+        """Ready, which the platform grants a session only with both reviews of exactly this head clean (ADR-1298) and
+        no draft a person holds (ADR-1905); whether the session made it so now."""
         pull = self.repo.pulls[work.number]
         clean = {one[1] for one in work.reviewed if one[2] == self.repo.head_of(pull) and one[3] == "clean"}
-        main = self.main_of(self.tasks[work.task])
-        away = self.away() or (main is not None and main.device.id in self.lost)
-        if not pull.draft or clean != {1, 2} or away:
+        if not pull.draft or clean != {1, 2} or self._cut_off(work):
+            return False
+        if self._held(pull):
+            self.note(work, "Ready refused: a person holds the draft")
             return False
         self.github.set_draft(self.repo, pull, False, self.author)
         self.note(work, "the session made it Ready")

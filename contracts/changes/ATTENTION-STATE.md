@@ -48,4 +48,6 @@ derives them).
 
 > Extended by [PULL-LACKS.md](PULL-LACKS.md): `agent_state`, `since_kind` and `situation` add the word `pull`.
 
-> Extended by [ADR-4681-session-rest.md](ADR-4681-session-rest.md): `agent_state` and `since_kind` add the word `unknown`.
+> Extended by [ADR-1517.md](ADR-1517.md): `agent_state` and `since_kind` add the word `unknown`.
+
+> Extended by [ADR-4681-session-rest.md](ADR-4681-session-rest.md): more reasons have the word `unknown`.

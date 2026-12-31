@@ -6,8 +6,9 @@ waiting task waits on, the main session's model, and the pull requests of the co
 responsible for with their stages and reverts - a few statements over indexes, no call to GitHub.
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
-says `failed`, `unknown` for one whose record says `unknown` (the hub cannot prove its end, ADR-4681), `working` while
-the attention record's category is `working` (or, without a record, while the task is scheduled, starting or working),
+says `failed`, `unknown` for one whose record says `unknown` (the computer of its agent is silent, or the hub cannot
+prove its end, ADR-4681), `working` while the attention record's category is `working` (or, without a record, while the
+task is scheduled, starting or working),
 `waiting` for every other open task.
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its

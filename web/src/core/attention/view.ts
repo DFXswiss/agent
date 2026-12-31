@@ -69,6 +69,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // itself. `wake_unknown`: its computer is away, so whether it works is unknown
     'wake_pending',
     'wake_unknown',
+    // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
+    // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
+    'pulls_unheard',
     // the early-stop check found that the last turn ended with a question, an announced step or open work, and nothing
     // continued it (ADR-4681): the hub does not close the task
     'ended_early',

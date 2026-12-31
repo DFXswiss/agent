@@ -62,6 +62,26 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     }
   });
 
+  it('says that it does not know the state of an agent whose computer takes no reminder', () => {
+    const attention = items.find((item) => item.attention.reason === 'pulls_unheard')!.attention;
+    for (const [locale, word, since] of [
+      ['en', 'Unknown', 'Unknown for 2 h'],
+      ['de', 'Unbekannt', 'Unbekannt seit 2 h'],
+    ] as const) {
+      const i18n = createI18n(locale);
+      render(
+        <I18nProvider value={i18n}>
+          <AgentStateLine attention={attention} now={NOW} testId="card" />
+        </I18nProvider>,
+      );
+      expect(screen.getByTestId('card.state')).toHaveTextContent(
+        `${word} · ${i18n.t('attention.reason.pulls_unheard')}`,
+      );
+      expect(i18n.t(`attention.since.${attention.since_kind}`, { duration: '2 h' })).toBe(since);
+      cleanup();
+    }
+  });
+
   it('puts every record into the lists of the overview and the situation the hub names, and "mine" by its person', () => {
     const store = createStore();
     for (const { attention } of items) {

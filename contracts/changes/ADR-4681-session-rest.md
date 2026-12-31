@@ -8,7 +8,7 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
   A record names `early_stop` or `early_stop_checked`, never both, and neither when the rule was not applied.
 - `audit/session.turn_checked.json` and the outbox: the runner carries it as `session.turn_checked {rule}` for the turn end of a main session.
   It enqueues the report right after the `idle` transition of that turn, so the hub binds it to the session's newest transition and stores nothing when that one is no `idle`.
-- Hub migration `20261231150000_session_turn_checked`: `hub.session.checked_turn_seq`, the transition of the newest turn end that was checked.
+- Hub migration `20261231220800_session_turn_checked`: `hub.session.checked_turn_seq`, the transition of the newest turn end that was checked.
 - The attention reason `blocked/end_unchecked` says that nobody checked this turn, whatever runner the device has.
 
 ## A session at rest
@@ -18,7 +18,7 @@ Pull request #4681, [ADR-4681](../../docs/platform/adr/4681-the-hub-closes-deliv
   - `terminal`: whether a person's terminal is attached.
   - It is sent once per rest after the checkpoint, and again when an answer changes.
 - `api/device-state.response.json`: `contexts.api` 3 says that the hub takes it.
-- Hub migration `20261231150500_session_rest`: `hub.session.rest_seq` (the transition the report is about), `rest_workspace`, `rest_terminal` and `rest_at`.
+- Hub migration `20261231220900_session_rest`: `hub.session.rest_seq` (the transition the report is about), `rest_workspace`, `rest_terminal` and `rest_at`.
 - Runner migration `20261231150500_rest_reported`: `runner.context_session.rest_reported`, the last report of this rest, and `workspace_state`, the newest answer of this rest about the workspace.
 - `guest/error.response.json`: `detail.cause` of a context export with `trees` that is refused `state_conflict` or `size_exceeded` for its conversation is `workspace_clean` or `workspace_unsaved` (guest change `REST-CHECKED`).
   The runner keeps it as the answer of the rest, so a finished turn without a savable conversation is not `unknown` for ever.

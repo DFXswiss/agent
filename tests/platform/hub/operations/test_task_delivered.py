@@ -101,9 +101,7 @@ def _says(ops: Ops, session: str) -> None:
     assert status == "ok", error
 
 
-def _turn(
-    ops: Ops, session: str, *, answer: bool = True, reason: str | None = None, proven: bool = True
-) -> datetime:
+def _turn(ops: Ops, session: str, *, answer: bool = True, reason: str | None = None, proven: bool = True) -> datetime:
     """A turn of the session, with an answer and a checked end (`proven`) unless said otherwise; when it ended."""
     ops.desk.transition(session, "working")
     ops.hub.clock.advance(20)
@@ -952,7 +950,7 @@ def test_the_hubs_own_wake_holds_the_task_and_a_given_up_one_is_shown(ops: Ops, 
     assert _closed(ops, task) is merged
 
 
-def _late(op_type: str, by:Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
+def _late(op_type: str, by: Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
     """An operation of the type ends a minute after the turn; `by` names the session that requested it."""
 
     def leave(ops: Ops, task: str, session: str) -> None:
@@ -1184,9 +1182,7 @@ def test_a_late_decision_of_the_early_stop_check_closes_the_task_in_the_next_pas
     assert _closed(ops, task)
 
 
-def test_what_only_the_hourly_look_finds_is_logged_as_a_lost_event(
-    ops: Ops, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_what_only_the_hourly_look_finds_is_logged_as_a_lost_event(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
     task, session = _asked(ops)
     _pushed(ops, task, session)
     _wait(ops)
