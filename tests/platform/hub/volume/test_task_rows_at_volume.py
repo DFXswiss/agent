@@ -1,0 +1,638 @@
+"""U-HUB-task-rows-volume (rule E-87, ADR-1191 section 6; contracts/changes/TASK-AGENT-PROGRAM.md): the routes whose
+task rows name the stored `hub.task.agent_program`, and the creation of a task with a named second agent program, at a
+volume like production's, through the hub's HTTP routes, judged by the hub's own figures of every single request and
+statement (`agent_hub.http.timing`).
+
+**The calls**, in the order they are measured (`CALLS` of the test):
+
+- `GET /v1/orgs/{org}/boards/{board}/view` and `GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards` of a Kanban
+  board over the topic's tasks;
+- `GET /v1/orgs/{org}/topics/{topic}/timeline`, the topic's epics and the children of one epic (`parent`);
+- `GET /v1/me/open-steps`, the tasks that wait for the caller;
+- `GET /v1/device/tasks/{task}` and `GET /v1/device/workgroups/{wg}/tasks` (the default page and the largest one) as a
+  device of the workgroup;
+- `PUT /v1/tasks/{task}/fields`, the urgency of a task of the second program changed in turn;
+- `POST /v1/tasks` without a named program (the first program, by the column's default) and with the named
+  combination of the second program (`tests.platform.hub.tasks.support.CODEX`): the insert of its
+  `hub.task_combination` row fires the trigger `task_combination_program` of migration
+  `20261231053644_task_agent_program`, which writes the program into the row of the task. The two rows stand side by
+  side, so the trigger's `UPDATE` shows as their difference.
+
+**The scene.** One template task built through the hub (`scene.build_template`: `TEMPLATE_SESSIONS` main sessions of
+`TEMPLATE_TURNS` turns, every session ended), put into a topic and copied in SQL with every row of its history to
+`HISTORY` tasks of one organization and workgroup (`scene.clone`: tasks, sessions, transitions, events, audit rows),
+with `PAD_AUDIT` further audit rows; the copies' sessions lie on the workgroup's 42 devices. Then, as the superuser of
+the test server with the triggers off (`grow`): further copies of the template's task row alone, older than the others
+and behind them by rank, until the topic holds `TASKS` tasks (`BARE`, as `test_boards_at_volume.py` seeds its tasks);
+half of all copies `inProgress`, every third one a task of the second program with its combination row, every
+`EPIC_EVERY`-th an epic of the topic with `EPIC_CHILDREN` stories that carry dates, and every `STEP_EVERY`-th waiting
+for the writer by name. So a count or a walk over the topic or the workgroup meets `TASKS` tasks, and the rows of a
+first page, the task read by the device and the task that is changed carry their history. The tables are vacuumed and
+analysed and the heap frozen as the served hub freezes it (`agent_hub.app.freeze_start_heap`). The counts the scene
+reached are printed.
+
+**What the scene is not.** Every task has one owner and one workgroup, so the reads of a workgroup or a topic see all
+`TASKS` tasks at once; production spreads fewer tasks over more of both. Only `HISTORY` of them carry sessions, events
+and audit rows: the scene has to fit the disk of a test VM (`HISTORY`). The tables of a task row's per-row reads that
+the template leaves empty stay empty (`pr_link`, `task_mode`, `monitor`, `task_key`): each is probed by its index for
+one task, which costs about what it costs on few rows (`scene.py`, "The copy and how it differs"). The page cache is
+warm, and no other request runs beside the measured one.
+
+**The measure.** Each call is sent `FIRST` times and then `WARM` times, one at a time over a pool of production's
+size, so each connection runs each statement more often than psycopg's five executions before it prepares one: a
+statement whose generic plan is slow shows here. Before each request the process gets fresh figures; after it the test
+reads the route's one request and every statement the request owned, also after its answer. The statements of another
+owner in that window - the scheduler's worker that places the new session after the answer of `POST /v1/tasks` - are
+reported apart (`beside`). The hub's clock moves `STEP_SECONDS` before each request, so no bucket of the rate limit
+runs dry.
+
+A time over the bound is reported at the end of the output and fails nothing (ADR-3753, `overrun.py`); in a measuring
+run of the response times (`python scripts/measure_response_time.py --volume`) the report fails the scene at its end,
+after everything was measured. A wrong answer, a scene that is not as built and a failure of the hub's measurement
+fail it in every run.
+
+Heavy (it builds millions of rows): it runs only where `-m volume` names it (`tests/platform/conftest.py`,
+`deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_HISTORY`, `AGENT_HUB_TASK_ROWS_WARM` and
+`AGENT_HUB_TASK_ROWS_PAD` change the scene and the cells for a shorter local run. Its figures are in the additions
+`<entry>.PR4793.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
+
+from __future__ import annotations
+
+import json
+import os
+import statistics
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from datetime import timedelta
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+from psycopg_pool import ConnectionPool
+
+from agent_core.record.connection import parse_connection_string
+from agent_hub.app import freeze_start_heap
+from agent_hub.attention.derive import ASSIGNED
+from agent_hub.db.pool import open_pool
+from agent_hub.device import tasks as device_tasks
+from agent_hub.http import limits, timing
+from tests.platform.hub.boards.conftest import discovered
+from tests.platform.hub.boards.support import board_of, column, get
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.tasks.support import CODEX, Desk
+from tests.platform.hub.volume import overrun, scene
+from tests.platform.hub.workflows.support import fields, topic
+
+LIMIT_SECONDS = 2 * 3600
+pytestmark = [pytest.mark.volume, pytest.mark.timeout(LIMIT_SECONDS)]
+__all__ = ["discovered"]  # the registries of the task fields, discovered anew as in the boards scene
+
+TASKS = int(os.environ.get("AGENT_HUB_TASK_ROWS_TASKS", "100000"))
+"""Tasks of the scene: the template and its copies, all in one topic of one workgroup."""
+HISTORY = min(int(os.environ.get("AGENT_HUB_TASK_ROWS_HISTORY", "25000")), TASKS)
+"""The tasks among them that carry the template's whole history (the template and its copies by `scene.clone`). All
+`TASKS` did not fit: a test VM leaves the server about 5 GiB of disk, a task with its history takes about 60 kB of it,
+and the run with 100,000 of them ended with `DiskFull` while they were copied."""
+PAD_AUDIT = int(os.environ.get("AGENT_HUB_TASK_ROWS_PAD", "1000000"))
+"""Audit rows of other actions besides those of the copies."""
+WARM = int(os.environ.get("AGENT_HUB_TASK_ROWS_WARM", "300"))
+FIRST = 3
+"""Requests of a call before its warm ones."""
+TEMPLATE_SESSIONS = 1
+TEMPLATE_TURNS = 1
+"""The template's history is short on purpose: `HISTORY` tasks carry it, and a task row reads its task's sessions and
+events by index, one task at a time."""
+EPIC_EVERY = 500
+"""Every task of the copies whose number is a multiple of this is an epic of the topic."""
+EPIC_CHILDREN = 25
+"""The stories of an epic, each with a start and a due date."""
+STEP_EVERY = 200
+"""Every task of the copies whose number leaves 7 modulo this waits for the writer by name."""
+SECOND_EVERY = 3
+"""Every task of the copies whose number is a multiple of this runs the second program."""
+SECOND = str(CODEX["agent_program"])
+FIRST_PROGRAM = "claude-code"
+"""The program of a task without a combination: the default of `hub.task.agent_program`."""
+PAGE = 50
+STEP_SECONDS = 0.2
+BOUND = timing.BUDGET_SECONDS
+SESSION_REQUESTS = 10_000_000
+"""The rate limit of a browser session key in this test (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
+URGENCIES = ("low", "normal", "high", "urgent")
+
+BARE_OWN = ("id", "number", "rank", "created_at")
+BARE_NUMBERS = 1_000_000
+"""A bare copy `g` holds the template's number + this + `g`, above every copy of `scene.clone`."""
+BARE = (
+    "INSERT INTO hub.task (id, number, rank, created_at, {listed})"
+    " SELECT pg_temp.v7(t.id::text || ':bare:' || g), t.number + %s + g, 'zz' || lpad(g::text, 6, '0') || '1',"
+    " t.created_at - g * interval '1 second', {copied} FROM generate_series(1, %s) g, hub.task t WHERE t.id = %s"
+)
+"""The copies of the template's task row alone (module docstring, "The scene"): an ID of version 7 (`scene.V7`), a
+number, a rank behind the ranks of `scene.clone` (`z` and six digits) and a creation before the template's, one second
+apart; every other column as the hub and its triggers filled it for the template."""
+SHAPE = """
+UPDATE hub.task t SET
+  topic_id = %(topic)s,
+  status = CASE WHEN t.number %% 2 = 0 THEN 'inProgress' ELSE 'todo' END,
+  agent_program = CASE WHEN t.number %% %(second_every)s = 0 THEN %(second)s ELSE t.agent_program END,
+  issue_type = CASE WHEN t.number %% %(every)s = 0 THEN 'epic'
+    WHEN t.number %% %(every)s <= %(children)s THEN 'story' ELSE t.issue_type END,
+  parent_id = CASE WHEN t.number %% %(every)s BETWEEN 1 AND %(children)s THEN
+    (SELECT e.id FROM hub.task e WHERE e.org_id = t.org_id AND e.number = t.number - t.number %% %(every)s
+      AND e.number > %(first)s) END,
+  start_date = CASE WHEN t.number %% %(every)s BETWEEN 1 AND %(children)s
+    THEN %(day)s::date + (t.number %% 60)::int END,
+  due_date = CASE WHEN t.number %% %(every)s BETWEEN 1 AND %(children)s
+    THEN %(day)s::date + (t.number %% 60)::int + 14 END
+WHERE t.org_id = %(org)s AND t.number > %(first)s
+"""
+"""The copies' places: the template's topic (`scene.clone` gives every copy an ID of its own for each ID that names no
+principal, organization, workgroup or device, so also for the topic), status, program, the epics with their stories and
+the stories' dates."""
+COMBINED = """
+INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)
+SELECT t.id, %(second)s, %(family)s, %(kind)s, t.created_at FROM hub.task t
+WHERE t.org_id = %(org)s AND t.number > %(first)s AND t.number %% %(second_every)s = 0
+ON CONFLICT (task_id) DO UPDATE SET agent_program = EXCLUDED.agent_program,
+  provider_family = EXCLUDED.provider_family, access_kind = EXCLUDED.access_kind
+"""
+"""The combination of every copy of the second program, as its creation would have stored it."""
+SINCE = "CASE WHEN t.number > %(bare)s THEN %(now)s::timestamptz ELSE t.created_at END"
+STEPS = (
+    "UPDATE hub.task_attention a SET category = %(category)s, reason = %(reason)s, ref_kind = 'user',"
+    f" ref_id = %(user)s, since = {SINCE} FROM hub.task t WHERE t.id = a.task_id AND t.org_id = %(org)s"
+    " AND t.number > %(first)s AND t.number %% %(step)s = 7",
+    "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
+    " subagents_total, subagents_active, updated_at, ref_kind, ref_id)"
+    f" SELECT t.id, t.org_id, t.wg_id, t.owner_id, %(category)s, %(reason)s, {SINCE}, 1, 0, 0, t.created_at,"
+    " 'user', %(user)s FROM hub.task t WHERE t.org_id = %(org)s AND t.number > %(first)s"
+    " AND t.number %% %(step)s = 7 AND NOT EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id)",
+)
+"""The attention record of every copy that waits for the writer by name: changed where the copy has one, else new. A
+copy with its history waits since its creation and a bare one since now (`SINCE`), so the first page of the open steps,
+the longest waiting first, holds tasks with their history."""
+ENDED = (
+    "UPDATE hub.session SET state = 'stopped', state_reason = NULL, ended_at = COALESCE(ended_at, created_at)"
+    " WHERE state NOT IN ('stopped', 'failed')"
+)
+"""Every session of the scene that has not ended, ended as migration `0065_local_sessions_without_device` ends one: the
+session the hub starts for the template's waiting prompt when its last main session stops, and its copies. No device
+holds a session of the scene as running, so the scheduler places a new task as on a fleet with room."""
+VACUUMED = ("task", "task_attention", "task_combination", "session", "event")
+
+
+@dataclass(frozen=True)
+class Built:
+    """What the calls name in the built scene."""
+
+    topic: str
+    board: str
+    column: str
+    epics: int
+    epic: str
+    children: int
+    steps: int
+    todo: int
+    second_task: str
+    sessions: int
+    """The sessions of `second_task`: the template's main sessions and the one of its waiting prompt (`ENDED`)."""
+    devices: tuple[Actor, ...]
+    """Every device of the workgroup: the scene's two and the further ones that carry the copies' sessions."""
+    counts: dict[str, int]
+
+
+@dataclass(frozen=True)
+class Call:
+    """One call of the test: how to send its request `index` and how to check the answer (unmeasured)."""
+
+    name: str
+    method: str
+    route: str
+    send: Callable[[int], httpx.Response]
+    check: Callable[[int, httpx.Response], None]
+    ready: Callable[[], None] | None = None
+    """What the call needs before each request, unmeasured (the devices online for a new task)."""
+
+    @property
+    def label(self) -> str:
+        """The route as the hub's timing labels its requests and owns their statements."""
+        return f"{self.method} {self.route}"
+
+
+@dataclass
+class Cell:
+    """The hub's figures of one call: per request its time, its statements and their time; the longest statement."""
+
+    name: str
+    first: list[float] = field(default_factory=list)
+    warm: list[float] = field(default_factory=list)
+    statements: list[int] = field(default_factory=list)
+    database: list[float] = field(default_factory=list)
+    longest_statement: float = 0.0
+    longest_shape: str = ""
+    requests_over: int = 0
+    statements_over: int = 0
+    beside: float = 0.0
+    """The longest statement of another owner while the call's requests ran (module docstring, "The measure")."""
+    beside_owner: str = ""
+    beside_over: int = 0
+    failures: int = 0
+
+    def add(self, call: Call, found: timing.Snapshot, first: bool) -> None:
+        self.failures += found.failures
+        routes = [r for r in found.routes if (r.method, r.route) == (call.method, call.route)]
+        assert [r.count for r in routes] == [1], f"{call.name}: not one request of the route recorded: {found.routes}"
+        (self.first if first else self.warm).append(routes[0].largest)
+        self.requests_over += routes[0].over
+        owned = [s for s in found.statements if s.owner == call.label or s.owner.startswith(f"{call.label} (")]
+        self.statements.append(sum(s.count for s in owned))
+        self.database.append(sum(s.seconds for s in owned))
+        for statement in found.statements:
+            if statement in owned:
+                self.statements_over += statement.over
+                if statement.largest > self.longest_statement:
+                    self.longest_statement, self.longest_shape = statement.largest, statement.shape.text[:100]
+            else:
+                self.beside_over += statement.over
+                if statement.largest > self.beside:
+                    self.beside, self.beside_owner = statement.largest, statement.owner
+
+    @property
+    def over(self) -> bool:
+        return bool(self.requests_over or self.statements_over or self.beside_over)
+
+    def document(self) -> dict[str, Any]:
+        warm = sorted(self.warm)
+        return {
+            "call": self.name,
+            "requests": len(self.first) + len(self.warm),
+            "first_ms": [round(s * 1000, 1) for s in self.first],
+            "warm_median_ms": round(statistics.median(warm) * 1000, 1),
+            "slowest_ms": round(max(*self.first, *warm) * 1000, 1),
+            "requests_over": self.requests_over,
+            "statements_median": statistics.median(self.statements),
+            "statements_most": max(self.statements),
+            "database_ms_median": round(statistics.median(self.database) * 1000, 1),
+            "database_ms_most": round(max(self.database) * 1000, 1),
+            "longest_statement_ms": round(self.longest_statement * 1000, 1),
+            "longest_statement": self.longest_shape,
+            "statements_over": self.statements_over,
+            "beside_longest_ms": round(self.beside * 1000, 1),
+            "beside_owner": self.beside_owner,
+            "beside_over": self.beside_over,
+        }
+
+    def line(self) -> str:
+        found = self.document()
+        return (
+            f"{self.name}: {found['requests']} requests, first {found['first_ms']} ms, warm median"
+            f" {found['warm_median_ms']} ms, slowest {found['slowest_ms']} ms, {self.requests_over} over; statements"
+            f" per request {found['statements_median']:g} (median), {found['statements_most']} at most, in the"
+            f" database {found['database_ms_median']} ms (median), {found['database_ms_most']} ms at most; longest"
+            f" statement {found['longest_statement_ms']} ms ({self.longest_shape}), {self.statements_over} over;"
+            f" beside: longest {found['beside_longest_ms']} ms ({self.beside_owner or 'none'}), {self.beside_over} over"
+        )
+
+
+def grow(admin: psycopg.Connection[Any], desk: Desk, template: scene.Template, subject: str) -> int:
+    """The copies' places (module docstring, "The scene"), as the superuser with the triggers off, then the vacuum;
+    the number above which the copies' numbers lie."""
+    ((number,),) = admin.execute("SELECT number FROM hub.task WHERE id = %s", (template.task,)).fetchall()
+    first = int(number) + 100000  # `scene.SPECIAL`: a copy `k` holds the template's number + 100000 + k
+    params = {
+        "org": desk.org,
+        "topic": subject,
+        "first": first,
+        "second": SECOND,
+        "family": CODEX["provider_family"],
+        "kind": CODEX["access_kind"],
+        "second_every": SECOND_EVERY,
+        "every": EPIC_EVERY,
+        "children": EPIC_CHILDREN,
+        "step": STEP_EVERY,
+        "day": desk.hub.clock().date(),
+        "category": ASSIGNED[0],
+        "reason": ASSIGNED[1],
+        "user": desk.scene.writer.id,
+        "bare": int(number) + BARE_NUMBERS,
+        "now": desk.hub.clock(),
+    }
+    columns = [
+        str(row[0])
+        for row in admin.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = 'task'"
+            " AND NOT (column_name = ANY(%s)) ORDER BY ordinal_position",
+            (list(BARE_OWN),),
+        ).fetchall()
+    ]
+    listed, copied = ", ".join(columns), ", ".join(f"t.{name}" for name in columns)
+    admin.execute("SET session_replication_role = replica")
+    admin.execute(BARE.format(listed=listed, copied=copied), (BARE_NUMBERS, TASKS - HISTORY, template.task))
+    for statement in (SHAPE, COMBINED, *STEPS, ENDED):
+        admin.execute(statement, {name: value for name, value in params.items() if f"%({name})s" in statement})
+    admin.execute("SET session_replication_role = origin")
+    for table in VACUUMED:
+        admin.execute(f"VACUUM (ANALYZE) hub.{table}")
+    held = admin.execute("SELECT count(*) FROM hub.task WHERE topic_id = %s", (subject,)).fetchall()[0][0]
+    assert held == TASKS, f"the topic holds {held} tasks, not {TASKS}"
+    return first
+
+
+def facts(admin: psycopg.Connection[Any], desk: Desk, subject: str, first: int) -> dict[str, Any]:
+    """What the built scene holds for the calls' checks."""
+
+    def one(query: str, *params: object) -> Any:
+        return admin.execute(query, params or None).fetchall()[0][0]
+
+    epic, children = admin.execute(
+        "SELECT parent_id::text, count(*) FROM hub.task WHERE topic_id = %s AND parent_id IS NOT NULL GROUP BY 1"
+        " ORDER BY 2 DESC, 1 LIMIT 1",
+        (subject,),
+    ).fetchall()[0]
+    second = (
+        "SELECT id::text FROM hub.task WHERE org_id = %s AND number > %s AND agent_program = %s"
+        " AND issue_type NOT IN ('epic', 'story') AND number < %s ORDER BY number LIMIT 1 OFFSET %s"
+    )
+    return {
+        "epics": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND issue_type = 'epic'", subject)),
+        "epic": str(epic),
+        "children": int(children),
+        "steps": int(
+            one(
+                "SELECT count(*) FROM hub.task_attention WHERE ref_id = %s AND reason = %s",
+                desk.scene.writer.id,
+                ASSIGNED[1],
+            )
+        ),
+        "todo": int(one("SELECT count(*) FROM hub.task WHERE topic_id = %s AND status = 'todo'", subject)),
+        # a task of the second program with its history: a copy of `scene.clone`, below the bare copies' numbers
+        "second_task": (task := str(one(second, desk.org, first, SECOND, first + HISTORY, HISTORY // 10))),
+        "sessions": int(one("SELECT count(*) FROM hub.session WHERE task_id = %s", task)),
+        "combinations": int(one("SELECT count(*) FROM hub.task_combination WHERE agent_program = %s", SECOND)),
+    }
+
+
+def build(desk: Desk, world: World, database: HubDatabase) -> Built:
+    """The scene of the module docstring."""
+    subject = topic(desk)
+    shown = [column(new_id(), "todo"), column(new_id(), "inProgress"), column(new_id(), "completed")]
+    board, _stored = board_of(desk, subject, *shown)
+    devices = scene.fleet(desk, world)  # while the scene's invites are valid: the template moves the clock by hours
+    template = scene.build_template(desk, sessions=TEMPLATE_SESSIONS, turns=TEMPLATE_TURNS)
+    desk.walk(template.mains[-1], "stopping", "stopped")  # no copy leaves a session a device holds as running
+    response = fields(desk, template.task, {"topic_id": subject})
+    assert response.status_code == 200, response.text
+    clock = desk.hub.clock
+    with database.admin() as admin:
+        seconds = scene.clone(
+            admin, template, HISTORY, PAD_AUDIT, clock(), devices=tuple(device.id for device in devices)
+        )
+        # the copies' times reach `HISTORY` seconds past the template: the measurement runs after the last of them
+        clock.advance(timedelta(seconds=TASKS, days=1).total_seconds())
+        started = time.monotonic()
+        first = grow(admin, desk, template, subject)
+        seconds["grow"] = time.monotonic() - started
+        found = facts(admin, desk, subject, first)
+        counts = scene.counts(admin, template.device)
+    print(f"\nscene: {counts}; built in {sum(seconds.values()):.0f} s ({ {k: round(v) for k, v in seconds.items()} })")
+    print(f"scene: {found}")
+    assert found["epics"] >= TASKS // EPIC_EVERY - 2, found
+    assert found["children"] == EPIC_CHILDREN, found
+    assert found["sessions"] >= TEMPLATE_SESSIONS, found
+    assert found["steps"] >= TASKS // STEP_EVERY - 2, found
+    assert found["combinations"] >= TASKS // SECOND_EVERY - 2, found
+    return Built(
+        topic=subject,
+        board=board,
+        column=str(shown[0]["column_id"]),
+        epics=found["epics"],
+        epic=found["epic"],
+        children=found["children"],
+        steps=found["steps"],
+        todo=found["todo"],
+        second_task=found["second_task"],
+        sessions=found["sessions"],
+        devices=(desk.scene.device, desk.scene.other_device, *devices),
+        counts={
+            **counts,
+            "tasks with history": HISTORY,
+            **{name: found[name] for name in ("epics", "steps", "combinations")},
+        },
+    )
+
+
+def calls(desk: Desk, world: World, built: Built, made: dict[str, list[str]]) -> list[Call]:
+    """The calls in the order they are measured: the two creations last, since their tasks enter the workgroup's
+    pages."""
+    reader, writer = desk.scene.reader.browser, desk.scene.writer.browser
+    device = Fleet(world).client(desk.scene.device)
+    org, wg = desk.org, desk.wg
+
+    def rows(count: int, key: str = "rows") -> Callable[[int, httpx.Response], None]:
+        def check(_index: int, response: httpx.Response) -> None:
+            found = response.json()[key]
+            assert len(found) == count, f"{len(found)} {key}, not {count}"
+            assert all(row.get("task", row).get("agent_program") for row in found), "a task row names no program"
+
+        return check
+
+    def total(count: int, key: str, most: int) -> Callable[[int, httpx.Response], None]:
+        def check(index: int, response: httpx.Response) -> None:
+            assert response.json()["total"] == count, f"total {response.json()['total']}, not {count}"
+            rows(min(count, most), key)(index, response)
+
+        return check
+
+    def cards(_index: int, response: httpx.Response) -> None:
+        body = response.json()
+        assert body["total"] == built.todo, f"the column holds {body['total']} cards, not {built.todo}"
+
+    def device_task(_index: int, response: httpx.Response) -> None:
+        body = response.json()
+        assert body["task"]["agent_program"] == SECOND, body["task"]
+        assert len(body["sessions"]) == built.sessions, f"{len(body['sessions'])} sessions of the task"
+
+    def changed(index: int, response: httpx.Response) -> None:
+        body = response.json()
+        task = body.get("task", body)
+        assert (task["urgency"], task["agent_program"]) == (URGENCIES[index % 4], SECOND), task
+
+    def created(program: str) -> Callable[[int, httpx.Response], None]:
+        def check(_index: int, response: httpx.Response) -> None:
+            body = response.json()
+            assert body["session"] is not None, "the new task got no session"
+            assert body["task"]["agent_program"] == program, body["task"]
+            made[program].append(body["task"]["task_id"])
+
+        return check
+
+    def online() -> None:
+        for each in built.devices:
+            desk.online(each)
+
+    listed = f"/v1/device/workgroups/{wg}/tasks"
+    largest = str(device_tasks.LIST_MAX)
+    timeline = f"/v1/orgs/{org}/topics/{built.topic}/timeline"
+    writes = f"/v1/tasks/{built.second_task}/fields"
+    return [
+        Call(
+            "GET view",
+            "GET",
+            "/v1/orgs/{org}/boards/{board}/view",
+            lambda _i: get(desk, f"/boards/{built.board}/view"),
+            lambda _i, response: None,
+        ),
+        Call(
+            "GET cards",
+            "GET",
+            "/v1/orgs/{org}/boards/{board}/columns/{column}/cards",
+            lambda _i: get(desk, f"/boards/{built.board}/columns/{built.column}/cards"),
+            cards,
+        ),
+        Call(
+            "GET timeline (epics)",
+            "GET",
+            "/v1/orgs/{org}/topics/{topic}/timeline",
+            lambda _i: reader.get(timeline),
+            total(built.epics, "rows", PAGE),
+        ),
+        Call(
+            "GET timeline (children of an epic)",
+            "GET",
+            "/v1/orgs/{org}/topics/{topic}/timeline",
+            lambda _i: reader.get(timeline, params={"parent": built.epic}),
+            total(built.children, "rows", PAGE),
+        ),
+        Call(
+            "GET open-steps",
+            "GET",
+            "/v1/me/open-steps",
+            lambda _i: writer.get("/v1/me/open-steps", params={"limit": str(PAGE)}),
+            total(built.steps, "items", PAGE),
+        ),
+        Call(
+            "GET device task",
+            "GET",
+            "/v1/device/tasks/{task}",
+            lambda _i: device.get(f"/v1/device/tasks/{built.second_task}"),
+            device_task,
+        ),
+        Call(
+            "GET device workgroup tasks",
+            "GET",
+            "/v1/device/workgroups/{wg}/tasks",
+            lambda _i: device.get(listed),
+            rows(device_tasks.LIST_DEFAULT, "tasks"),
+        ),
+        Call(
+            "GET device workgroup tasks (largest page)",
+            "GET",
+            "/v1/device/workgroups/{wg}/tasks",
+            lambda _i: device.get(listed, params={"limit": largest}),
+            rows(device_tasks.LIST_MAX, "tasks"),
+        ),
+        Call(
+            "PUT fields",
+            "PUT",
+            "/v1/tasks/{task}/fields",
+            lambda i: writer.put(writes, json={"urgency": URGENCIES[i % 4]}),
+            changed,
+        ),
+        Call(
+            "POST tasks (no program named)",
+            "POST",
+            "/v1/tasks",
+            lambda _i: desk.create(desk.scene.writer),
+            created(FIRST_PROGRAM),
+            online,
+        ),
+        Call(
+            "POST tasks (second program named)",
+            "POST",
+            "/v1/tasks",
+            lambda _i: desk.create(desk.scene.writer, program=CODEX),
+            created(SECOND),
+            online,
+        ),
+    ]
+
+
+def measure(desk: Desk, call: Call, monkeypatch: pytest.MonkeyPatch) -> Cell:
+    """`FIRST` and then `WARM` requests of the call, each with figures of its own (module docstring, "The measure")."""
+    cell = Cell(call.name)
+    for index in range(FIRST + WARM):
+        if call.ready is not None:
+            call.ready()
+        desk.hub.clock.advance(STEP_SECONDS)
+        figures = timing.Timings()
+        monkeypatch.setattr(timing, "TIMINGS", figures)
+        response = call.send(index)
+        assert response.status_code == 200, f"{call.name}: {response.status_code} {response.text[:300]}"
+        cell.add(call, figures.snapshot(), index < FIRST)
+        call.check(index, response)
+    return cell
+
+
+@pytest.fixture
+def hub_pool(migrated_db: HubDatabase) -> Iterator[ConnectionPool[Any]]:
+    """The hub's pool as the hub opens it (`open_pool`'s sizes: production's 10 connections), not the suite's 4."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url))
+    try:
+        yield pool
+    finally:
+        pool.close()
+
+
+@pytest.fixture
+def world(hub: Any) -> World:
+    return World(hub)
+
+
+def test_the_task_rows_and_a_task_of_the_second_program_hold_the_bound(
+    world: World, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
+    desk = Desk(org_device_scene(world))
+    built = build(desk, world, migrated_db)
+    freeze_start_heap()
+    made: dict[str, list[str]] = {FIRST_PROGRAM: [], SECOND: []}
+    cells = [measure(desk, call, monkeypatch) for call in calls(desk, world, built, made)]
+    with migrated_db.admin() as admin:
+        # the trigger's work, read from the rows: every task created with the second program holds it, with its
+        # combination; a task created without a named one holds the default (and a combination of the same program
+        # where the hub chose one, which the report counts)
+        stored = {
+            program: tuple(
+                admin.execute(
+                    "SELECT count(*), count(c.task_id) FROM hub.task t LEFT JOIN hub.task_combination c"
+                    " ON c.task_id = t.id AND c.agent_program = t.agent_program"
+                    " WHERE t.id = ANY(%s::uuid[]) AND t.agent_program = %s",
+                    (tasks, program),
+                ).fetchall()[0]
+            )
+            for program, tasks in made.items()
+        }
+        placed = admin.execute(
+            "SELECT count(*) FILTER (WHERE device_id IS NOT NULL), count(*) FROM hub.session"
+            " WHERE task_id = ANY(%s::uuid[])",
+            ([task for tasks in made.values() for task in tasks],),
+        ).fetchall()[0]
+    each = FIRST + WARM
+    assert stored[SECOND] == (each, each), f"tasks of the second program and their combinations: {stored}"
+    assert stored[FIRST_PROGRAM][0] == each, f"tasks without a named program that hold the default: {stored}"
+    assert sum(cell.failures for cell in cells) == 0, "the hub's measurement failed (Timings.failures)"
+    print(
+        f"machine: {os.cpu_count()} CPUs; new sessions placed on a device: {placed[0]} of {placed[1]}; tasks created"
+        f" without a named program that hold a combination: {stored[FIRST_PROGRAM][1]} of {each}"
+    )
+    for cell in cells:
+        print(cell.line(), flush=True)
+    document = {"tasks": TASKS, "first": FIRST, "warm": WARM, "scene": built.counts}
+    print("task-rows-report-json: " + json.dumps({**document, "cells": [cell.document() for cell in cells]}))
+    # a time over the bound is reported, never a failure of a test run (ADR-3753, `overrun.py`)
+    overrun.report(f"requests or statements over {BOUND * 1000:.0f} ms", (cell.line() for cell in cells if cell.over))
