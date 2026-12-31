@@ -1505,6 +1505,18 @@ It was measured through the whole hub pipeline of the test suite (routing, right
 The data were 90 days of hours in which every person of the organization's two workgroups used a session, a work VM and a CI VM in every other hour (the worst case), beside as many rows of 200 or 400 further workgroups: 1.4 million rows with 20 people and 3.0 million with 60.
 The slowest single request of any range took 44 ms with 20 people and 62 ms with 60 (`90d`, an answer of 0.37 MB); `24h`, the default range, at most 17 ms.
 
+### 6.4 Operations sources (platform admins, ADR-4755)
+
+The page `/platform/operations/sources` shows for each registered hub environment its hub, database, tunnel, backup, log access and host, and the last run of the live tests ([03-api.md](03-api.md) section 4.11c).
+
+- Two ways bring the results into `hub.ops_report`: the job `ops.probe` reads the public health routes of each environment every 60 seconds, and a reporter on the host sends what cannot be seen from outside.
+- The hub stores state, colour and `stale_at` with each result; the page shows them, turns a result grey at the moment `stale_at` passes and counts ages from the stored times.
+- Every stored result, also an unchanged one, reaches the open pages by the frame `platform_ops_sources`; nothing reads on a period.
+- A source whose read or store fails with an unexpected error is logged by its ID; the other sources and the expiry of old results go on.
+- Probe and host count for 3 minutes, the log access for 15 minutes, the live tests for 26 hours.
+- The probe sees an environment only through its public address: a dead tunnel and a dead hub are both "not reachable through its public address".
+- The page is down when the hub that serves it is down, so the outside monitor of `GET /v1/health` stays necessary.
+
 ## 7. Tests
 
 - Unit: parsers for every probe command with recorded fixtures (incl. failure outputs), textfile renderer

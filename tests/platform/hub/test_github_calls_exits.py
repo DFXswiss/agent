@@ -48,6 +48,7 @@ OTHER_SERVICES = {
     "loki/client.py": "the log store (Loki), ADR-1191",
     "pulls/skips.py": "GitHub's archive host: a download without a credential, no request of the API and of no budget",
     "push/sender.py": "web push to browsers",
+    "opssources/probe.py": "the health routes of the registered hub environments, ADR-4755",
     "platform/cli.py": "the hub's own API, the operator's command line",
 }
 """The `httpx` clients of `src/agent_hub` that never talk to GitHub's API, with the service they talk to."""

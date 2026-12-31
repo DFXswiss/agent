@@ -1,0 +1,46 @@
+{
+  "description": "Endpoints of ADR-4755: the operations sources of platform operators and the reports of these sources (03-api.md section 4.11c).",
+  "rights": [
+    "anon",
+    "platform:operator",
+    "platform:admin"
+  ],
+  "auth": [
+    "anon",
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/platform/ops-sources",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11c"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/platform/ops-sources",
+      "rights": [
+        "platform:admin"
+      ],
+      "section": "4.11c"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/ops-sources/{id}/retire",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11c"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/ops/reports",
+      "rights": [
+        "anon"
+      ],
+      "section": "4.11c"
+    }
+  ]
+}
