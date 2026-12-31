@@ -1,1 +1,2 @@
 endpoint,requests,over_max,measured_at
+POST /v1/github/webhooks,56,0,2026-12-31T10:21:47.829Z

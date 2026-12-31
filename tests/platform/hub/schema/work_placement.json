@@ -25,7 +25,8 @@
     "(work_start) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text, 'stopped'::text]))",
     "(work_start, created_at)",
     "(target, created_at) WHERE (state = ANY (ARRAY['placed'::text, 'accepted'::text, 'running'::text, 'stopped'::text]))",
-    "(session_id, target)"
+    "(session_id, target)",
+    "(target, ended_at) WHERE ((state = 'cancelled'::text) AND (reason = 'stopped'::text) AND (started_at IS NOT NULL))"
   ],
   "closed": [
     ["state", ["placed", "accepted", "running", "stopped", "ended", "refused", "lost", "cancelled"]],
@@ -43,7 +44,9 @@
       "ML-18, migration 20261222222426_work_placement: one live placement per ticket, a ticket's placements and the",
       "live placements of a target (`work_placements` of the desired state), each one probe, a stopped one with them",
       "(20261227192456_work_placement_stopped); migration",
-      "20261226000100_work_placement_session: a session's placements on a device, for the samples its target pushes"
+      "20261226000100_work_placement_session: a session's placements on a device, for the samples its target pushes;",
+      "migration 20261231202800_placed_start_failures: the VMs that started on a device and that their source gave up,",
+      "for the start failures of the device (`agent_hub.scheduler.health`)"
     ],
     "writer": [
       "an ended placement stays (E-66, migration 20261222222426_work_placement)"

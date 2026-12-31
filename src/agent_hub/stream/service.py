@@ -38,6 +38,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import contextvars
+import functools
 import logging
 import math
 import threading
@@ -65,6 +66,7 @@ from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ANYWHERE
 from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
+from agent_hub.jobs import wake as wake_job
 from agent_hub.jobs.turns import bound
 from agent_hub.relay import paths as relay_paths
 from agent_hub.runplace import store as runplace_store
@@ -72,7 +74,7 @@ from agent_hub.runplace import stream as runstream
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.backlog import Asked, Backlog, Rows
-from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
+from agent_hub.stream.bus import RELAY_JOB, Bus, BusMessage, Connect, encode
 from agent_hub.stream.publish import (
     BROWSER_LIVE_REF,
     CLOSE_KEYS,
@@ -96,7 +98,7 @@ from agent_hub.stream.sse import (
     readable_scopes,
     watchable,
 )
-from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
+from agent_hub.stream.ws import BEATS, HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
 from agent_hub.vnc.relay import TUNNELS
 from agent_hub.workplace import stream as workstream
 
@@ -135,6 +137,16 @@ class EndAsked(NamedTuple):
     phase: str
     role: str
     renewing: bool
+
+
+def work_failed(socket: DeviceSocket, error: BaseException) -> None:
+    """End a socket whose backlog failed: a frame that breaks the form as in `receive_loop`, all else as a failure of
+    the hub, named in the log."""
+    if isinstance(error, (ValueError, TypeError)):
+        socket.close(POLICY)
+        return
+    LOG.error("device socket %s failed", socket.device_id, exc_info=error)
+    socket.close(INTERNAL)
 
 
 def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
@@ -214,6 +226,8 @@ class StreamService:
             on_message=self._on_message,
             on_gap=self._on_gap,
             connect=connect,
+            # a committed webhook delivery of GitHub: this process's relay hands it on now (`agent_hub.webhooks.jobs`)
+            on_delivery=functools.partial(wake_job, RELAY_JOB),
         )
 
     # --- lifecycle ---
@@ -700,7 +714,9 @@ class StreamService:
             return
         await websocket.accept()
         self_pull = SELF_PULL in features
-        socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull)
+        socket = DeviceSocket(
+            device_id, websocket, now, buffer=self.hint_buffer, self_pull=self_pull, clock=self.context.clock
+        )
         socket.run_relay = RUN_RELAY in features
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
@@ -843,13 +859,18 @@ class StreamService:
 
     def _judged(self, ends: Sequence[EndAsked]) -> list[UUID | None]:
         """The peer of each end that may join, None for one that may not (`agent_hub.runplace.stream.admitted`,
-        `agent_hub.workplace.stream.admitted`: one or two reads over the primary key each), in one transaction."""
+        `agent_hub.workplace.stream.admitted`: one or two reads over the primary key each), in one transaction. The end
+        of a device that may no longer be used joins nothing: the heartbeat that ends its socket may still wait."""
         return self._transaction(self._judge, ends)
 
     def _judge(self, connection: psycopg.Connection[Any], ends: Sequence[EndAsked]) -> list[UUID | None]:
         now = self.context.clock()
+        usable = presence.usable(connection, [end.device for end in ends])
         peers: list[UUID | None] = []
         for device, placement, phase, role, renewing in ends:
+            if device not in usable:
+                peers.append(None)
+                continue
             try:
                 if phase == runstream.CALLS:
                     source, target = workstream.admitted(connection, device, placement, phase=phase, role=role, now=now)
@@ -887,10 +908,10 @@ class StreamService:
             target_id=str(placement),
             detail=dict(detail),
         )
-        await self._rows.add(prepare(entry))
+        self._rows.add(prepare(entry))
 
     async def _serve(self, socket: DeviceSocket, window: float) -> None:
-        async def on_heartbeat(capacity: dict[str, Any]) -> bool:
+        async def on_heartbeat(capacity: dict[str, Any], states: dict[str, str] | None, arrived: datetime) -> bool:
             # the hub is reachable: a lease of a placed run is judged only after a whole lease of this (in memory)
             runplace_store.served(self.context.clock())
             result = await asyncio.to_thread(
@@ -899,9 +920,9 @@ class StreamService:
                 socket.device_id,
                 instance=self.instance,
                 connected_at=socket.connected_at,
-                now=self.context.clock(),
+                now=arrived,  # a device that reports late is not fresher for it
                 capacity=capacity,
-                states=socket.states,
+                states=states,
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
@@ -933,15 +954,10 @@ class StreamService:
                 await backlog.add(key, partial(handle, frame))
                 return
             await handle(frame)
+            # after the frame, whose rows are handed over by now: a socket that ends here loses none of them
+            await self._rows.room()
 
-        def failed(error: BaseException) -> None:
-            if isinstance(error, (ValueError, TypeError)):  # a frame that breaks the form, as in `receive_loop`
-                socket.close(POLICY)
-                return
-            LOG.error("device socket %s failed", socket.device_id, exc_info=error)
-            socket.close(INTERNAL)
-
-        backlog = Backlog(failed)
+        backlog = Backlog(partial(work_failed, socket))
         sender = asyncio.create_task(socket.send_loop())
         receiver = asyncio.create_task(socket.receive_loop(window, on_heartbeat, on_frame, backlog))
         try:
@@ -950,6 +966,7 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
+            backlog.cancel(BEATS)  # they would hold up the word that the device is offline
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if backlog.broken in done or (receiver in done and receiver.exception() is None):
             with contextlib.suppress(Exception):
@@ -966,7 +983,7 @@ class StreamService:
         if socket.close_code is not None and not gone:
             with contextlib.suppress(Exception):
                 await socket.websocket.close(socket.close_code)
-        await backlog.drained()  # what the device reported before it left is still recorded
+        await backlog.drained()  # what the device reported of its streams before it left is still recorded
 
 
 def service_of(app: FastAPI) -> StreamService | None:

@@ -19,6 +19,7 @@ Migrations `0100_github_webhooks`, `0102_github_delivery_sealed`, `2026122121300
   relay never passes a row committed later; a known delivery ID is a replay (None). Append-only (E-66).
 - `store_received`: `store_raw` and the delivery's count `received` by its event in the same statement
   (`STORE_RECEIVED`), as the webhook route stores an accepted delivery (ADR-1191: one statement fewer).
+- `announce`: tells the relays of every hub process, with the commit, that this transaction stored a delivery.
 - `next_step`, `advance`: the relay's next stored delivery after its position and the move of that position
   (`hub.github_delivery_relay`, `agent_hub.webhooks.relay`); `relay_lock` keeps two relays from handing one delivery
   on twice, without waiting.
@@ -56,6 +57,8 @@ from agent_hub.crypto import platformkey
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.http.timing import TimedConnection
+from agent_hub.stream.bus import DELIVERY, DELIVERY_CHANNEL
 from agent_hub.webhooks.deliveries import Delivery
 
 SECRET_BYTES = 32
@@ -202,6 +205,21 @@ def store_received(connection: Any, raw: Raw, now: datetime, *, locked: bool = F
         ),
     ).fetchone()
     return None if row is None else int(row[0])
+
+
+ANNOUNCE = "SELECT pg_notify(%s, %s)"
+
+
+def announce(connection: Any) -> None:
+    """Announce the delivery this transaction stored to the relays of every hub process (`agent_hub.webhooks.jobs`),
+    with its commit and never on a rollback: in a hub process the live bus sends the message right after the commit
+    (`TimedConnection.hold`, `agent_hub.stream.bus`: a transaction that notifies itself holds one lock of the whole
+    server until its commit is on the disk, ADR-1191), so the request runs no statement for it; a connection without a
+    bus notifies in the transaction, and PostgreSQL delivers it at the commit (as `agent_hub.events.notify`)."""
+    if isinstance(connection, TimedConnection) and connection.carrier is not None:
+        connection.hold([DELIVERY])
+    else:
+        connection.execute(ANNOUNCE, (DELIVERY_CHANNEL, DELIVERY))
 
 
 def relay_lock(connection: Any) -> bool:

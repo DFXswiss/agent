@@ -1199,6 +1199,8 @@ GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/notes,13.8,2026-12-26T18:09:55.
 
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records,8.4,2026-12-26T22:45:51.364Z,,500,
 
+POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release,0,0,,500,
+
 GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/todos,2.6,2026-12-26T10:19:07.323Z,,500,
 
 GET /v1/orgs/{org}/quotas,3.6,2026-12-26T11:05:23.115Z,,500,

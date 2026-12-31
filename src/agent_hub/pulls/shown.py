@@ -68,6 +68,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import mergerules
 from agent_hub.db import advisory
 from agent_hub.pulls import age, derive, review_source
 
@@ -92,9 +93,10 @@ SOURCES = (CORE, COVERED)
 STATES = ("draft", "conflict", "red", "review_defects", "review_missing", "waiting", "ready")
 """The states of a row, in their order of precedence, which is also the order of `sort=state`: GitHub's draft, GitHub's
 merge state `conflict`, the CI of the head failed, Review 1 or Review 2 found defects at the head, none did and one is
-missing there, both hold and something else is awaited (the checks, GitHub's merge state, the end of a superseded one,
-or a condition of the hub's merge, `Facts.hold`), and the `merge_ready` of one that is not superseded, as
-`review_source.SHOWN` answers it. No author is waived Review 2, as no merge waives it (ADR-1153)."""
+that is due (`_review`) is missing there, both hold and something else is awaited (the checks, GitHub's merge state, the
+end of a superseded one, or a condition of the hub's merge, `Facts.hold`), and the `merge_ready` of one that is not
+superseded, as `review_source.SHOWN` answers it. No author is waived Review 2: where a rule lets it follow the merge, it
+is due after that (ADR-1153)."""
 READY = "ready"
 REVIEW = "review"
 REVIEWS = ("review_defects", "review_missing")
@@ -115,9 +117,9 @@ BLOCKERS = (
 )
 """What keeps a pull request from its merge, from its stored facts: a draft, a conflict, a merge state GitHub has not
 computed for the current head and base (`merge_state`), the CI of the head (failed, still running, or no check at all),
-Review 1 and Review 2 (missing on the head, or with defects), the label or title "superseded", and a release pull
-request, which the hub never merges by itself. A `ready` one has none but `release`. What the hub's merge decision holds
-is no word of this list, it is named with its own condition (`Facts.hold`)."""
+Review 1 and Review 2 (due and missing on the head, or with defects; `_review`), the label or title "superseded", and a
+release pull request, which the hub never merges by itself. A `ready` one has none but `release`. What the hub's merge
+decision holds is no word of this list, it is named with its own condition (`Facts.hold`)."""
 NEXT = ("session", "person", "author", "merge", "ci", "hub", "release")
 """Who acts next (`agent_hub.coordinator.nextstep.actor`)."""
 ALL = "all"
@@ -150,19 +152,37 @@ FACTS: LiteralString = (
     + _SHOWN["review2_result"]
     + ", 'review2_on_head', "
     + _SHOWN["review2_on_head"]
-    + ") FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    + ", '"
+    + mergerules.KEY
+    + "', CASE WHEN p.release OR ("
+    + _SHOWN["review2_on_head"]
+    + " AND "
+    + _SHOWN["review2_result"]
+    + " IS NOT NULL) THEN NULL ELSE "
+    + mergerules.FACT
+    + " END) FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     + review_source.join()
     + " LEFT JOIN hub.task tt ON tt.id = p.responsible_task WHERE p.id = ANY(%(ids)s) AND p.state = 'open'"
 )
 """The open ones among the pull requests with what the central synchronizer stored of them (ADR-1137), a review as the
-pages show it (`review_source.SHOWN`), and their responsible task."""
+pages show it (`review_source.SHOWN`), whether Review 2 follows the merge (`mergerules.FACT`), and their responsible
+task. The merge rule is read only where it decides something (`_due`): not for a release and not for a head that has a
+Review 2, so a pass every few seconds looks it up only for the pull requests that lack one."""
+
+
+def _due(item: Mapping[str, Any], run: int) -> bool:
+    """Whether the merge of the pull request waits for Review `run`: for none of a release, whose changes were reviewed
+    before (`reviews` is `none` for its bases in the approval policy), and not for Review 2 where the organization's
+    rule lets it follow the merge (`mergerules.KEY`; a repository that is no core one has no such rule)."""
+    return not item["release"] and (run == 1 or item.get(mergerules.KEY) is None)
 
 
 def _review(item: Mapping[str, Any], run: int) -> str | None:
-    """`missing` or `defects` of Review `run` on the head, None when it holds."""
+    """`missing` or `defects` of Review `run` on the head, None when it holds or is missing but not due (`_due`). A
+    review that found defects counts, also one nobody asked for."""
     result = item[f"review{run}_result"]
     if not item[f"review{run}_on_head"] or result is None:
-        return "missing"
+        return "missing" if _due(item, run) else None
     return None if result == "no_defect" else "defects"
 
 
@@ -226,7 +246,7 @@ class Facts:
     state: str
     blockers: tuple[str, ...]
     broken: bool
-    """Work on the head is missing: a conflict, a red check, or a review that is missing or found defects."""
+    """Work on the head is missing: a conflict, a red check, or a review that is due and missing or found defects."""
     awaits: str | None
     """Nothing of the work is missing and only a result is: `CHECKS` while the checks of the head run, `GITHUB` when
     they passed and GitHub has not computed the merge state for the current head and base yet. None otherwise."""
@@ -749,6 +769,10 @@ KEPT_OUTSIDE: LiteralString = (
     " WHERE k.org_id = %(org)s"
 )
 """The one row `outside` reads, by its primary key."""
+OUTSIDE_TURN: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('covered_outside:' || %s::uuid, 0))"
+)
+"""One writer of an organization's row at a time, from before it reads until its commit (`keep_outside`)."""
 COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDER BY c.org_id"
 """The organizations with a pull requests page: one row each."""
 
@@ -757,9 +781,21 @@ def keep_outside(connection: Connection, org_id: UUID) -> None:
     """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
     and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
     with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no
-    request counts or lists repositories."""
+    request counts or lists repositories.
+
+    Three writers store this row: that job, the reader of the covered repositories and the relay with a `repository`
+    delivery. Each first takes the organization's turn (`OUTSIDE_TURN`), a lock of its transaction, as the last lock it
+    takes. So a writer never stores what it read before another one committed: it waits for that commit, and every
+    statement after the wait reads what is committed then (the callers' transactions read committed). Without it a
+    reader that counted before the relay's commit would store its older answer after it, and the page's frame would
+    read a repository as it was before the delivery until a timed pass (rule E-105).
+
+    The wait is that of the statements of this function in the other writer's transaction and of its commit: the
+    job and the reader call it in a transaction of its own, and the relay as the last write of a delivery's step. No
+    request takes the turn, and unlike `held` no transaction of one snapshot does, so none holds it for long."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
+    connection.execute(OUTSIDE_TURN, (org_id,))
     refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
     unread, waiting = covered_repos.totals(connection, org_id)
     named = {"unreadable": unreadable(connection, org_id), "pending": covered_repos.pending(connection, org_id)}
