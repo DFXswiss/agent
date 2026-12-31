@@ -66,7 +66,7 @@ class World:
 
     def core(self, *names: str, org: str = ORG) -> None:
         """The organization lists exactly these core repositories."""
-        entries = tuple(CoreRepo(name, None, ("main",), ()) for name in names)
+        entries = tuple(CoreRepo(name, None, ("main",)) for name in names)
         with self.writer.transaction():
             sync.write_list(self.writer, org, entries, MappingProxyType({}), self.clock())
 
