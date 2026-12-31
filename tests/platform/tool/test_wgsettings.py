@@ -496,7 +496,15 @@ def listed(tool: Tool, hub: HubFake, account: User) -> str:
     ids=["not-author", "stale", "mismatch", "no-route", "no-code"],
 )
 def test_a_refused_publication_fails_every_command_that_saves(
-    tool: Tool, hub: HubFake, listed: str, waits: list[float], command: str, answer: Any, reason: str, step: str
+    tool: Tool,
+    hub: HubFake,
+    listed: str,
+    waits: list[float],
+    *,
+    command: str,
+    answer: Any,
+    reason: str,
+    step: str,
 ) -> None:
     before = len(settings_events(hub, listed))
     refuse(hub, listed, answer)
@@ -538,6 +546,7 @@ def test_a_lost_publication_names_the_stored_event_and_is_published_again(
     hub: HubFake,
     listed: str,
     waits: list[float],
+    *,
     monkeypatch: pytest.MonkeyPatch,
     command: str,
     lost: str,
