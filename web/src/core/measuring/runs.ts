@@ -4,11 +4,11 @@
 //
 // - `rereadRuns`: the pages of `loadRuns` a shown list needs to be current.
 // - `loadRuns`: `GET /v1/orgs/{org}/measuring-runs` - one page of runs, the newest first, the repositories a run can be
-//   started for, the setting, without which no run starts, the newest nights without a run, and the rows of develop the
-//   hub starts no further run for although they are about to be too old.
+//   started for, the setting, without which no run starts, the newest nights without a run, and the rows of develop that
+//   are about to be too old and need a person.
 // - `loadNights`: the same read, one page of the nights in which a measured repository got no run, with the reason,
 //   the newest or the oldest first.
-// - `loadGivenUp`: the same read, one page of the rows the hub starts no further run for, the first too old first.
+// - `loadGivenUp`: the same read, one page of the rows that need a person, the first too old first.
 // - `startRuns`: `POST /v1/orgs/{org}/measuring-runs` - one repository or every one; a run under way is joined.
 // - `stopRun`: `POST …/measuring-runs/{id}/stop`; `saveSetting`: `PUT /v1/orgs/{org}/measuring-setting`.
 //
@@ -35,7 +35,7 @@ export const BOUNDS = {
   device_cores: { first: 4, min: 1, max: 6 },
   total_vms: { first: 8, min: 1, max: 32 },
   total_cores: { first: 24, min: 16, max: 64 },
-  renew_hours: { first: 12, min: 4, max: 48 },
+  renew_hours: { first: 24, min: 4, max: 48 },
 } as const;
 export type Bound = keyof typeof BOUNDS;
 export const BOUND_NAMES = Object.keys(BOUNDS) as readonly Bound[];
@@ -87,13 +87,19 @@ export interface Setting {
 
 export const LISTS = ['test-results', 'response-times'] as const;
 
-/** A row of develop every try to renew failed for: when it is too old, how many runs tried it, why the last failed. */
+/** The reason of a row whose new result waits in an open pull request for its merge. */
+export const TO_MERGE = 'to_merge';
+
+/** A row of develop that needs a person: when it is too old, and either `TO_MERGE` or how many runs tried to renew it
+ *  and why the last one failed. */
 export interface GivenUpRow extends Measured {
   readonly list: (typeof LISTS)[number];
   readonly entry: string;
   readonly dueAt: string;
   readonly tries: number;
   readonly reason: string;
+  /** The open pull request with the new result. */
+  readonly number: number | null;
 }
 
 /** How many such rows there are, and the first ones that are too old. */
@@ -186,7 +192,7 @@ function setting(value: unknown): Setting {
   return { taskId: uuid(found.task_id), freePercent: count(found.free_percent), bounds: counts(found, BOUND_NAMES) };
 }
 
-/** The rows given up of an answer; a hub from before the renewal names none. */
+/** The rows that need a person of an answer; a hub from before the renewal names none. */
 function givenUp(value: unknown): GivenUp {
   const found = record(value ?? { total: 0, rows: [] });
   const rows = list(found.rows).map((item): GivenUpRow => {
@@ -198,6 +204,7 @@ function givenUp(value: unknown): GivenUp {
       dueAt: str(row.due_at),
       tries: count(row.tries),
       reason: str(row.reason),
+      number: orNull(row.number, count),
     };
   });
   return { total: count(found.total), rows };
@@ -253,7 +260,7 @@ export function loadNights(
   });
 }
 
-/** One page of the rows given up; `from` is the `next` of the page before. */
+/** One page of the rows that need a person; `from` is the `next` of the page before. */
 export async function loadGivenUp(context: TasksContext, org: string, from: string | null): Promise<GivenUpPage> {
   const query = from === null ? '' : `?${new URLSearchParams({ given_from: from }).toString()}`;
   const body = record(await context.client.request('GET', `${path(org)}${query}`));

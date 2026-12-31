@@ -1571,7 +1571,7 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllNightsScreen.tsx',
   },
-  // every row of develop the hub starts no further measuring run for (ADR-2852)
+  // every row of develop that needs a person before it is too old (ADR-2852)
   '/o/:org/repos/measuring/given/all': {
     landing: '/o/:org/repos/measuring',
     module: 'src/ui/screens/repos/AllGivenUpScreen.tsx',

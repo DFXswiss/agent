@@ -262,7 +262,37 @@ describe('the page of the measuring runs', () => {
     expect(renewal).not.toHaveTextContent('Started by hand');
   });
 
-  it('shows the first rows the hub no longer renews, with the reason, and leads to every one', async () => {
+  it('says that the night took over from a run', async () => {
+    await open(runPage([runRow(RUN, { night: null, state: 'stopped', reason: 'night_began', number: null })]));
+    const run = await screen.findByTestId('measuring.run');
+    expect(run).toHaveTextContent('The nightly run took over: it measures these values as well.');
+    expect(within(run).queryByTestId('measuring.code')).toBeNull();
+  });
+
+  it.each([
+    ['before', 5.5, 'in 5 h'],
+    ['after', -2.5, '2 h ago'],
+  ] as const)('names the pull request to merge and its deadline, %s it', async (_, hours, said) => {
+    const due = new Date(Date.now() + hours * 3_600_000).toISOString();
+    const over = { due_at: due, tries: 0, reason: 'to_merge', number: 142 };
+    const rows = [givenUpRow('hub/1', over), givenUpRow('hub/2', { ...over, repo: null, alias: 'api' })];
+    await open(runPage([], { given_up: { total: 2, rows } }));
+    const [named, unnamed] = await screen.findAllByTestId('measuring.given');
+    expect(named).toHaveTextContent(`Merge deadline: ${said}`);
+    expect(named).toHaveTextContent('The new value waits in its pull request. A person has to merge it.');
+    expect(named).not.toHaveTextContent('Tries');
+    const link = within(named!).getByRole('link', { name: 'Pull request #142' });
+    expect(link).toHaveAttribute('href', 'https://github.com/dfxswiss/front-api/pull/142');
+    // the exact time without hovering: one click or tap
+    expect(within(named!).getByTestId('calm.time.exact')).toBeEmptyDOMElement();
+    fireEvent.click(within(named!).getByTestId('calm.time.toggle'));
+    expect(within(named!).getByTestId('calm.time.exact')).toHaveTextContent(/\d{2}:\d{2}/);
+    // the hub knows the repository by its alias alone: no address, the number all the same
+    expect(unnamed).toHaveTextContent('Pull request #142');
+    expect(within(unnamed!).queryByRole('link')).toBeNull();
+  });
+
+  it('shows the first rows that need a person, with the reason, and leads to every one', async () => {
     const rows = [
       givenUpRow('repository/contracts'),
       givenUpRow('GET /v1/me', { list: 'response-times', reason: 'odd', tries: 1 }),
@@ -274,6 +304,8 @@ describe('the page of the measuring runs', () => {
     expect(first).toHaveTextContent('Test run');
     expect(first).toHaveTextContent('Tries: 3');
     expect(first).toHaveTextContent('No device had room for the test VM in time.');
+    expect(first).toHaveTextContent('Too old:');
+    expect(within(first!).queryByRole('link')).toBeNull();
     expect(second).toHaveTextContent('Response time');
     expect(second).toHaveTextContent('a reason this page has no sentence for');
     expect(second).not.toHaveTextContent('odd');
@@ -283,7 +315,7 @@ describe('the page of the measuring runs', () => {
     // the number is the hub's
     fireEvent.click(screen.getByRole('link', { name: 'Show all 14' }));
     await waitFor(() => expect(screen.getAllByTestId('measuring.given')).toHaveLength(6));
-    expect(screen.getByTestId('measuring.given.all.title')).toHaveTextContent('All values no longer renewed');
+    expect(screen.getByTestId('measuring.given.all.title')).toHaveTextContent('All values that wait for a person');
     fireEvent.click(screen.getByTestId('measuring.given.all.back'));
     expect(await screen.findByTestId('measuring.repositories')).toBeInTheDocument();
   });
@@ -299,7 +331,7 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByTestId('measuring.given.first.show-all')).toBeNull();
   });
 
-  it('lists every row no longer renewed, page by page, with search and filters and without a number', async () => {
+  it('lists every row that needs a person, page by page, with search and filters and without a number', async () => {
     const first = [givenUpRow('hub/1'), givenUpRow('GET /v1/me', { list: 'response-times', reason: 'too_late' })];
     // the hub stored the list anew in between: a row of the first page stands on the second one as well
     const second = [givenUpRow('hub/1'), givenUpRow('hub/2', { repo: null, alias: 'api' })];
@@ -333,12 +365,12 @@ describe('the page of the measuring runs', () => {
     expect(screen.queryByTestId('measuring.given.all.count')).toBeNull();
   });
 
-  it('says that the rows no longer renewed could not be read, and that there is none', async () => {
+  it('says that the rows that need a person could not be read, and that there is none', async () => {
     const { answer } = await open(null, {}, 'en', '/given/all');
-    expect(await screen.findByRole('alert')).toHaveTextContent('The values no longer renewed could not be read.');
+    expect(await screen.findByRole('alert')).toHaveTextContent('The values that wait for a person could not be read.');
     answer.now = runPage([]);
     fireEvent.click(screen.getByTestId('measuring.given.all.retry'));
-    expect(await screen.findByText('The hub still renews every value by itself.')).toBeInTheDocument();
+    expect(await screen.findByText('No value waits for a person.')).toBeInTheDocument();
   });
 
   it.each(['', '/runs/all'])('stops a run after the question (page "%s")', async (page) => {
@@ -378,7 +410,7 @@ describe('the page of the measuring runs', () => {
       ['device_cores', '4', '0', '7'],
       ['total_vms', '8', '0', '33'],
       ['total_cores', '24', '15', '65'],
-      ['renew_hours', '12', '3', '49'],
+      ['renew_hours', '24', '3', '49'],
     ] as const) {
       expect(screen.getByTestId(`measuring.setting.dialog.${bound}`)).toHaveValue(first);
       for (const value of [over, under, '']) {

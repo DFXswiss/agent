@@ -1,5 +1,6 @@
-// Every row of develop the hub starts no further measuring run for (ADR-2852, "The renewal between the nights"):
-// `/o/:org/repos/measuring/given/all`, the list page of the card "Values no longer renewed" of `MeasuringScreen.tsx`.
+// Every row of develop that needs a person before it is too old (ADR-2852, "The renewal between the nights"):
+// `/o/:org/repos/measuring/given/all`, the list page of the card "Values that wait for a person" of
+// `MeasuringScreen.tsx`.
 // The first that is too old first, as the hub stored them, or by repository; the further ones come while scrolling. The
 // search, the filters and the order are over the rows read so far, and the page counts nothing itself (KONZEPT E-101).
 import '../../../core/i18n/lazy/measuring';

@@ -43,6 +43,7 @@ export const givenUpRow = (entry: string, over: Json = {}): Json => ({
   due_at: '2026-12-27T00:20:48.000Z',
   tries: 3,
   reason: 'no_room',
+  number: null,
   ...over,
 });
 

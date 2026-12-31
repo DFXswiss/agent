@@ -84,8 +84,9 @@ describe('the reads of the measuring runs', () => {
     expect(await read()).toMatchObject({ nights: [], moreNights: false, givenUp: { total: 0, rows: [] } });
   });
 
-  it('reads the rows the hub starts no further run for', async () => {
-    const { read } = await served(runPage([], { given_up: { total: 12, rows: [givenUpRow('repository/contracts')] } }));
+  it('reads the rows that need a person', async () => {
+    const rows = [givenUpRow('repository/contracts'), givenUpRow('hub', { tries: 0, reason: 'to_merge', number: 42 })];
+    const { read } = await served(runPage([], { given_up: { total: 12, rows } }));
     const row = {
       repo: 'dfxswiss/front-api',
       alias: null,
@@ -94,8 +95,10 @@ describe('the reads of the measuring runs', () => {
       dueAt: '2026-12-27T00:20:48.000Z',
       tries: 3,
       reason: 'no_room',
+      number: null,
     };
-    expect((await read()).givenUp).toEqual({ total: 12, rows: [row] });
+    const toMerge = { ...row, entry: 'hub', tries: 0, reason: 'to_merge', number: 42 };
+    expect((await read()).givenUp).toEqual({ total: 12, rows: [row, toMerge] });
   });
 
   it('reads the rows given up page by page', async () => {
@@ -118,6 +121,7 @@ describe('the reads of the measuring runs', () => {
     ['a night that is no day', runPage([], { nights: [nightRow(RUN, { night: '2026-02-31' })] })],
     ['a night without a reason', runPage([], { nights: [nightRow(RUN, { reason: null })] })],
     ['a row given up of no list', runPage([], { given_up: { total: 1, rows: [givenUpRow('x', { list: 'y' })] } })],
+    ['a number that is none', runPage([], { given_up: { total: 1, rows: [givenUpRow('x', { number: '4' })] } })],
     ['rows given up without their number', runPage([], { given_up: { rows: [] } })],
     ['no runs', { ...runPage([]), runs: null }],
     ['an unknown state', runPage([runRow(RUN, { state: 'odd' })])],

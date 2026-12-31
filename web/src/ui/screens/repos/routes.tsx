@@ -2,7 +2,7 @@
 // (the landing page), `/o/:org/repos/all` (every core repository), `/o/:org/repos/measuring` (the measuring runs of
 // develop, ADR-2852), `/o/:org/repos/measuring/runs/all` (every one of them; a third segment, since `measuring/all`
 // may be the name of a repository), `/o/:org/repos/measuring/nights/all` (every night without a run),
-// `/o/:org/repos/measuring/given/all` (every row the hub no longer renews),
+// `/o/:org/repos/measuring/given/all` (every row that needs a person),
 // `/o/:org/repos/:owner/:name` (one repository with its first pull requests) and
 // `/o/:org/repos/:owner/:name/pulls` (all of them); loaded lazily. No feature switch: the hub's routes of ADR-1137
 // section 7 have none. The addresses of before with one segment - the watched repository `/o/:org/repos/:watch` and
