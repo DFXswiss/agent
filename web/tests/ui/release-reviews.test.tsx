@@ -7,7 +7,8 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
-import { type GrantPlace, NEW_MS, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { frames } from '../../src/core/store/slices/repos';
+import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
@@ -74,6 +75,8 @@ async function section(
 
 const rows = () => screen.findAllByTestId('release.reviews.row');
 const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
+/** The hub's live frame `pulls`: a pull request of `org` changed. */
+const frame = (t: TaskWorld, org = t.org) => act(() => frames.pulls(t.store, { org_id: org }));
 const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(route(t.org))).toHaveLength(reads));
 
 describe('the reviews of a release', () => {
@@ -313,10 +316,23 @@ describe('the reviews of a release', () => {
     expect(row).toHaveAttribute('data-state', 'passed');
   });
 
-  it('keeps asking an organization whose older read answers late that it keeps no release', async () => {
+  it('shows the answer that is on its way although a new frame asks again before it arrives', async () => {
     const { t, given } = await section((w) => answer(w.wg));
     const [row] = await rows();
-    t.clock.now += NEW_MS; // a `404` counts now
+    let first: (value: unknown) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (first = resolve));
+    frame(t);
+    await settled(t, 2);
+    given.now = () => new Promise(() => undefined);
+    frame(t);
+    await settled(t, 3);
+    await act(async () => first(answer(t.wg, {}, { state: 'running', can_start: false })));
+    await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
+  });
+
+  it('keeps the release when an older read answers late that the organization keeps none', async () => {
+    const { t, given } = await section((w) => answer(w.wg));
+    const [row] = await rows();
     let late: (error: HubError) => void = () => undefined;
     given.now = () => new Promise((_, reject) => (late = reject));
     again();
@@ -340,18 +356,18 @@ describe('the reviews of a release', () => {
     expect(none.t.client.calls).toEqual([]);
     const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
-    // an organization that still keeps no such release `NEW_MS` after the page opened is not asked again
-    t.clock.now += NEW_MS;
+    // it is asked again with every read, and still shows nothing; a frame of another organization asks for nothing
     again();
     await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(2));
+    frame(t, OTHER_ORG);
+    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(3));
+    frame(t);
     await act(async () => undefined);
-    again();
-    await act(async () => undefined);
-    expect(t.client.of(route(OTHER_ORG))).toHaveLength(2);
+    expect(t.client.of(route(OTHER_ORG))).toHaveLength(3);
     expect(screen.queryByTestId('release.reviews')).toBeNull();
   });
 
-  it('shows a release the hub did not know yet when the page opened, without opening it anew', async () => {
+  it('shows a release the hub learned of after the page opened by its live frame alone', async () => {
     const told: (readonly GrantPlace[])[] = [];
     const { t, given } = await section(
       () => {
@@ -360,14 +376,11 @@ describe('the reviews of a release', () => {
       { onPlaces: (places) => void told.push(places) },
     );
     await waitFor(() => expect(told).toEqual([[]]));
-    t.clock.now += NEW_MS - 1;
-    again();
-    await settled(t, 2);
-    await act(async () => undefined);
     expect(screen.queryByTestId('release.reviews')).toBeNull();
     given.now = () => answer(t.wg);
-    again();
+    frame(t);
     expect(await rows()).toHaveLength(2);
+    expect(t.client.of(route(t.org))).toHaveLength(2);
     expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]);
   });
 

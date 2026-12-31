@@ -6,12 +6,12 @@
 // - The page of every pull request mounts it: a release opened by the automation has no task, so nothing the page reads
 //   before says what it is. The hub's answer does.
 // - It asks every organization of the person, whatever workgroup links the pull request and whether the hub merges by
-//   itself; an organization that keeps no such release answers `404` and shows nothing. The hub may not know a release yet
-//   that was opened just now, so for `NEW_MS` after the page opened it is asked again with every read; a `404` after that
-//   counts until the page is opened anew. Several that keep it are told apart by their name.
-// - It reads on mount, every `EVERY_MS` while the page is visible, on every reconnect and after a start. A failed read
-//   drops the older answer: the section says so and offers nothing until the next one. It says so only where the page
-//   knows that it is a release, from the hub's row (`release`) or from an earlier answer; else it shows nothing.
+//   itself; an organization that keeps no such release answers `404` and shows nothing. It is asked again with every read,
+//   because the hub may learn of a release after the page opened. Several that keep it are told apart by their name.
+// - It reads on mount, on every live frame `pulls` of these organizations (a new release, a new head: the page shows it
+//   at once), on every reconnect and after a start; every `EVERY_MS` while the page is visible only as a safety net. A
+//   failed read drops the older answer: the section says so and offers nothing until the next one. It says so only where
+//   the page knows that it is a release, from the hub's row (`release`) or from an earlier answer; else it shows nothing.
 // - A row shows the state in words, the number of blocking findings, the time, the older head of an outdated result, and
 //   the links to the task and the report. A finding itself is never shown.
 // - A start that failed says its reason beside the button, which tries again; `exists` is no failure (another person was
@@ -20,9 +20,9 @@
 // - The same answer names the workgroups where the person holds a live release grant (`start_in`). The page hands them to
 //   the release action (`onPlaces`, `ReleaseSection.tsx`), which so needs no task that links the pull request, and which
 //   shows nothing of a pull request that is no release.
-// - Because of that the section draws ten organizations but reads every one that did not answer `404`: no other answer of
-//   the hub names those workgroups together with whether the organization keeps the release, and none answers across
-//   organizations. An organization left out would lose its grants for the release action.
+// - Because of that the section draws ten organizations but reads every one: no other answer of the hub names those
+//   workgroups together with whether the organization keeps the release, and none answers across organizations. An
+//   organization left out would lose its grants for the release action.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
@@ -43,6 +43,7 @@ import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useFreshReload } from '../hooks/useFreshReload';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -53,11 +54,9 @@ import { REVIEWS_LIST } from './ReleaseSection';
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/release';
 
-/** How often the page reads the states again while it is visible: the pace of the release overview beside it. */
+/** How often the page reads the states again while it is visible, beside the live frames: the pace of the release
+ *  overview beside it. */
 const EVERY_MS = 30_000;
-/** How long after the page opened an organization that answered `404` is asked again (module comment): twice the minute
- *  in which the hub's own reading of GitHub finds a pull request whose event did not arrive. */
-export const NEW_MS = 120_000;
 const BUTTON = `${KIT_BUTTON} disabled:opacity-50`;
 const LINK = 'text-blue-800 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 const RING: Readonly<Record<ReviewState, RingKind>> = {
@@ -112,50 +111,47 @@ function useReviews(pull: PullRef, orgs: string | null) {
   // null until every organization answered once
   const [reads, setReads] = useState<readonly Read[] | null>(null);
   const [actions, setActions] = useState<ByReview>({});
-  // the organizations whose `404` counts, and those that named the release (module comment)
-  const absent = useRef(new Set<string>());
+  const changes = usePullChanges(orgs);
+  // the organizations that named the release (module comment)
   const kept = useRef(new Set<string>());
-  const opened = useRef<number | null>(null);
-  // the newest read alone counts: an older answer that arrives late never replaces a newer one
-  const newest = useRef(0);
+  // the reads asked, and the one shown: an older answer that arrives late never replaces a newer one, and a new frame
+  // never takes away the answer that is on its way
+  const asked = useRef(0);
+  const shown = useRef(0);
   const reload = useCallback(async () => {
     if (orgs === null) return NO_READS;
-    newest.current += 1;
-    const mine = newest.current;
-    const now = app.tasks.now();
-    opened.current ??= now;
-    const counts = now - opened.current >= NEW_MS;
+    asked.current += 1;
+    const mine = asked.current;
     const found: Read[] = [];
     await Promise.all(
       orgs.split(' ').map(async (org) => {
-        if (org === '' || absent.current.has(org)) return;
+        if (org === '') return;
         try {
           const answer = await loadReviews(app.tasks, org, pull);
-          if (answer === null) {
-            // a late `404` of an older read says nothing about an organization a newer one asks
-            if (counts && mine === newest.current) absent.current.add(org);
-          } else {
-            kept.current.add(org);
-            found.push({ org, answer, kept: true });
-          }
+          if (answer === null) return;
+          kept.current.add(org);
+          found.push({ org, answer, kept: true });
         } catch {
           found.push({ org, answer: null, kept: kept.current.has(org) });
         }
       }),
     );
-    if (mine === newest.current) {
+    if (mine > shown.current) {
+      shown.current = mine;
       // in the order of the organizations, whichever answered first
       setReads(found.sort((a, b) => orgs.indexOf(a.org) - orgs.indexOf(b.org)));
       setActions((old) => unanswered(old, found));
     }
     return found;
   }, [app, pull, orgs]);
-  useEffect(() => {
-    void reload();
-    return () => {
-      newest.current += 1;
-    };
-  }, [reload]);
+  // no answer for another pull request or other organizations counts any more
+  useEffect(
+    () => () => {
+      shown.current = asked.current;
+    },
+    [reload],
+  );
+  useEffect(() => void reload(), [reload, changes]);
   useFreshReload(app.store, () => void reload(), EVERY_MS);
   return { reads, reload, actions, setActions };
 }

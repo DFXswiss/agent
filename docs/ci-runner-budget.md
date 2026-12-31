@@ -26,7 +26,7 @@ The time a job waits for a runner counts toward none of them.
 | Event | Seconds |
 | --- | ---: |
 | Feature pull request update after Review 1 | 530 |
-| Push to `develop` | 507 |
+| Push to `develop` | 536 |
 | Push to `staging` | 455 |
 | Push to `main` | 277 |
 
@@ -76,6 +76,13 @@ A push to `develop` counts the release gate in full, though it runs only when th
 | Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `main` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
+
+A push to `develop` that has the automation open both release pull requests runs the release source check for each of them.
+The sum of that push counts the second run too; the warning of `check` counts one.
+
+| Job that runs a second time | Event of both runs | Seconds more | Run of its figure |
+| --- | --- | ---: | --- |
+| `source` | Push to `develop` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
 
 ## Basis of the estimates
 

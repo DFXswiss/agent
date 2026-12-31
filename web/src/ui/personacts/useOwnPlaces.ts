@@ -1,12 +1,14 @@
 // The workgroups a release is approved in, where the person may write (`release_wg`, ADR-3726), for the list page of the
 // release action (`AllReleases`): the answer `PersonActs.tsx` reads on the page of the pull request, without the section.
-// It reads every organization of the person on mount, every `EVERY_MS` while the page is visible and on every reconnect,
-// and asks GitHub for nothing: a repository the hub does not keep has no release.
+// It reads every organization of the person on mount, on every live frame `pulls` of them and on every reconnect, every
+// `EVERY_MS` while the page is visible only as a safety net, and asks GitHub for nothing: a repository the hub does not
+// keep has no release.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { loadActs } from '../../core/personacts/acts';
 import type { PullRef } from '../../core/pulls/address';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useFreshReload } from '../hooks/useFreshReload';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useAppEnv } from '../shell/context';
 import { EVERY_MS, type OwnPlace } from './PersonActs';
 
@@ -18,16 +20,19 @@ export function useOwnPlaces(
   orgs: string | null,
 ): { readonly places: readonly OwnPlace[] | null; readonly failed: readonly string[] } {
   const { app } = useAppEnv();
+  const changes = usePullChanges(orgs);
   const [found, setFound] = useState<{
     readonly places: readonly OwnPlace[] | null;
     readonly failed: readonly string[];
   }>({ places: null, failed: [] });
   const known = useRef<ReadonlyMap<string, string>>(new Map());
-  const newest = useRef(0);
+  // the reads asked, and the one shown (as in `ReleaseReviews.tsx`)
+  const asked = useRef(0);
+  const shown = useRef(0);
   const reload = useCallback(async () => {
     if (orgs === null) return;
-    newest.current += 1;
-    const mine = newest.current;
+    asked.current += 1;
+    const mine = asked.current;
     const ids = orgs.split(' ').filter((org) => org !== '');
     const named = new Map(known.current);
     const failed: string[] = [];
@@ -43,8 +48,9 @@ export function useOwnPlaces(
         }
       }),
     );
-    // the newest read alone counts, as everywhere
-    if (mine !== newest.current) return;
+    // an older answer that arrives late never replaces a newer one
+    if (mine <= shown.current) return;
+    shown.current = mine;
     known.current = named;
     // in the order of the organizations, whichever answered first
     const places = ids.flatMap((org): OwnPlace[] => {
@@ -53,12 +59,14 @@ export function useOwnPlaces(
     });
     setFound({ places, failed });
   }, [app, pull, orgs]);
-  useEffect(() => {
-    void reload();
-    return () => {
-      newest.current += 1;
-    };
-  }, [reload]);
+  // no answer for another pull request or other organizations counts any more
+  useEffect(
+    () => () => {
+      shown.current = asked.current;
+    },
+    [reload],
+  );
+  useEffect(() => void reload(), [reload, changes]);
   useFreshReload(app.store, () => void reload(), EVERY_MS);
   return found;
 }

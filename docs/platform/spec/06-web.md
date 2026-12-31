@@ -4379,10 +4379,11 @@ The page states no number of the nights, because the hub names none ([E-101](../
   That view of the sub-page reads the grants and the user's own acts (`GET /v1/orgs/{org}/person-acts`, `ui/personacts/useOwnPlaces.ts`) and no link.
   It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
   An organization that answers `404` shows nothing.
-  It is asked again for two minutes after the page opened, because the hub may learn of a new release after the page did, and then not until the page is opened anew.
+  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page follow the same frame.
+  It also reads after a reconnect and, as a safety net, every 30 seconds while visible.
   Several organizations that keep the release are told apart by their name.
   The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
-  Only the drawing is limited: the page reads every organization that did not answer `404`, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
+  Only the drawing is limited: the page reads every organization, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
   That view of the sub-page lists every one in the shared sub-page shell, in the order of the person's organizations or by name (`?sort=name`), with a search over their names.
   It names no number of entries, because the hub holds none, and while the read of an organization failed it does not say that there is none.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.

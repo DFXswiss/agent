@@ -18,6 +18,7 @@ import { viewOf } from '../../src/core/monitoring/views';
 import type { PullRef } from '../../src/core/pulls/address';
 import { pullPath } from '../../src/core/records/api';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
+import { frames } from '../../src/core/store/slices/repos';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import {
   MERGE_WAIT_MS,
@@ -26,7 +27,6 @@ import {
 } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
-import { NEW_MS } from '../../src/ui/release/ReleaseReviews';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { limited, releaseOverview } from '../core/deploy/targets-hub';
 import { idOf, TS } from '../core/log/world';
@@ -461,7 +461,7 @@ describe('the reviews of a release', () => {
     const route = `GET /v1/orgs/${t.org}/release-reviews`;
     t.client.on(route, () => reviews(t));
     mount(t, SCREEN, PATH);
-    return Object.assign(() => t.client.of(route), { t });
+    return () => t.client.of(route);
   }
   const kept = (t: TaskWorld) => answer(t.wg, { number: EXAMPLE.number });
   const fails = (code: string, status: number) => () => {
@@ -742,18 +742,53 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.all.failed')).toBeNull();
   });
 
-  it('show nothing on every other pull request, which is asked for no more once the page is open for a while', async () => {
+  it('bring the grants and the own workgroup to the open list by the live frame alone', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const [own, granted] = await workgroups(t, 2);
+    base(t, [t.wg, own!, granted!]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    const reviews = `GET /v1/orgs/${t.org}/release-reviews`;
+    t.client.on(reviews, fails('not_found', 404));
+    const acts = `GET ${actsRoute(t)}`;
+    t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: null }));
+    mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(screen.getByTestId('release.all.empty')).toHaveAttribute('data-status', 'ready'));
+    // the release opens on GitHub, the hub learns of it and says so
+    t.client.on(reviews, () => answer(t.wg, { number: EXAMPLE.number, start_in: [granted!] }));
+    t.client.on(acts, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: own! }));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    const shown = () => screen.queryAllByTestId('release.all.place').map((row) => row.dataset.wg);
+    await waitFor(() => expect(shown()).toEqual([own, granted]));
+  });
+
+  it('keep the own workgroup of the newest read on the list when an older one answers late', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => answer(t.wg, { number: EXAMPLE.number, start_in: [] }));
+    const acts = `GET ${actsRoute(t)}`;
+    const named = (wg: string | null) => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: wg });
+    let late: (value: unknown) => void = () => undefined;
+    t.client.on(acts, () => new Promise((resolve) => (late = resolve)));
+    mount(t, SCREEN, `${PATH}/all?list=release`, 'en', undefined, undefined, { userId: t.me.id });
+    await waitFor(() => expect(t.client.of(acts)).toHaveLength(1));
+    t.client.on(acts, () => named(t.wg));
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    expect(await screen.findByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+    await act(async () => late(named(null)));
+    expect(screen.getByTestId('release.all.place')).toHaveAttribute('data-wg', t.wg);
+  });
+
+  it('show nothing on every other pull request, however often the page reads', async () => {
     const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
     for (const options of [{}, UNLINKED]) {
       const calls = await page({ base: 'develop', head: 'fix-typo' }, fails('not_found', 404), options);
       await waitFor(() => expect(calls()).toHaveLength(1));
-      calls.t.clock.now += NEW_MS;
       again();
       await waitFor(() => expect(calls()).toHaveLength(2));
       await act(async () => undefined);
-      again();
-      await act(async () => undefined);
-      expect(calls()).toHaveLength(2);
       expect(screen.queryByTestId('release.reviews')).toBeNull();
       cleanup();
     }
