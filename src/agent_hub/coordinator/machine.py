@@ -194,14 +194,16 @@ judgement before the run's job is given. A carried Review 1 starts no light chec
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655). While
-the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names the one carry.
+the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names what counts then.
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
 2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,
 `agent_hub.pulls.review_carry`). The carried
 record is a review of the head here (`Facts.review1`, `Facts.review2`), in a private repository as well, and its Review
 1 starts the light checks as the record of a review does. Until the comparison is done (`Facts.comparing`) a newly
-observed head waits at most `CARRY_WAIT` before the run's job is given.
+observed head waits at most `CARRY_WAIT` before the run's job is given. A head that changes only approved screenshot
+baselines keeps its clean reviews as well (ADR-1525, `store.review_rows`), by the rule the merge reads; such a Review 1
+is no record of the head, so it counts here only once the light checks of the head have a run.
 
 **Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
 clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
@@ -359,6 +361,8 @@ PERSON_HOLDS = frozenset(
         "base_not_allowed",
         "draft_hold",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
         "approvals",
         "named_checks",
@@ -1248,7 +1252,7 @@ class State:
     closed_head: bool = False
     order: Order | None = field(default=None)
     carry: tuple[Carry, ...] = ()
-    """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
+    """The hub's judgements of the head's review runs, at most one per run and source (ADR-1468, `judged`)."""
     own_review1: bool = False
     """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
     scope: Scope | None = None
@@ -1855,7 +1859,7 @@ def _beside(facts: Facts, order: Order) -> bool:
     """While the hub leads, a review the session started itself (`Facts.own_review_since`) is the one the undelivered
     review job `order` asks for: hub and session acted at the same time, so the job is withdrawn and no second review of
     the head starts. Only one started within `DELIVERY_BOUND` before the job or after it: an older one was known when
-    the job was ordered, which is then the run's next start after `REVIEW_WAIT`."""
+    the job was ordered, whose text says whether that review answers it (`texts.OWN_REVIEW`)."""
     if order.kind not in (REVIEW_1, REVIEW_2):
         return False
     own = _own_review(facts, cast(int, order.run))
@@ -1863,13 +1867,18 @@ def _beside(facts: Facts, order: Order) -> bool:
 
 
 def _own_review(facts: Facts, run: int) -> datetime | None:
-    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`,
-    None without one. The hub knows no run of a review, but Review 2 starts only after the result of Review 1: one that
-    is older is the head's Review 1, whose subagent may run on for a moment after its result."""
-    own = facts.own_review_since
-    if not facts.leads or own is None:
+    """When the review the session started itself was created (`Facts.own_review_since`) that can be review run `run`
+    (`_of_run`), None without one."""
+    return _of_run(facts, run, facts.own_review_since) if facts.leads else None
+
+
+def _of_run(facts: Facts, run: int, created: datetime | None) -> datetime | None:
+    """`created`, when a review that runs was created, if it can be review run `run`, else None. The hub knows no run
+    of a review, but Review 2 starts only after the result of Review 1: one that is older is the head's Review 1, whose
+    subagent may run on after its result."""
+    if created is None or (run == 2 and facts.review1 is not None and created <= facts.review1.at):
         return None
-    return None if run == 2 and facts.review1 is not None and own <= facts.review1.at else own
+    return created
 
 
 def _rows_over(facts: Facts, state: State) -> bool:
@@ -2603,8 +2612,8 @@ def _review_running(facts: Facts, state: State, run: int, now: datetime) -> bool
     not start the run a second time (test (a) of 2026-12-23: the hub's `review_2` job came while the review it ordered
     ran on another order). While the hub leads only a review it ties to this pull request holds the job
     (`Facts.reviewing_since`), or one the session started itself since the push of the head, also before the hub saw the
-    head (`_own_review`)."""
-    busy = facts.reviewing_since if facts.leads else facts.helper_busy_since
+    head (`_own_review`); neither is a Review 2 when it is older than the result of Review 1 (`_of_run`)."""
+    busy = _of_run(facts, run, facts.reviewing_since) if facts.leads else facts.helper_busy_since
     since = cast(datetime, state.since)
     runs = (busy is not None and busy >= since) or _own_review(facts, run) is not None
     return facts.helpers_read and runs and now - since <= REVIEW_WAIT

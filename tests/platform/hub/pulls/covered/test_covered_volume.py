@@ -112,6 +112,16 @@ def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
     return world
 
 
+def told_twice(connection: Any, org: UUID, now: Any) -> None:
+    """GitHub archives a repository and takes it out of the archive again, twice: the delivery's own statement, with
+    the stored row of the repositories outside the figures in the same transaction."""
+    # 70: GitHub's ID of it as the hub's row keeps it once it is listed (`store.write_listed` below)
+    archived = gh.repository(Repo("Second-Org", "app-1", 70, 70, "Organization", True, "main", None, 0))
+    for action in ("archived", "unarchived", "archived", "unarchived"):
+        with connection.transaction():
+            assert delivery.repository_told(connection, action, archived, now, now) == [org]
+
+
 def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytest.MonkeyPatch) -> None:
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
@@ -139,9 +149,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         for repo_id, number in waiting:
             repo = by_id[repo_id]
             assert number in store.open_pulls(connection, repo)
-            github = Repo("Second-Org", repo.full_name.partition("/")[2], 7, 70, "Organization", True, "main", None, 0)
-            head = f"{number:040x}"
-            github.refs["refs/heads/feature"] = head
+            github = Repo("Second-Org", repo.full_name.partition("/")[2], 70, 70, "Organization", True, "main", None, 0)
+            head = github.refs["refs/heads/feature"] = f"{number:040x}"
             changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
             at = int(now.timestamp()) + 60
             with connection.transaction():
@@ -149,13 +158,14 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             with connection.transaction():
                 run = CheckRun(1, "test", head, "completed", "failure")
                 delivery.from_delivery(connection, "check_run", gh.check_run(github, run, "completed", at), now)
-            again = store.claim(connection, repo, number, now)
+            claim = store.claim(connection, repo, number, now)
             store.write_listed(connection, repo, github_id=70, private=True, default_branch="main", now=now)
             store.write_incomplete(connection, repo, now)
             store.write_reconciled(connection, repo, now, 300)
-            store.write_gone(connection, repo, number, again=again, now=now)
+            store.write_gone(connection, repo, number, claim=claim, now=now)
         # the repositories of the first page of the states, with the reconciled ones among them
         assert len(states._repos(connection, org, True)) == core + len({repo_id for repo_id, _number in waiting})
+        told_twice(connection, org, now)
     # the job: 40 batches of deliveries, the tasks and records of every open pull request, and a set that all changed
     full.pass_(60)
     assert full.one("SELECT seq FROM hub.covered_cursor") == (DELIVERIES,)

@@ -10,6 +10,7 @@ Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): th
 Amended on 2026-12-31 ([#4596](https://github.com/DFXswiss/agent/pull/4596)): a refresh that broke off is finished from what the hub kept, without a read of GitHub (points 15 and 19), and a duration the VM reported decides whether it was slower, not the verdict beside it (point 18).
 Amended on 2026-12-31 ([#4631](https://github.com/DFXswiss/agent/pull/4631)): the provider of the App checks by itself which refresh is still open, a pull request pointed at another branch is not refreshed (point 15), and the text counts an entered response time by its duration.
 Amended on 2026-12-31 ([#4652](https://github.com/DFXswiss/agent/pull/4652)): the provider checks that again before each write, and of two passes at once the run keeps only one's commit (point 15).
+Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): the hub notices a run that stands still, says since when and why, and tells one person (point 20).
 Amended on 2026-12-31 ([#4666](https://github.com/DFXswiss/agent/pull/4666)): a line that changes the maximum a person set for its row, or brings a new row a higher one than the default, stays out (point 8).
 Amended on 2026-12-31 ([#4771](https://github.com/DFXswiss/agent/pull/4771)): so does a new row without a maximum in a list that has them, and one whose name stands in a line of develop the hub cannot read (point 8).
 Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): the hub sends each text of its pull request once more, so an older one that arrives late does not stay (point 15).
@@ -111,7 +112,9 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
     It takes one that is waited for only while no measuring VM of any organization is there and none ended there within the last 60 seconds (amendment of 2026-12-31, [#4811](https://github.com/DFXswiss/agent/pull/4811)).
     Without that, two small VMs that end one after the other would refill each other's place for as long as the run has jobs, and a check that needs the whole device would never get it.
     So the measuring VMs of such a device leave it together, and what waits then has 60 seconds to take it: the hub tries a waiting start again every 3 seconds, and a CI controller asks every few seconds.
-    The pause is shorter after two ends, because the hub does not know when such a VM ended: the first loss of a VM, which a job has once, and a stop of its run, from which the 60 seconds count.
+    In two cases the pause is shorter or missing.
+    The first loss of a VM, whoever reports it, leaves none while rows of its job are open: the job waits again, without a device.
+    When the hub gives up a VM that may still run, by a stop or a second loss, the 60 seconds count from then; its device counts as taken until the VM has ended.
     A device nothing waits for is refilled at once, also with two at a time.
     The share lifts this one precedence alone: the free share for people, the bounds, the device that stays for the CI, the low load for endpoints and the room of the device hold for it as for every measuring VM.
     So the share gives a run its turn and never room that is not there: while no device has room beside the free share, nothing is placed, and the limits below end the run with their reason.
@@ -178,6 +181,31 @@ Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a 
     This is a read of GitHub outside the central synchronizer, as are the reads of `measuring.publish` before it writes a commit: both are gaps of [E-93](../KONZEPT.md#e-93), listed under its [open deviations](../KONZEPT.md#d-offen), and no exception.
     A link of a private repository lets whoever holds it download that commit for some minutes, so only the device that started the VM gets it, the hub empties it after two minutes, and neither its history, its export nor a log holds it.
     A hub without the App, as every one but production, gives the public address of a repository and none for one it knows by an alias alone.
+20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`).
+    A run moves with its start, its plan, and every VM of it that is there, ends after its start or is lost.
+    While it measures or enters its results, a VM of any run of its organization moves it as well: it waits for its turn within the bounds of point 12.
+    A VM is there once its device asked for its source (point 19), which it does only from the VM it obtained; `hub.measuring_source` keeps that request.
+    The claim before it moves nothing, because the device can still refuse the VM for lack of room; neither does a placement that a device refused or never started, nor a VM given up without a start.
+    Only a run that waits for its pull request also counts from the end of a VM given up without a start: that end moved it on, so an older standstill is over and the time before says nothing about the pull request.
+    A loss counts from its own time, whichever run of the organization the VM belongs to.
+    The time is the longest a sound run can be without such an event: a VM ends or is lost within 2 hours, and one nobody starts is given back after 15 minutes.
+    The run keeps since when, when the hub noticed and why, as far as the hub's own rows show it; the page and `measure list` show them beside the counts of the waiting VMs.
+    The first of these that holds is the reason: the hub did not plan the VMs or write the pull request, a VM is there and has reported nothing since, the task is not named or has no session, no online device hosts measuring VMs, devices got VMs and did not start them, or the hub placed none.
+    An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
+    The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
+    Without a setting there is no such person, and the page alone says it.
+    A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
+    The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
+    The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
+    The job leaves a movement younger than 15 seconds to that look, which may still be about to run.
+    Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
+    A device's request only sends that signal: it waits for no judgement and fails with none.
+    A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
+    A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
+    Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
+    An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
+    It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
+    The notice has no preference and no push variant, as the first step.
 
 ### The rows of the nights
 
@@ -261,23 +289,31 @@ Of a repository they missed later it keeps the time of the first pass that did s
   | 8, all of the default | 4.4 | 9.3 |
 
   The hours hold only while that many VMs find a device: one that is waited for takes one at a time, so 4 at a time need 4 devices that can each take one.
-  Up to 60 seconds between two VMs on such a device come on top: with 4 at a time about 70 minutes over the 275 VMs, so about 12.1 hours with set-up.
+  Up to about 65 seconds between two VMs on such a device come on top, the 60 seconds and the 5 until the next pass of the placement: with 4 at a time about 75 minutes over the 275 VMs, so about 12.2 hours with set-up.
   So with 4 the run ends within its limit of 20 hours also when it never gets more, and with 2 it would not.
-  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table, and about 17.7 hours with the 60 seconds after each of their 413 VMs.
+  The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table, and about 17.9 hours with the 65 seconds after each of their 413 VMs.
   Devices without room are left out here as well: they make a run longer, and the share does not change that.
 - The share of one organization costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
   These are the defaults of one organization and no bound of all devices together: every organization that measures has a share of its own.
-- On a device that is waited for no measuring VM starts while another one is there.
+- On a device that is waited for no measuring VM is placed while another one is there.
   So the measuring VMs hold it at most until the last of those that were there has ended: a placed VM starts within 15 minutes and ends at most 2 hours after its start.
-  Then the device stays free of measuring VMs for 60 seconds, but for the two ends point 12 names.
+  Then the device stays free of measuring VMs for 60 seconds, but for the two cases point 12 names.
   Whether what waits gets the device then depends on everything else there, so this is no bound on how long a check or a test run waits.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
+- In the night to 2026-12-31 two runs had every VM waiting from 02:00 on, and nobody was told before the limits of 12 and 20 hours; such a night is told at 04:15 (point 20).
+- Waiting CI checks alone stop no run, so they are no reason of a standstill: a device without a measuring VM takes one of the guaranteed share all the same, at most 60 seconds after the last one ended there (point 12).
+  Where they hold back the VMs beyond that share, the placed VMs that are not there are the reason.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
   A repeated VM waits again, so this holds for it as well.
 
 ## Alternatives considered
 
+- **A standstill counted per run alone**: with 8 VMs at a time a run waits hours for its turn behind another one, and every such night would be reported.
+- **The claim of a VM as progress**: a device claims a VM before it obtains it, so each refusal for lack of room would end the standstill and begin and tell the same one again.
+- **The judgement inside the transaction of the event**: a device's request would wait for it and could fail with it.
+- **The check inside `measuring.place`**: an error of that job is one of the reasons a run stands still, so it would not be told, and it would look every 5 seconds for something that takes hours.
+- **A job of its own**: `measuring.night` runs every minute already and places nothing, so one more job would only add its own ticks.
 - **A session per run**: it needs a model, and the run has to work while every model provider is down.
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.

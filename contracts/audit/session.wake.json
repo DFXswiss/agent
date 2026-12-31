@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.wake.json",
+  "title": "audit detail session.wake",
+  "description": "detail of audit rows with action session.wake: the hub told the main session (the row's session) the end of a step its task waits for (ADR-4685). step names the kind of the step and step_id the operation or the subagent; cause is why the hub tells it now: the step ended (ended), a new main session took over what no earlier one was told (carried), the event path did not tell the end of a subagent's turn (missed), or the session was still not told (again); attempt is the number of this attempt, 0 while the session has ended and its task's next main session takes it over, attempts the most the hub makes. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "operation",
+        "subagent"
+      ]
+    },
+    "step_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "ended",
+        "carried",
+        "missed",
+        "again"
+      ]
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "attempts": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "step",
+    "step_id",
+    "cause",
+    "attempt",
+    "attempts"
+  ],
+  "additionalProperties": false
+}

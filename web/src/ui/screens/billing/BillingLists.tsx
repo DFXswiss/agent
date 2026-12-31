@@ -1,8 +1,9 @@
 // The list pages of the billing of an organization (12-billing.md section 9), below its page "Billing": every credit
 // entry, day with usage, workgroup, person, model price and market price, each in the order of the hub and read page by
 // page as the list is scrolled (`GET /v1/orgs/{org}/billing?part=…`, `GET /v1/orgs/{org}/market-prices`). The figures
-// are the hub's; the pages sum nothing. Each has a search and offers no other order: one of the rows read so far would
-// be computed while the page asks (KONZEPT E-101).
+// are the hub's; the pages sum nothing. Each has a search. The credits, the days and the market prices stand by their
+// time and are offered newest or oldest first, both orders the hub's (`useHubView`); the workgroups, the people and the
+// model prices offer no other order: one of the rows read so far would be computed while the page asks (KONZEPT E-101).
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import {
@@ -21,10 +22,11 @@ import { parseTime } from '../../../core/encoding/time';
 import type { ListId } from '../../../core/lists/ids';
 import { LIMIT, type ListPage } from '../../../core/org/pages';
 import { selectDirectory } from '../../../core/tasks/directory';
-import { FullListPage } from '../../calm/FullListPage';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { ShortId } from '../../calm/ShortId';
 import { TimeLabel } from '../../calm/TimeLabel';
+import { type AskedView, useHubView } from '../../calm/useHubView';
 import { useNow } from '../../countdown/useNow';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
@@ -54,11 +56,21 @@ function useFreshPages<T, M = unknown>(
   return { ...usePagedList(read, keyOf, turn), reload };
 }
 
-function useBillingPart<P extends BillingPart>(org: string, part: P, keyOf: (row: BillingParts[P]) => string) {
+/** The list `part`; with `asked` in the order its page offers. */
+function useBillingPart<P extends BillingPart>(
+  org: string,
+  part: P,
+  keyOf: (row: BillingParts[P]) => string,
+  asked?: AskedView,
+) {
   const { app } = useAppEnv();
+  const { view, took } = asked ?? {};
   const read = useCallback(
-    (before: string | null) => loadBillingPage(app.tasks, org, part, before, LIMIT),
-    [app, org, part],
+    async (before: string | null) => {
+      const page = await loadBillingPage(app.tasks, org, part, before, LIMIT, view);
+      return took === undefined ? page : took(page);
+    },
+    [app, org, part, view, took],
   );
   return useFreshPages(read, keyOf);
 }
@@ -79,6 +91,8 @@ interface PageProps<T> {
   readonly rowAttributes?: (item: T) => RowAttributes;
   /** What the search looks through (stable while the texts are the same). */
   readonly text: (item: T) => string;
+  /** The hub's orders of a list by time; none on a hub that takes no order. */
+  readonly sorts?: readonly SortDef<T>[] | undefined;
 }
 
 function BillingListPage<T>(props: PageProps<T>) {
@@ -98,6 +112,8 @@ function BillingListPage<T>(props: PageProps<T>) {
       same={sameValue}
       {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
       text={props.text}
+      {...(props.sorts !== undefined && { sorts: props.sorts })}
+      sortStays
       ready={pages.rows !== null}
       empty={
         pages.rows === null ? (
@@ -159,7 +175,8 @@ const dayKey = (row: BillingParts['days']): string => row.day;
 export function BillingDaysScreen() {
   const org = useOrg();
   const { t } = useI18n();
-  const pages = useBillingPart(org, 'days', dayKey);
+  const hub = useHubView<UsageItem>();
+  const pages = useBillingPart(org, 'days', dayKey, hub);
   const items = useMemo(
     () => (pages.rows ?? []).map((row): UsageItem => ({ id: row.day, name: row.day, usage: row })),
     [pages.rows],
@@ -176,6 +193,7 @@ export function BillingDaysScreen() {
       getKey={usageKey}
       Row={UsageRow}
       text={usageText}
+      sorts={hub.controls.sorts}
     />
   );
 }
@@ -264,7 +282,8 @@ const NO_CREDITS: readonly CreditEntry[] = [];
 export function BillingCreditsScreen() {
   const org = useOrg();
   const { t } = useI18n();
-  const pages = useBillingPart(org, 'credits', creditKey);
+  const hub = useHubView<CreditEntry>();
+  const pages = useBillingPart(org, 'credits', creditKey, hub);
   const text = useCallback((row: CreditEntry) => `${t(`billing.credit.kind.${row.kind}`)} ${row.reason ?? ''}`, [t]);
   return (
     <BillingListPage<CreditEntry>
@@ -278,6 +297,7 @@ export function BillingCreditsScreen() {
       getKey={creditKey}
       Row={CreditRow}
       text={text}
+      sorts={hub.controls.sorts}
     />
   );
 }
@@ -356,9 +376,10 @@ export function MarketPricesScreen() {
   const org = useOrg();
   const { app } = useAppEnv();
   const { t } = useI18n();
+  const { view, took, controls } = useHubView<MarketItem>();
   const read = useCallback(
     async (before: string | null): Promise<ListPage<MarketPrice, MarketPrices['inForce']>> => {
-      const page = await loadMarketPrices(app.tasks, org, before, LIMIT);
+      const page = took(await loadMarketPrices(app.tasks, org, before, LIMIT, view));
       return {
         rows: [...page.prices],
         nextBefore: page.nextBefore,
@@ -368,7 +389,7 @@ export function MarketPricesScreen() {
         meta: page.inForce,
       };
     },
-    [app, org],
+    [app, org, view, took],
   );
   const found = useFreshPages(read, marketKey);
   // a failed read is an alert, never the list of an earlier read (12-billing.md section 9)
@@ -391,6 +412,7 @@ export function MarketPricesScreen() {
       getKey={marketItemKey}
       Row={MarketRow}
       text={marketText}
+      sorts={controls.sorts}
       rowAttributes={marketAttributes}
     />
   );

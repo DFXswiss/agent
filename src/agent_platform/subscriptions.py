@@ -2551,13 +2551,17 @@ CANDIDATE_TEXTS = ("provider", "subscription_id", "label", "reason", "measured_a
 DECISION_FLAGS = ("applied", "most_free", "in_flight")
 DECISION_SHOWN = ("seq", "trigger", "decided_at", "kind", "source", "wait", "reason", *DECISION_FLAGS)
 DECISION_TEXTS = {
-    "decision.chosen.most": "Runs on {name} \N{EN DASH} {free}, the most of the subscriptions it may use.",
+    "decision.chosen.most": (
+        "Runs on {name} \N{EN DASH} {free}, other sessions counted: {sessions}. No other subscription it may use had"
+        " more free quota."
+    ),
     "decision.chosen.kept": (
-        "Runs on {name} \N{EN DASH} {free}. It keeps the subscription it runs on while that stays usable."
+        "Runs on {name} \N{EN DASH} {free}, other sessions counted: {sessions}. It keeps the subscription it runs on"
+        " while that stays usable."
     ),
     "decision.chosen.flight": (
-        "Runs on {name} \N{EN DASH} {free}. Another subscription it may use had more free quota; the sessions started"
-        " on that one since its reading were counted against it."
+        "Runs on {name} \N{EN DASH} {free}, other sessions counted: {sessions}. Another subscription it may use had no"
+        " less free quota, but more sessions."
     ),
     "decision.chosen.unread": "Runs on {name} \N{EN DASH} no figure of its quota.",
     "decision.chosen.waits.used_up": "The subscription it waits on, {name}, is used up.",
@@ -2679,13 +2683,12 @@ def _said(key: str, **values: str) -> str:
 def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     """The sentence of the ordered access, branch for branch as the session's page says it (`accessText` of
     `SessionAccess.tsx`). A session that waits does not run on the subscription its order names: the sentence says
-    why it waits on it (`WAITS_ON`). One decided without a figure says so. When the
-    starts in flight decided (`in_flight`, the hub's statement), the sentence says that another subscription had more
-    free quota and why the chosen one ranked before it; else "the most" when the hub says so (`most_free`), else
-    that the session keeps its subscription. Without a chosen subscription the sentence is the one of the access
-    kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one without a name as
-    the page names it (`decision.unnamed`); a stored address of an undecodable token has its reason behind it
-    (`subaddresses.fallback_mark`), which the page does not say."""
+    why it waits on it (`WAITS_ON`). One decided without a figure says so. Every other one names the free quota and the
+    sessions the hub counted, and what of the two decided by the hub's statement: the sessions (`in_flight`), the quota
+    (`most_free`), or neither - the session keeps its subscription. Without a chosen subscription the sentence is the
+    one of the access kind (`_kind_text`). The chosen subscription is named as `list` names it (`_candidate`), one
+    without a name as the page names it (`decision.unnamed`); a stored address of an undecodable token has its reason
+    behind it (`subaddresses.fallback_mark`), which the page does not say."""
     if chosen is None:
         return _kind_text(found)
     # its address with its own name in brackets, as the page (`fullName`, owner order of 2026-12-23); a token file by
@@ -2703,7 +2706,8 @@ def access_text(found: dict[str, Any], chosen: dict[str, Any] | None) -> str:
     if chosen["net_free"] is None:
         return _said("chosen.unread", name=name)
     key = "flight" if found["in_flight"] else "most" if found["most_free"] else "kept"
-    return _said(f"chosen.{key}", name=name, free=FREE_TEXT.format(p=chosen["net_free"]))
+    free, sessions = FREE_TEXT.format(p=chosen["net_free"]), str(chosen["placements"])
+    return _said(f"chosen.{key}", name=name, free=free, sessions=sessions)
 
 
 def _kind_text(found: dict[str, Any]) -> str:

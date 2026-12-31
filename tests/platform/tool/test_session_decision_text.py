@@ -90,7 +90,7 @@ def test_the_tool_says_the_line_of_the_page_in_every_branch(tool: Tool, hub: Hub
                 name = catalog["decision.unnamed"]
                 said.add("decision.unnamed")
             free = subscriptions.FREE_TEXT.format(p=named.get("net_free"))
-            sentence = catalog[key].format(name=name, free=free)
+            sentence = catalog[key].format(name=name, free=free, sessions=named.get("placements"))
         assert case["text"] == sentence, case["name"]
         # ... and the tool says it, then the wait and the device that does not carry the choice out, as the page does
         line = [sentence]
