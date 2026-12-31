@@ -718,9 +718,9 @@ def test_an_intent_recorded_twice_is_new_only_once(owner: psycopg.Connection[Any
 
 def test_the_chains_come_from_the_core_repositories_by_name_and_by_alias() -> None:
     entries = (
-        CoreRepo(repo="Invented-Org/Named", alias=None, branches=("develop", "main"), heavy_suites=()),
-        CoreRepo(repo=None, alias="internal", branches=("main",), heavy_suites=()),
-        CoreRepo(repo="invented-org/branchless", alias=None, branches=(), heavy_suites=()),
+        CoreRepo(repo="Invented-Org/Named", alias=None, branches=("develop", "main")),
+        CoreRepo(repo=None, alias="internal", branches=("main",)),
+        CoreRepo(repo="invented-org/branchless", alias=None, branches=()),
     )
     found = REAL_CHAINS(entries)
     assert found == {"invented-org/named": Chain.of(["develop", "main"]), "alias:internal": Chain.of(["main"])}

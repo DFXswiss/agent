@@ -7,6 +7,7 @@ A continuation (section 3, the Summary's last sentence) still keeps the person o
 Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 keeps a `resuming` monitor session of an older runner whose runs on it report `ok` for at most 60 min.
 Amended (2026-12-27, #3392), section 1: the cause of a sign-in the platform could not use holds for both agent programs: `model_access_unavailable`, and `combination_unavailable` with the detail `credential` of a pinned task, when the owner holds a credential that serves the task (`agent_hub.sessions.model_kinds`).
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
+Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): a placed test run or work VM asks a device with repeated start failures last and does not leave it out.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
 - Deviates from DESIGN.md: no
@@ -426,6 +427,28 @@ smallest ID, so mostly on the device it had just failed on.
 - A runner without the feature keeps its start for 600 s, because it may run what the hub ended.
 - While the hub is unreachable, a start waits in `vm_ready` until its state is answered; a running session is not concerned.
 - The refused `vm_ready` of an ended start is still logged by the hub as a rejected transition.
+
+## Addendum (2026-12-30): a late report of a device ends no session
+
+### Finding
+- The reports of the devices (the transitions of their sessions, through the outbox of each device) reached the hub minutes late on every reporting device.
+- The watchdog of section 2 counted the age of a state by the hub's clock from the last report it held, so sessions that had started and worked on their device looked stuck in `requested` or `vm_ready`.
+- It ended them `failed`/`stalled`, one of them minutes after the hub had carried out an operation of that very session, and each end started one more session on the loaded devices.
+
+### Decision
+- **A session that works is not stalled** (`watchdog.worked_since`): an operation reaches the hub directly, not through the outbox.
+  An operation the session requested since its state began moves the age of the start chain and of `resuming` to that operation, at the hub's own time at the latest; `stopping` and the waiting states are judged as before.
+- **A state is judged only as far as the device's reports reach** (`watchdog.report_lag`, `judged_since`): the delay of a device is the hub's time less the device's time of the newest transition it reported for one of its open sessions.
+  Up to 10 s a report is on time; the delay counts 30 min at most (`LAG_CAP_SECONDS`) and only from a report the hub received within the last 20 min (`LAG_FRESH_SECONDS`).
+- The delay moves the age of `requested` and `vm_ready`, which the hub counts from a moment the device acts on at once, and of a state an operation moved; a state between two reports of the device is late at both ends alike and keeps its age.
+- Both hold for the early placement on another device (`PLACE_SECONDS`) and for the maximum (`MAX_SECONDS`) alike.
+- The delay moves the time a prompt may wait undelivered for a waiting main session too (`PROMPT_SECONDS`, `watchdog.lost_prompt`): the report of `working` that shows the delivery is a transition of the device.
+  A `stopping` the hub begins itself is not corrected: it ends `stopped`, and nothing is started again after it.
+
+### Consequences
+- A start that really hangs on a device whose reports are late is placed again or ended later by the delay, 30 min at most; on a device that reports on time or not at all, nothing changes.
+- The runner's mode driver records an operation for a task's main session at a change of a working mode; it moves the limit of a hung start once by its length.
+- The evidence is read before the locks of the watchdog and compared under them; no statement was added under the audit lock.
 
 ## Alternatives
 - **Restart inside the failed session** (a new start of the same session ID): a failed session is final (ADR-013) and

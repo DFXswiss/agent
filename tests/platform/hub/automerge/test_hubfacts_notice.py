@@ -96,6 +96,8 @@ class Edited(Answers):
         self.whole: list[bool] = []
 
     async def fresh(self, path: str, params: Any = None, *, whole: bool = False) -> Any:
+        if world.REF in path:  # the tip of the base branch (`hubfacts._tip`), no read of the pull request
+            return await self.get(path)
         self.fresh_reads += 1
         self.whole.append(whole)
         return {**(await self.get(path)), **self.change}
@@ -207,6 +209,26 @@ def test_a_build_that_judged_nothing_takes_the_deliveries_for_its_last_read(rule
     first = world.finished(world.OTHER).answers[f"/repos/{world.OTHER}/pulls/{NUMBER}"]
     app = app_build(world.OTHER, first, {**first, "body": "edited"}, ())
     assert app.calls.count(f"/repos/{world.OTHER}/pulls/{NUMBER}") == 1
+
+
+def test_the_tip_of_the_base_is_asked_of_github_twice_and_never_shared(rules: world.JudgedRules) -> None:
+    """The real `AppRead`: a build of a repository whose light checks the platform runs asks for the tip of its base at
+    first and at its last read (`hubfacts._tip`), and notes neither as a read it stands on, since the definition read at
+    that SHA stands on the base's proven tip (`_covers`). Any other repository asks for none."""
+    first = world.finished().answers[f"/repos/{world.JUDGED}/pulls/{NUMBER}"]
+    app = app_build(world.JUDGED, first, first, world.NOTICING)
+    ref = f"/repos/{world.JUDGED}{world.REF}develop"
+    assert app.calls.count(ref) == 2
+    read = hubfacts.AppRead(app, lambda: NOW)  # type: ignore[arg-type]
+    noted: dict[hubfacts.Ask, None] = {}
+    token = hubfacts.ASKS.set(noted)
+    try:
+        assert asyncio.run(hubfacts._tip(read, world.JUDGED, "develop")) == world.TIP
+    finally:
+        hubfacts.ASKS.reset(token)
+    assert noted == {}
+    other = world.finished(world.OTHER).answers[f"/repos/{world.OTHER}/pulls/{NUMBER}"]
+    assert not [path for path in app_build(world.OTHER, other, other, ()).calls if world.REF in path]
 
 
 def test_the_last_read_asks_github_only_where_the_build_judged_the_text(rules: world.JudgedRules) -> None:

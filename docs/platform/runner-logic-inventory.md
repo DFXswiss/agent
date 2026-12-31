@@ -2482,7 +2482,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, retry-policy
   - Where: `src/agent_runner/ci/area.py` `Area.check` (386-413), `Area._prune` (371); `src/agent_runner/ci/controller.py` `Controller._follow` (852)
-  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by its part `heavy` (after a runner restart) or by a person's new command.
+  - Decides: a second request with the same key joins a check for 3600 s unless it was superseded or stopped (EE-04); after a runner restart the next runner takes every check up, and one that did not outlive it ends `error runner_restarted`; a light check runs again only by the hub's `ci_retry` schedule, a heavy one only by a person's new command (the hub sends no `heavy` part any more, ADR-1929).
   - Package: WP-20
 - ID: MQ-12
   - Risk: medium
@@ -4228,7 +4228,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule, measure-decide, threshold
   - Where: `src/agent_runner/sync/push.py` `Pusher._rate_limit` (328), `hedge_after` (460), `_may_hedge` (468), `_post` (473), `run` (614)
-  - Decides: batch size, one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
+  - Decides: batch size (after a push the hub stored in part, four times what it stored), one push per 100 ms start to start, and that an unanswered push is sent once more after three times the median answer time of the last 16 pushes.
   - Package: -
 - ID: CT-28
   - Risk: low

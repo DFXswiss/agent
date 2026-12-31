@@ -32,12 +32,12 @@ The mission text, the repository list and the standing instructions of a user ar
 - Before: complete; both reads take a branch as `ref`, so they answer the runs of `develop` and `staging`.
 - Closed by: nothing to close.
 
-### D4: Missing heavy suites on develop, staging and main
+### D4: Red, missing or old rows of the heavy runs on develop
 
-- Duty: start a missing heavy suite where the user's standing instructions allow it, one heavy run at a time.
-- Needs: `op github.get_checks`, `tool workflow-run start`
-- Before: no start of a workflow on these branches; only the heavy checks of a pull request, with `pr ci-start`.
-- Closed by: an action the hub carries out from a reviewed list, for the user's local agents alike.
+- Duty: read the verdict on the rows and wake the responsible task, or create one that repairs or renews the row; never start a heavy suite in the CI ([ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)).
+- Needs: `op github.get_checks`, `tool task prompt`, `tool task create`
+- Before: a missing heavy suite was started on `develop`, `staging` and `main` with `workflow-run start`.
+- Closed by: the hub's nightly measuring run, which renews the rows of `develop` ([ADR-2852](adr/2852-the-hub-measures-develop-every-night.md)).
 
 ### D5: Questions of tasks
 

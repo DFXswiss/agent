@@ -29,8 +29,8 @@ from tests.platform.hub.measured import measured
 ORG = "01a2742e-0000-7000-8000-0000000000aa"
 OTHER_ORG = "01a2742e-0000-7000-8000-0000000000bb"
 USER = "01a2742e-0000-7000-8000-0000000000cc"
-AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"), ())
-API = CoreRepo(None, "api", ("develop", "main"), ())
+AGENT = CoreRepo("DFXswiss/Agent", None, ("develop", "staging", "main"))
+API = CoreRepo(None, "api", ("develop", "main"))
 ALIASES: Mapping[str, str] = MappingProxyType({"api": "example-org/backend"})
 
 
@@ -80,7 +80,7 @@ def test_the_settings_repositories_that_the_file_does_not_take_are_read_without_
 def test_a_repository_that_moves_between_the_file_and_the_setting_keeps_its_row(
     writer: psycopg.Connection[Any],
 ) -> None:
-    docs = CoreRepo("example-org/docs", None, ("main",), ())
+    docs = CoreRepo("example-org/docs", None, ("main",))
     write(writer, ["example-org/docs"])
     [(first,)] = writer.execute("SELECT id FROM hub.core_repo WHERE full_name = 'example-org/docs'").fetchall()
     write(writer, ["example-org/docs"], at=1, entries=(AGENT, API, docs))
@@ -103,8 +103,8 @@ def test_a_repository_that_moves_between_the_file_and_the_setting_keeps_its_row(
 def test_the_entries_of_the_setting_are_taken_once_in_its_order() -> None:
     wanted = sync.targets((AGENT, API), ALIASES)
     assert sync.overview_entries(["B/x", "a/Y", "b/X", "dfxswiss/agent", "example-org/BACKEND"], wanted) == [
-        CoreRepo("b/x", None, (), ()),
-        CoreRepo("a/y", None, (), ()),
+        CoreRepo("b/x", None, ()),
+        CoreRepo("a/y", None, ()),
     ]
 
 
