@@ -74,8 +74,8 @@ MISMATCH = "constraints_mismatch"
 INVALID = "settings_invalid"
 CURRENT, STALE, DISPUTED, NONE_KEPT = "current", "stale", "disputed", "unpublished"
 KEPT_STATES = (CURRENT, STALE, DISPUTED, NONE_KEPT)
-"""The hub's states of a workgroup's merge constraints: those of the newest settings event; of an older one; contested
-for that event, so never set again for it; none kept."""
+"""The hub's states of a workgroup's merge constraints: those of the newest settings event; of an older one, or none
+although settings are stored; contested for their event, so never set again for it; none, and no settings stored."""
 PUBLISH_RETRIES = 3
 """How often a publication is repeated after a failure that may pass (`_may_pass`)."""
 PUBLISH_BACKOFF_CAP_S = 8.0
@@ -291,27 +291,31 @@ def publish_constraints(account: Account, shown: dict[str, Any]) -> dict[str, An
 
 
 def _kept_state(answer: dict[str, Any]) -> str | None:
-    """The state the hub names, else (a hub from before the field) the one its other fields say; None for an answer that
-    says neither. Constraints of an older event count as stale also when they were disputed: publishing the newest ones
-    replaces them."""
-    named, kept = answer.get("state"), answer.get("constraints")
+    """The state the hub names, else (a hub from before the field) the one its other fields say, by the rule of the web
+    client (`parseConstraints`); None for an answer that says neither."""
+    named, kept, newest = answer.get("state"), answer.get("constraints"), answer.get("newest_seq")
     if named in KEPT_STATES:
         return str(named)
-    if not isinstance(kept, dict):
-        return NONE_KEPT if "constraints" in answer and kept is None else None
-    if kept.get("current") is not True:
-        return STALE
-    return CURRENT if kept.get("disputed") is False else DISPUTED
+    if "constraints" not in answer or not _count(newest):
+        return None
+    if kept is None:
+        return NONE_KEPT if newest == 0 else STALE
+    if not isinstance(kept, dict) or not _count(kept.get("scope_seq")):
+        return None
+    if kept.get("disputed") is True:
+        return DISPUTED
+    return CURRENT if kept["scope_seq"] == newest else STALE
 
 
-def constraints_state(account: Account, wg: str) -> dict[str, Any]:
+def constraints_state(account: Account, wg: str, *, needed: bool = False) -> dict[str, Any]:
     """`{state, scope_seq, newest_seq}` of the merge constraints the hub keeps (`KEPT_STATES`; the settings event they
     are of, null for none, and the newest one), with the `next` step while the state is not `current`. One request, and
-    it never fails the read it belongs to: `state` is null with the `reason` when the hub does not say."""
+    it never fails the read it belongs to: `state` is null with the `reason` when the hub does not say. With `needed`
+    a failure that may pass (`_may_pass`) is raised: the caller's success depends on the state."""
     try:
         answer = account.call("GET", _constraints_path(wg))
     except PlatformError as error:
-        if error.code != "hub_refused" and not unanswered(error):
+        if (error.code != "hub_refused" and not unanswered(error)) or (needed and _may_pass(error)):
             raise
         return {"state": None, "reason": refusal_reason(error)}
     state = _kept_state(answer)
@@ -393,8 +397,9 @@ def repos_list(account: Account, wg: str) -> dict[str, Any]:
 
 def _unchanged(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
     """The answer of a change that changes nothing. It may be the repetition of a command whose save was stored and not
-    published, so it is no success while the constraints of a stored event are not published."""
-    kept = constraints_state(account, shown["wg_id"])
+    published, so it is no success while the constraints of a stored event are not published, nor while the hub cannot
+    be asked for their state."""
+    kept = constraints_state(account, shown["wg_id"], needed=shown["seq"] > 0)
     if shown["seq"] > 0 and kept["state"] in (STALE, DISPUTED, NONE_KEPT):
         reason = MISMATCH if kept["state"] == DISPUTED else kept["state"]
         raise unpublished(shown, reason, changed=False)

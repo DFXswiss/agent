@@ -681,10 +681,15 @@ def test_the_read_shows_the_state_of_the_kept_constraints(
     found = shown()
     assert found["state"] == "disputed"
     assert SAVE_AGAIN in found["next"]
+    kept.rows[wg]["disputed"] = False
     own_event(hub, account, wg, wgsettings.DEFAULTS)
     found = shown()
     assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("stale", seq, seq + 1)
     assert PUBLISH in found["next"]
+    # nothing kept although settings are stored
+    del kept.rows[wg]
+    found = shown()
+    assert (found["state"], found["scope_seq"], found["newest_seq"]) == ("stale", None, seq + 1)
 
 
 def test_the_read_never_fails_for_the_state(
@@ -693,6 +698,7 @@ def test_the_read_never_fails_for_the_state(
     answers: list[tuple[tuple[int, Any], str]] = [
         ((404, {"error": "not_found"}), "not_found"),
         ((200, {"newest_seq": 1}), "response_invalid"),
+        ((200, {"constraints": None}), "response_invalid"),
         ((200, {"constraints": "x", "newest_seq": 1}), "response_invalid"),
     ]
     for answer, reason in answers:
@@ -719,6 +725,9 @@ def test_the_read_never_fails_for_the_state(
     monkeypatch.setattr(Account, "call", failing("hub_unreachable"))
     shown = tool.run("wg", "settings", "--wg", listed)[1]
     assert shown["merge_constraints"] == {"state": None, "reason": "hub_unreachable"}
+    # but a change of nothing may repeat a save that was not published: without the state it is no success
+    code, failed = tool.run("repos", "allow", "--wg", listed, "--repo", "acme/app")
+    assert (code, failed["error"]) == (1, "hub_unreachable")
     # a revoked agent is no missing state
     monkeypatch.setattr(Account, "call", failing("agent_revoked"))
     assert tool.run("wg", "settings", "--wg", listed)[1]["error"] == "agent_revoked"

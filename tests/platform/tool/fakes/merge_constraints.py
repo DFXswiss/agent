@@ -54,10 +54,10 @@ def _conflict(reason: str) -> tuple[int, Json]:
 
 def _state(row: Json | None, seq: int) -> str:
     if row is None:
-        return "unpublished"
-    if row["scope_seq"] != seq:
-        return "stale"
-    return "disputed" if row["disputed"] else "current"
+        return "stale" if seq else "unpublished"
+    if row["disputed"]:
+        return "disputed"
+    return "current" if row["scope_seq"] == seq else "stale"
 
 
 def install(hub: HubFake) -> None:
