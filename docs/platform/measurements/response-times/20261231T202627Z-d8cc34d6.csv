@@ -1,3 +1,2 @@
-d8cc34d6,2026-12-31T21:32:03.807Z,0.3,,GET /o/{org}/t/{task}/ci/waiting
-d8cc34d6,2026-12-31T21:32:00.011Z,7.8,,GET /v1/tasks/{task}/ci-runs
-d8cc34d6,2026-12-31T21:32:08.109Z,2.3,,POST /v1/device/ci-placements/report
+d8cc34d6,2026-12-31T20:22:27.899Z,8.6,,GET /v1/tasks/{task}/ci-runs
+d8cc34d6,2026-12-31T20:22:35.091Z,4.2,,POST /v1/device/ci-placements/report

@@ -542,8 +542,8 @@ function OneRun({
     waiting.reload();
   };
   // no event tells of a run before a device has one of its checks: while they all wait, the card above says so, and
-  // until that list was read the run is not called unknown
-  const waits = waiting.rows !== null && waiting.rows.length > 0;
+  // until that list was read, also after a failed read, the run is not called unknown
+  const waits = waiting.rows === null ? waiting.code !== null : waiting.rows.length > 0;
   const unasked = waiting.rows === null && waiting.code === null;
   const nothing: Load = load.status === 'ready' && unasked ? { status: 'loading', code: null } : load;
   return (

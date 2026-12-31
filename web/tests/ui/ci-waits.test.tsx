@@ -146,6 +146,9 @@ describe('the checks that wait for a device', () => {
       return list([{ ...lint, run: OTHER }]);
     }, `?tab=ci&run=${OTHER}`);
     expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
+    // the run may be one whose checks all wait, so it is not called unknown
+    await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
+    expect(screen.queryByTestId('ci.empty')).toBeNull();
     fail = false;
     fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(entries()).toEqual([[OTHER, 'room', 'lint (2 CPU)']]));
