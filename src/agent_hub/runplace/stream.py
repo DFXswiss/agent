@@ -477,9 +477,9 @@ def admitted(
     recorded `source` (role `source`) or `target` (role `target`) - one device that is both may join as either, each
     role once (`Channels` refuses a second end of a role); the phase is open - the workspace while the attempt is placed
     or accepted, the result while it runs or within `store.RESULT_KEEP` after it ended after its start; and a live
-    attempt's lease has not run out. With `renewing` (a stream on the relay that goes on, ADR-4674) the result stays open
-    `STREAM_SECONDS` longer, as long as a stream that began in time lasts on the device sockets. One or two statements
-    over the primary key. The phase `calls` belongs to a placed
+    attempt's lease has not run out. With `renewing` (a stream on the relay that goes on, ADR-4674) the result stays
+    open `STREAM_SECONDS` longer, as a stream that began in time lasts on the device sockets. One or two statements over
+    the primary key. The phase `calls` belongs to a placed
     work VM (`agent_hub.workplace.stream.admitted`), never to a run."""
     if role not in ROLES or phase not in PHASES or phase == CALLS:
         raise HubError("not_found")

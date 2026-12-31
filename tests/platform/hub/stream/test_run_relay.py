@@ -202,14 +202,14 @@ def test_with_the_switch_off_a_renewal_of_calls_is_refused_and_the_socket_stays(
     enabled = type(features).enabled
     monkeypatch.setattr(type(features), "enabled", lambda self, name: name != WORK_VM_ANYWHERE and enabled(self, name))
     for _ in range(2):
-        socket.send(json.dumps({"type": "run.renew", "placement": placement, "phase": "calls", "role": "source"}))
+        _send(socket, "run.renew", placement, "source", phase="calls")
         assert _next(socket)["reason"] == "not_found"
 
 
 def test_a_result_that_goes_on_is_renewed_an_hour_longer_than_one_opens(monkeypatch: pytest.MonkeyPatch) -> None:
     now = datetime.now(UTC)
     device, placement = UUID(int=1), UUID(int=2)
-    attempt = SimpleNamespace(id=placement, source=device, target=UUID(int=3), state="ended", expires_at=now)
+    attempt: Any = SimpleNamespace(id=placement, source=device, target=UUID(int=3), state="ended", expires_at=now)
     monkeypatch.setattr(store, "of_target_or_source", lambda *_: attempt)
     ended = now - store.RESULT_KEEP - timedelta(minutes=5)
     monkeypatch.setattr(store, "ended_within", lambda _, __, at: ended > at - store.RESULT_KEEP)

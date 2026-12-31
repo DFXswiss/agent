@@ -35,9 +35,9 @@ still sends on it breaks at once and never follows the `run.open` of the next en
 `run.relay {url, ticket}`: the end opens its own connection to the relay process of the hub
 (`agent_runner.runplace.relay`), and its pairing, fragments and credit pass there, under the same rules. The device
 socket carries nothing of it but the renewal: each end asks with `run.renew` for a fresh ticket every `RENEW_SECONDS`,
-and the source tells the hub how the stream ended (`run.ended`; once the device socket is back, when it is away). So such a stream goes on while the
-device socket is away for less than its ticket lasts. A relay that cannot be reached breaks the end like any other
-failure, and the caller begins again; there is no silent second way.
+and the source tells the hub how the stream ended (`run.ended`; once the device socket is back, when it is away). So
+such a stream goes on while the device socket is away for less than its ticket lasts. A relay that cannot be reached
+breaks the end like any other failure, and the caller begins again; there is no silent second way.
 """
 
 from __future__ import annotations
