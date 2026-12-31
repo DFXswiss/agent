@@ -146,17 +146,17 @@ _NAMED = (
     "(SELECT "
     + _kept(_words(), _NAMED_AT, _NAMED_SINCE)
     + f" || jsonb_build_object('{FRAME}', n.at, '{BACK}', n.back, '{WHOLE}', n.whole, '{UNSTEADY}', n.unsteady,"
-    f" '{BEFORE}', "
-    + _kept(f"(reported_states -> '{BEFORE}')", _NAMED_AT, _NAMED_SINCE)
-    + ") FROM (SELECT r.at,"
+    f" '{BEFORE}', " + _kept(f"(reported_states -> '{BEFORE}')", _NAMED_AT, _NAMED_SINCE) + ") FROM (SELECT r.at,"
     f" CASE WHEN r.at - r.back < {APART_SECONDS} THEN r.back ELSE r.at END AS back,"
     f" CASE WHEN r.at - r.back >= {APART_SECONDS} THEN r.back ELSE r.whole END AS whole,"
     f" CASE WHEN r.at - r.back >= {APART_SECONDS} THEN r.at ELSE COALESCE(r.unsteady, r.at) END AS unsteady"
     f" FROM (SELECT %s::float8 AS at, (reported_states ->> '{BACK}')::float8 AS back,"
-    f" (reported_states ->> '{WHOLE}')::float8 AS whole, (reported_states ->> '{UNSTEADY}')::float8 AS unsteady) r) n)"
+    f" (reported_states ->> '{WHOLE}')::float8 AS whole, (reported_states ->> '{UNSTEADY}')::float8 AS unsteady"
+    " OFFSET 0) r OFFSET 0) n)"
 )
 """What a frame leaves in `reported_states`: the sessions no complete heartbeat left out, of the present connection and
-from before it, and the four times beside them."""
+from before it, and the four times beside them. `OFFSET 0` keeps the planner from merging the two inner queries into the
+outer one: it would unpack the whole column again for every entry it compares with `whole`."""
 _MOVED = (
     f"jsonb_build_object('{FRAME}', p.reported_states -> '{FRAME}', '{BACK}', NULL,"
     f" '{WHOLE}', p.reported_states -> '{WHOLE}', '{UNSTEADY}', CASE WHEN p.last_heartbeat_at > %s"
