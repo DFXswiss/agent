@@ -162,6 +162,26 @@ describe('the section', () => {
     expect(await screen.findByTestId('acts.offered')).toBeVisible();
   });
 
+  it('is tried again by the timer when the read of the live frame after a 404 failed', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let answer = (): unknown => {
+      throw new HubError('not_found', 404);
+    };
+    const t = await shown(() => answer());
+    await waitFor(() => expect(t.client.of(pullsRoute(t))).toHaveLength(1));
+    await act(async () => undefined);
+    answer = () => {
+      throw new HubError('unavailable', 503);
+    };
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(reads(t)).toBe(2));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('acts')).toBeNull();
+    answer = () => actsPage();
+    await act(async () => vi.advanceTimersByTimeAsync(EVERY_MS));
+    expect(await screen.findByTestId('acts.offered')).toBeVisible();
+  });
+
   it('keeps the newest answer when an older one arrives late or its request for a read does', async () => {
     const none = () => {
       throw new HubError('not_found', 404);
