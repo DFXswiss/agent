@@ -14,8 +14,8 @@ from agent_hub.db.pool import open_pool
 from agent_hub.jobs.turns import HOLDING_MS, PASS_WAIT_MS, WAITS_MS
 
 PASS_S = 4.5
-"""The longest pass of a job while the lock is held all the time: its steps with long waits take less than `PASS_WAIT_MS`
-and one longest wait of `WAITS_MS`, and the rest is the work of the pass and of the test."""
+"""The longest pass of a job while the lock is held all the time: its steps with long waits take less than
+`PASS_WAIT_MS` and one longest wait of `WAITS_MS`, and the rest is the work of the pass and of the test."""
 assert (PASS_WAIT_MS + max(WAITS_MS)) / 1000 < PASS_S
 TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
 WRITERS, WRITE_S = 8, 0.08
