@@ -595,12 +595,16 @@ def test_only_the_named_row_gets_the_id_of_today(
 
 
 def test_every_renumbered_migration_names_a_file_of_the_package() -> None:
+    """The checksum is that of the file of today with its old stem in the first line: the text itself did not change."""
     stems = {migration.stem for migration in load_migrations()}
+    files = Path(migrate.__file__).parent / "migrations"
     for old, checksum, today in migrate.RENUMBERED:
         assert today in stems
         assert old not in stems
         assert old.split("_", 1)[1] == today.split("_", 1)[1]
-        assert len(checksum) == 64
+        head, rest = (files / f"{today}.sql").read_bytes().split(b"\n", 1)
+        applied = b"\n".join((head.replace(today.encode(), old.encode()), rest))
+        assert hashlib.sha256(applied).hexdigest() == checksum
 
 
 def test_a_file_outside_a_transaction_another_run_applied_meanwhile_is_not_run_again(

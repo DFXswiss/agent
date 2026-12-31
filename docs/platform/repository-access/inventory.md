@@ -813,6 +813,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.
   Every member of the organization sees their names and titles until the filter of Part 3 applies to them as to the core repositories.
+  Since [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) they also hold the pull requests the platform created in any further repository, whose name every member sees with the reason why the hub cannot read it.
 - `hub.covered_pull_shown` (ADR-4518): what the page shows of these pull requests, worked out by the hub as `hub.core_pull_shown`; the filter of Part 3 comes before it.
 - `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause` ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)): bound to a listed branch of a core repository, for display only; they follow `hub.core_branch`.
 - `hub.core_branch_rule` (ADR-4679): a rule per repository by its name, for one organization or, without one, for every organization that lists the repository.

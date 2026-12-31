@@ -8,7 +8,8 @@ pointers, and a new task is stored and answered without a combination: it runs a
 before. While it is on (the test hub's own state) the same requests take the combination.
 
 Either way the row of every task names its agent program (`agent_program`, contracts/changes/TASK-AGENT-PROGRAM.md):
-the one of its combination, else the one the hub's placement derives for a task without one.
+the one of its combination, else the one the hub's placement derives for a task without one. The hub stores it with
+the task (`hub.task.agent_program`) and reads it from there.
 """
 
 from __future__ import annotations
@@ -78,6 +79,9 @@ def test_off_nothing_of_the_combinations_exists(desk: Desk) -> None:
     with storing(desk.hub.pool) as connection:
         placed = sessionvms.program_of(connection, task)
     assert _programs(desk, task) == [placed] * 3
+    # and it is stored with the task, which got no combination for it (migration 20261231053644_task_agent_program)
+    assert desk.rows("SELECT agent_program FROM hub.task WHERE id = %s", task) == [(placed,)]
+    assert desk.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
 
 
 def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
@@ -90,4 +94,6 @@ def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
     assert created.status_code == 200, created.text
     assert created.json()["task"]["combination"] == {**CODEX, "model_id": None}
     # every answer with the task's row names the program of its combination
-    assert _programs(desk, created.json()["task"]["task_id"]) == [CODEX["agent_program"]] * 3
+    task = created.json()["task"]["task_id"]
+    assert _programs(desk, task) == [CODEX["agent_program"]] * 3
+    assert desk.rows("SELECT agent_program FROM hub.task WHERE id = %s", task) == [(CODEX["agent_program"],)]
