@@ -31,6 +31,7 @@ from agent_hub.mergepolicy.kept import told
 from agent_hub.merging import executor, policy
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import requests as merge_requests
+from agent_hub.merging.github_writer import WriterError
 from tests.platform.hub import installation
 from tests.platform.hub.automerge.support import NUMBER
 from tests.platform.hub.automerge.test_decision import (
@@ -209,6 +210,56 @@ def test_an_end_without_an_answer_of_github_never_stops_the_link(checkpoints: Ch
         )
         assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
     assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == merge_requests_rounds() + 1
+
+
+class Outage(Writer):
+    """GitHub during an outage: a write gets no clear answer (`answer` `unclear`), then `unread` reads whether it merged
+    fail, and the next read is answered: not merged."""
+
+    unread = 0
+
+    def merged_at(self, request: policy.Pinned) -> str | None:
+        if self.unread:
+            self.unread -= 1
+            raise WriterError("timeout")
+        return super().merged_at(request)
+
+
+def outlast(checkpoints: Checkpoints, engine: Engine, writer: Outage) -> tuple[Any, ...]:
+    """The live request through the mixed sequence of an outage (follow-up of #4697): a write that timed out, two reads
+    that failed and one that shows no merge, each once its wait ended; its state, reason and attempts. One write, and
+    never more than `executor.MAX_ATTEMPTS` attempts."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    [(ident,)] = desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
+    found = []
+    writes = len(writer.calls)
+    writer.unread = 2
+    for minutes in (0, 1, 2, 4):
+        hub.clock.advance(60 * minutes + 1)
+        assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 1
+        [row] = desk.rows("SELECT state, reason, attempts FROM hub.merge_request WHERE id = %s", ident)
+        found.append(tuple(row))
+    assert found[:3] == [("queued", "unclear", 1), ("queued", "read_failed", 2), ("queued", "read_failed", 3)]
+    assert len(writer.calls) == writes + 1  # never written again blindly
+    assert executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer) == 0  # ended: no further attempt
+    return found[-1]
+
+
+def test_a_write_and_reads_that_failed_never_count_against_the_link(checkpoints: Checkpoints) -> None:
+    """Follow-up of #4697: every cause of the end passes by itself - the write timed out, two reads failed -, and the
+    last read shows no merge. Red before: the request ended `attempts_exhausted`, which counted against the head, and
+    the third one stopped the link for good."""
+    engine, writer = Engine(), Outage(answer="unclear")
+    merging_policy_configure(engine)
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    for _ in range(merge_requests_rounds()):
+        assert outlast(checkpoints, engine, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
+        assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+        assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
     assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == merge_requests_rounds() + 1
 
 

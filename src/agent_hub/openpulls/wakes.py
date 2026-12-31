@@ -1,0 +1,390 @@
+"""Whether a wake of the guard helps, what it names, and how often it is given (ADR-1517 section 10).
+
+**The next step** (`known`). The hub already works out who acts next on every open pull request and stores it every few
+seconds (`hub.core_pull_shown`, `agent_hub.coordinator.nextstore`). The guard reads that row by its key instead of
+deciding again, and only where it still describes the pull request: the time of the newest change it was worked out from
+is the one the pull request has now. While the row is outdated the guard orders nothing (`Known.outdated`), for at most
+`store.GUARD_AFTER` since its passes see no present row: then, and without any row, nothing is known, and the guard
+orders as it did before, with the general text. Beside it the guard reads two facts of exactly the head that the row
+does not name: the state of the rows of its heavy runs (`agent_hub.automerge.rules.checks.ROWS`) and when its oldest
+unfinished check run began.
+
+**Its name** (`step`): one word of `STEPS`, the first open fact in the order the work has. What needs a new head comes
+first, since that head needs everything after it again; then Review 1, the light checks, the heavy runs, their rows and
+Review 2, as the repository's rules order them. The order keeps the word (`hub.core_pull_order.next_step`), the notice
+says it in words (`agent_hub.notices.pull.NEXT`).
+
+**Who has it** (`holder`): `PERSON` when only a person can take it - the merge of a release into `main`, the merge of a
+head no rule lets the hub merge - and `RUNS` while something runs for the pull request or the hub leads it: an
+operation, a review, a merge in the queue, or a result the next step itself waits for (`_AWAITED`): the start of the
+light checks, their results, the hub's judgement of its rows, GitHub's merge state. A session can do nothing about the
+first, and is not disturbed for the second (KONZEPT E-106: a wait is no work). What runs longer than
+`store.REPEAT_AFTER` counts as lost (`began`).
+
+**Since when it runs** (`seen`). A check run says when it began. Every other wait is dated by the guard itself: the row
+`hub.core_pull_wait` of the pull request keeps the head, what is awaited there (`awaited`) and when a pass first saw
+exactly that. Only another head or another awaited thing moves that time, and a wait that ended and comes back starts
+anew. Every pass asks for it, also while the task works or its turn just ended. No other time of the hub serves: a push
+to the base moves the newest change of the pull request (`hub.core_pull.changed_at`) and the times of the field `work`
+that come from it, and the task's last turn says nothing of a step that began just now. Since every push to the base
+also sends a finished head back to GitHub's merge state, the end of the work - that state, Ready and the merge by the
+hub - is one wait (`_END`).
+
+**Review 2 of another model** (`Known.again`; `store.review2_due`). Such a head has a Review 2 the merge refuses for its
+model, so its missing step is `review2_missing`. What comes before Review 2 (`BEFORE_REVIEW2`) is still named first.
+
+**Whose** (`store.Pull.own`). All of this holds only for pull requests the platform's App opened, or the confirmed own
+GitHub account of a merge owner of the organization (`agent_hub.automerge.owners.AUTHOR`, the audited setting
+`hub.org_merge_owner`). One of any other author keeps the rules it had: a notice or start every `store.REPEAT_AFTER`,
+with the general text and no limit.
+
+**How often** (`given`). A state is the open step of a pull request since the task last got somewhere: since the newest
+input of a person to the task, or since the task last pushed work of its own (`_progress`), whichever is later. A head
+somebody else moved, a rebase, and a push that brings nothing but a merge of the base start no new state: they change
+nothing of the open step. A rebase moves the branch itself, so a push after it is work, and so is a push after a merge
+of the base once the task made more than the one commit of that merge since its head before. The guard gives `MAX_WAKES`
+wakes per state, and `MAX_TOTAL` over all steps since that time, so steps that take turns do not wake the task for ever.
+A notice counts once a session got it; one no device took woke nobody. Then the guard records the order `limit` once,
+with the step nobody took. While that is the newest order of the pull request, the attention record of the idle task is
+`blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
+
+**A silent device** (`silent`). A notice the device of the session did not take says nothing about the agent, so it is
+no `limit`: the guard records the order `unheard` once per silence, with the time the silence began (`silent_since`),
+and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
+silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
+head: a head somebody else moves does not make the device less silent), the end of the session's own wait and the end of
+its last turn (`turn_ended`). It ends once the session works again or the notice was handed; a device that is silent
+again after such a turn is recorded again. The record shows only an order of the present head.
+
+This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.automerge.rules import checks
+from agent_hub.dfx_app import display
+from agent_hub.pulls.unchanged import unchanged
+
+Connection = psycopg.Connection[Any]
+MAX_WAKES = 2
+"""The wakes of one state (module docstring), as many as the supervision's (`agent_hub.supervision.rules.MAX_WAKES`)."""
+MAX_TOTAL = 6
+"""The wakes of a task for one pull request over all of its steps until it gets somewhere (module docstring)."""
+LIMIT, UNHEARD = "limit", "unheard"
+"""The kinds of the orders that record that the wakes of a state are used up, and that no device took a notice."""
+WORK = ("created", "pushed")
+"""The roles of a task's link that bring work of its own to the pull request."""
+MERGED = "resolved_conflicts"
+BASE_TAKEN = (MERGED, "rebased")
+"""The roles that only take the base in: `github.merge_base`, whose merge a push publishes, and `github.rebase`, which
+moves the branch itself."""
+PERSON, RUNS = "person", "runs"
+NO_CHANGE, MERGE = "no_change", "merge"
+HEAVY_RUNS, HEAVY_ROWS = "heavy_runs", "heavy_rows"
+"""The steps `agent_hub.pulls.shown.BLOCKERS` has no word for: a due heavy run has no row yet, and the rows of the heavy
+runs do not pass."""
+_CHECKS_RED, _CHECKS_NONE, _CHECKS_RUNNING = "checks_red", "checks_none", "checks_running"
+_MERGE_STATE = "merge_state"
+_REVIEW2, _REVIEW2_DEFECTS = "review2_missing", "review2_defects"
+_ORDER = (
+    "superseded",
+    "conflict",
+    "review1_defects",
+    _REVIEW2_DEFECTS,
+    _CHECKS_RED,
+    "review1_missing",
+    _CHECKS_NONE,
+    _CHECKS_RUNNING,
+    HEAVY_RUNS,
+    HEAVY_ROWS,
+    _REVIEW2,
+    _MERGE_STATE,
+    "draft",
+    "release",
+)
+"""The open facts in the order in which they are worked on (module docstring)."""
+STEPS = (NO_CHANGE, *_ORDER, MERGE)
+"""Every word of `hub.core_pull_order.next_step`: a head without a change, the first open fact, or the merge itself."""
+BEFORE_REVIEW2 = frozenset(STEPS[: STEPS.index(_REVIEW2)])
+"""The steps that come before Review 2, so a notice that asks for a new one names them first."""
+_RUNNING = ("running", "ordered", "waiting")
+"""The kinds of the field `work` behind which something runs (`agent_hub.coordinator.nextstep.KINDS`)."""
+_AWAITED = (_CHECKS_NONE, _CHECKS_RUNNING, _MERGE_STATE)
+"""The steps that are a wait for a result, whatever the field `work` says; the light checks start by themselves."""
+_END = frozenset(STEPS[STEPS.index(_MERGE_STATE) :])
+"""The steps after the last work on the head, whose waits are one (module docstring, "Since when it runs")."""
+
+
+@dataclass(frozen=True)
+class Known:
+    """The stored next step of an open pull request (module docstring)."""
+
+    actor: str
+    """Who acts next (`agent_hub.pulls.shown.NEXT`)."""
+    kind: str
+    """The kind of its field `work`."""
+    blockers: Sequence[str] = ()
+    unchanged: bool = False
+    """The head adds nothing to its base."""
+    rows: str | None = None
+    """The state of the rows of the heavy runs of exactly the head (`checks.rows_state`), None without kept facts."""
+    light_red: bool = True
+    """A check of the head beside the one of those rows failed (`checks.LIGHT_ALONE`); true where nobody says so."""
+    running_since: datetime | None = None
+    """When the oldest check run of the head that has not ended began, None without one that names its start."""
+    by: str | None = None
+    """The ID of the session or operation its field `work` names, None where the hub, GitHub or nobody has the step."""
+    waited: datetime | None = None
+    """When a pass of the guard first saw what the next step waits for now (`seen`), None while nothing is awaited."""
+    outdated: datetime | None = None
+    """Since when the passes of the guard see no present row of it (`seen`), None while the row is present."""
+    again: bool = False
+    """The merge refuses the head's Review 2 for its model (`agent_hub.openpulls.store.review2_due`)."""
+
+    @property
+    def lacks(self) -> frozenset[str]:
+        """The words of `_ORDER` that hold."""
+        found = set(self.blockers)
+        if self.again:  # it does not block the merge by its defects, and a new one is missing
+            found = (found - {_REVIEW2_DEFECTS}) | {_REVIEW2}
+        if self.rows == "failure" and not self.light_red:
+            found.discard(_CHECKS_RED)  # the red check is the one of the rows
+        if self.rows == checks.OPEN:
+            found.add(HEAVY_RUNS)
+        elif self.rows not in (None, "success"):
+            found.add(HEAVY_ROWS)
+        return frozenset(found)
+
+
+_KNOWN = (
+    "SELECT s.next, s.work ->> 'kind', s.blockers, "
+    + unchanged("p")
+    + f", k.facts -> '{checks.ROWS}', k.facts -> '{checks.LIGHT_ALONE}' -> 'red',"
+    " (SELECT min(c.started_at) FROM hub.core_check c"
+    " WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'check_run' AND c.status <> 'completed'"
+    f" AND NOT (c.status = 'queued' AND starts_with(c.name, '{display.OWN_PREFIX}'))),"
+    " s.work -> 'by' ->> 'id', s.changed_at = coalesce(p.changed_at, p.read_at), p.org_id, p.head_sha,"
+    " w.head_sha, w.awaited, w.since, w.outdated_since"
+    " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
+    " LEFT JOIN hub.core_pull_facts k ON k.repo_id = p.repo_id AND k.number = p.number AND k.head_sha = p.head_sha"
+    " LEFT JOIN hub.core_pull_wait w ON w.pull_id = p.id WHERE s.pull_id = %s"
+)
+"""By the primary keys of the four rows, and the unique key of `hub.core_check` for the check runs of the head
+(`agent_hub.coordinator.store.CHECK_RUNS` says which of them run)."""
+_KEEP = (
+    "INSERT INTO hub.core_pull_wait (pull_id, org_id, head_sha, awaited, since, outdated_since)"
+    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (pull_id) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
+    " awaited = EXCLUDED.awaited, since = EXCLUDED.since, outdated_since = EXCLUDED.outdated_since"
+)
+Kept = tuple[str, str | None, datetime | None, datetime | None]
+"""The head, what is awaited there, since when, and since when no present row was seen (`hub.core_pull_wait`)."""
+
+
+def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
+    """The stored next step of the pull request with the facts beside it, None without one; and what it waits for, or
+    that its row is outdated, dated by the first pass that saw it (module docstring, "Since when it runs"). Only a pass
+    that sees something else than the one before writes. An outdated row says nothing of the wait, so the wait keeps its
+    time."""
+    row = connection.execute(_KNOWN, (pull_id,)).fetchone()
+    if row is None:
+        return None
+    # a head whose kept facts nobody judged by the present rule says nothing of its rows
+    rows = None if row[4] is None else checks.rows_state({checks.ROWS: row[4]})
+    found = Known(
+        actor=str(row[0]),
+        kind=str(row[1]),
+        blockers=tuple(row[2]),
+        unchanged=bool(row[3]),
+        rows=rows,
+        light_red=row[5] is not False,
+        running_since=row[6],
+        by=row[7],
+    )
+    org, head = row[9], str(row[10])
+    before: Kept = (head, None, None, None) if row[11] is None else (row[11], row[12], row[13], row[14])
+    if row[8] is True:
+        what = awaited(found)
+        same = before[:2] == (head, what)
+        kept: Kept = (head, what, None if what is None else before[2] if same else now, None)
+    else:
+        kept = (*before[:3], before[3] or now)
+    if kept[1:] != before[1:] or (kept[1] is not None and kept[0] != before[0]):
+        connection.execute(_KEEP, (pull_id, org, *kept))
+    return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3])
+
+
+def step(found: Known | None) -> str | None:
+    """The word of the next step (`STEPS`), None when nothing is known."""
+    if found is None:
+        return None
+    if found.unchanged and "superseded" not in found.blockers:
+        return NO_CHANGE
+    return next((fact for fact in _ORDER if fact in found.lacks), MERGE)
+
+
+def holder(found: Known | None) -> str | None:
+    """Who has the next step instead of a session of the task (module docstring), None when a session has it."""
+    if found is None:
+        return None
+    if found.actor == PERSON or found.kind == "owner":
+        return PERSON
+    word = step(found)
+    awaited = word in _AWAITED or (word == HEAVY_ROWS and found.rows == "pending")
+    return RUNS if awaited or found.kind in _RUNNING else None
+
+
+def awaited(found: Known) -> str | None:
+    """What holds the next step instead of a session (`RUNS`), as one word for `hub.core_pull_wait.awaited`, None when
+    nothing does: the ID of the session or operation that works on it, else the step whose result is awaited, all steps
+    of `_END` as one. A push to the base changes none of them while the same thing is awaited."""
+    if holder(found) != RUNS:
+        return None
+    if found.by is not None and found.kind in _RUNNING:
+        return found.by
+    word = step(found)
+    return MERGE if word in _END else word
+
+
+def began(found: Known | None) -> datetime | None:
+    """Since when what holds the next step runs (module docstring, "Since when it runs"): the check run from its own
+    start, everything else - checks that did not start or name no start, the merge state, a review, an operation, the
+    hub's own step - since the first pass that saw it."""
+    if found is None:
+        return None
+    # a session or an operation that works while checks run as well is not measured by them
+    works = found.by is not None and found.kind in _RUNNING
+    if found.running_since is not None and step(found) == _CHECKS_RUNNING and not works:
+        return found.running_since
+    return found.waited
+
+
+def _names(roles: Sequence[str]) -> str:
+    return ", ".join(f"'{role}'" for role in roles)
+
+
+def _progress(repo: str, number: str, task: str) -> str:
+    """The SQL of the time the task last brought work of its own to the pull request (module docstring, "How often"),
+    null without one: it opened it, or pushed to it. A push after a merge of the base (`MERGED`) counts only when the
+    task made more than one commit since its head before (`head`), the one of the merge; the hub knows of a commit only
+    that and when it was made, not its files. The three arguments are SQL expressions; by the index
+    `core_pull_task_pull`, and for such a push by `operation_task`."""
+    return (
+        "(SELECT max(h.at) FROM (SELECT m.at, m.role, lag(m.role) OVER w AS before,"
+        f" max(m.at) FILTER (WHERE m.role <> '{MERGED}')"
+        " OVER (w ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) AS head"
+        f" FROM hub.core_pull_task m WHERE m.repo_id = {repo} AND m.number = {number} AND m.task_id = {task}"
+        f" AND m.role IN ({_names((*WORK, *BASE_TAKEN))}) WINDOW w AS (ORDER BY m.at, m.id)) h"
+        f" WHERE h.role IN ({_names(WORK)}) AND (h.role = 'created' OR coalesce(h.before, '') <> '{MERGED}'"
+        f" OR (SELECT count(*) FROM hub.operation c WHERE c.task_id = {task} AND c.type = 'github.commit'"
+        " AND c.state = 'succeeded' AND c.created_at > coalesce(h.head, '-infinity'::timestamptz)"
+        " AND c.created_at <= h.at) > 1))"
+    )
+
+
+_WOKE = "(o.kind = 'start' OR o.delivered_at IS NOT NULL)"
+"""The order started a turn: a new session, or a notice its session got."""
+_GIVEN = (
+    f"SELECT count(*) FILTER (WHERE {_WOKE} AND o.next_step IS NOT DISTINCT FROM %(step)s::text),"
+    f" count(*) FILTER (WHERE {_WOKE}), (array_agg(o.kind ORDER BY o.ordered_at DESC, o.id DESC))[1] = 'limit'"
+    " FROM hub.core_pull_order o"
+    " WHERE o.repo_id = %(repo)s AND o.number = %(number)s AND o.task_id = %(task)s"
+    " AND o.kind IN ('notice', 'start', 'limit') AND o.ordered_at > COALESCE(GREATEST({person}, "
+    + _progress("%(repo)s", "%(number)s", "%(task)s")
+    + "), '-infinity'::timestamptz)"
+)
+"""By the index `core_pull_order_head` on repository and number, and `core_pull_task_pull` for the links."""
+
+
+def given(connection: Connection, repo_id: UUID, number: int, task_id: UUID, word: str | None) -> tuple[bool, bool]:
+    """`(used up, limited)`: whether the task got every wake for the open step `word` in the present state or every one
+    for the pull request, and whether the newest order of that state is the `limit` (module docstring)."""
+    from agent_hub.attention.store import person_input  # noqa: PLC0415 - the attention record reads this module
+
+    named = {"repo": repo_id, "number": number, "task": task_id, "step": word}
+    row = connection.execute(_GIVEN.format(person=person_input("%(task)s")), named).fetchone()
+    if row is None:
+        return False, False
+    return int(row[0]) >= MAX_WAKES or int(row[1]) >= MAX_TOTAL, row[2] is True
+
+
+def limited(task: str, person: str) -> str:
+    """The SQL condition that the guard gave up waking the task `task` (an SQL expression) for one of its open pull
+    requests and nothing happened since: the order `limit` is the newest one of the pull request, later than the newest
+    input of a person `person` (`agent_hub.attention.store.person_input`), and the task brought no work of its own
+    after it (`_progress`). It asks for one row in the order of the partial index `core_pull_order_limit`, so it reads
+    the task's own rows only (as the other lookups of the attention record do)."""
+    return (
+        "(SELECT true FROM hub.core_pull_order l JOIN hub.core_pull lp ON lp.repo_id = l.repo_id"
+        f" AND lp.number = l.number AND lp.state = 'open' WHERE l.task_id = {task} AND l.kind = 'limit'"
+        f" AND l.ordered_at > COALESCE({person}, '-infinity'::timestamptz)"
+        " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order n WHERE n.repo_id = l.repo_id AND n.number = l.number"
+        " AND n.task_id = l.task_id AND n.kind IN ('notice', 'start', 'limit') AND n.ordered_at > l.ordered_at)"
+        f" AND NOT COALESCE({_progress('l.repo_id', 'l.number', 'l.task_id')} > l.ordered_at, false)"
+        " ORDER BY l.ordered_at DESC LIMIT 1) IS NOT NULL"
+    )
+
+
+def silent(task: str, session: str, *, present: bool = True) -> str:
+    """The SQL of the time since which the device of the main session `session` of the task `task` (SQL expressions) is
+    silent (module docstring, "A silent device"), null while it is not: the newest order `unheard` for the present head
+    of an open pull request of the task, while the newest notice of that head to the session was not handed and the
+    session began no turn since. Without `present` both count at any head. By the partial index
+    `core_pull_order_unheard`, the index `core_pull_order_head` and the key of the transitions."""
+    head, same = (" AND u.head_sha = up.head_sha", " AND h.head_sha = u.head_sha") if present else ("", "")
+    return (
+        "(SELECT u.silent_since FROM hub.core_pull_order u JOIN hub.core_pull up ON up.repo_id = u.repo_id"
+        f" AND up.number = u.number AND up.state = 'open' WHERE u.task_id = {task} AND u.kind = 'unheard'"
+        f" AND u.session_id = {session}{head}"
+        " AND (SELECT h.delivered_at IS NULL FROM hub.core_pull_order h WHERE h.repo_id = u.repo_id"
+        f" AND h.number = u.number{same} AND h.session_id = u.session_id"
+        " AND h.kind IN ('notice', 'start') ORDER BY h.ordered_at DESC, h.id DESC LIMIT 1)"
+        " AND NOT COALESCE((SELECT w.received_at FROM hub.session_transition w WHERE w.session_id = u.session_id"
+        " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) > u.silent_since, false)"
+        " ORDER BY u.ordered_at DESC LIMIT 1)"
+    )
+
+
+_SILENT = "SELECT " + silent("%(task)s", "%(session)s", present=False)
+_TAKEN = "FROM hub.core_pull_order {o} WHERE {o}.repo_id = %(repo)s AND {o}.number = %(number)s"
+_UNTAKEN = (
+    f"SELECT min(o.ordered_at) {_TAKEN.format(o='o')} AND o.session_id = %(session)s"
+    " AND o.kind IN ('notice', 'start') AND o.delivered_at IS NULL AND o.ordered_at > coalesce("
+    f"(SELECT max(d.delivered_at) {_TAKEN.format(o='d')} AND d.session_id = %(session)s"
+    " AND d.kind IN ('notice', 'start')), '-infinity'::timestamptz)"
+)
+"""By the index `core_pull_order_head` on repository and number."""
+_TURN_ENDED = (
+    "SELECT e.received_at FROM hub.session_transition e WHERE e.session_id = %(session)s AND e.seq > (SELECT w.seq"
+    " FROM hub.session_transition w WHERE w.session_id = %(session)s AND w.state = 'working' ORDER BY w.seq DESC"
+    " LIMIT 1) ORDER BY e.seq LIMIT 1"
+)
+"""When the hub heard of the end of the session's last turn: the first transition after the newest `working` one, by the
+key of the transitions. The hub's time, as `silent` compares it: a turn a device reports late counts as heard then."""
+
+
+def untaken_since(connection: Connection, repo_id: UUID, number: int, session_id: UUID) -> datetime | None:
+    """When the guard ordered the first notice of the pull request, at any head, that the session's device did not take
+    since it last took one; None when it took every one."""
+    named = {"repo": repo_id, "number": number, "session": session_id}
+    row = connection.execute(_UNTAKEN, named).fetchone()
+    return None if row is None else cast(datetime | None, row[0])
+
+
+def turn_ended(connection: Connection, session_id: UUID) -> datetime | None:
+    """`_TURN_ENDED` of the session, None while it had no turn or its turn runs."""
+    row = connection.execute(_TURN_ENDED, {"session": session_id}).fetchone()
+    return None if row is None else cast(datetime, row[0])
+
+
+def silent_since(connection: Connection, task_id: UUID, session_id: UUID) -> datetime | None:
+    """`silent` of the session at any head, None while its device is not known to be silent."""
+    row = connection.execute(_SILENT, {"task": task_id, "session": session_id}).fetchone()
+    return None if row is None else cast(datetime | None, row[0])

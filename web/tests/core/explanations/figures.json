@@ -44,6 +44,7 @@
     "attention.reason.idle": "state",
     "attention.reason.model_refused": "state",
     "attention.reason.pulls_unfinished": "state",
+    "attention.reason.pulls_unheard": "state",
     "attention.reason.quota_choice": "state",
     "attention.reason.quota_choice.at": "state",
     "attention.reason.skills_unavailable": "state",

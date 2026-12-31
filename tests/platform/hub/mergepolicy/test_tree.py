@@ -743,6 +743,17 @@ def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> N
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
 
 
+def test_the_release_of_rules_documents_shows_at_the_author() -> None:
+    """ADR-4767: a member's released rules pull request keeps the word `by_release` with `not_admin`, and the entry says
+    that the release stands in for an admin's pull request, not that it comes from one."""
+    rules = rules_of(tree.FEATURE, not_admin=("pass", tree.BY_RELEASE), not_eligible=("not_applicable", "no_class"))
+    found = answer(source(rules=rules))
+    assert_shape(found)
+    author = path_of(found, "by_admin")[-1]
+    assert (author["state"], author["found"]["code"]) == (tree.MET, "rules_released")
+    assert path_of(found, "change_class")[-1]["state"] == tree.NOT_NEEDED
+
+
 def test_an_owners_pull_request_shows_whose_it_is_at_its_author_and_its_protected_paths() -> None:
     """The owner's decision of 2026-12-28 (`agent_hub.automerge.owners`): the stored rules keep the word `by_owner` with
     `not_admin` and `protected_path`, and both entries show `from_owner`, met; a member's protected path stays open."""
@@ -1065,9 +1076,20 @@ def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: st
     if code == "merge_blockers":
         assert found == {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": 2}}}
         return
-    entry = path_of(answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None)), tree.PLACES[code])
-    assert found == {"kind": tree.PLACES[code], "found": entry[-1]["found"]}
+    # the pull request's row, from which the tree reads these two
+    rows: dict[str, dict[str, Any]] = {"closed": {"state": "closed"}, "draft": {"draft": True}}
+    row = rows.get(code, {})
+    shown = answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None, **row))
+    entry = path_of(shown, tree.PLACES[code])[-1]
+    assert found == {"kind": tree.PLACES[code], "found": entry["found"]}
     assert found["found"]["code"] in tree.FOUND
+    assert entry["state"] not in tree.DONE
+
+
+@pytest.mark.parametrize(("code", "word"), [("closed", "closed"), ("not_open", "closed"), ("draft", "draft")])
+def test_the_hold_of_a_closed_or_draft_pull_request_names_it(code: str, word: str) -> None:
+    """The tree answers these from the pull request's row; the stored hold said `unread` for them."""
+    assert held((code,)) == {"kind": tree.PLACES[code], "found": {"code": word, "values": {}}}
 
 
 @pytest.mark.parametrize("reason", sorted(check_details.HUB_REASONS))

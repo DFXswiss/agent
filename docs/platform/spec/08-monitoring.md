@@ -384,7 +384,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: gauge
   - Labels: `hook` (`app:<App ID>`), `reason` / `hook` / `hook`, `reason` (`failed`, `signature`, `unstored`)
 - Metric: `agent_hub_github_delivery_gaps_total` (listed deliveries the hub did not hold, by reason: `failed`, `signature`, `unstored`, `request`, `owner`, `size`; the deliveries found missing per day are `increase(...{reason="failed"}[1d])`) /
-  `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `settled` - a refusal the route keeps, closed as it is listed -, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
+  `agent_hub_github_delivery_gaps_closed_total` (closed gaps, by how: `stored`, `settled` - a refusal the route keeps, closed as it is listed or, since #4715, as a later attempt or the read of its content shows it -, `expired`, `import`; Grafana rule `agent-hub-github-deliveries-lost`);
   kept in the hub process since its start, like the counters of S0 (hub textfile, ADR-2032 S1); every value of each label of a hook the job compares now is written from 0 on, so a rule sees the first increase
   - Type: counter
   - Labels: `hook`, `reason` / `hook`, `closed_by`
@@ -393,6 +393,12 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `hook`, `outcome` / `hook`, `reason`
 - Metric: `agent_hub_github_redeliveries_total` (redeliveries the hub asked GitHub for, ADR-2032 S1c, by outcome: `asked`, `gone`, `refused`, the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer`, `unrecorded`, and without a request `not_sent` and `error`; Grafana rules `agent-hub-github-redelivery-refused` and `agent-hub-github-redelivery-failing`);
+  kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
+  - Type: counter
+  - Labels: `hook`, `outcome`
+- Metric: `agent_hub_github_delivery_contents_total` (reads of the content of a delivery its five redeliveries did not bring, ADR-2032 as amended by #4715, by outcome);
+  the outcomes: `taken` (stored), `held` (stored meanwhile), `refused` (settled), `gone` (GitHub has it no more) and `mismatch` (the answer names another delivery or event; both expired, the repository read once more);
+  further `no_hook` (no active hook verified accepted deliveries both before and after the lost one: nothing is read, looked at again and counted once an hour), the webhook's own `unauthorized`, `forbidden`, `rate_limited` and `server_error`, `no_answer` (none, or one that cannot be read: read again after an hour) and `not_sent`;
   kept in the hub process since its start (hub textfile); every outcome of a hook the job compares now is written from 0 on
   - Type: counter
   - Labels: `hook`, `outcome`
@@ -466,9 +472,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
-- Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (tasks these passes decided) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
+- Metric: `agent_hub_coordinator_pass_seconds` (time of a pass of `coordinator.sweep` or `coordinator.step`) / `agent_hub_coordinator_pass_tasks_total` (decisions of a task these passes completed, not one that failed nor one of a task another transaction held) / `agent_hub_coordinator_pass_pulls_total` (pull requests whose facts they read);
   kept in the hub process since its start, no statement; hub textfile, `agent_hub.coordinator.passes`; every bucket and counter is written from 0 on
-  - Not counted: a pass without a task
+  - Not counted: a pass that tried no task
   - Reading: the passes longer than a minute are `agent_hub_coordinator_pass_seconds_count - agent_hub_coordinator_pass_seconds_bucket{le="60.0"}` of the same job
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
@@ -485,6 +491,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   and sessions with a `workvm.request` on the device that failed `upstream_error`, the runner's answer to a failed clone, boot or resume of a work VM and to anything else that went wrong unexpectedly in the request - an executor exception, or a code outside the closed list that its pipeline replaces by `upstream_error` (`workvm_unavailable` does not count:
   nothing started, or a resume that failed while the volume was away or its instance could not be confirmed gone, kept stopped with its disk, or a new VM that failed because the network boundary did not hold;
   `agent-runner-vm-start-failed` reports the failed starts),
+  and sessions whose work VM or test VM the hub placed on the device, where it started, and whose source gave it up while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM ran and never answered its session, counted for the device it was placed on; hub migration `20261231202800_placed_start_failures`),
   and sessions that ended `failed` with `model_access_unavailable` or `combination_unavailable` before they ever worked
   whose access decision on the device excluded a subscription as `runner_refused` for a reason of the device (`missing`, `unreadable`, `record_invalid`) and held none eligible
   (a start without a model access because of the device, task 01a29cae); a device without one has no line; unlike `agent_runner_vm_start_failures_total` it is the count the scheduler excludes a device on;
@@ -670,6 +677,8 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - Of the device calls, the work of the outbox push (`POST /v1/device/outbox`: the states of the sessions, events, usage) runs on a report lane of its own, `report_threads_*`, so a report never waits for a thread behind the polls of the other device calls; a queue there means that more devices push at once than the lane has threads, or that its pushes wait for connections or locks.
   - The work starts (`POST /v1/device/work-start`), which every waiting start repeats every few seconds, run on a start lane of their own with half as many threads, `start_threads_*`, so a device reads and confirms the VMs placed on it without waiting behind them.
     A queue there means that many starts wait, not that a device call waits.
+  - The admissions of the streams between two devices (`task live.ends`) and the audit rows of these streams (`task live.audit`) are work of the process on the general lane, at most one thread and one connection each at a time (`agent_hub.stream.backlog`).
+    So a stream opens while every thread of the device calls is taken.
   - The connections follow the device lane and the general lane (`agent_hub.db.pool.HubPool`); the report lane and the start lane borrow from the device calls' pool: `pool_*` is the device calls' pool of 10, `general_pool_*` the general pool of at most 10 (`GENERAL_POOL_MAX`) for every other borrower; a borrower waiting for either is `pool_waiting`.
   - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
   - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.

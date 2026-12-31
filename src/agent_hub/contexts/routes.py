@@ -49,7 +49,7 @@ from uuid import UUID
 from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
-from agent_hub import features
+from agent_hub import features, github_access
 from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
@@ -286,6 +286,9 @@ class InvolvementRequest(BaseModel):
     sealed: Sealed
     pull: PullRef | None = None
     aliases: Aliases | None = None
+    release: bool = False
+    """The device's CI controller opened the pull request (ADR-4675): only with the role `created` and a `pull` with
+    its head, and only while the hub keeps pull requests outside the core repositories (`_release`)."""
 
 
 class AskRequest(BaseModel):
@@ -533,6 +536,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     ]
     core_org = context.config.core_repos_org
     counted: list[str] = []
+    renamed: set[tuple[UUID, UUID]] = set()
     for index, item in enumerate(items):
         if (item.state == "conflict") != (item.conflict_key is not None):
             raise HubError("request_invalid", detail={"pointers": [f"/items/{index}/conflict_key"]})
@@ -565,6 +569,7 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
             online_seconds=online,
             effects=effects,
             counted=counted,
+            renamed=renamed,
             core_org=core_org,
         )
         return found, writelog.append_first(connection, context.read_log, row)
@@ -572,7 +577,9 @@ async def post_pr_watch(context: Context, principal: ActiveDevice, body: WatchRe
     answer, first = await _device_work(context, principal, work)
     if first is not None:
         context.read_log.opened(first)  # after the commit: a report that is rolled back opens no window
-    if counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
+    if renamed:
+        linkstates.wake_to_tell(renamed)  # as below, and the lists' pages learn of the new reason, event or not
+    elif counted or any(frame == watch.FRAME for _to, frame, _data, _wg in effects.frames):
         linkstates.wake()  # what the report changed of a link is in the lists after the next pass: begin it now
     effects.flush()
     for result in counted:
@@ -1008,6 +1015,37 @@ async def post_pr_link_pulls(
 # --- who took part in a pull request (ADR-650, `agent_hub.contexts.involvement`) -----------------------------------
 
 
+async def _release(context: HubContext, principal: Any, body: InvolvementRequest, now: datetime) -> bool:
+    """A release pull request the device's CI controller opened (`involvement.register_release`); True for a replay.
+    Refused at `/release` without the role `created` and a `pull` with its head, and while the hub keeps no pull request
+    outside the core repositories (the switch went off after the device read `all_repositories`): the device asks again
+    later, and an opaque row in its place would tell it that the hub has the pull request."""
+    head = None if body.pull is None else body.pull.head_sha
+    if body.pull is None or head is None or body.role != "created" or not outside.on(context.config.features):
+        raise HubError("request_invalid", detail={"pointers": ["/release"]})
+    pull, scope = (body.pull.repo, body.pull.number), github_access.process_scope()
+    replayed = await _device_work(
+        context,
+        principal,
+        lambda connection, view, device: involvement.register_release(
+            connection,
+            view,
+            device,
+            session_id=body.session_id,
+            operation_id=body.operation_id,
+            epoch=body.epoch,
+            tag=body.tag,
+            pull=pull,
+            head=head,
+            now=now,
+            home=None if scope is None else scope.org_id,
+        ),
+    )
+    if not replayed:
+        created_pulls.wake_kept()
+    return replayed
+
+
 @router.post("/v1/device/pr-involvement", auth="device", right="device:session")
 async def post_pr_involvement(context: Context, principal: ActiveDevice, body: InvolvementRequest) -> dict[str, Any]:
     now, effects, core_org = context.clock(), Effects(), context.config.core_repos_org
@@ -1019,6 +1057,8 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
     if pull_id is not None and body.role not in tasks.CREATION_ROLES:
         raise HubError("request_invalid", detail={"pointers": ["/pull/id"]})
+    if body.release:
+        return {"replayed": await _release(context, principal, body, now)}
     if head is not None and not outside.on(context.config.features):
         pull = head = pull_id = None  # switched off since the device read `all_repositories`: the row stays opaque
     counted = contained.on(context.config.features)

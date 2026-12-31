@@ -50,6 +50,8 @@
 // | `workgroup.merge_constraints` | "The hub merges nothing for workgroup X in Y: the merge rules of its newest settings
 //   are not published – publish them on its settings page" / "… are disputed – save its settings again" (ADR-1316 D-7,
 //   to the admins; the target is that page; without a known cause the sentence without it) | `{cause, scope_seq}` |
+// | `measuring.standstill` | "A measuring run of X makes no progress – its page says since when and why" (ADR-2852; the
+//   target is the page of the measuring runs) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
 //   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9) | the sentence of the
 //   kind's entry in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
@@ -152,6 +154,10 @@ export const MERGE_CONSTRAINTS_KIND = 'workgroup.merge_constraints';
 
 /** The causes of a `workgroup.merge_constraints` (`agent_hub.notifications.view.CONSTRAINTS_RE`). */
 export const CONSTRAINTS_CAUSES = ['stale', 'disputed'];
+
+/** A measuring run under way stands still (ADR-2852); the hub's detail is `{run}` and its target the page of the runs
+ *  (`measuring`). */
+export const MEASURING_STANDSTILL_KIND = 'measuring.standstill';
 
 /** The release a `model.access_none` row names (its detail), null without one. */
 export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | null {
@@ -319,6 +325,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       const known = CONSTRAINTS_CAUSES.includes(cause) ? cause : 'unknown';
       return { key: `notifications.text.workgroup.merge_constraints.${known}`, params: { wg, org } };
     }
+    case MEASURING_STANDSTILL_KIND:
+      return { key: 'notifications.text.measuring.standstill', params: { org } };
     case ACCESS_NONE_KIND: {
       const until = accessNoneUntil(row);
       if (until === null) return { key: 'notifications.text.model.access_none', params: { org } };
@@ -403,6 +411,9 @@ export function notificationTarget(row: NotificationRow, member = true): string 
     case 'deploy':
       // the approval page of the open deploy request (ADR-849 section 7)
       return approvalPath(target.deploy_target!, target.request!);
+    case 'measuring':
+      // the page of the measuring runs (ADR-2852); no quote inside the template, so the one-place check reads the path
+      return `/o/${encodeURIComponent(target.org!)}/repos/measuring`;
     default:
       return `/o/${id('org')}`;
   }

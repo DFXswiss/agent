@@ -1,0 +1,306 @@
+"""U-HUB-personacts (ADR-4767): the release of a pull request that changes rules documents, on a real PostgreSQL.
+
+- An admin of the repository on GitHub releases exactly one pull request at exactly one head, in the browser, through
+  their local agent or through their hosted orchestrator; anybody else, and every session, is refused.
+- The merge executor writes no merge of rules documents without that release, whoever or whatever ordered it, and none
+  of rules documents mixed with other files at all: before the assessment is trusted, at the send and in the merge
+  queue.
+- A release counts for no other pull request and no other head, and only while the right `admin` is kept and young.
+
+Red on the old state: there was no such condition; every order, grant and owner merged a change of the rules."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.automerge import rulesrelease
+from agent_hub.merging import executor, requests
+from agent_hub.personacts import rights
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.merging.support import (
+    HEAD,
+    Engine,
+    Writer,
+    hosted_client,
+    local_client,
+    pull,
+    session_client,
+    set_pull,
+)
+from tests.platform.hub.merging.test_assessed_facts import Sending
+from tests.platform.hub.merging.test_executor import automatic, queued, row_of, run, state
+from tests.platform.hub.merging.test_executor_workflows import kept
+from tests.platform.hub.personacts.support import ACCOUNT, Acts, named, reason, right
+from tests.platform.hub.tasks.support import audit_rows
+
+NAME = "dfxswiss/agent"
+NUMBER, OTHER = 61, 62
+NEW_HEAD = "e" * 40
+ONLY, MIXED = {"rules_files": "only"}, {"rules_files": "mixed"}
+ROWS = "SELECT number, head_sha, person_id::text, account_id, agent_id, session_id FROM hub.rules_release ORDER BY id"
+
+
+@pytest.fixture
+def acts(checkpoints: Checkpoints) -> Acts:
+    """The scene's writer, whose confirmed GitHub account is an admin of the repository `NAME`."""
+    found = Acts(checkpoints)
+    right(checkpoints, "admin", name=NAME)
+    return found
+
+
+def release(
+    acts: Acts, number: int = NUMBER, head: str = HEAD, client: Any = None, repo: str = "DFXswiss/agent"
+) -> tuple[int, Any]:
+    """`POST …/rules-release` by the writer's browser, or by `client`."""
+    path = f"/v1/orgs/{acts.org}/pulls/{repo}/{number}/rules-release"
+    return error((client or acts.writer.browser).post(path, json={"head_sha": head}))
+
+
+def changing(checkpoints: Checkpoints, facts: dict[str, Any], number: int = NUMBER) -> None:
+    """The open pull request `number` of `NAME`, whose kept facts say `facts` of its changed files."""
+    pull(checkpoints, number)
+    kept(checkpoints, number, facts)
+
+
+def ordered(checkpoints: Checkpoints, facts: dict[str, Any], number: int = NUMBER) -> tuple[Engine, str]:
+    """The same with a queued merge request of the writer, whom an admin's grant covers."""
+    engine = Engine()
+    ident = queued(checkpoints, number, engine)
+    kept(checkpoints, number, facts)
+    return engine, ident
+
+
+def refused(checkpoints: Checkpoints, ident: str) -> tuple[str, str, list[str]]:
+    [row] = checkpoints.outbox.desk.rows("SELECT state, reason, blockers FROM hub.merge_request WHERE id = %s", ident)
+    return row[0], row[1], list(row[2] or ())
+
+
+# ------------------------------------------------------------------ who may release
+
+
+def test_an_admin_of_the_repository_releases_in_the_browser(checkpoints: Checkpoints, acts: Acts) -> None:
+    changing(checkpoints, ONLY)
+    status, body = release(acts)
+    assert status == 200, body
+    assert (body["release"]["number"], body["release"]["head_sha"]) == (NUMBER, HEAD)
+    assert acts.desk.rows(ROWS) == [(NUMBER, HEAD, acts.writer.id, ACCOUNT, None, None)]
+    [row] = audit_rows(acts.desk, "pr.rules_release")
+    assert (row[3]["pull"], row[3]["head"], row[3]["role"], row[3]["agent_id"]) == (NUMBER, HEAD, "admin", None)
+    # the same release again answers the kept one and writes nothing
+    acts.hub.clock.advance(5)
+    assert release(acts) == (200, body)
+    assert len(acts.desk.rows(ROWS)) == 1
+    assert len(audit_rows(acts.desk, "pr.rules_release")) == 1
+
+
+@pytest.mark.parametrize("client", [local_client, hosted_client], ids=["local agent", "hosted orchestrator"])
+def test_the_persons_agent_passes_the_release_on(
+    checkpoints: Checkpoints, acts: Acts, client: Callable[[Checkpoints, str], Any]
+) -> None:
+    changing(checkpoints, ONLY)
+    status, body = release(acts, client=client(checkpoints, acts.writer.id))
+    assert status == 200, body
+    [(number, head, person, _account, agent, session)] = acts.desk.rows(ROWS)
+    assert (number, head, person) == (NUMBER, HEAD, acts.writer.id)
+    assert agent is not None  # the row names through whom the release came
+    assert (session is not None) is (client is hosted_client)
+
+
+def test_a_session_releases_nothing(checkpoints: Checkpoints, acts: Acts) -> None:
+    """An ordinary task session of the same admin: it would release the change of the rules it wrote itself."""
+    changing(checkpoints, ONLY)
+    status, body = release(acts, client=session_client(checkpoints, acts.writer.id))
+    assert (status, body["error"]) == (403, "mode_needs_instruction")
+    assert acts.desk.rows(ROWS) == []
+
+
+def test_nobody_without_the_right_admin_releases(checkpoints: Checkpoints, acts: Acts) -> None:
+    changing(checkpoints, ONLY)
+    for role in ("none", "read", "triage", "write", "maintain"):
+        right(checkpoints, role, name=NAME)
+        assert reason(release(acts)) == (409, "conflict", rights.MISSING), role
+    # an admin of the organization on the platform without a GitHub account is no admin of the repository
+    admin = checkpoints.scene.admin
+    assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNNAMED)
+    # an account the client only named proves nothing
+    named(checkpoints, admin.id, ACCOUNT + 7)
+    right(checkpoints, "admin", ACCOUNT + 7, name=NAME)
+    assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNCONFIRMED)
+    # the right in another repository says nothing about this one
+    acts.desk.execute("DELETE FROM hub.github_right WHERE account_id = %s", ACCOUNT)
+    right(checkpoints, "admin")
+    assert reason(release(acts)) == (409, "conflict", rights.UNREAD)
+    # nor a read that became too old
+    right(checkpoints, "admin", name=NAME, at=acts.hub.clock() - rights.MAX_AGE - timedelta(seconds=1))
+    assert reason(release(acts)) == (409, "conflict", rights.UNREAD)
+    assert acts.desk.rows(ROWS) == []
+
+
+def test_a_release_names_an_open_pull_request_of_rules_documents_at_its_head(
+    checkpoints: Checkpoints, acts: Acts
+) -> None:
+    assert reason(release(acts)) == (409, "conflict", "pull_unknown")
+    pull(checkpoints, NUMBER)
+    assert reason(release(acts)) == (409, "conflict", "facts_missing")
+    kept(checkpoints, NUMBER, {"rules_files": None})
+    assert reason(release(acts)) == (409, "conflict", "facts_missing")
+    facts = "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', %s::text)"
+    for kind, expected in (("mixed", "rules_mixed"), ("none", "rules_unchanged")):
+        acts.desk.execute(facts, kind)
+        assert reason(release(acts)) == (409, "conflict", expected)
+    acts.desk.execute(facts, "only")
+    assert reason(release(acts, head=NEW_HEAD)) == (409, "conflict", "stale_head")
+    set_pull(checkpoints, NUMBER, state="closed")
+    assert reason(release(acts)) == (409, "conflict", "not_open")
+    assert acts.desk.rows(ROWS) == []
+
+
+# ------------------------------------------------------------------ what the merge executor writes
+
+
+@pytest.mark.parametrize(
+    ("facts", "blocker"),
+    [(MIXED, "rules_mixed"), ({"rules_files": None}, "rules_mixed"), (ONLY, "rules_release")],
+    ids=["mixed", "unread", "unreleased"],
+)
+def test_no_order_merges_past_the_rules_documents(
+    checkpoints: Checkpoints, facts: dict[str, Any], blocker: str
+) -> None:
+    """The decision engine passes the head, as one would that lifted the condition: the executor asks by itself, for a
+    person's request under a grant and for the hub's own path."""
+    writer = Writer()
+    engine, ident = ordered(checkpoints, facts)
+    run(checkpoints, engine, writer)
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", [blocker])
+    ident = automatic(checkpoints, OTHER, engine)
+    kept(checkpoints, OTHER, facts)
+    run(checkpoints, engine, writer)
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", [blocker])
+    assert writer.calls == []
+
+
+def test_the_executor_asks_it_of_every_origin(checkpoints: Checkpoints) -> None:
+    _engine, ident = ordered(checkpoints, ONLY)
+    row = list(row_of(checkpoints, ident))
+    hub = checkpoints.outbox.hub
+    origins = {"api", requests.COORDINATOR, requests.OWNER, *requests.AUTOMATIC} - {requests.OUTSIDE}
+    with hub.pool.connection() as connection:
+        for origin in sorted(origins):
+            row[executor.ORIGIN] = origin
+            assert executor._head_held(connection, tuple(row), hub.clock()) == rulesrelease.RELEASE, origin
+
+
+def test_an_admins_release_leads_to_the_merge(checkpoints: Checkpoints, acts: Acts) -> None:
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts, client=local_client(checkpoints, acts.writer.id))[0] == 200
+    writer = Sending()
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("merged", None)
+    assert writer.sent == [ident]
+
+
+def test_the_release_lifts_nothing_else(checkpoints: Checkpoints, acts: Acts) -> None:
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    engine.refuse = ("review1",)
+    writer = Writer()
+    run(checkpoints, engine, writer)
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", ["review1"])
+    assert writer.calls == []
+
+
+def test_a_release_of_one_pull_request_never_counts_for_another(checkpoints: Checkpoints, acts: Acts) -> None:
+    changing(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    engine, ident = ordered(checkpoints, ONLY, OTHER)
+    writer = Writer()
+    run(checkpoints, engine, writer)
+    assert refused(checkpoints, ident)[2] == ["rules_release"]
+    assert writer.calls == []
+    # nor for whose pull request it is and its class, which the same fact lifts (`conditions.released`)
+    assert (core(checkpoints), core(checkpoints, OTHER)) == (True, False)
+
+
+def held(checkpoints: Checkpoints, head: str = HEAD) -> str | None:
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    with hub.pool.connection() as connection:
+        return rulesrelease.held(
+            connection, org=UUID(str(desk.org)), repo=NAME, number=NUMBER, head=head, base="develop", now=hub.clock()
+        )
+
+
+def core(checkpoints: Checkpoints, number: int = NUMBER) -> bool:
+    """What the deciding statement reads of the release of the pull request `number` (`rulesrelease.CORE`)."""
+    [(found,)] = checkpoints.outbox.desk.rows(
+        f"SELECT {rulesrelease.CORE} FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+        " WHERE r.full_name = %s AND p.number = %s",
+        NAME,
+        number,
+    )
+    return bool(found)
+
+
+def test_every_new_head_needs_a_new_release(checkpoints: Checkpoints, acts: Acts) -> None:
+    """Also one that only takes the base in: the hub cannot tell the content of a resolved conflict from the rules."""
+    changing(checkpoints, ONLY)
+    assert (held(checkpoints), core(checkpoints)) == ("rules_release", False)
+    assert release(acts)[0] == 200
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    set_pull(checkpoints, NUMBER, head_sha=NEW_HEAD)
+    acts.desk.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE number = %s", NEW_HEAD, NUMBER)
+    assert (held(checkpoints, NEW_HEAD), core(checkpoints)) == ("rules_release", False)
+    assert release(acts, head=NEW_HEAD)[0] == 200
+    assert (held(checkpoints, NEW_HEAD), core(checkpoints)) == (None, True)
+    assert len(acts.desk.rows(ROWS)) == 2  # E-66: the earlier release stays
+
+
+def test_a_release_ends_with_the_right_it_rests_on(checkpoints: Checkpoints, acts: Acts) -> None:
+    changing(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    right(checkpoints, "write", name=NAME)
+    assert (held(checkpoints), core(checkpoints)) == ("rules_release", False)
+    right(checkpoints, "admin", name=NAME)
+    assert (held(checkpoints), core(checkpoints)) == (None, True)
+    # a right nobody read any more: the executor judges its age itself, the deciding statement by the job's mark
+    acts.hub.clock.advance(rights.MAX_AGE.total_seconds() + 1)
+    assert held(checkpoints) == "rules_release"
+    acts.desk.execute("UPDATE hub.github_right SET expired_at = now()")
+    assert core(checkpoints) is False
+
+
+def test_a_release_gone_while_the_writer_fetches_its_token_sends_nothing(checkpoints: Checkpoints, acts: Acts) -> None:
+    """The writer asks once more right before every send (`executor._proof`)."""
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    writer = Sending(during=lambda: right(checkpoints, "write", name=NAME))
+    run(checkpoints, engine, writer)
+    assert (len(writer.calls), writer.sent) == (1, [])
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", ["rules_release"])
+
+
+def test_a_release_gone_takes_the_request_out_of_the_merge_queue(checkpoints: Checkpoints, acts: Acts) -> None:
+    engine, ident = ordered(checkpoints, ONLY)
+    assert release(acts)[0] == 200
+    writer = Writer(answer="enqueued")
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", executor.ENQUEUED)
+    right(checkpoints, "write", name=NAME)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert writer.dequeued == [ident]
+    assert refused(checkpoints, ident) == ("refused", "assessment_failed", ["rules_release"])
+
+
+@pytest.mark.parametrize("files", ["mixed", "only", None])
+def test_a_release_of_the_automation_is_not_held(checkpoints: Checkpoints, files: str | None) -> None:
+    """`develop` -> `staging` -> `main` from the repository's own branch carries what was merged under these rules; a
+    fork's branch of that name is no release."""
+    changing(checkpoints, {"rules_files": files, "head_release": True, "fork": False})
+    assert held(checkpoints) is None
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": true}'")
+    assert held(checkpoints) == ("rules_release" if files == "only" else "rules_mixed")

@@ -219,6 +219,60 @@ def test_only_an_answer_that_still_holds_is_given_to_a_later_question(
     asyncio.run(main())
 
 
+def test_all_who_waited_for_an_answer_that_does_not_hold_share_one_new_read(path: Path) -> None:
+    slow = Slow(0.3, first=False, records=True)
+
+    async def main() -> None:
+        async with _serving(path, own=_own(review=slow)):
+            await _give_up(path)
+            asking = [asyncio.create_task(RunnerLink(path).call("review", sha=HEAD)) for _ in range(3)]
+            await asyncio.sleep(0.1)
+            assert slow.asked == 1  # all three wait for the read that began before them
+            assert [answer["number"] for answer in await asyncio.gather(*asking)] == [2, 2, 2]
+            assert slow.asked == 2
+
+    asyncio.run(main())
+
+
+def test_an_answer_of_the_main_loop_for_one_who_stopped_waiting_in_the_thread_is_dropped(path: Path) -> None:
+    """The waiter in the thread is cancelled while its call still runs in the main loop: the call's late end meets a
+    future that is done, which no error of the thread's loop may come from."""
+    failures: list[Any] = []
+    errors: list[dict[str, Any]] = []
+
+    async def main() -> None:
+        release, ended = asyncio.Event(), asyncio.Event()
+
+        async def blocked() -> Mapping[str, Any]:
+            await release.wait()
+            ended.set()
+            return {"first": True}
+
+        @asynccontextmanager
+        async def own(on_main: beside.OnMain) -> AsyncIterator[Mapping[str, Near]]:
+            async def impatient(_body: Mapping[str, Any]) -> Mapping[str, Any]:
+                return await asyncio.wait_for(on_main(blocked), 0.05)
+
+            async def patient(_body: Mapping[str, Any]) -> Mapping[str, Any]:
+                return {"answers": True}
+
+            yield {"review": impatient, "capacity": patient}
+
+        async with _serving(path, own=own, failures=failures) as found:
+            assert found.loop is not None
+            found.loop.set_exception_handler(lambda _loop, context: errors.append(context))
+            with pytest.raises(LinkRefused, match="internal"):
+                await RunnerLink(path).call("review", sha=HEAD)
+            release.set()
+            await ended.wait()
+            await asyncio.sleep(0.05)
+            assert (await RunnerLink(path).call("capacity"))["answers"] is True
+
+    asyncio.run(main())
+    assert errors == []
+    assert [(op, name) for op, name, _thread in failures] == [("review", "TimeoutError")]
+
+
 def test_an_answer_given_again_is_kept_no_longer(path: Path) -> None:
     slow, now, body = Slow(0.01), [0.0], {"sha": HEAD}
 
@@ -424,8 +478,8 @@ async def _give_up_starts(path: Path, **body: Any) -> None:
         await RunnerLink(path, timeout=0.03).call("starts", **body)
 
 
-@pytest.mark.parametrize("late", ["kept", "joined"])
-def test_a_late_list_of_starts_is_given_with_the_ages_of_now(path: Path, late: str) -> None:
+@pytest.mark.parametrize(("late", "after"), [("kept", 60.0), ("kept", 600.0), ("joined", 60.0)])
+def test_a_late_list_of_starts_is_given_with_the_ages_of_now(path: Path, late: str, after: float) -> None:
     """The controller counts an age back from the moment it asked: without the time that passed since the read began, a
     start given before the pull request left its head would look like one given after it came back."""
     slow = Slow(0.1, starts=[], past_review=[{"id": "a", "age_ms": 1000}, {"id": "b", "age_ms": None}])
@@ -437,9 +491,10 @@ def test_a_late_list_of_starts_is_given_with_the_ages_of_now(path: Path, late: s
             await _give_up_starts(path)
             if late == "kept":
                 await asyncio.sleep(0.3)
-            now[0] = 60.0  # the next poll
+            now[0] = after  # the next poll, also after one that took minutes
             answer = await RunnerLink(path).call("starts")
-            assert (answer["number"], [start["age_ms"] for start in answer["past_review"]]) == (1, [61_000, None])
+            ages = [int(after) * 1000 + 1000, None]
+            assert (answer["number"], [start["age_ms"] for start in answer["past_review"]]) == (1, ages)
 
     asyncio.run(main())
 
