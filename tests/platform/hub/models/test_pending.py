@@ -20,6 +20,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import turns
 from agent_hub.models import access, jobs, occasions, pending
 from agent_hub.models import signals as model_signals
 from agent_hub.models.access import SHARED
@@ -284,6 +285,40 @@ def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(
     assert pending.left_over(keys.hub) == 1
     assert decided == [first, second, second]
     assert (_me(keys), pending._PART) == (ME_NONE, {})
+
+
+def test_a_row_of_many_sessions_stops_between_two_of_them_when_its_pass_is_over(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each session of a row waits for the audit lock by itself, so the pass is over after a second of them and the
+    next one goes on: each session is decided once, and no attempt counts as failed."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    first, second = sorted(_placed(keys)[0] for _ in range(2))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    now, refusals, decided = [0.0], [2], list[str]()
+    decide_again = access.decide_again
+
+    def slow(connection: Any, sessions: Any, *args: Any, **options: Any) -> Any:
+        if refusals[0]:  # so its next waits are longer than the first two, and their time counts
+            refusals[0] -= 1
+            raise psycopg.errors.LockNotAvailable
+        decided.extend(str(session) for session in sessions)
+        now[0] += 1.0
+        return decide_again(connection, sessions, *args, **options)
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(access, "decide_again", slow)
+    for _ in range(2):
+        assert pending.left_over(keys.hub) == 1
+    assert (decided, refusals) == ([], [0])
+    assert pending.left_over(keys.hub) == 1
+    assert (decided, _me(keys)["pending"], list(pending.LEFT.left().values())) == ([first], 1, [2])
+    assert pending.left_over(keys.hub) == 1
+    assert decided == [first, second]
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
 
 
 def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:

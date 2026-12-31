@@ -48,7 +48,7 @@ change means for that person's live sessions.
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -300,19 +300,28 @@ def _transaction(connection: Connection, wait_ms: int | None) -> Iterator[None]:
 
 
 def decide(
-    context: Any, connection: Connection, row: Pending, verified: access.Pass, *, wait_ms: int | None = None
+    context: Any,
+    connection: Connection,
+    row: Pending,
+    verified: access.Pass,
+    *,
+    wait_ms: int | None = None,
+    pause: Callable[[], None] = lambda: None,
 ) -> list[UUID]:
     """Decide the sessions of one open row and close its version, or keep it open for its next try when a part
     failed (module docstring); the sessions decided. With `wait_ms` (the job) a lock held longer is no failure: it is
     raised (`turns.REFUSED`), the row stays open as it is, and the sessions decided so far are not decided again when
-    the row's turn comes (`_PART`)."""
+    the row's turn comes (`_PART`). `pause` is asked after a decided session before the next one and may stop the row
+    there in the same way (`turns.Round.pause`)."""
     refused: tuple[type[Exception], ...] = () if wait_ms is None else turns.REFUSED
+    # finding the sessions and closing the row decide nothing, so they never take the audit lock first (`turns.bound`)
+    brief_ms = None if wait_ms is None else min(wait_ms, turns.HOLDING_MS)
     part = set[UUID]() if wait_ms is None else _PART.setdefault(row.pos, set())
     now = max(row.requested_at, context.clock() - timedelta(seconds=GRACE_SECONDS))
     done: list[UUID] = []
     failed = False
     try:
-        with _transaction(connection, wait_ms):
+        with _transaction(connection, brief_ms):
             found = asked(connection, row, now, context.config, verified)
     except refused:
         raise
@@ -324,6 +333,8 @@ def decide(
     for session in found:
         if session in part:
             continue
+        if done:
+            pause()
         effects, notices = Effects(), list[Notification]()
         try:
             with _transaction(connection, wait_ms):
@@ -358,7 +369,7 @@ def decide(
         part.add(session)
         effects.flush()
         publish_rows(notices, context.pool)
-    with _transaction(connection, wait_ms):
+    with _transaction(connection, brief_ms):
         if failed:
             connection.execute(_FAILED, (retry_at(context.clock(), row.attempts + 1), row.pos))
         else:
@@ -398,7 +409,7 @@ def left_over(context: Any) -> int:
             by_pos = {row.pos: row for row in rows}
             for pos in pass_.turns(by_pos):
                 with pass_.step(pos) as wait_ms:
-                    decide(context, connection, by_pos[pos], verified, wait_ms=wait_ms)
+                    decide(context, connection, by_pos[pos], verified, wait_ms=wait_ms, pause=pass_.pause)
             total += len(rows)
             if pass_.cut or len(rows) < BATCH:
                 break

@@ -129,11 +129,63 @@ def test_a_pass_that_finished_a_step_is_followed_soon(woken: list[float]) -> Non
     found: Turns[int] = Turns("test.turns")
     for _ in range(3):
         one_pass(found, [1, 2], {1, 2})
-    for _ in range(3):
+    for _ in range(2):
         one_pass(found, [1, 2], {1})
-    assert woken == [AGAIN_S, 2.0, 4.0, AGAIN_S, AGAIN_S, AGAIN_S]
+    assert woken == [AGAIN_S, 2.0, 4.0, AGAIN_S, AGAIN_S]
     one_pass(found, [1, 2], {1, 2})
     assert woken[-1] == 2.0
+
+
+def test_a_step_that_got_its_lock_late_counts_towards_the_end_of_its_pass(
+    woken: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Steps refused before take their time also when they get the lock: a pass begins no further one after
+    `PASS_WAIT_MS` of them, while steps at the first wait run to the end of the pass."""
+    now = [0.0]
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    found: Turns[int] = Turns("test.turns")
+
+    def slow_pass(due: list[int]) -> list[int]:
+        with found.round() as pass_:
+            for key in pass_.turns(due):
+                with pass_.step(key):
+                    now[0] += 0.6
+        return [key for key in due if key not in found.left()]
+
+    for _ in range(2):  # the first two tries wait the same short time
+        one_pass(found, [1, 2, 3], {1, 2, 3})
+    assert slow_pass([1, 2, 3]) == [1, 2]
+    assert (found.left(), woken) == ({3: 2}, [AGAIN_S, 2.0, AGAIN_S])
+    assert slow_pass([3, 4, 5, 6]) == [3, 4, 5, 6]
+    assert len(woken) == 3
+
+
+def test_a_step_of_several_transactions_stops_between_two_of_them(
+    woken: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its parts together end the pass like steps do; it keeps its place and its wait, and nothing counts as refused.
+    At the first wait it runs to its end."""
+    now = [0.0]
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    found: Turns[int] = Turns("test.turns")
+
+    def parts() -> tuple[int, int]:
+        count = 0
+        with found.round() as pass_:
+            for key in pass_.turns([1]):
+                with pass_.step(key):
+                    for _ in range(5):
+                        if count:
+                            pass_.pause()
+                        now[0] += 0.6
+                        count += 1
+        return count, pass_.refusals
+
+    assert parts() == (5, 0)
+    for _ in range(2):
+        one_pass(found, [1], {1})
+    assert parts() == (2, 0)
+    assert (found.left(), woken) == ({1: 2}, [AGAIN_S, 2.0, AGAIN_S])
 
 
 def test_a_repeated_step_keeps_its_longer_wait_until_no_work_is_left(woken: list[float]) -> None:

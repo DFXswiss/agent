@@ -152,8 +152,12 @@ This is read from the code and from the sum of the waits; who held the lock in a
    A refused step is rolled back whole.
    Above 320 ms only the audit lock is waited for, and as the first lock of the transaction, so a step that waits long holds no row a request could wait for.
 3. **End early, come back soon.**
-   A pass ends after three refused steps, or once its refused steps waited a second together, so it holds its thread and connection for less than 3.6 seconds of waiting.
-   It runs again after 1 second, doubled up to 8 while passes in a row leave something over and finish nothing.
+   A pass ends after three refused steps, or once a second went into steps that were refused or that got their lock with a longer wait than the first 80 ms.
+   A row of `models.access_pending` decides each of its sessions in a transaction of its own, so it stops between two of them by the same rule and goes on with the rest in the next pass.
+   So the long waits hold a thread and a connection for less than 3.6 seconds in each part of a job; `monitor.sweep` has three parts, `attention.recheck` and `models.access_review` have two.
+   The parts do not share one bound, since a busy first part would then keep the next one from its turn.
+   A step that gets its lock within its first 80 ms does not count: it finishes work, and a pass without long waits is not cut.
+   The job runs again after 1 second, doubled up to 8 while passes in a row leave something over and finish nothing.
 4. **Nobody starves, nothing is lost.**
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.

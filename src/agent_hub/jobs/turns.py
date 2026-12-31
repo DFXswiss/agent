@@ -6,9 +6,10 @@ pool all that time, so a few such jobs left no thread for the others. A job that
 
 - Every step runs in a transaction of its own that first bounds each of its lock waits (`bound`, PostgreSQL's
   `lock_timeout` for that transaction alone). A step that finds a lock held longer is rolled back whole.
-- A pass ends after `REFUSALS` such steps, or once its refused steps waited `PASS_WAIT_MS` together (`Round.over`), so
-  it holds its thread and connection for less than `PASS_WAIT_MS` and one longest wait. The job then runs again after
-  `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
+- A pass ends after `REFUSALS` such steps, or once `PASS_WAIT_MS` went into steps that were refused or needed a longer
+  wait than the first (`Round.over`), so the long waits of one round hold its thread and connection for less than
+  `PASS_WAIT_MS` and one longest wait. A step of several transactions asks between two of them (`Round.pause`). The job
+  then runs again after `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
 - The steps left over come first in the next pass, in the order they were refused, and each refusal lengthens the wait
   of that step's next try (`WAITS_MS`). PostgreSQL grants a lock in the order of the waits, and a refused wait loses its
   place, so a step gets its turn once its wait outlasts the holds of the writers that queue before it: up to the longest
@@ -26,6 +27,7 @@ import threading
 from collections import OrderedDict
 from collections.abc import Hashable, Iterable, Iterator
 from contextlib import contextmanager
+from time import monotonic
 from typing import Any
 
 import psycopg
@@ -41,7 +43,7 @@ HOLDING_MS = 320
 REFUSALS = 3
 """The refused steps that end a pass."""
 PASS_WAIT_MS = 1000
-"""The waits of a pass's refused steps, added up, that end it before `REFUSALS`: steps with long waits end it sooner."""
+"""The time of a pass's steps with waits (`Round.waited_ms`) that ends it before `REFUSALS`."""
 AGAIN_S = 1.0
 """The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row that
 finished no step."""
@@ -51,6 +53,11 @@ REFUSED = (psycopg.errors.LockNotAvailable, AuditHeld)
 """What a step raises when a lock was held longer than its bound."""
 KEPT_MAX = 10_000
 """The most steps whose place is kept; one beyond it only loses its place in front."""
+
+
+class PassOver(Exception):
+    """A step of several transactions stops between two of them because its pass is over (`Round.pause`): what it did
+    stays, and the rest is left over without counting as refused."""
 
 
 def bound(connection: psycopg.Connection[Any], wait_ms: int) -> None:
@@ -121,12 +128,16 @@ class Round[K: Hashable]:
     def __init__(self, turns: Turns[K]) -> None:
         self._turns = turns
         self.refusals = 0
-        self.waited_ms = 0
-        """The bounds of the refused steps' waits, added up."""
+        self.waited_ms = 0.0
+        """The time of the refused steps, each at least the bound of its wait, and of those that got their locks with a
+        longer wait than the first, added up. A step at the first wait does not count, so a pass no lock holds up runs
+        to its end; nor does one that `repeats`, whose job bounds its pass itself."""
         self.cut = False
-        """Whether a step was refused or not reached."""
+        """Whether a step was refused, stopped or not reached."""
         self.finished = 0
-        """The steps that ran to their end."""
+        """The steps that ran to their end or got on before they stopped (`pause`)."""
+        self._began: float | None = None
+        """When the running step began, if its time counts (`waited_ms`)."""
 
     @property
     def over(self) -> bool:
@@ -160,17 +171,35 @@ class Round[K: Hashable]:
         until `done`: a lock that was busy for one step is busy for the next."""
         tries = self._turns.left().get(key, 0)
         wait_ms = WAITS_MS[min(tries, len(WAITS_MS) - 1)]
+        began = monotonic()
+        counts = wait_ms > WAITS_MS[0] and not repeats
+        self._began = began if counts else None
         try:
             yield wait_ms
         except REFUSED:
             self.refusals += 1
-            self.waited_ms += wait_ms
+            self.waited_ms += max(wait_ms, (monotonic() - began) * 1000)
             self.cut = True
             self._turns._refused(key)
+        except PassOver:
+            self.finished += 1
+            self.waited_ms += (monotonic() - began) * 1000
+            self.cut = True
+            self._turns._passed_over([key])
         else:
             self.finished += 1
+            if counts:
+                self.waited_ms += (monotonic() - began) * 1000
             if not repeats:
                 self.done(key)
+        finally:
+            self._began = None
+
+    def pause(self) -> None:
+        """Between two transactions of the running step, once the first is committed: raises `PassOver` when the step's
+        time ends the pass, so many short parts of one step do not add up to a long pass."""
+        if self._began is not None and self.waited_ms + (monotonic() - self._began) * 1000 >= PASS_WAIT_MS:
+            raise PassOver
 
     def done(self, key: K) -> None:
         """No work is left under `key`: its next step waits briefly again."""
