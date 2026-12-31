@@ -517,6 +517,8 @@ def test_the_reader_keeps_a_review2_with_merge_blockers_only_with_the_switch(ops
     now = _now(ops)
     task, _session_id = ops.session()
     repo = _pull(ops, task, name=SERVED)
+    # the stored read is of the test's clock too: a read older than the row's writes nothing (ADR-4716)
+    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s", now, repo)
     _read_pull(ops, repo, 5151, "blockers-second-two", now, classes=classes)
     query = "SELECT run, result, defects, blocks_merge FROM hub.core_review WHERE comment_id = %s"
     assert ops.desk.rows(query, 5151) == ([(2, "defects", 2, True)] if classes else [(2, "invalid", None, None)])
