@@ -256,6 +256,49 @@ def test_the_installation_s_repositories_are_read_bounded_and_kept_outside_reque
     source.close()
 
 
+def test_the_installation_s_listing_keeps_the_facts_of_its_newest_complete_answer() -> None:
+    """ADR-4518 (review of #4518): the reader App's listing dropped everything but the names, so the set of covered
+    repositories never learned that one is archived. It keeps GitHub's facts of the newest complete answer, by the name
+    in lower case; a failed ask keeps the ones before."""
+    answers: list[Any] = [
+        [
+            {"full_name": "Synthetic-Org/Old", "id": 71, "private": True, "archived": True, "default_branch": "main"},
+            {"full_name": "synthetic-org/live", "id": 72, "private": False, "archived": False},
+            {"id": 73, "archived": True},  # no name: nothing to keep
+        ],
+        None,
+        [{"full_name": "synthetic-org/live", "id": 72, "private": False, "archived": True, "default_branch": "dev"}],
+    ]
+
+    def github(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/access_tokens"):
+            granted = json.loads(request.content)["permissions"]
+            body = {"token": "ghs_metadata", "expires_at": "2099-01-01T00:00:00Z", "permissions": granted}
+            return httpx.Response(201, json={**body, "repository_selection": "selected"})
+        listed = answers.pop(0)
+        if listed is None:
+            return httpx.Response(503, json={"message": "unavailable"})
+        return httpx.Response(200, json={"repositories": listed})
+
+    found = github_access.installation_of(installation.config(github_api_url=API))
+    assert found is not None
+    source = github_access.InstalledRepositories(found, transport=httpx.MockTransport(github))
+    scope = github_access.Scope(ORG_A, source)
+    assert scope.facts() == {}  # before the first answer
+    assert source() == frozenset({"synthetic-org/old", "synthetic-org/live"})
+    first = scope.facts()
+    assert (first["synthetic-org/old"].archived, first["synthetic-org/old"].github_id) == (True, 71)
+    assert (first["synthetic-org/old"].private, first["synthetic-org/old"].default_branch) == (True, "main")
+    assert (first["synthetic-org/live"].archived, first["synthetic-org/live"].default_branch) == (False, None)
+    assert source() is None
+    assert scope.facts() == first
+    assert source() == frozenset({"synthetic-org/live"})
+    assert {name: (fact.archived, fact.default_branch) for name, fact in scope.facts().items()} == {
+        "synthetic-org/live": (True, "dev")
+    }
+    source.close()
+
+
 def test_the_installation_s_own_client_is_in_the_hub_meter(monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1914 section 2a (review findings 2 of 344b5f8 and 1 of afe40ae): the reads of the installed repositories
     are counted requests of the installation in the hub's meter, and a rate-limit answer is a held read; the token

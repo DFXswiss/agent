@@ -517,18 +517,46 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
     `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
-    `model_retry`; null when nothing continues it) and `continues` (whether such a continuation is due)."""
+    `model_retry`; null when nothing continues it or another wait stands in front of it) and `continues` (whether
+    something of the task still goes on by itself, the continuation or such a wait)."""
     row = answer["task"]
     state, reason = row.get("state"), row.get("state_reason")
     refused = state == "idle" and reason in MODEL_STOPS
     if not refused and not (state == "failed" and reason == MODEL_ACCESS_STOP):
         return None
     record = answer.get("attention")
-    retry = None
-    if refused and isinstance(record, dict) and record_field(row, record, "reason") == MODEL_RETRY:
-        until = record.get("wait_until")
-        retry = until if isinstance(until, str) else None
-    return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": retry is not None}
+    retry, continues = None, False
+    if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
+        # the hub's record of a stopped task is in the category `working` exactly while something goes on by itself:
+        # the continuation of the turn (`model_retry`, with its time) or a wait that comes before it in the hub's
+        # rules, such as a GitHub quota wait of an operation, under which the continuation is still due
+        continues = record.get("category") == "working"
+        if record_field(row, record, "reason") == MODEL_RETRY:
+            until = record.get("wait_until")
+            retry = until if isinstance(until, str) else None
+            continues = retry is not None
+    return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
+
+
+def main_refused(answer: dict[str, Any]) -> bool:
+    """Whether the last turn of the task's main session ended because the model provider refused the request: its row
+    carries the stop, or - after a pause and a resume without a turn, which clear the row's reason - the newest of its
+    transitions that is `working` or an `idle` with a stop is such an `idle`, as the hub reads it for the task
+    (`agent_hub.sessions.derive.model_stop_sql`)."""
+    item = _main_item(answer)
+    if item is None:
+        return False
+    if item["session"].get("state_reason") in MODEL_STOPS:
+        return True
+    moves = item.get("transitions")
+    for move in reversed(moves if isinstance(moves, list) else []):
+        if not isinstance(move, dict):
+            continue
+        if move.get("state") == "working":
+            return False
+        if move.get("state") == "idle" and move.get("reason") in MODEL_STOPS:
+            return True
+    return False
 
 
 def task_prompt(
@@ -1304,8 +1332,7 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
         # the turn has ended, but its final message of the main session has not reached the hub yet; each new hold
         # starts the grace anew - never for a task that waits for a person's answer, and never for a turn of the main
         # session the provider refused, which has no final message; a subagent's stop leaves the main turn's message due
-        main = _main_row(found)
-        refused = stop is not None and main is not None and main.get("state_reason") in MODEL_STOPS
+        refused = stop is not None and main_refused(found)
         waits = row.get("state") in WAITING_FOR_ANSWER and not refused
         held = settled and not asks and waits and not turn_ended(account, place, found)
         grace = (time.monotonic() + ANSWER_GRACE_S if grace is None else grace) if held else None

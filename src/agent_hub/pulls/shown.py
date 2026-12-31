@@ -512,10 +512,17 @@ REFUSED: LiteralString = (
     "SELECT r.full_name, r.read_error FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
     " AND r.coordinated AND r.full_name IS NOT NULL AND r.read_error IS NOT NULL AND NOT EXISTS (SELECT 1"
     " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name) WHERE o.org_id = %(org)s"
+    " AND lower(s.name) = r.full_name) ORDER BY r.full_name LIMIT %(limit)s"
+)
+"""The first core repositories GitHub refuses to the hub that the setting does not name, by name, each with the reason.
+One it names keeps its place there, without a count."""
+REFUSED_TOTAL: LiteralString = (
+    "SELECT count(*) FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL"
+    " AND r.coordinated AND r.full_name IS NOT NULL AND r.read_error IS NOT NULL AND NOT EXISTS (SELECT 1"
+    " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name) WHERE o.org_id = %(org)s"
     " AND lower(s.name) = r.full_name)"
 )
-"""The core repositories GitHub refuses to the hub that the setting does not name, each with the reason. One it names
-keeps its place there, without a count."""
+"""How many repositories `REFUSED` would name without its bound."""
 RECONCILED: LiteralString = "SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %s AND c.reconciled_at IS NOT NULL"
 """The covered repositories of which the hub once read every open pull request. One before that is in no figure: as a
 repository without a current count it would make each total incomplete meanwhile. `outside` names it as `pending`."""
@@ -630,30 +637,68 @@ def setting(connection: Connection, org_id: UUID, now: datetime) -> list[Listed]
 
 
 def unreadable(connection: Connection, org_id: UUID) -> list[tuple[str, str]]:
-    """The repositories the page would show and the hub cannot count at all, by name, each with its reason."""
+    """The first repositories the page would show and the hub cannot count at all, by name, each with its reason: at
+    most `covered.repos.UNREADABLE_MAX`, as each of its two statements reads no more."""
     from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
 
-    refused = connection.execute(REFUSED, {"org": org_id}).fetchall()
-    return sorted([*((name, reason) for name, reason in refused), *covered_repos.unreadable(connection, org_id)])
+    most = covered_repos.UNREADABLE_MAX
+    refused = connection.execute(REFUSED, {"org": org_id, "limit": most}).fetchall()
+    found = [*((str(name), str(reason)) for name, reason in refused), *covered_repos.unreadable(connection, org_id)]
+    return sorted(found)[:most]
 
 
 OUTSIDE = ("unreadable_total", "unreadable", "pending_total", "pending")
 """The fields of `outside`."""
+KEPT: LiteralString = (
+    "INSERT INTO hub.covered_cursor AS k (org_id, seq, unreadable_total, pending_total, unreadable, pending)"
+    " VALUES (%(org)s, 0, %(unreadable_total)s, %(pending_total)s, %(unreadable)s, %(pending)s)"
+    " ON CONFLICT (org_id) DO UPDATE SET unreadable_total = EXCLUDED.unreadable_total,"
+    " pending_total = EXCLUDED.pending_total, unreadable = EXCLUDED.unreadable, pending = EXCLUDED.pending"
+    " WHERE (k.unreadable_total, k.pending_total, k.unreadable, k.pending) IS DISTINCT FROM"
+    " (EXCLUDED.unreadable_total, EXCLUDED.pending_total, EXCLUDED.unreadable, EXCLUDED.pending)"
+)
+"""Store what `keep_outside` worked out on the organization's row of the job `pulls.covered_repos`; its cursor `seq`
+stays, and an unchanged row is not written."""
+KEPT_OUTSIDE: LiteralString = (
+    "SELECT k.unreadable_total, k.pending_total, k.unreadable, k.pending FROM hub.covered_cursor k"
+    " WHERE k.org_id = %(org)s"
+)
+"""The one row `outside` reads, by its primary key."""
+COUNTED_ORGS: LiteralString = "SELECT c.org_id FROM hub.core_pull_counted c ORDER BY c.org_id"
+"""The organizations with a pull requests page: one row each."""
+
+
+def keep_outside(connection: Connection, org_id: UUID) -> None:
+    """Work out which repositories are in none of the figures and store it for `outside`: how many the hub cannot read
+    and how many covered ones it has not read completely yet (`covered.repos.totals`), and the first of each by name
+    with its reason, as many as the contracts allow. The job `pulls.covered_repos` calls it every pass, so no
+    request counts or lists repositories."""
+    from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
+
+    refused = connection.execute(REFUSED_TOTAL, {"org": org_id}).fetchone() or (0,)
+    unread, waiting = covered_repos.totals(connection, org_id)
+    named = {"unreadable": unreadable(connection, org_id), "pending": covered_repos.pending(connection, org_id)}
+    found = {part: Jsonb([{"name": name, "reason": reason} for name, reason in repos]) for part, repos in named.items()}
+    totals = {"unreadable_total": int(refused[0]) + unread, "pending_total": waiting}
+    connection.execute(KEPT, {"org": org_id, **totals, **found})
 
 
 def outside(connection: Connection, org_id: UUID, names: bool) -> dict[str, Any]:
     """What an answer says of the repositories that are in none of its figures: how many the hub cannot read
     (`unreadable`), how many covered ones it has not read completely yet (`covered.repos.pending`: the first read runs,
-    fails or waits for GitHub's budget), and with `names`, for an admin of the organization only (ADR-3765), each with
-    its reason; null for every other member."""
-    from agent_hub.pulls.covered import repos as covered_repos  # noqa: PLC0415 - its store imports this module
+    fails or waits for GitHub's budget), and with `names`, for an admin of the organization only (ADR-3765), the first
+    of each with its reason; null for every other member.
 
-    found: dict[str, Any] = {}
-    parts = (("unreadable", unreadable(connection, org_id)), ("pending", covered_repos.pending(connection, org_id)))
-    for part, repos in parts:
-        found[f"{part}_total"] = len(repos)
-        found[part] = [{"name": name, "reason": reason} for name, reason in repos] if names else None
-    return found
+    It is one row read by its key, as the job `pulls.covered_repos` stored it in its newest pass (`keep_outside`): at
+    most one pass old, and none and nothing named before the first pass of an organization."""
+    row = connection.execute(KEPT_OUTSIDE, {"org": org_id}).fetchone()
+    unread, waiting, unreadable_names, pending_names = (0, 0, [], []) if row is None else row
+    return {
+        "unreadable_total": int(unread),
+        "unreadable": list(unreadable_names) if names else None,
+        "pending_total": int(waiting),
+        "pending": list(pending_names) if names else None,
+    }
 
 
 def _whole(connection: Connection, repo: UUID, worked: Collection[UUID]) -> bool:

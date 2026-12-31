@@ -25,6 +25,12 @@ sweep reads the state of the operations, so it is idempotent and catches up afte
 after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
 voids the booking of a request the runner ends, in the same outbox item).
 
+Last, every pass derives the tasks whose stored state lags behind (`settle_lagging`, ADR-4581): a task with a running
+operation whose stored `idle` or `working` disagrees with `works_sql`. That happens when the device of a resting
+session goes away or returns, which writes neither a session nor an operation. It reads without a lock, one statement
+over the tasks with a running operation, and takes the audit lock with a try only when it found one; at most `BATCH`
+tasks per pass, the rest in the next one.
+
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start, and takes the global audit lock only when it found one
 (ADR-1191: every audited write of the hub waits for that lock). Under the lock it reads the found operations again by
@@ -61,6 +67,7 @@ from agent_hub.macbooking import store as mac_store
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
+from agent_hub.sessions.derive import works_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 
@@ -174,6 +181,36 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     return {row[0] for row in found}
 
 
+LAGGING_SQL = (
+    "SELECT t.id FROM hub.task t WHERE t.state IN ('idle', 'working') AND t.id IN (SELECT o.task_id"
+    " FROM hub.operation o WHERE o.state IN ('accepted', 'executing'))"
+    f" AND {works_sql('t.id')} <> (t.state = 'working') ORDER BY t.id LIMIT %s"
+)
+"""The tasks with a running operation whose stored state disagrees with the derivation (`settle_lagging`): the running
+operations are read by the partial index `operation_task_running`, whose predicate names the same literal states."""
+
+
+def settle_lagging(context: Any) -> int:
+    """Derive again the tasks whose stored state no longer follows their running operations (ADR-4581): whether an
+    operation counts depends on the device of its session, and no write of the task tells the hub that a device went
+    away or returned. At most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only
+    tried: while another transaction holds it, the pass leaves them to the next one. How many it settled."""
+    now = context.clock()
+    with context.pool.connection() as connection:
+        lagging = [row[0] for row in connection.execute(LAGGING_SQL, (BATCH,)).fetchall()]
+    if not lagging:
+        return 0
+    effects = Effects()
+    try:
+        with context.pool.connection() as connection, connection.transaction():
+            try_audit_lock(connection)
+            settle_all(connection, lagging, now, HUB, effects)
+    except AuditHeld:
+        return 0
+    effects.flush()
+    return len(lagging)
+
+
 def _held() -> None:
     global HELD  # noqa: PLW0603 - the process's counter of the log metric
     with _lock:
@@ -206,6 +243,7 @@ def expire(context: Any) -> int:
             break
     while void_bookings(context) == BATCH:
         pass
+    settle_lagging(context)
     return total
 
 

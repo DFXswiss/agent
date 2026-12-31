@@ -3978,6 +3978,7 @@ The job `subscriptions.overview` computes them every 60 s per person into `hub.s
 `tenths` are ten numbers: how many of these subscriptions stand from 0 to below 10 % and so on, 100 % in the last one.
 `urgency.paused` are the urgencies the pause rule stops for the caller's organizations now: those whose threshold a deciding kept figure is below and those of the tasks it still holds in the workgroups the caller reads.
 The deciding figures are the one of every program in each organization, held task or not, and that with the switch "Fable" on only while such a task is held by it; for a task of an admin's private organization it is the figure of the organization that judges it (ADR-1907).
+The figure of such a private organization itself decides only where a subscription of that program is released for it.
 `lowest_free_percent` is the lowest of them, `low_runs_again_at` when all of them are at the threshold of `low` again if nothing more is used (null while none is below it, or when one does not get there within seven days).
 A moment of `releases` and `low_runs_again_at` was ahead at `at` and can be past when the answer is read.
 `tokens` are the tokens of `day` in `zone` until `at` and the average per day of the seven days before it, `provider` null for all of them and then one entry per provider of which the caller has a listed subscription or use, 0 without use; `prepared` is false while the hub still sums hours of these days.
@@ -4897,6 +4898,7 @@ row a reader does not see.
     It also names `warm_pool`, whether the device keeps warm reserve VMs - its warm session VM and its warm work VMs - before any demand: the switch `warm_vm_pool`; false, and absent from an older hub, means VMs only on demand (ADR-1824, 05-runner.md §3.2, 13-work-vm.md §7).
     It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
+    While sessions wait for room in a workgroup the device serves, `idle.session_s` and `idle.vm_s` are at most 300 seconds, only for a device that announced `idle.live` (ADR-4588, `contracts/changes/IDLE-LIVE.md`).
     `decisions` also names `default_models` `{opus, sonnet}`, the same for every device: the models Claude Code takes for its own Opus and Sonnet choice, the model catalog's `first_program_defaults` (`agent_hub.models.decisions`, no statement; decisions/CLI-355.md decision 9);
     the runner passes them to every start of that program on `subscription` or `api_key` access (05-runner.md §10.3) and refuses such a start without them (`contracts/changes/CLI-355.md`).
     Since the amendment of decision 9 of 2026-12-23 the catalog names `claude-opus-5-6` and `claude-sonnet-5-5`, and `decisions` also names `model_guest_changes` `{model_id: change}`, the same for every device:
@@ -6130,13 +6132,17 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Each of these two kinds is by name and holds only repositories the hub read completely at least once; at most 500 repositories in all.
     They count in `total`, `uncounted`, `figures` and `repos_total` like those of the setting, and an organization without a setting has them alone.
     Where this section says "the setting" of `open-counts`, `open-list`, `open-all` and `open-history`, it means all of these repositories.
-  - A covered repository's count stays current for 600 seconds after its newest read, or for twice its own reading interval where that is longer (ADR-4518 section 5).
+  - A covered repository's count stays current for 600 seconds after its newest complete reconciliation, or for twice its own reading interval where that is longer (ADR-4518 section 5).
+    A later answer of GitHub renews nothing, and a reconciliation that leaves pull requests to store takes the count back until one stores every open one (`covered_repo.incomplete_since`).
   - Also in the answer since ADR-4518: `unreadable_total`, the number of repositories the page would show and the hub does not read, and `unreadable`, `[{name, reason}]` by name.
     `reason` is `archived`, `not_installed` or `forbidden`; none of these repositories is in `repos`, in a total or in `uncounted`.
     A core repository GitHub refuses is one of them only while the setting does not name it; one it names keeps its place in `repos` with `open` null.
     Only an admin of the organization gets the names (ADR-3765): `unreadable` is null for every other member, who still gets the number.
   - `pending_total` and `pending` say the same way which covered repositories the hub has not read completely yet, so none of their pull requests is in this answer, in a list or in a point of the chart.
     `reason` is `not_read_yet`, `read_failing` (the newest try failed) or `budget_pause` (the hub waits for GitHub's rate limit).
+  - The request works none of these four fields out: it reads the one row the job `pulls.covered_repos` stored in its newest pass (`hub.covered_cursor`, at most 60 seconds old; ADR-1191).
+    Before the first pass of an organization the numbers are 0 and the lists empty.
+    `unreadable` names the first 500 and `pending` the first 1,000 by name, the bounds of the contract, while the two numbers count all of them.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
   - Query: `repo` (`owner/name` of a repository of `open-counts`, any case; required), `after` (the number of the last pull request of the page before), `wg`, `person` and `form` (optional, the filters of `open-counts`)
@@ -6214,6 +6220,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `repos` stands on the first page alone and is empty on every later one: each of these repositories with `display_only`, the reader's state (`ok`, `throttled`, `not_configured`, `failing`), its `read_error` and the time of its newest read.
     `failing` is a covered repository whose newest read failed for another reason than GitHub's rate limit: its rows are those of the read before.
     A covered repository the hub cannot read (`not_installed`, `forbidden`) is in `repos` for an admin of the organization only (ADR-3765), and its pull requests are in no page.
+    `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.
     Every member gets the two numbers, only an admin the names, an archived repository among them.
     A covered repository the hub has not read completely yet is in `pending` and not in `repos`, and its pull requests are in no page, since the ones stored so far would look like all of them.

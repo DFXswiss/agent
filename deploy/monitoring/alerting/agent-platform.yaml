@@ -1759,8 +1759,8 @@ groups:
             metrics_restart name where the round waited. A restart for a new
             class of the device (reason vm_class: a platform operator set
             another class, runner.vm_class changed) or for new decisions of
-            the hub (reason decisions: runner.decisions changed) is planned
-            and is left out, until three of them came within an hour: the
+            the hub (reason decisions: runner.decisions changed, but idle
+            times alone ask for no restart) is planned and is left out, until three of them came within an hour: the
             bound of the self-restarts is reached and a flapping decision
             restarts the runner in a loop.
         data:
