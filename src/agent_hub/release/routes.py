@@ -35,6 +35,7 @@ from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.merging import requests
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.personacts.models import CONDITIONS_MAX
@@ -156,6 +157,8 @@ def _approve(context: HubContext, principal: Principal, wg: UUID, body: Approval
             raise done.refusal
     if done.released is not None:  # after the commit: the central executor fetches the request the approval released
         hint(done.released.device_id, "request", {"request_id": str(done.released.id)})
+    for request in done.ended:  # after the commit as well, so a rolled back approval notes nothing
+        requests.note_ended(context.pool, request)
     return cast(dict[str, Any], done.answer)
 
 

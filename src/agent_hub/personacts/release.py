@@ -311,9 +311,11 @@ def order(
     slot: UUID,
     key: str,
     request: UUID | None,
+    ended: list[UUID],
 ) -> tuple[Any, ...]:
     """Store and audit the act of the completing approval and insert its merge request: queued for the person's own
-    merge, or merged already for a rollout. The caller holds `merging.requests.lock_pull`."""
+    merge, or merged already for a rollout. The caller holds `merging.requests.lock_pull` and notes the requests this
+    one ends (`ended`) after its commit (`merging.requests.note_ended`)."""
     asked = store.Asked(
         act=store.ROLLOUT if admitted.merged is not None else store.MERGE,
         repo=REPO,
@@ -346,7 +348,7 @@ def order(
         grant=grant,
         key=key,
         now=scope.now,
-        act=requests.Act(act[0], admitted.merged),
+        act=requests.Act(act[0], admitted.merged, ended),
     )
     store.audit(connection, act, "ordered", scope.now)
     if admitted.merged is not None:  # nothing is written on GitHub, so nobody answers it
