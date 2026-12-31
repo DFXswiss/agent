@@ -26,7 +26,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
-from agent_hub.pulls import core_repos, jobs, leftovers, metrics, reader, store, sync
+from agent_hub.pulls import core_repos, handoff, jobs, leftovers, metrics, reader, store, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
@@ -1143,62 +1143,116 @@ def test_a_red_check_beside_what_a_heavy_check_left_keeps_the_ci_red(scene: Scen
     assert scene.operations()[count:].count("pull") == 0, "the red check stands behind the CI"
 
 
+LEFT = status("agent/coverage", "ERROR", node_id="S1")
+"""The red status of a heavy check an earlier CI controller left on the head."""
+
+
+def ran(github_id: int, conclusion: str, workflow: str | None = "CI") -> dict[str, Any]:
+    """GitHub's entry of a run of the name `test`; one of another App than GitHub Actions has no workflow."""
+    return check_run("test", github_id, conclusion=conclusion, workflow=workflow, suite_id=900 + github_id)
+
+
 def delivered(scene: Scene, head: str, github_id: int, conclusion: str) -> None:
-    """The row the hand-off of a delivery writes for a run of the name `test` it knows no workflow of, after the last
-    read."""
+    """The hand-off writes the row of a delivered run of the name `test` it knows no workflow of, a second later."""
     scene.clock.advance(1)
+    now = scene.clock()
+    found = handoff.Check("check_run", head, "test", "completed", conclusion, github_id, now, now, now)
     with scene.writer.transaction():
-        scene.writer.execute(
-            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', '', 'test', 'completed', %s, %s, %s)",
-            (
-                sync.new_id(scene.clock()),
-                scene.repo().org_id,
-                scene.repo().id,
-                head,
-                conclusion,
-                github_id,
-                scene.clock(),
-            ),
-        )
+        repo = scene.repo()
+        core = handoff.Repo(repo.id, UUID(str(repo.org_id)), "develop", frozenset(repo.branches))
+        assert handoff.write_check(scene.writer, core, found, now)
 
 
-FAILED, PASSED = ("FAILURE", "failure"), ("SUCCESS", "success")
+FAIL_21 = ran(21, "FAILURE")
 
 
 @pytest.mark.parametrize(
-    ("runs", "both", "after", "reads"),
+    ("first", "second", "listed", "after", "reads"),
     [
-        ((FAILED, PASSED), False, "success", 1),  # the re-run passed: the CI is read again and turns green
-        ((PASSED, FAILED), False, "failure", 0),  # the re-run failed: it stands behind the red CI
-        ((FAILED, PASSED), True, "failure", 1),  # another App's run of the name: GitHub lists both, one failed
+        # the re-run passed: the CI is read again and turns green
+        ("FAILURE", "success", [ran(22, "SUCCESS")], "success", 1),
+        # the re-run failed: it stands behind the red CI
+        ("SUCCESS", "failure", [ran(22, "FAILURE")], "failure", 0),
+        # another App's run of the name: GitHub lists both, one failed
+        ("FAILURE", "success", [FAIL_21, ran(22, "SUCCESS", None)], "failure", 1),
+        # Review 1 of #4709: the delivered run is one of another workflow, and no read renews its row without one
+        ("FAILURE", "success", [FAIL_21, ran(22, "SUCCESS", "Nightly")], "failure", 1),
+        # Review 2 of #4709: that workflow ran once more since
+        ("FAILURE", "success", [FAIL_21, ran(23, "SUCCESS", "Nightly")], "failure", 1),
     ],
-    ids=["failed_then_passed", "passed_then_failed", "two_apps"],
+    ids=["failed_then_passed", "passed_then_failed", "two_apps", "another_workflow", "another_workflow_again"],
 )
-def test_a_superseded_run_beside_what_a_heavy_check_left(
-    scene: Scene, runs: tuple[tuple[str, str], tuple[str, str]], both: bool, after: str, reads: int
+def test_a_superseded_run_beside_what_a_heavy_check_left(  # noqa: PLR0917 - the columns of the cases
+    scene: Scene, first: str, second: str, listed: list[dict[str, Any]], after: str, reads: int
 ) -> None:
     """Review 2 of #4599: with the red status of a heavy check on the head, a failed run a newer one superseded passed
-    for evidence of the red CI, so no reconciliation read the pull request and its stored CI stayed red for good."""
-    first, second = runs
+    for evidence of the red CI, so no reconciliation read the pull request and its stored CI stayed red for good. The
+    reconciliations after the first one get the same answer of GitHub and order no read."""
     pull = scene.github.repos[NAME].pulls[11]
-    left = status("agent/coverage", "ERROR", node_id="S1")
-    old = check_run("test", 21, conclusion=first[0], workflow="CI")
-    pull.contexts, pull.rollup = [old, left], "FAILURE"
+    pull.contexts, pull.rollup = [ran(21, first), LEFT], "FAILURE"
     scene.run()
     assert scene.pull(11, "ci") == ("failure",)
-    delivered(scene, pull.head_sha, 22, second[1])
-    if both:
-        other = check_run("test", 22, conclusion=second[0], workflow=None, suite_id=903, app="Another CI")
-        pull.contexts = [old, other, left]
-    else:
-        pull.contexts = [check_run("test", 22, conclusion=second[0], workflow="CI"), left]
+    delivered(scene, pull.head_sha, 22, second)
+    pull.contexts = [*listed, LEFT]
     heavy_facts(scene, pull.head_sha)
     count = len(scene.github.queries)
-    for _ in range(3):
+    for _ in range(4):
         scene.run(60)
         assert scene.pull(11, "ci") == (after,)
         assert scene.operations()[count:].count("pull") == reads
+
+
+def test_a_run_delivered_while_github_answers_orders_one_more_read(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A read keeps the moment it began, so a run handed over before its answer is written is later than the failure of
+    that answer, and the next reconciliation reads the pull request once more."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    scene.run()
+    heavy_facts(scene, pull.head_sha)
+    asked = scene.github._pull
+    arrived: list[int] = []
+
+    def answer(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = asked(repo, variables)
+        if variables["number"] == 11 and not arrived:
+            arrived.append(22)
+            delivered(scene, pull.head_sha, 22, "success")
+            pull.contexts = [ran(22, "SUCCESS"), LEFT]
+        return found
+
+    monkeypatch.setattr(scene.github, "_pull", answer)
+    scene.queue.enqueue(Key.pull(scene.repo().id, 11), "check")
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert arrived == [22]
+    stored = scene.writer.execute(
+        "SELECT github_id, conclusion FROM hub.core_check WHERE head_sha = %s AND kind = 'check_run' ORDER BY read_at",
+        (pull.head_sha,),
+    ).fetchall()
+    assert stored == [(21, "failure"), (22, "success")], "the answer from before the delivery is the older one"
+    for _ in range(3):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("success",)
+        assert scene.operations()[count:].count("pull") == 2
+
+
+def test_two_runs_of_one_row_on_two_pages_count_once(scene: Scene) -> None:
+    """Two Apps' runs of one name without a workflow take one row, the newer run's: on two pages of GitHub's answer
+    both counted, so no stored run stood behind the red CI and every reconciliation read the pull request again."""
+    scene.github.page = 2
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [ran(21, "FAILURE", None), LEFT, ran(22, "SUCCESS", None)], "FAILURE"
+    scene.run()
+    assert scene.pull(11, "ci_counts") == ({"error": 1, "success": 1},)
+    heavy_facts(scene, pull.head_sha)
+    for _ in range(3):
+        scene.run(60)
+        assert scene.pull(11, "ci, ci_counts") == ("success", {"success": 1})
+    count = len(scene.github.queries)
+    scene.run(60)
+    assert scene.operations()[count:].count("pull") == 0
 
 
 def test_without_the_app_every_repository_is_not_configured(

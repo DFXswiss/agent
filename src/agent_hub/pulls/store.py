@@ -326,9 +326,10 @@ class Stored:
     miscounted: bool = False
     """The open pull request's stored `ci` counts what it leaves out: nothing but such entries stand behind it (a row
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
-    (written before the facts of the head named that check), also beside a failed run a newer one superseded
-    (`derive.behind`). It equals GitHub's rollup, so the reconciliation reads the pull request for this alone
-    (`reader._differs`), once - the read writes `none`, or the checks that do count."""
+    (written before the facts of the head named that check), also beside a failed run that a newer run written later
+    superseded (`derive.behind`). It equals GitHub's rollup, so the reconciliation reads the pull request for this alone
+    (`reader._differs`). The read writes `none`, or the state of the checks that do count with their rows, so it is not
+    repeated until a delivery brings a later run that supersedes the one behind that state."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -373,7 +374,7 @@ def _stored(records: bool) -> str:
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
     checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
     The last column holds the counted checks of a head where it matters which of them stand behind the stored CI
-    (`_JUDGED`), which `derive.behind` says, and null for every other."""
+    (`_JUDGED`), each with its `read_at` in microseconds, which `derive.behind` judges, and null for every other."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
         " ci, comments, base, head, counted, author, draft, title, labels, review1_result, review1_head_sha,"
@@ -388,7 +389,8 @@ def _stored(records: bool) -> str:
         f" CASE WHEN p.state = 'open' AND p.ci <> 'none' AND cardinality(s.own) > 0 AND NOT {_JUDGED} THEN"
         f" (SELECT true {_COUNTED} LIMIT 1) IS NULL ELSE false END,"
         f" CASE WHEN p.state = 'open' AND {_JUDGED} THEN (SELECT COALESCE(jsonb_agg("
-        f"jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.read_at)), '[]') {_COUNTED}) END"
+        "jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion,"
+        f" (extract(epoch FROM c.read_at) * 1000000)::bigint)), '[]') {_COUNTED}) END"
         " FROM hub.core_pull p CROSS JOIN LATERAL (SELECT ARRAY(SELECT e.name FROM hub.core_pull_facts f"
         f" CROSS JOIN LATERAL jsonb_array_elements_text(f.facts -> '{leftovers.KEY}') e (name)"
         " WHERE p.state = 'open' AND f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha)"

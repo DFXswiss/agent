@@ -169,6 +169,11 @@ def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = 
         ("failure", [(run(1, "failure", name="lint"), 1), (run(9, "success"), 2)], True),
         # two Apps with the same name: one read brought both, so GitHub lists both and the failure counts
         ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success"), 2)], True),
+        # Reviews of #4709: a delivered row no read renews is older than the failure the last read wrote again
+        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success"), 1)], True),
+        ("failure", [(run(1, "failure", "CI"), 2), (run(9, "success", "Nightly"), 2), (run(9, "success"), 1)], True),
+        ("failure", [(run(1, "failure", "CI"), 2), (run(10, "success", "Nightly"), 2), (run(9, "success"), 1)], True),
+        ("failure", [(run(1, "failure", "CI"), 2), (run(10, "success", "Nightly"), 2), (run(9, "success"), 3)], False),
         # runs of one name in two named workflows supersede each other never
         ("failure", [(run(1, "failure", "CI"), 1), (run(9, "success", "Nightly"), 2)], True),
         ("failure", [(run(1, "failure", derive.apart(1)), 1), (run(9, "success"), 2)], True),
@@ -177,10 +182,8 @@ def run(github_id: int, conclusion: str | None, workflow: str = "", name: str = 
         ("success", [], False),
     ],
 )
-def test_a_superseded_run_stands_behind_no_ci(
-    ci: str, rows: list[tuple[derive.CheckRow, object]], stands: bool
-) -> None:
-    """Review 2 of #4599."""
+def test_a_superseded_run_stands_behind_no_ci(ci: str, rows: list[tuple[derive.CheckRow, int]], stands: bool) -> None:
+    """Review 2 of #4599, both reviews of #4709."""
     assert derive.behind(ci, rows) is stands
 
 

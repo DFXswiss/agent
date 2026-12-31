@@ -33,7 +33,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -378,6 +378,15 @@ def _keep(found: dict[tuple[str, str, str], Check], check: Check) -> None:
     held = found.get(key)
     if held is None or check.kind != "check_run" or held.github_id <= check.github_id:
         found[key] = check
+
+
+def one_per_row(checks: Iterable[Check]) -> list[Check]:
+    """The checks of every page of a head's contexts, one per kind, workflow and name (`_keep`), as `hub.core_check`
+    stores them: a run whose row another page's run takes counts in no CI."""
+    found: dict[tuple[str, str, str], Check] = {}
+    for check in checks:
+        _keep(found, check)
+    return list(found.values())
 
 
 def parse_checks(nodes: Sequence[Any]) -> list[Check]:

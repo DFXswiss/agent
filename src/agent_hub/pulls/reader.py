@@ -97,6 +97,7 @@ from agent_hub.pulls.graphql import (
     Pull,
     compared_rest,
     lists_query,
+    one_per_row,
     parse_chain,
     parse_lists,
     parse_page,
@@ -782,7 +783,13 @@ class Reader:
             cursors = {"comments": page.comments_cursor, "contexts": page.checks_cursor}
             wanted = {"comments": page.comments_cursor is not None, "contexts": page.checks_cursor is not None}
         assert pull is not None
-        whole = replace(pull, comments=tuple(comments), checks=tuple(checks), comments_cursor=None, checks_cursor=None)
+        whole = replace(
+            pull,
+            comments=tuple(comments),
+            checks=tuple(one_per_row(checks)),  # as within a page: the CI counts exactly the checks the hub stores
+            comments_cursor=None,
+            checks_cursor=None,
+        )
         entry = self.entries.get(repo.key)
         context_of = store.Context(
             classes_on(context),
@@ -844,8 +851,9 @@ def _differs(
     that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read.
     The hub's own statuses and those a heavy check left (`agent_hub.pulls.leftovers`) alone never do: GitHub's rollup
     counts them and the stored CI does not, so the stored one is compared together with them (`derive.with_own`); a CI
-    that counts them, of an older hub or of before the facts named the heavy check, is read once
-    (`Stored.miscounted`)."""
+    that counts them, of an older hub or of before the facts named the heavy check, is read once, and once more for a
+    delivered run that supersedes the one behind its red CI since the last read began (`Stored.miscounted`,
+    `derive.behind`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
