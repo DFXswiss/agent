@@ -23,13 +23,13 @@ from agent_doubles.github import gitpack
 from agent_gitmirror.service import Service
 from agent_hub.config import GitMirror, HubConfig
 from agent_hub.gitmirror import grant, signal
-from agent_runner.github import gitmirror, gitmirror_facts, gitwire
+from agent_runner.github import gitmirror, gitmirror_facts, gitwire, merge_base, objects
 from tests.platform.gitmirror import kit
 from tests.platform.gitmirror.kit import Bench, Upstream, until
 
 from .conftest import REPO, GitHub
 from .mirror_kit import attempts, lines
-from .run10_kit import R10, run10, world
+from .run10_kit import R10, no_fetch, run10, world
 from .test_bundle import clone, git, needs_git, sha
 from .test_gitmirror import files, store_of
 from .test_merge_base import advance, files_of
@@ -137,22 +137,31 @@ def requests(bench: Bench, result: str) -> float:
     return bench.service.metrics.value("gitmirror_requests_total", repo=REPO, result=result)
 
 
-def test_all_three_operations_read_from_the_running_mirror(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+def test_all_three_operations_read_from_the_running_mirror(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world())
-    head, base = sha(github, "feature"), sha(github, "main")
+    base, head = advance(github, "main", {"docs/new.md": "new\n"}), sha(github, "feature")
 
     async def body(r: R10) -> None:
         sid = await r.session()
         hub(r, bench)
-        assert await checkout(r, sid, github, base, "main") == ("mirror", None)
+        assert await checkout(r, sid, github, head, "feature") == ("mirror", None)
+        with monkeypatch.context() as patch:
+            patch.setattr(merge_base, "BLOB_READS_CHEAP", 0)
+            patch.setattr(objects, "fetch", no_fetch)  # as if more were missing than one fetch of contents brings
+            merged = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert merged.result is not None, merged.answer
+        assert (merged.result["source"], merged.result["conflicts"]) == ("mirror", [])
+        assert files(r, sid)["docs/new.md"][1] == b"new\n"
         op = await r.run(sid, "github.bundle", {"repo": REPO, "ref": "feature", "base": "main"})
         assert op.result is not None, op.answer
-        assert op.result["source"] == "mirror"
+        assert (op.result["source"], op.result["base_sha"]) == ("mirror", base)
         repo = clone(r, sid, tmp_path / "clone")
         assert (git(repo, "rev-parse", "HEAD"), git(repo, "status", "--porcelain")) == (head, "")
         git(repo, "fsck", "--strict", "--no-progress")
-        assert attempts(r) == {("github.checkout", "hit"): 1, ("github.bundle", "hit"): 1}
-        until(lambda: requests(bench, "hit") == 2, "the counted answers")
+        assert attempts(r) == {(f"github.{name}", "hit"): 1 for name in ("checkout", "merge_base", "bundle")}
+        until(lambda: requests(bench, "hit") == 3, "the counted answers")
 
     with mirrored(github, tmp_path) as bench:
         run10(store_dsn, github, tmp_path, body)
