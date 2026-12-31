@@ -3290,8 +3290,8 @@ The task list links here
 **Search and order of the list pages of a task** (C4 of §12.3c; `useListSorts` of `ui/screens/task/work/sorts.ts`): each has a search over what its rows show and offers the hub's order first.
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
-- Linked pull requests: newest first, the hub's one order, so the page has no choice of it.
-- Watchers, work logs and the runs of the rules: newest first, the hub's one order of time, or by name, of the person or of the rule, which only the client knows.
+- Linked pull requests and the runs of the platform's own checks: newest first or oldest first, both by the hub.
+- Watchers, work logs and the runs of the rules: newest first or oldest first, both by the hub, or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
 - Custom fields, labels and people: the order of the task or by name.
@@ -4298,7 +4298,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
   The link stands also when none of the ten newest runs can be opened here: older ones may (`ci.unreadable`).
-  That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
+  That page reads ten runs at a time by the hub's cursor while scrolling, newest first or oldest first by the hub, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
   volume gate measures the tab and both list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
@@ -4368,7 +4368,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads the newest ten of `…/records` and shows the records of every head but the current one by their clear facts.
-  With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3), newest first, the hub's one order.
+  With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3), newest first or oldest first by the hub.
   The list page of the findings of a review has the two orders the hub makes (`order=class`, `order=position`).
   With `task_todos` on, each task that links the pull request shows its compact to-do list, folded behind its count of open to-dos (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request").
   Its "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
@@ -8006,9 +8006,10 @@ A **list page** is a sub-page whose single purpose is one list.
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
     Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
-    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`, `contracts/changes/LISTS-VIEWS-DEVICES.md`): the log queries of a workgroup, the confirmations and the platform invitations.
+    A list whose content the hub reads is ordered, searched and filtered by the hub (`useHubView`, `contracts/changes/LISTS-VIEWS.md`, `contracts/changes/LISTS-VIEWS-ACCOUNT.md`, `contracts/changes/LISTS-VIEWS-DEVICES.md`, `contracts/changes/LISTS-VIEWS-TIMES.md`): the log queries of a workgroup, the confirmations and the platform invitations.
     By its order alone it does so for the security activity, the passkeys, the push devices, the agents and the access of a member; the order the list has without a choice is the first one of the control.
     So it does for the unassigned entries, the VMs of a device, the sessions of a VM, the VMs and organizations of a device of the platform and the audit of an organization.
+    It does so as well for the credit entries, the days and the market prices of the billing, the limits of a subscription, the earlier records of a pull request, the merged pull requests of a workgroup, and of a task the linked pull requests, the runs of the platform's own checks, the watchers, the work logs and the runs of the rules.
     There the browser compares, searches and counts nothing, a typed text is asked for once it rests for 300 ms, the control of the order stays while the chosen view is read, and the only number the page states is the `total` the hub names for the whole list.
     A `total` the hub counts up to its bound reads "more than 10,000" above it; the passkeys and the access of a member are counted to their end, so their number is shown as it is.
     Under a search or a filter no full list states a number of its entries, neither of the hits nor "x of y", whoever searches it: not on the page, not in a notice, and not to a screen reader (`aria-setsize` is -1 and the spoken range names no total).
@@ -8023,12 +8024,12 @@ A **list page** is a sub-page whose single purpose is one list.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".
     The lists of the costs are ordered by the hub as well, by the head of a column instead of the control.
-    A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, the addresses of the counted subscriptions, and the names of a task's watchers, of the persons of its work logs and of its rules.
+    A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, the addresses of the counted subscriptions, the titles of the open steps of the start page, and the names of a task's watchers, of the persons of its work logs and of its rules.
     Such an order applies only once every page of the list is read.
     Until then, also after a page that could not be read, the rows stand in the hub's order and the page says that the chosen one applies once the whole list is loaded.
     These lists have the hub's one order of their stored values and no other, because the hub offers no other and an order made in the browser would be computed while the page asks (KONZEPT E-101):
-    the lists of the billing, the runs of the platform's own checks, the earlier records of a pull request, the refusals and limits of a subscription, the open pull requests per repository, the persons of a workgroup's pull requests, its merged ones while `pulls_one_page` is off, and of a task the linked pull requests, the watchers, the work logs and the runs of the rules.
-    The oldest first by the hub follows in a next change for those of them that stand by a time.
+    the workgroups and the people of the billing stand by the amount of the last 30 days, and the open pull requests per repository and the persons of a workgroup's pull requests by a number: such a group has no time of its own, and the smallest first answers no question a person has there.
+    The token prices of the billing stand in the order of the price list's document, which holds no time per price.
     The rights profiles stand by name, which is how a person looks for one.
     The outdated VMs have one order because a VM can have several holds or none, so there is no one stored time to order it by.
     The work VMs of a session stand by ID, because the hub stores the time of their newest sample and none of their creation.

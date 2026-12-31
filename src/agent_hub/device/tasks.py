@@ -121,8 +121,9 @@ def task_row(row: tuple[Any, ...]) -> dict[str, Any]:
     return {name: _json(value) for name, value in zip(names, row, strict=True)}
 
 
-def encode_cursor(at: datetime, task: UUID) -> str:
-    """The opaque list cursor of a row (its creation time in microseconds since the epoch and its ID)."""
+def encode_cursor(at: datetime, task: UUID | str) -> str:
+    """The opaque list cursor of a row (its creation time in microseconds since the epoch and its ID, as text with the
+    mark of an order in front of it: `agent_hub.events.views.View.mark`)."""
     micros = (at - EPOCH) // timedelta(microseconds=1)
     return b64u_encode(canonical({"at": micros, "id": str(task)}))
 

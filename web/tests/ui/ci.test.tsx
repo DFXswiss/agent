@@ -101,11 +101,15 @@ function hubRuns(t: TaskWorld, target: string) {
   const query = new URL(target, 'https://hub.example').searchParams;
   const entries = [...(t.store.getState().events[t.wg]?.entries.values() ?? [])];
   const all = [...new Set(entries.map(refOf))].sort().reverse();
-  const older = all.filter((run) => run < (query.get('before') ?? 'g'));
-  const page = older.slice(0, Number(query.get('limit')));
+  const oldest = query.get('sort') === 'oldest';
+  // oldest first the hub gives a cursor of its own, never a bare ID
+  const place = oldest ? atob(query.get('before') ?? '').trim() : (query.get('before') ?? 'g');
+  const further = oldest ? all.reverse().filter((run) => run > place) : all.filter((run) => run < place);
+  const page = further.slice(0, Number(query.get('limit')));
+  const last = page.at(-1)!;
   return {
     runs: page.map((run) => hubRun(t, run, entries, Number(query.get('events')))),
-    next_before: older.length > page.length ? page.at(-1)! : null,
+    next_before: further.length > page.length ? (oldest ? btoa(last.padEnd(39)) : last) : null,
     total: all.length,
   };
 }
@@ -113,11 +117,11 @@ function hubRuns(t: TaskWorld, target: string) {
 function show(
   t: TaskWorld,
   search = '?tab=ci',
-  runs: () => unknown = () => null,
+  runs: (target: string) => unknown = () => null,
   events: () => unknown = () => ({ events: [], next_before: null, head: 0 }),
 ) {
   putTasks(t.store, [taskRow(t)]);
-  t.client.on(RUNS, (_body, target) => runs() ?? hubRuns(t, target));
+  t.client.on(RUNS, (_body, target) => runs(target) ?? hubRuns(t, target));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
   return mount(t, PATHS, `/o/${t.org}/t/${TASK}${search}`);
 }
@@ -235,11 +239,19 @@ describe('task tab CI', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/t/${TASK}/ci`));
     expect(await screen.findByTestId('ci.runs.all')).toBeInTheDocument();
     await waitFor(() => expect(shown()).toEqual(newest.slice(0, 10)));
-    // the hub has one order only: the page offers no other
-    expect(screen.queryByTestId('ci.runs.all.sort')).toBeNull();
+    // both orders are the hub's: the oldest first is read anew, page by page, and never again and again
+    const oldest = [...newest].reverse();
+    fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(shown()).toEqual(oldest.slice(0, 10)));
+    readOn('ci.runs.all.rows');
+    await waitFor(() => expect(shown()).toEqual(oldest));
+    const reads = asked().filter((search) => search.includes('sort=oldest')).length;
+    expect(reads).toBeLessThanOrEqual(4);
+    fireEvent.change(screen.getByTestId('ci.runs.all.sort'), { target: { value: 'newest' } });
+    await waitFor(() => expect(shown()).toEqual(newest.slice(0, 10)));
     readOn('ci.runs.all.rows');
     await waitFor(() => expect(shown()).toEqual(newest));
-    expect(asked().at(-1)).toBe(`?limit=10&events=20&before=${run(2)}`);
+    expect(asked().at(-1)).toBe(`?limit=10&events=20&sort=newest&before=${run(2)}`);
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'example-repo#12' } });
     await waitFor(() => expect(shown()).toEqual([run(11)]));
     // a run leads to itself on the tab
@@ -310,6 +322,17 @@ describe('task tab CI', () => {
     await waitFor(() =>
       expect(screen.getByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known'),
     );
+  });
+
+  it('offers no order of the runs on a hub that takes none', async () => {
+    const { t } = await logWorld();
+    putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }))]);
+    show(t, '/ci', (target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return null;
+    });
+    expect(await screen.findByTestId('ci.run')).toBeInTheDocument();
+    expect(screen.queryByTestId('ci.runs.all.sort')).toBeNull();
   });
 
   it('lists every run the hub counts, says of an older one of a head that it was replaced and leads to the newest', async () => {

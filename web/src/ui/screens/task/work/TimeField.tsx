@@ -22,6 +22,7 @@ import { type FormEvent, type KeyboardEvent, useCallback, useEffect, useId, useM
 import { Link } from 'react-router-dom';
 import { exactTime } from '../../../../core/calm/time';
 import { localTimeZone } from '../../../../core/i18n';
+import { OLDEST } from '../../../../core/lists/view';
 import { putFields } from '../../../../core/tasks/tickets';
 import { sendErrorCode } from '../../../../core/tasks/send';
 import { pageRefusal } from '../../../../core/work/transitions';
@@ -56,6 +57,7 @@ import { Info, InfoField } from '../../../calm/Info';
 import { RowMenu } from '../../../calm/RowMenu';
 import { StateLabel } from '../../../calm/StateLabel';
 import { TimeLabel } from '../../../calm/TimeLabel';
+import type { AskedView } from '../../../calm/useHubView';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { personName } from '../../../names/names';
@@ -65,6 +67,7 @@ import { useReader } from '../../../work/hooks';
 import { ActionDialog } from '../../members/ActionDialog';
 import { useOrgView } from '../../tasks/hooks';
 import type { DetailSectionProps } from './DetailColumn';
+import { useOrderedPages } from './orderedPages';
 import { DetailItem, focusBack, refusedText, useSaid, useTaskWords } from './parts';
 import '../../../../core/i18n/lazy/watching';
 
@@ -80,8 +83,8 @@ export const FIELD =
 const estimateText = (t: Translate, seconds: number | null): string =>
   seconds === null ? t('watching.time.none') : formatDuration(seconds);
 
-/** The pages of the logs read so far (newest first), the cursor of the next page - after a failed read the cursor it
- *  failed with -, and the state of the newest read. */
+/** The pages of the logs read so far (newest first, or in the order the page asked for), the cursor of the next page -
+ *  after a failed read the cursor it failed with -, and the state of the newest read. */
 export interface LogPages {
   readonly status: 'loading' | 'ready' | 'error';
   readonly code: string | null;
@@ -92,47 +95,30 @@ export interface LogPages {
 /**
  * The logs of `task` in pages of `limit`: the first page at once, a further page (or the page whose read failed) on
  * `readOn`. A change the hub answered (`logWork`, `voidWorkLog`) is applied in place (`applyLogChange`): the pages read
- * stay, so a log of a later page and its focus stay where they are, and a failed read keeps what was read before.
+ * stay, so a log of a later page and its focus stay where they are, and a failed read keeps what was read before. With
+ * `asked` the logs come in the order of the page's view (`useHubView`), and a new log stands where that order has it.
  */
-export function useLogPages(task: string, limit: number, enabled = true) {
+export function useLogPages(task: string, limit: number, enabled = true, asked?: AskedView) {
   const { app } = useAppEnv();
-  const [pages, setPages] = useState<LogPages>({ status: 'loading', code: null, logs: [], next: null });
-  const [asked, setAsked] = useState<{ readonly cursor: string | null; readonly attempt: number }>({
-    cursor: null,
-    attempt: 0,
-  });
-  useEffect(() => {
-    if (!enabled) return;
-    let live = true;
-    loadWorkLogs(app.tasks, task, asked.cursor, limit).then(
-      // a log applied here while the page was read (`apply`) may be on the page too: it stands once, as applied
-      (page) =>
-        live &&
-        setPages((was) => {
-          const known = new Set(was.logs.map((log) => log.worklog_id));
-          const fresh = page.logs.filter((log) => !known.has(log.worklog_id));
-          return { status: 'ready', code: null, logs: [...was.logs, ...fresh], next: page.next };
-        }),
-      // the cursor stays the one that failed: "Read again" reads that page again
-      (failure: unknown) =>
-        live && setPages((was) => ({ ...was, status: 'error', code: sendErrorCode(failure), next: asked.cursor })),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, task, asked, limit, enabled]);
-  /** Reads the next page, or the page whose read failed, again. */
-  const next = pages.next;
-  const readOn = useCallback(() => {
-    setPages((was) => ({ ...was, status: 'loading', code: null }));
-    setAsked((before) => ({ cursor: next, attempt: before.attempt + 1 }));
-  }, [next]);
+  const { view, took } = asked ?? {};
+  const load = useCallback(
+    async (before: string | null) => {
+      const page = await loadWorkLogs(app.tasks, task, before, limit, view);
+      took?.(page);
+      return { items: page.logs, next: page.next };
+    },
+    [app, task, limit, view, took],
+  );
+  const { pages: read, readOn, change } = useOrderedPages(load, logId, enabled);
+  const oldest = view?.sort === OLDEST;
   /** Applies a change the hub answered in place (module comment). */
-  const apply = useCallback((log: WorkLog) => {
-    setPages((was) => ({ ...was, logs: applyLogChange(was.logs, log) }));
-  }, []);
+  const apply = useCallback((log: WorkLog) => change((logs) => applyLogChange(logs, log, oldest)), [change, oldest]);
+  const { status, code, items: logs, next } = read;
+  const pages: LogPages = { status, code, logs, next };
   return { pages, readOn, apply };
 }
+
+const logId = (log: WorkLog): string => log.worklog_id;
 
 /** Whether the note of a log was read: `loading` until it was, `error` when its read failed. */
 export type NoteStatus = 'loading' | 'ready' | 'error';

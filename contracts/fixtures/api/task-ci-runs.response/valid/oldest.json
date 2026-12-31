@@ -1,0 +1,15 @@
+{
+  "runs": [
+    {
+      "run": "01930044-0000-7000-8000-000000000044",
+      "device_id": "0193000a-0000-7000-8000-00000000000a",
+      "first_at": "2026-11-21T11:58:00.000Z",
+      "last_at": "2026-11-21T12:00:00.000Z",
+      "events": [],
+      "events_total": 6,
+      "events_next_before": 17
+    }
+  ],
+  "next_before": "eyJhdCI6MCwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmfDAxOTMwMDQ0LTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDA0NCJ9",
+  "total": 12
+}

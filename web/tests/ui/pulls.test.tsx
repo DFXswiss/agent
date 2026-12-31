@@ -2346,9 +2346,16 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
       'review',
       'fix',
     ]);
-    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`).map((call) => call.target)).toContain(
-      `/v1/workgroups/${t.wg}/pr-links?state=obligation&limit=100`,
-    );
+    // the hub makes both orders of the list
+    const owedReads = () =>
+      t.client
+        .of(`GET /v1/workgroups/${t.wg}/pr-links`)
+        .map((call) => Object.fromEntries(new URLSearchParams(call.target.split('?')[1])))
+        .filter((query) => query.state === 'obligation');
+    expect(owedReads().at(-1)).toMatchObject({ sort: 'newest', limit: '50' });
+    fireEvent.change(screen.getByTestId('pulls.obligations.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(owedReads().at(-1)).toMatchObject({ sort: 'oldest', limit: '50' }));
+    await waitFor(() => expect(shown()).toEqual(['o/r#2', 'o/r#3']));
     // the search matches the pull request's address; the way back leads to the landing page
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#3' } });
     await waitFor(() => expect(shown()).toEqual(['o/r#3']));

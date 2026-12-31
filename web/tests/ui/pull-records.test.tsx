@@ -883,23 +883,41 @@ describe('the list pages of the records', () => {
       `${PAGE_OF}/all?${query}`,
     );
 
-  it('reads the records of the earlier heads in pages in the order of the hub alone, with a search', async () => {
+  it('offers no order of the earlier records on a hub that takes none', async () => {
     const t = await taskWorld();
-    t.client.on(RECORDS(t), (_body, target) =>
-      target.includes('before=')
-        ? { records: [otherRecord(R4, 'local_ci', { head_sha: OLD })], next: null }
-        : { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT },
-    );
-    // an order the hub does not make is not offered, and an old address that names one shows the hub's
-    const { router } = page(t, `list=records&org=${t.org}&sort=oldest`);
-    await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(1));
+    t.client.on(RECORDS(t), (_body, target) => {
+      if (target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: null };
+    });
+    page(t, `list=records&org=${t.org}`);
+    expect(await screen.findByTestId('records.record')).toBeVisible();
     expect(screen.queryByTestId('records.earlier.all.sort')).toBeNull();
+    const targets = t.client.of(RECORDS(t)).map((call) => call.target);
+    expect(targets.at(-1)).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier`);
+  });
+
+  it('reads the records of the earlier heads in pages in both orders of the hub, with a search', async () => {
+    const t = await taskWorld();
+    t.client.on(RECORDS(t), (_body, target) => {
+      if (target.includes('sort=newest'))
+        return { records: [otherRecord(R4, 'local_ci', { head_sha: OLD })], next: null };
+      return target.includes('before=')
+        ? { records: [otherRecord(R4, 'local_ci', { head_sha: OLD })], next: null }
+        : { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT };
+    });
+    const { router } = page(t, `list=records&org=${t.org}`);
+    await waitFor(() => expect(screen.getByTestId('records.record').dataset.kind).toBe('local_ci'));
+    fireEvent.change(screen.getByTestId('records.earlier.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(screen.getByTestId('records.record').dataset.kind).toBe('review'));
     readOn('records.earlier.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(2));
     const targets = t.client.of(RECORDS(t)).map((call) => call.target);
-    expect(targets[0]).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier`);
-    expect(targets[1]).toContain(`before=${encodeURIComponent(NEXT)}`);
-    expect(targets).toHaveLength(2);
+    expect(targets[0]).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier&sort=newest`);
+    expect(targets[1]).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier&sort=oldest`);
+    expect(targets[2]).toBe(
+      `${pullPath(t.org, PULL)}/records?before=${encodeURIComponent(NEXT)}&heads=earlier&sort=oldest`,
+    );
+    expect(targets).toHaveLength(3);
     expect(screen.getAllByTestId('records.record').map((row) => row.dataset.kind)).toEqual(['review', 'local_ci']);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'local ci' } });
     await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(1));

@@ -39,8 +39,8 @@ answers as an unknown route:
 
 | Route | Right |
 |---|---|
-| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before&limit&heads` | `org:member`: read resource
-  `org.pull_records` |
+| `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records?before&limit&heads&sort` | `org:member`: read
+  resource `org.pull_records` |
 | `GET /v1/orgs/{org}/records/{record}/findings?after&limit&order` | `org:member`: read resource
   `org.pull_record_findings` |
 
@@ -49,7 +49,8 @@ organization is `404 not_found` like an unknown one.
 
 - `records`: the records of a pull request of a listed core repository, newest first, `limit` a page (1 to `PAGE`,
   `PAGE` without it; `{records, next, total}`); `before` is the `next` of the page before, `<time>,<id>` of the last
-  record of that page, the time with microseconds (`CURSOR_RE`). Three rows by key (`records.store.pull_of`, the same
+  record of that page, the time with microseconds (`CURSOR_RE`). `sort=oldest` reads the same range the other way
+  round; its `next` is a cursor of that order and of `heads` alone (`agent_hub.events.views`). Three rows by key (`records.store.pull_of`, the same
   pull requests `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers, and the repository's organization) and one
   range of `pull_record_by_pull`. `heads=earlier` answers only the records of the other heads than the pull request's
   current one, which the same transaction read. `total` counts the records of every page under the same `heads`, the
@@ -124,6 +125,7 @@ from pydantic import Field
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.events import paging, views
 from agent_hub.events.routes import parse_count
 from agent_hub.features import PULL_RECORDS, TASK_TODOS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -384,10 +386,18 @@ FINDING_ORDERS = ("position", "class")
 """The values of `order` of the findings; the first without one."""
 
 
-def _next_record_cursor(page: store.Page) -> str | None:
+def _record_place(asked: views.View, before: str | None) -> tuple[datetime, UUID] | None:
+    """The record a page goes on behind: `before` newest first is its time and ID as such (`_record_cursor`), oldest
+    first the cursor of that order and of the heads asked for (`agent_hub.events.views`)."""
+    return asked.after(before) if asked.mark else _record_cursor(before)
+
+
+def _next_record_cursor(page: store.Page, asked: views.View) -> str | None:
     if page.next is None:
         return None
     at, record_id = page.next
+    if asked.mark:
+        return paging.encode_cursor(at, f"{asked.mark}{record_id}")
     return f"{at.astimezone(UTC).strftime(CURSOR_TIME)},{record_id}"
 
 
@@ -418,18 +428,23 @@ async def get_records(
     before: str | None = None,
     limit: str | None = None,
     heads: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     full_name, wanted = _pull_key(owner, name, number)
-    after, count = _record_cursor(before), _limit(limit, lists.PAGE, lists.PAGE)
     if heads not in (None, EARLIER_HEADS):
         raise _invalid("heads")
+    asked = views.view(sort).bound_to(heads=heads)
+    after, count = _record_place(asked, before), _limit(limit, lists.PAGE, lists.PAGE)
+    oldest = asked.sort == views.OLDEST
     every = outside.on(context.config.features)
 
     def read(connection: Any, org_id: UUID, key: UUID, head: str, *, beyond: bool) -> dict[str, Any]:
         other = None if heads is None else head
-        page = store.records_of_pull(connection, org_id, key, wanted, after, outside=beyond, limit=count, head=other)
+        page = store.records_of_pull(
+            connection, org_id, key, wanted, after, outside=beyond, limit=count, head=other, oldest=oldest
+        )
         records = [record.api() for record in page.rows]
-        return {"records": records, "next": _next_record_cursor(page), "total": page.total}
+        return {"records": records, "next": _next_record_cursor(page, asked), "total": page.total}
 
     def work(connection: Any, org_id: UUID, _user: UUID) -> dict[str, Any]:
         pull = store.pull_of(connection, org_id, full_name, wanted)
