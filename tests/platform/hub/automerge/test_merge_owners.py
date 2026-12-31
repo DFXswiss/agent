@@ -760,8 +760,10 @@ def test_a_ready_without_a_link_waits_longer_after_each_failure_that_passes(
     unlinked_draft(checkpoints, monkeypatch)
     clock = checkpoints.outbox.desk.hub.clock
     outage = 2 * readying.MAX_ATTEMPTS
+    assert plan.unsent_wait(1).total_seconds() == 60
     for attempt in range(1, outage + 1):
         assert readies(checkpoints) == attempt
+        clock.advance(30)  # the wait counts from the failure, not from the record of the Ready
         assert readies(checkpoints) == attempt  # it still waits for the hub's writer
         end_ready(checkpoints, "refused:github_502")
         clock.advance(plan.unsent_wait(attempt).total_seconds() - 1)
