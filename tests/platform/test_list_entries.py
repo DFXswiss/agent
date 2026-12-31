@@ -874,12 +874,13 @@ def test_the_csv_text_of_a_list_keeps_the_columns_no_entry_has() -> None:
 
 
 def test_an_entry_and_a_row_from_before_the_columns_below_the_header_with_them() -> None:
-    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns."""
+    """The row is one of the list: its newer run and its ignored time stay, as in a list without the columns. Its runs
+    are over the default maximum, which judges a row without one, so none of them takes the ignored time back."""
     header = ",".join((*TIMES.header, *TIMES.fixed)) + "\n"
     newer, until = "2026-12-24T11:00:00.000Z", "2027-01-02T00:00:00Z"
-    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("150.0", "2026-12-24T09:00:00.000Z", "")))}
-    old = f"a,170.0,{newer},{until}\nb,170.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
-    rows = f"c,0,0,,,\na,170.0,{newer},{until},,\nb,150.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
+    entry = {file(120): text(TIMES, **dict.fromkeys("ab", ("650.0", "2026-12-24T09:00:00.000Z", "")))}
+    old = f"a,670.0,{newer},{until}\nb,670.0,2026-12-23T09:00:00.000Z,{until}\nc,0,0\nd,0,0,,500\n"
+    rows = f"c,0,0,,,\na,670.0,{newer},{until},,\nb,650.0,2026-12-24T09:00:00.000Z,{until},,\nd,0,0,,500\n"
     assert entries.merged_text(TIMES, header + old, entry) == header + rows  # five fields are none of a row
 
 

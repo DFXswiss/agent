@@ -265,10 +265,11 @@ REASONED = ',900,"It waits, long."'
     ],
 )
 def test_a_line_that_changes_the_maximum_a_person_set_is_not_sound(was: str, becomes: str, sound: bool) -> None:
-    """The measurement is the one the VM reported in every case."""
+    """The measurement is the one the VM reported in every case, and the value of production a row takes back is over
+    every maximum a sound line names here."""
     change = store.Change(TIME, "x", took("x", OLD, "10.0") + was, took("x", AT, "11.0") + becomes)
     assert publish.sound(change, "pass", 11.0) == sound
-    back = store.Change(TIME, "x", took("x", "0", "0") + was, took("x", REAL, "353.4") + becomes)
+    back = store.Change(TIME, "x", took("x", "0", "0") + was, took("x", REAL, "953.4") + becomes)
     assert publish.sound(back, "pass", 20.0, None, NOW + timedelta(hours=1)) == sound
 
 
@@ -298,14 +299,14 @@ def test_a_row_the_list_does_not_take_is_not_finished_and_not_entered() -> None:
     """A line in order whose maximum may not stand there; also one an earlier run of the pull request brought."""
     run = publish.Run(UUID(uuid7()), ORG, ORG, CORE, "a" * 40, False, NOW, NOW)
     rows = [
-        (TIME, name, "pass", 11.0, took(name, "0", "0"), took(name, AT, "11.0"), True, *[None] * 7)
+        (TIME, name, "pass", 11.0, took(name, "0", "0"), took(name, AT, "11.0"), True, *[None] * 8)
         for name in ("GET /in", "GET /out")
     ]
     said = publish.facts(run, rows, 0, {(TIME, "GET /out"), (TIME, "GET /earlier")})
     assert (said.fast, [row.entry for row in said.unfinished]) == (1, ["GET /out", "GET /earlier"])
     body = text.body(said, []).split("\n")
     for line in (
-        "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms",
+        "- Endpoints and pages: 1 within their maximum, 0 over it",
         "**Not finished: 2**",
         "| `GET /out` |",
         "| `GET /earlier` |",
@@ -327,7 +328,7 @@ def test_a_new_row_with_a_higher_maximum_stays_out_and_is_not_finished(scene: Sc
     assert scene.publish() == 1
     assert scene.github.branch().files[TIMES] == f"{header}{held}\n{lines['GET /in'][1]}\n"
     body = scene.body()
-    assert "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms" in body
+    assert "- Endpoints and pages: 1 within their maximum, 0 over it" in body
     assert {"**Not finished: 1**", "| `GET /out` |"} <= set(body)
     assert not any("Newer on develop" in line for line in body)
 
