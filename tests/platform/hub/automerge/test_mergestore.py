@@ -2,9 +2,9 @@
 `agent_hub.automerge.mergestore`): every event that may change by which level Review 2 follows the merge of a pull
 request has the answer stored at once, outside the request and in bounded pages, and tells the browsers only then.
 
-Only the test of the safety net runs the job `coordinator.next_steps`. Each other one lets the event happen through the hub's
-own entry point and runs one pass of the job the event wakes. `Page` reads the pull request as a browser does when the
-frame `pulls` reaches it: so a frame before the new level is stored shows as an old level in `Page.told`.
+Only the test of the safety net runs the job `coordinator.next_steps`. Each other one lets the event happen through the
+hub's own entry point and runs one pass of the job the event wakes. `Page` reads the pull request as a browser does when
+the frame `pulls` reaches it: so a frame before the new level is stored shows as an old level in `Page.told`.
 
 Red before: the frame of a saved setting went out while the old level was stored, and a new base, a new pull request and
 a new link waited for the timer of `coordinator.next_steps`."""
