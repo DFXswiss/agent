@@ -159,6 +159,8 @@ class Failed(NamedTuple):
     """Continuations after the errors of `RETRYABLE`."""
     login_attempts: int
     """Continuations after a refused login."""
+    undecided: bool
+    """The hub's schedule was not known when the login was refused (`_follow_first_state`)."""
 
     def used(self, error: str) -> int:
         """The continuations that count for a turn that ended with `error`."""
@@ -167,7 +169,7 @@ class Failed(NamedTuple):
 
 async def _row(conn: AsyncConnection[Any], session_id: str) -> Failed | None:
     cursor = await conn.execute(
-        "SELECT stop_error, failed_at, continued_at, attempts, login_attempts FROM runner.turn_retry"
+        "SELECT stop_error, failed_at, continued_at, attempts, login_attempts, undecided FROM runner.turn_retry"
         " WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
@@ -432,8 +434,9 @@ async def _ready(deliverer: Any, session_id: str) -> Failed | None:
     async with env.transaction() as conn:
         session = await records.get(conn, session_id)
         found = await _row(conn, session_id)
-        if found is None or found.continued_at is not None:
-            # handed over meanwhile (this run listed it before another continuation took the turn on, `handed_over`)
+        if found is None or found.continued_at is not None or found.undecided:
+            # changed since this run listed it: another continuation took the turn on (`handed_over`), or a login was
+            # refused before the first device state, which the next run follows (`_follow_first_state`)
             return None
         person = await _person_waits(conn, session_id)
         if session is not None and session.depth == 0 and session.state == "resuming" and not person:

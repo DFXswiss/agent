@@ -541,11 +541,43 @@ def test_a_login_refused_before_the_first_device_state_ends_once_without_a_sched
     run(store_dsn, body)
 
 
-def test_an_undecided_turn_whose_session_moved_on_is_dropped(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_undecided_turn_keeps_its_count_and_no_run_continues_it_undecided(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async def body(found: FKit) -> None:
         ended = ends_of(monkeypatch)
         child = await refused_before_the_first_state(found)
-        await found.state(child, "stopped")
+        async with found.env.pool.connection() as conn:  # one continuation went before the restart
+            await conn.execute("UPDATE runner.turn_retry SET login_attempts = 1 WHERE session_id = %s", (child,))
+        # a run that listed the row before it became undecided
+        await retry._continue(found.deliverer, child)
+        assert found.guest.texts() == []
+        assert await counts(found, child) == (0, 1)
+        orders_login(found)
+        await retry.run_once(found.deliverer)
+        assert (await row(found, child) or ())[2] == at(T0 + LOGIN_WAITS[1])
+        assert ended == []
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("person", [False, True])
+def test_an_undecided_turn_whose_session_moved_on_is_dropped(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, person: bool
+) -> None:
+    """The session stopped, or a prompt of a person waits and starts its next turn anyway."""
+
+    async def body(found: FKit) -> None:
+        ended = ends_of(monkeypatch)
+        child = await refused_before_the_first_state(found)
+        if person:
+            async with found.env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.prompt_delivery (event_id, session_id, state) VALUES (%s, %s, 'pending')",
+                    ("01a21df5-0000-7000-8000-0000000000aa", child),
+                )
+        else:
+            await found.state(child, "stopped")
         orders_login(found)
         await retry.run_once(found.deliverer)
         assert await row(found, child) is None
