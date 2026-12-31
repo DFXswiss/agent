@@ -10,9 +10,11 @@ checks as long as GitHub itself does not require them.
   hub cannot name, or more than `MAX_OPEN` checks), `running`, `missing`, `red` or `green`. `open` names every check
   that failed, is missing or runs, by `label`, with its state; the skipped ones, which GitHub takes as passed, only
   where nothing else explains why the head did not pass (`unpassed`). The runs of a workflow the trusted lifecycle
-  ignores (`rules.checks.IGNORED`) are left out as the merge leaves them out, unless GitHub requires their name; one
-  newer than the facts counts until the next build. With `wg` also why that workgroup's own merge
-  constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`, the executor's own judgement).
+  ignores and the skipped runs of a workflow the base deleted (`rules.checks.IGNORED`) are left out as the merge
+  leaves them out, unless GitHub requires their name, the latter only while the hub's own row says skipped too; one
+  newer than the facts counts until the next build. With `wg`
+  also why that workgroup's own merge constraints hold the head (`Found.workgroup`, `constraints.hold_before_order`,
+  the executor's own judgement).
 - **Refused** (`refusal`): the one reason why the release takes no approval as it stands, None when nothing holds it.
   The missing approving review is none (`merge_word.REVIEW`, the workgroup's `constraints.APPROVALS`): the approval
   itself gives it (`release.review`), and the merge waits for it.
@@ -221,12 +223,16 @@ def _state(kind: str, status: str, conclusion: str | None) -> str:
 
 
 def _dropped(row: Sequence[Any], ignored: Mapping[str, Any], required: Collection[str]) -> bool:
-    """A check run or check suite of a workflow the trusted lifecycle ignores, as the build of the facts read it
-    (`rules.IGNORED`): the merge leaves it out, so the page does too - a run only unless GitHub requires its name
-    (`required`)."""
+    """A check run or check suite the build of the facts left out (`rules.IGNORED`): the merge leaves it out, so the
+    page does too - a run only unless GitHub requires its name (`required`). One of a workflow the trusted lifecycle
+    ignores goes whatever it says. Of a workflow the base deleted only a run goes that this row, kept apart from the
+    facts, calls skipped as well; its suite stays, so a failure of it has a name."""
     if row[1] == "check_suite":
         return row[6] in ignored.get("suites", ())
-    return row[1] == "check_run" and row[6] in ignored.get("runs", ()) and row[3] not in required
+    if row[1] != "check_run" or row[3] in required:
+        return False
+    skipped = rules.skipped({"status": row[4], "conclusion": row[5]})
+    return row[6] in ignored.get("runs", ()) or (skipped and row[6] in ignored.get("skipped", ()))
 
 
 _Newest = dict[tuple[str, str], dict[str | None, int]]
@@ -297,11 +303,12 @@ def listed(
 
 
 def _ignored(facts: Mapping[str, Any]) -> dict[str, Any]:
-    """The kept `rules.IGNORED` with its IDs as sets; empty when the lifecycle ignores nothing of the head."""
+    """The kept `rules.IGNORED` with its IDs as sets; empty when nothing of the head is left out."""
     kept = facts.get(rules.IGNORED)
     if not isinstance(kept, dict):
         return {}
-    return {**kept, "runs": frozenset(kept["runs"]), "suites": frozenset(kept.get("suites", ()))}  # older facts: none
+    # older facts name no suites, and none name `skipped` where no such run was left out
+    return {**kept, **{name: frozenset(kept.get(name, ())) for name in ("runs", "suites", "skipped")}}
 
 
 def _lifecycle(facts: dict[str, Any]) -> dict[str, Any]:
