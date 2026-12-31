@@ -18,7 +18,7 @@ from agent_hub.pulls import lists
 
 SOURCES = Path(lists.__file__).parents[2]
 LISTS, ENTRIES = "agent_hub.pulls.lists", "agent_hub.pulls.list_entries"
-STARTS = (("agent_hub.pulls.graphql", "parse_lists"), (LISTS, "texts"), (LISTS, "parse"))
+STARTS = (("agent_hub.pulls.graphql", "parse_lists"), (LISTS, "read"))
 """What `agent_hub.pulls.reader` calls between GitHub's answer and the write."""
 
 Place = tuple[str, str]
@@ -107,6 +107,9 @@ def test_the_mark_of_the_reader_is_the_one_of_its_rules() -> None:
 @pytest.mark.parametrize(
     "place",
     [
+        (LISTS, "read"),
+        (LISTS, "texts"),
+        (LISTS, "parse"),
         (LISTS, "_row"),
         (LISTS, "_columns"),
         (LISTS, "HEADERS"),

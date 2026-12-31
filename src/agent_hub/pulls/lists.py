@@ -16,6 +16,7 @@ nothing else of that file.
 - `texts`: the text of a file with its entries.
 - `parse`: the rows of a file. A row that has another form, or stands twice, is kept as `unreadable`, never left out; a
   file with another header, or a row without a name the hub can keep, is refused as a whole (`ListUnreadable`).
+- `read`: the rows of a list from GitHub's answer, by the two before; one GitHub cut, or that is no text, is refused.
 - `row_of`, `fields`, `header`, `written`: a single line of a file, by the same reader.
 - `write`: the rows of a file into `hub.core_list_row`; a row the file no longer has gets `gone_at` and stays (E-66).
 - `refuse`: a file that was not taken over; the rows of the last one that was stay.
@@ -327,6 +328,14 @@ def parse(name: str, text: str) -> tuple[Row, ...]:
     except csv.Error:
         raise ListUnreadable from None
     return tuple(found.values())
+
+
+def read(name: str, text: str | None, entries: Mapping[str, str], production: str, *, cut: bool) -> tuple[Row, ...]:
+    """The rows of the list `name` from GitHub's answer (`agent_hub.pulls.graphql.ListText`). One that is no text, or
+    whose end GitHub left out, is refused: a list must never lose rows because an answer did."""
+    if text is None or cut:
+        raise ListUnreadable("too_large" if cut else "unreadable")
+    return parse(name, texts(name, text, entries, production))
 
 
 def see(

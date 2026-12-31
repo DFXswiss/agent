@@ -299,6 +299,16 @@ def test_a_file_with_too_many_rows_is_refused(monkeypatch: pytest.MonkeyPatch) -
     assert repeated.value.code == "too_large"
 
 
+def test_a_text_github_cut_or_did_not_give_is_refused() -> None:
+    """Also when the part that came is a list in order."""
+    row, entry = TIME_HEADER + "GET /a,0,0,\n", {ENTRY: "00000000,2026-11-20T10:00:00Z,7,,GET /b\n"}
+    assert lists.read(TIMES, row, entry, "", cut=False) == (Row("GET /a", NEVER), Row("GET /b", RUN, AT, 7.0))
+    for text, cut, code in ((row, True, "too_large"), (None, True, "too_large"), (None, False, "unreadable")):
+        with pytest.raises(ListUnreadable) as refused:
+            lists.read(TIMES, text, entry, "", cut=cut)
+        assert refused.value.code == code
+
+
 # --- the queries ---------------------------------------------------------------------------------------------------
 
 

@@ -33,7 +33,8 @@ from agent_hub.measuring.store import Change
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
 """The code of a run with nothing to propose: each of its rows is newer on develop, stands there in a line nobody can
-read, is no longer in the list there, does not fit there, or came back without a sound new line (`agent_hub.measuring.publish.sound`)."""
+read, is no longer in the list there, does not fit there, or came back without a sound new line
+(`agent_hub.measuring.publish.sound`)."""
 
 
 class NotWritten(Exception):
