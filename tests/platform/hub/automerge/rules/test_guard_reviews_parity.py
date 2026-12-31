@@ -667,7 +667,7 @@ def test_a_tip_without_the_review_rules_binds_as_the_recorded_base(
     commit. So a `404` at the tip alone never lifts the rules; an answer that does not read judges no review."""
     tip = "1" * 40
     seen: list[bool] = []
-    select = hub.select_review_comment
+    select = copy.select_review_comment
 
     def noting(*args: Any, **named: Any) -> Any:
         seen.append(named["rules_bound"])
