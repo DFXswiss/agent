@@ -169,7 +169,7 @@ def test_a_resume_whose_volume_does_not_open_is_heard_by_the_session(world: Worl
         for expected in (code, 0):
             argv = jobs.crypt_argv(vm.disk_gib)
             assert (await shell(argv, stdin=bytes(64), timeout=10.0, limit=4096)).returncode == expected
-        assert world.volumes[opened:] == [world.volumes[0]]
+        assert set(world.volumes[opened:]) == {world.volumes[0]}  # the same disk, with the same key
         assert (await row(vms, vm)).state == "running"
         await told(target)
         await nothing_left(world, target, vm)

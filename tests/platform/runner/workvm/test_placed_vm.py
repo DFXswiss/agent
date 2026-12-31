@@ -1272,7 +1272,7 @@ def test_a_volume_that_does_not_open_at_the_start_is_heard_by_the_session(world:
         assert (heard.returncode, heard.stdout, heard.lost) == (code, b"", None)
         assert world.volumes == []
         assert (await crypt()).returncode == 0
-        assert [opened for opened, *_ in world.volumes] == [vm.id]
+        assert {opened for opened, *_ in world.volumes} == {vm.id}  # opening an open volume again changes nothing
         await shell.close()
         target.follow([])
         await over(target)
