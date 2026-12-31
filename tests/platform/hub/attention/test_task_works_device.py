@@ -81,6 +81,21 @@ def _lagging_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
     ]
 
 
+def _corrects_and_names_both_causes(context: Any, caplog: pytest.LogCaptureFixture, tasks: list[str]) -> None:
+    """The comparison corrects `tasks` in one pass and finds nothing in the next; its one line says what is true of a
+    correction: the event path lost the task, or a heartbeat cleared the offline time of its device, for which there
+    is no event by decision."""
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(context) == len(tasks)
+        assert operation_jobs.settle_lagging(context) == 0
+    lines = _lagging_lines(caplog)
+    assert len(lines) == 1
+    assert sorted(lines[0].split("tasks=")[1].split(":")[0].split(",")) == sorted(tasks)
+    assert "the event path lost it, or a heartbeat cleared the offline time of the device" in lines[0]
+    assert "no event by decision (ADR-4581 section 1)" in lines[0]
+
+
 def _offline_unseen(situation: Situation) -> None:
     """The device row says the device is away, and no signal reached a subscriber (the hub process ended first)."""
     device = situation.scene.device.id
@@ -91,13 +106,18 @@ def _offline_unseen(situation: Situation) -> None:
 
 
 def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heartbeat_announces_no_presence(
-    situation: Situation, hub: HubHarness, bound: None, monkeypatch: pytest.MonkeyPatch
+    situation: Situation,
+    hub: HubHarness,
+    bound: None,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The real path of `device.presence`: the socket of the device closes and opens again. Each change reaches the
     subscriber by its signal, and more tasks than a batch are settled in several transactions. A heartbeat is no such
     change: with an offline time left on the device row while its connection lives (what a connect through a hub
     process of an older release leaves; the sweep that marks a device offline ends the row of its connection as well)
-    it clears the time, announces no presence and moves no task; the comparison of the job follows those tasks."""
+    it clears the time, announces no presence and moves no task; the comparison of the job follows those tasks, and
+    its log line names that case beside a loss of the event path."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
     tasks = _resting(situation)
     assert _states(situation, tasks) == [WORKING] * TASKS
@@ -153,9 +173,9 @@ def test_the_tasks_follow_a_device_socket_that_goes_away_and_returns_and_a_heart
         assert seen == []
         assert _states(situation, tasks) == [IDLE] * TASKS
         # the comparison of the job follows the tasks of such a device, as before the heartbeat announced anything
-        assert operation_jobs.settle_lagging(hub.app.state.hub) == TASKS
+        # and one line for the pass names both causes: for this one there is no event by decision
+        _corrects_and_names_both_causes(hub.app.state.hub, caplog, tasks)
         assert _states(situation, tasks) == [WORKING] * TASKS
-        assert operation_jobs.settle_lagging(hub.app.state.hub) == 0
 
 
 def test_a_heartbeat_clears_an_offline_time_only_for_the_connection_of_the_device(situation: Situation) -> None:
