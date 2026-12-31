@@ -44,7 +44,13 @@ gives up with `device_offline`. A ping the hub gave up stays in the desired stat
 delivers it, and the next main session of the task takes it over like that of a session that ended. Everything is
 stored, so a restart of the hub changes nothing.
 
-**The safety net for subagents** (`missed`). The runner tells a parent the end of its subagent's turn at once. Beside
+**One faulty ping stops no other** (`_alone`). The job handles every ping in a savepoint of its own, as the coordinator
+does its pull requests (`agent_hub.coordinator.failing`): a fault of one - an audit row the chain refuses, a statement
+the database refuses - undoes and logs that ping alone, and the pass goes on. The fault counts as one of the ping's
+attempts and the next one follows after its wait (`_failed`), so it is tried again at most `MAX_ATTEMPTS` times; then
+the hub gives up and stores that without the audit row, which may be what fails - the log names the ping instead.
+
+**The safety net for subagents** (`missed`).The runner tells a parent the end of its subagent's turn at once. Beside
 that path the job looks for a subagent whose turn ended at least `MISSED_AFTER` ago while its parent rested, and of
 which the parent was not told: it logs each as a defect of the event path (`MISSED_METRIC`) and writes the ping. It
 reads a subagent once after each of its transitions, not in every pass: the process remembers up to where it looked
@@ -64,7 +70,9 @@ from __future__ import annotations
 import hashlib
 import logging
 import weakref
+from collections.abc import Callable
 from datetime import datetime, timedelta
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -226,14 +234,24 @@ def _write(
     return True
 
 
-def _keep(connection: Connection, ping: UUID, ref: UUID, session: UUID, now: datetime) -> None:
+def _keep(
+    connection: Connection,
+    ping: UUID,
+    ref: UUID,
+    session: UUID,
+    now: datetime,
+    *,
+    kind: str = OPERATION,
+    attempts: int = 0,
+) -> None:
     """Keep the ping of an operation whose end the runner tells its working session itself (module docstring, "Who is
     told"): attempt 0, asked of nobody and listed to no device (`pings.undelivered_read`), since the device has a ping
-    with the same ID. The runner's `ping.delivered` marks it; until then the job looks at it."""
+    with the same ID. The runner's `ping.delivered` marks it; until then the job looks at it. With `attempts` 1 the
+    ping whose first attempt failed (`_keep_missed`)."""
     connection.execute(
         "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
-        " VALUES (%s, %s, %s, NULL, %s, %s, 0, %s) ON CONFLICT (id) DO NOTHING",
-        (ping, session, OPERATION, str(ref), now, now + WAITS[0]),
+        " VALUES (%s, %s, %s, NULL, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+        (ping, session, kind, str(ref), now, attempts, now + WAITS[0]),
     )
 
 
@@ -397,13 +415,54 @@ def _missed_params(context: Any, now: datetime) -> dict[str, Any]:
     }
 
 
-def _missed(connection: Connection, params: dict[str, Any], now: datetime, effects: Effects) -> int:
-    """Write the pings of the turn ends the event path lost (`_missed_sql`), each logged as a defect of that path, and
-    show the wait for each wake on its task."""
+def _alone(connection: Connection, ping: UUID, effects: Effects, action: Callable[[Effects], bool]) -> bool | None:
+    """What `action` answers for the ping, run in a savepoint of its own (module docstring, "One faulty ping stops no
+    other"); None when it failed: it is undone with its effects and logged. A row another transaction holds and a lost
+    connection are no fault of the ping: they end the pass."""
+    own = Effects()
+    try:
+        with connection.transaction():
+            answer = action(own)
+    except psycopg.errors.LockNotAvailable:
+        raise
+    except Exception as error:
+        if connection.broken or connection.closed:
+            raise
+        LOG.error("step_wake_failed ping=%s reason=%s: undone alone", ping, type(error).__name__, exc_info=error)
+        return None
+    effects.extend(own)
+    return answer
+
+
+def _shown(connection: Connection, task: UUID, now: datetime, effects: Effects) -> bool:
+    """Derive the attention record of the task again; whether it changed."""
     from agent_hub.attention import store as attention  # noqa: PLC0415 - the attention area reads sessions
 
-    rows = connection.execute(_missed_sql(), params).fetchall()
-    for child, ended_at, session, state, device, org, wg, task in rows:
+    return attention.refresh(connection, task, now, effects)
+
+
+def _tell_missed(connection: Connection, ping: UUID, row: tuple[Any, ...], now: datetime, effects: Effects) -> bool:
+    """Write the ping of one row of `_missed_sql` and show the wait for the wake on its task."""
+    child, _ended_at, session, state, device, org, wg, task = row
+    parent = (session, state, device)
+    _write(connection, ping, SUBAGENT, child, parent, scope=(org, wg, task), now=now, effects=effects, cause=MISSED)
+    _shown(connection, task, now, effects)
+    return True
+
+
+def _keep_missed(connection: Connection, ping: UUID, row: tuple[Any, ...], now: datetime, _effects: Effects) -> bool:
+    """Keep the ping `_tell_missed` failed for, without an audit row: that was its first attempt, and the job follows
+    it like any other. The safety net reads a subagent only once, so nothing else would tell its end."""
+    _keep(connection, ping, row[0], row[2], now, kind=SUBAGENT, attempts=1)
+    return True
+
+
+def _missed(connection: Connection, params: dict[str, Any], now: datetime, effects: Effects) -> int:
+    """Write the pings of the turn ends the event path lost (`_missed_sql`), each logged as a defect of that path, and
+    show the wait for each wake on its task; how many devices were asked."""
+    asked = 0
+    for row in connection.execute(_missed_sql(), params).fetchall():
+        child, ended_at, session = row[:3]
         LOG.warning(
             "metric %s session=%s subagent=%s: the event path did not tell the end of its turn",
             MISSED_METRIC,
@@ -411,16 +470,24 @@ def _missed(connection: Connection, params: dict[str, Any], now: datetime, effec
             child,
         )
         ping = ping_id(SUBAGENT, child, "hub", session, ended_at.isoformat())
-        parent = (session, state, device)
-        scope = (org, wg, task)
-        _write(connection, ping, SUBAGENT, child, parent, scope=scope, now=now, effects=effects, cause=MISSED)
-    if rows:
-        attention.refresh_all(connection, [row[7] for row in rows], now, effects)
-    return len(rows)
+        if _alone(connection, ping, effects, partial(_tell_missed, connection, ping, row, now)):
+            asked += 1
+        else:
+            _alone(connection, ping, effects, partial(_keep_missed, connection, ping, row, now))
+            _alone(connection, ping, effects, partial(_shown, connection, row[7], now))
+    return asked
 
 
 def _look_again(connection: Connection, ping: UUID, at: datetime | None) -> None:
     connection.execute("UPDATE hub.session_ping SET next_at = %s WHERE id = %s", (at, ping))
+
+
+def _stop_asking(connection: Connection, ping: UUID, reason: str, now: datetime) -> None:
+    """Never due again here; the task's next main session takes the ping over (`carry`)."""
+    connection.execute(
+        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = %s WHERE id = %s",
+        (now, reason, ping),
+    )
 
 
 def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, effects: Effects) -> None:
@@ -429,11 +496,7 @@ def _give_up(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
 
     ping, session, kind, ref, _created, attempts = row[:6]
     device, org, wg, task = row[7:11]
-    connection.execute(
-        # `infinity`: never due again here, and the task's next main session takes the ping over (`carry`)
-        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = %s WHERE id = %s",
-        (now, reason, ping),
-    )
+    _stop_asking(connection, ping, reason, now)
     _audit(
         connection,
         (org, wg, task),
@@ -497,6 +560,30 @@ def _step(connection: Connection, row: tuple[Any, ...], now: datetime, effects: 
     return False
 
 
+def _failed(connection: Connection, row: tuple[Any, ...], now: datetime, _effects: Effects) -> bool:
+    """Count the fault of the ping of the `_step` row as an attempt, or give up when none is left; whether it gave up.
+    One statement without an audit row, since that may be what failed (module docstring, "One faulty ping")."""
+    ping, attempts = row[0], row[5]
+    if attempts >= MAX_ATTEMPTS:
+        _stop_asking(connection, ping, UNDELIVERED, now)
+        return True
+    connection.execute(
+        "UPDATE hub.session_ping SET attempts = %s, next_at = %s WHERE id = %s",
+        (attempts + 1, now + WAITS[attempts], ping),
+    )
+    return False
+
+
+def _look(connection: Connection, row: tuple[Any, ...], now: datetime, effects: Effects) -> bool:
+    """`_step` for one due ping, whose fault stops no other; whether its device was asked."""
+    ping, session, kind, ref = row[:4]
+    asked = _alone(connection, ping, effects, partial(_step, connection, row, now))
+    if asked is None and _alone(connection, ping, effects, partial(_failed, connection, row, now)):
+        LOG.error("step_wake_undelivered session=%s kind=%s ref=%s: given up without an audit row", session, kind, ref)
+        _alone(connection, ping, effects, partial(_shown, connection, row[10], now))
+    return bool(asked)
+
+
 def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str, Any] | None, effects: Effects) -> int:
     """One pass under the audit lock; `missed`: the parameters of `_missed_sql` when the search without a lock found a
     turn end nobody told, else None."""
@@ -512,7 +599,7 @@ def _pass(context: Any, now: datetime, params: dict[str, Any], missed: dict[str,
             params,
         ).fetchall()
         for row in rows:
-            asked += _step(connection, row, now, effects)
+            asked += _look(connection, row, now, effects)
         if missed is not None:
             asked += _missed(connection, missed, now, effects)
     return asked

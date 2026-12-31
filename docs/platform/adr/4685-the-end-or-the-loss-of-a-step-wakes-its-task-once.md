@@ -76,6 +76,9 @@ What the three tasks show:
 - A task whose wake the hub gave up shows `blocked/wake_undelivered` until its session begins a turn.
 - Such a ping stays in the desired state, and the next main session takes it over, so a device that comes back still delivers it.
 - Each attempt writes the audit row `session.wake` with its cause (`ended`, `carried`, `missed`, `again`), and giving up writes `session.wake_undelivered` with the reason.
+  Its `attempts` is 0 when the device went away before the hub asked it once.
+- The job handles every ping in a savepoint of its own, so a fault of one, such as a refused audit row, is undone and logged alone and stops no other.
+  The fault counts as one of the three attempts; after the last one the hub gives up as above, but without the audit row.
 
 ### 5. The safety net for the turns of subagents
 

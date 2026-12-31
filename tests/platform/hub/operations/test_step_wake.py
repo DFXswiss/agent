@@ -6,10 +6,12 @@ it and wherever the session went, asks the device at most three times and stores
 
 from __future__ import annotations
 
+import itertools
 import logging
 import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -20,7 +22,8 @@ import pytest
 from agent_core.record.connection import parse_connection_string
 from agent_hub import signals
 from agent_hub.attention import store as attention_store
-from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
+from agent_hub.audit.details import detail_violation
 from agent_hub.db.pool import open_pool
 from agent_hub.device import decisions
 from agent_hub.failover import sweep as failover
@@ -213,6 +216,19 @@ def test_the_ping_is_the_one_the_runner_gives() -> None:
     assert steps.ping_id(steps.OPERATION, UUID(ref), new_id()) != steps.ping_id(steps.OPERATION, UUID(ref))
     assert steps.ASK == note.ASK
     assert len(steps.WAITS) == steps.MAX_ATTEMPTS
+
+
+def test_every_audit_row_of_a_wake_fits_its_contract() -> None:
+    """Whatever the hub writes about a wake, the audit chain takes it: every step, cause and reason, from no attempt -
+    a kept ping whose device went away before the hub asked it once - to the last one."""
+    for step, attempts in itertools.product(steps.STEPS.values(), range(steps.MAX_ATTEMPTS + 1)):
+        ref = {"step": step, "step_id": new_id()}
+        for cause in (steps.ENDED, steps.CARRIED, steps.MISSED, steps.AGAIN):
+            wake = {**ref, "cause": cause, "attempt": attempts, "attempts": steps.MAX_ATTEMPTS}
+            assert detail_violation("session.wake", wake) is None, wake
+        for reason in (steps.UNDELIVERED, steps.DEVICE_OFFLINE):
+            gave_up = {**ref, "reason": reason, "attempts": attempts}
+            assert detail_violation("session.wake_undelivered", gave_up) is None, gave_up
 
 
 # --- who is told ---
@@ -918,6 +934,19 @@ def test_an_end_the_lost_session_never_saw_goes_to_the_next_one(ops: Ops) -> Non
     assert wakes(ops) == [(operation, "carried", 1)]
 
 
+def test_a_kept_end_is_given_up_without_an_attempt_when_the_device_stays_away(ops: Ops) -> None:
+    """The device goes away before the hub asked it once: the hub gives up with 0 attempts, and its audit row says so."""
+    task, session, operation = kept(ops)
+    rest(ops, session)
+    ops.desk.offline(ops.device)
+    later(ops, steps.OFFLINE_LIMIT.total_seconds() + 1, online=False)
+    assert steps.wake_due(context(ops)) == 0
+    assert pings(ops, session) == [("operation.finished", operation, 0, False, "device_offline")]
+    [gave_up] = audit_rows(ops.desk, "session.wake_undelivered")
+    assert gave_up[3] == {"step": "operation", "step_id": operation, "reason": "device_offline", "attempts": 0}
+    assert record(ops, task) == ("blocked", "wake_undelivered")
+
+
 @pytest.mark.parametrize("seen", [True, False])
 def test_a_session_that_failed_in_its_rest_left_an_untold_end_open(ops: Ops, seen: bool) -> None:
     """A main session that fails while it rests only rests, unless an ended step nobody told it is open: then the task
@@ -983,6 +1012,84 @@ def test_a_delivered_wake_ends_the_wait(ops: Ops) -> None:
     delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(operation)))
     rest(ops, session)
     assert record(ops, task) == ("done", "idle")
+
+
+# --- one faulty ping stops no other ---
+
+
+def faulty(patch: pytest.MonkeyPatch, session: str, fault: str) -> None:
+    """Every audit row about a wake of the session fails: the chain refuses it, or the database a statement."""
+
+    def append(connection: Any, row: AuditRow) -> object:
+        if row.session_id == UUID(session):
+            if fault == "statement":
+                connection.execute("SELECT 1 / 0")
+            row = replace(row, detail={**row.detail, "attempts": -1})
+        return append_audit(connection, row)
+
+    patch.setattr(steps, "append_audit", append)
+
+
+@pytest.mark.parametrize("fault", ["audit row", "statement"])
+def test_a_faulty_ping_stops_no_other_and_is_given_up_within_its_bound(
+    ops: Ops,
+    published: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    fault: str,
+) -> None:
+    """The ping looked at first fails in every pass: that of the other task gets all its attempts, the faulty one is
+    logged by its ID, tried again no more often than any other, and ends with its reason stored and shown."""
+    (ill_task, ill), (well_task, well) = main_of(ops), main_of(ops)
+    broken, sound = step_of(ops, ill), step_of(ops, well)
+    rest(ops, ill)
+    rest(ops, well)
+    ended(ops, broken)
+    later(ops, 1)
+    ended(ops, sound)
+    published.clear()
+    faulty(monkeypatch, ill, fault)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.notifications"):
+        for attempt, wait in ((2, steps.WAITS[0]), (3, steps.WAITS[1])):
+            later(ops, wait.total_seconds())
+            assert steps.wake_due(context(ops)) == 1
+            assert pings(ops, ill) == [("operation.finished", broken, attempt, True, None)]
+            assert pings(ops, well) == [("operation.finished", sound, attempt, True, None)]
+        assert asked(published) == 2
+        later(ops, steps.WAITS[2].total_seconds())
+        assert steps.wake_due(context(ops)) == 0
+    assert [pings(ops, session)[0][2:] for session in (ill, well)] == [(3, False, "undelivered")] * 2
+    assert record(ops, ill_task) == record(ops, well_task) == ("blocked", "wake_undelivered")
+    told = [(sound, "ended", 1), (sound, "again", 2), (sound, "again", 3)]
+    assert wakes(ops) == [(broken, "ended", 1), *told]
+    assert [row[3]["step_id"] for row in audit_rows(ops.desk, "session.wake_undelivered")] == [sound]
+    failures = [found.getMessage() for found in caplog.records if "step_wake_failed" in found.getMessage()]
+    assert len(failures) == steps.MAX_ATTEMPTS
+    assert all(str(steps.ping_id(steps.OPERATION, UUID(broken))) in found for found in failures)
+    later(ops, 7200)
+    assert steps.wake_due(context(ops)) == 0
+
+
+def test_a_missed_end_whose_ping_fails_is_kept_and_stops_no_other(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The safety net reads a subagent once: the ping it could not tell is kept, and the job asks for it later."""
+    (_ill_task, ill), (_well_task, well) = main_of(ops), main_of(ops)
+    broken, sound = child_of(ops, ill), child_of(ops, well)
+    rest(ops, ill)
+    rest(ops, well)
+    later(ops, 60)
+    ops.desk.transition(broken, "idle")
+    later(ops, 1)
+    ops.desk.transition(sound, "idle")
+    later(ops, steps.MISSED_AFTER.total_seconds())
+    with monkeypatch.context() as patch:
+        faulty(patch, ill, "statement")
+        assert steps.wake_due(context(ops)) == 1
+    assert pings(ops, ill) == [("subagent.finished", broken, 1, True, None)]
+    assert pings(ops, well) == [("subagent.finished", sound, 1, True, None)]
+    assert wakes(ops) == [(sound, "missed", 1)]
+    later(ops, steps.WAITS[0].total_seconds())
+    assert steps.wake_due(context(ops)) == 2
+    assert sorted(wakes(ops)) == sorted([(sound, "missed", 1), (sound, "again", 2), (broken, "again", 2)])
 
 
 # --- a stop by the model provider, and two processes ---
