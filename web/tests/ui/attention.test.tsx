@@ -1227,7 +1227,7 @@ describe('agent tree', () => {
       ['Subagent 1Running', '1'],
       ['Subagent 1.1Resting', '2'],
       ['Subagent 2Finished', '1'],
-      ['Subagent 9.1.1Waiting', '3'],
+      ['Subagent 9.1.1Resting', '3'],
     ]);
     // ten are shown, so ten are read; the rest stands on the task's page
     expect(t.client.of('GET /v1/tasks/w/sessions').map((call) => call.target)).toEqual([
@@ -1420,7 +1420,9 @@ describe('the one overview of all tasks', () => {
     expect(infoTexts('home.situation.info')).toEqual(['A question or an approval of the agent']);
     expect(line('working')).toHaveTextContent(/^1Running$/);
     expect(line('done')).toHaveTextContent(/^2Finished today$/);
-    expect(infoTexts('overview.more.info')).toContain('Running: An agent is starting or working');
+    expect(infoTexts('overview.more.info')).toContain(
+      'Running: An agent is working or a machine is running its action',
+    );
     // the number is the switch: it carries the value and names the situation for assistive technology
     expect(within(count('answer')).getByTestId('overview.count.value')).toHaveTextContent(/^1$/);
     expect(count('answer')).toHaveAccessibleName('Waiting for an answer: 1');

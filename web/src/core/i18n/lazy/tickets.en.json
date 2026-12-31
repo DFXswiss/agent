@@ -18,6 +18,8 @@
   "field.status": "Ticket status",
   "field.overview": "Open tasks",
   "overview.working": "Running",
+  "overview.pending": "Goes on by itself",
+  "overview.unknown": "Not known",
   "field.workgroup": "Workgroup",
   "field.repo.placeholder": "owner/name",
   "person.none": "Nobody",
