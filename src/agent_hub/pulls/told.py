@@ -33,6 +33,7 @@ from collections.abc import Iterable
 from datetime import datetime
 from uuid import UUID
 
+from agent_hub.cicontrol import PLAN_JOB
 from agent_hub.jobs import wake
 
 JOB = "pulls.ready"
@@ -152,9 +153,11 @@ TOLD = Told()
 
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
-    begins (a push to a base, which changed every open pull request of it). After the commit of the change."""
+    begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
+    now as well: a new head, a review or a new definition changes their checks. After the commit of the change."""
     TOLD.tell(keys)
     wake(JOB)
+    wake(PLAN_JOB)
 
 
 def again(key: Key, *, steady: bool = False) -> None:

@@ -5,6 +5,7 @@ audited, a stranger refused, a malformed value refused, and each read's time in 
 
 from __future__ import annotations
 
+import json
 import re
 from datetime import timedelta
 from typing import Any
@@ -661,6 +662,47 @@ def test_a_member_of_another_organization_reads_none_of_these(desk: Desk, seed: 
         assert response.status_code == 200, response.text
         assert response.json()[key] == []
     assert stranger.browser.get(f"/v1/orgs/{other.id}/pulls/dfxswiss/agent/5").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("facts", "head", "shown"),
+    [
+        ({"migrations": "success", "migration_files": True}, SHA_A, "passed"),
+        ({"migrations": "failure", "migration_files": True}, SHA_A, "failed"),
+        ({"migrations": "failure", "migration_files": False}, SHA_A, "failed"),
+        ({"migrations": "pending", "migration_files": False}, SHA_A, "pending"),
+        ({"migrations": "missing", "migration_files": True}, SHA_A, "pending"),
+        ({"migrations": "missing", "migration_files": False}, SHA_A, None),
+        ({"migrations": "success", "migration_files": False}, SHA_A, None),
+        ({"migrations": "undeclared", "migration_files": False}, SHA_A, None),
+        ({"migrations": "failure", "migration_files": True, "migrations_unread": True}, SHA_A, None),
+        ({"migrations": "success", "migration_files": True}, SHA_B, None),
+        (None, None, None),
+    ],
+    ids=[
+        "fits", "does not fit", "a red check beside no migration", "a check runs", "no judgement yet", "no migration",
+        "a green check beside no migration", "no series", "did not read", "facts of another head", "no facts",
+    ],
+)  # fmt: skip
+def test_the_migrations_of_the_head_are_the_hub_s_judgement_whoever_posted_a_check_of_that_name(
+    desk: Desk, seed: Seed, facts: Json | None, head: str | None, shown: str | None
+) -> None:
+    """ADR-4550, addendum: the page trusted every newer green check of the name `agent/migrations`. The rows of the
+    head's checks name nobody who posted them, so here a green check run and a green status of that name stand beside
+    each judgement and change none."""
+    ids = estate(desk, seed)
+    for number, kind in enumerate(("check_run", "status")):
+        entry = {"id": seed.id(), "org_id": seed.org, "repo_id": ids["agent"], "head_sha": SHA_A, "kind": kind}
+        result = {"status": "completed", "conclusion": "success", "github_id": 70 + number, "read_at": seed.now}
+        seed.insert("core_check", {**entry, "name": "agent/migrations", **result})
+    if facts is not None:
+        kept = {"facts": json.dumps(facts), "checks_read": True, "built_at": seed.now, "source_read_at": seed.now}
+        key = {"repo_id": ids["agent"], "number": 5, "org_id": seed.org, "head_sha": head, "base_ref": "develop"}
+        seed.insert("core_pull_facts", {**key, **kept})
+    body = get(desk, "/dfxswiss/agent/5")
+    assert body["migrations"] == shown
+    assert [item["conclusion"] for item in body["checks"]] == ["success", "success"]
+    assert get(desk, "/dfxswiss/agent/4")["migrations"] is None
 
 
 def test_one_pull_request_with_its_checks_and_review_comments(desk: Desk, seed: Seed) -> None:

@@ -857,6 +857,17 @@ def test_the_csv_text_of_a_list_with_its_entries() -> None:
     assert found == header + f"d,0,0,,,\na,{run}\nb,{run}\nc,0,0,,,\nc,0,0,,,\n"
 
 
+def test_the_csv_text_of_a_list_keeps_the_columns_no_entry_has() -> None:
+    header = ",".join((*TIMES.header, *TIMES.fixed)) + "\n"
+    old = header + 'a,0,0,,900,"It waits, long."\nb,0,0,\nc,0,0,,500,\n'
+    run = ("7.0", "2026-12-24T09:00:00.000Z", "")
+    found = entries.merged_text(TIMES, old, {file(120): text(TIMES, a=run, d=run)})
+    line = ",".join(run)
+    # a row from before the columns stays as it is, one only an entry has gets them empty
+    assert found == header + f'c,0,0,,500,\na,{line},900,"It waits, long."\nd,{line},,\nb,0,0,\n'
+    assert entries.rows_in(TIMES, old) == {"a": ("0", "0", ""), "c": ("0", "0", "")}
+
+
 def test_the_hub_has_the_same_file() -> None:
     """The checks run without the hub's code and the hub without the scripts (module docstring)."""
     copies = [ROOT / "scripts" / "list_entries.py", ROOT / "src" / "agent_hub" / "pulls" / "list_entries.py"]

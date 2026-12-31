@@ -61,6 +61,7 @@ enum TextKey: String, CaseIterable {
     case usageTitle = "usage.title"
     case usageLine = "usage.line"
     case usageUnknown = "usage.unknown"
+    case usageHoursUnknown = "usage.hours-unknown"
     case usageZone = "usage.zone"
     case usageMissing = "usage.missing"
     case usageUnprepared = "usage.unprepared"
