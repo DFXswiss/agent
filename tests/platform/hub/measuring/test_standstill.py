@@ -18,8 +18,8 @@ from agent_hub.ciplace import store as ciplace
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import jobs as measuring_jobs
-from agent_hub.measuring import signals as measuring_signals
 from agent_hub.measuring import place, read, rules, standstill, store
+from agent_hub.measuring import signals as measuring_signals
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
 from agent_hub.stream import publish
@@ -266,6 +266,7 @@ def test_a_run_that_moves_again_stands_no_more_and_can_stand_again(scene: Moves)
     assert watch(scene) == 0  # a placement alone moves nothing: the device may never start it
     there(scene)
     moved = scene.now()
+    later(scene, standstill.SETTLES)
     assert watch(scene) == 1
     assert (standing(scene), shown(scene)) == ({}, [None])
     assert watch(scene) == 0
@@ -521,6 +522,10 @@ def test_the_job_logs_each_end_the_event_path_missed(
     assert (set(standing(scene)), warned(caplog)) == (runs, [])  # a begin is no event, so the path missed none
     assert placed(scene) == 1
     there(scene)
+    later(scene, standstill.SETTLES - timedelta(seconds=1))
+    measuring_jobs.night(scene.context)
+    assert (set(standing(scene)), warned(caplog)) == (runs, [])  # the worker may still be about to end them
+    later(scene, timedelta(seconds=1))
     measuring_jobs.night(scene.context)
     assert standing(scene) == {}
     metric = "metric agent_measuring_standstill_missed_total"
@@ -576,6 +581,7 @@ def test_a_judgement_that_fails_reaches_no_request(scene: Moves, monkeypatch: py
         there(scene)  # both answers are 200
         worker.wait()
     assert len(standing(scene)) == 1
+    later(scene, standstill.SETTLES)
     assert watch(scene) == 1  # the job is the safety net
     assert standing(scene) == {}
 

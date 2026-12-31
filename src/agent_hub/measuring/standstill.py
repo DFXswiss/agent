@@ -5,8 +5,8 @@ A run under way stands still once nothing moved it for `rules.STANDS`. What move
 
 - its start, its plan and the VMs it got to enter its results (`created_at`, `waits_since`);
 - a VM of it that is there, that ended after its start or that the platform lost;
-- the end of its last VM, also of one the hub gave up without a start, once it waits for its pull request (`publishing`):
-  that end moved it on, so the time before it says nothing about the pull request;
+- the end of its last VM, also of one the hub gave up without a start, once it waits for its pull request
+  (`publishing`): that end moved it on, so the time before it says nothing about the pull request;
 - while it measures or enters, the same of **any** VM of its organization: such a run waits for its turn within the
   bounds (`agent_hub.measuring.place`), however long that takes.
 
@@ -25,8 +25,8 @@ organization's browsers as the frame `pulls` with `measuring` true, and the page
 
 A begin is that time passed, so only the job finds it (`watch`). An end is an event the hub stores itself, so the hub
 judges the runs of the organization after the commit of each such event (`moved`), on the notification worker and never
-in a device's request; without a standstill that is one statement. The job finds an end this look missed, and logs each
-as a defect of the event path (`MISSED_METRIC`, E-105).
+in a device's request; without a standstill that is one statement. The job leaves a movement younger than `SETTLES` to
+that look; an older one it missed the job ends, and logs each as a defect of the event path (`MISSED_METRIC`, E-105).
 
 A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
 begins or is over a transaction of its own follows, which waits for no lock: a run or an audit chain another transaction
@@ -39,7 +39,7 @@ import logging
 import time
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -54,6 +54,9 @@ from agent_hub.stream.publish import Audience, publish
 LOG = logging.getLogger("agent_hub.measuring")
 MISSED_METRIC = "agent_measuring_standstill_missed_total"
 """One per end of a standstill the job wrote instead of the event path (`watch`)."""
+SETTLES = timedelta(seconds=15)
+"""How long the job leaves a movement to the event path, whose work follows the commit on the notification worker: well
+above a pass of `measuring.place`, which may move a run on only then, and `place.RETRY_SECONDS` together."""
 NO_TASK, NO_DEVICE, CHECKS_FIRST = "no_task", "no_device", "checks_first"
 NOT_STARTED, NOT_PLACED, VM_SILENT = "not_started", "not_placed", "vm_silent"
 UNKNOWN = "unknown"
@@ -125,10 +128,8 @@ def _why(connection: store.Connection, run: Run, setting: settings.Setting | Non
         return NO_TASK
     found = load.candidates(connection, owner["wg_id"], now, online, reserved_now=False)
     hosting = place.serving(connection, found, (place.FEATURE,))
-    if not hosting:
-        return NO_DEVICE
-    if hosting <= precedence.held(connection, place.FEATURE, now):
-        return CHECKS_FIRST
+    if not hosting or hosting <= precedence.held(connection, place.FEATURE, now):
+        return CHECKS_FIRST if hosting else NO_DEVICE
     if there is not None:  # placed or claimed, and the device has no VM
         return NOT_STARTED
     given_back = connection.execute(
@@ -205,13 +206,15 @@ def _push(org: UUID) -> None:
 
 def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:
     """Write each standstill of `runs` that begins or is over, in a transaction of its own, and send its notices and its
-    frame; how many there were, and whether one was left to a later look. An end the `job` writes is one the event path
-    did not write before it: a hub process that ended before its work ran, a run or chain held for too long, or an event
-    in the moment the begin was written. It is logged as a defect of that path, by the ID of the run alone."""
+    frame; how many there were, and whether one was left to a later look. The `job` leaves an end to the event path for
+    `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
+    before its work ran, a run or chain held for too long, or an event in the moment the begin was written. It is logged
+    as a defect of that path, by the ID of the run alone."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
-        over = run.stands_since is not None and run.moved_at > run.stands_since
+        settling = job and run.moved_at > times["now"] - SETTLES
+        over = run.stands_since is not None and run.moved_at > run.stands_since and not settling
         if not begins and not over:
             continue
         try:

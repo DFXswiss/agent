@@ -166,7 +166,8 @@ Amended on 2026-12-31 ([#4683](https://github.com/DFXswiss/agent/pull/4683)): th
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
-    Each end the job still finds is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
+    The job leaves a movement younger than 15 seconds to that look, which may still be about to run.
+    Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.

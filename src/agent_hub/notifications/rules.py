@@ -271,9 +271,7 @@ def standstill_rule(connection: Connection, task_id: UUID, run_id: UUID, now: da
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
     org, wg, person = found
-    return _write(
-        connection, person, MEASURING_STANDSTILL, now, org_id=org, wg_id=wg, task_id=task_id, ref=str(run_id)
-    )
+    return _write(connection, person, MEASURING_STANDSTILL, now, org_id=org, wg_id=wg, task_id=task_id, ref=str(run_id))
 
 
 def whiteboard_recipients(connection: Connection, event: BoardEvent) -> list[UUID]:

@@ -2662,7 +2662,7 @@ A pass starts the runs first and records the nights afterwards, so a record that
    A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
    The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
    That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
-   The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds as a defect of the event path.
+   The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds 15 seconds after the movement or later as a defect of the event path.
    A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
    Both looks read without a lock and write only when a standstill begins or is over.
 
