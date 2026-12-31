@@ -1116,7 +1116,7 @@ It shows, in this order, and nothing else:
 The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
 It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
 Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
-A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of the balance, and a large one in German leaves less (ADR-4707 decision 4).
+A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of its words, and a large balance in English and already a small one in German leave less (ADR-4707 decision 4).
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.

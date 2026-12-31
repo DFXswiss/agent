@@ -49,8 +49,8 @@ Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): th
    On a page with such a control, first the search of the header, from the breakpoint `lg` (1101 px): from 256 px down to 160 px.
    So a window of 1280 px without a credit in the bar shows the segmented control beside a short organization name ("DFX") in every language.
    The credit, at most 160 px wide, takes its width from the same bar, so there its balance counts too.
-   Beside "DFX" the segmented control stays in German with a balance of two digits before the comma ("Guthaben 12,34 $") and in English with one of six ("Credit $123,456.78").
-   In German a credit of its full 160 px, as "Guthaben 123.456,78 $", leaves less than 24rem, and the period is its button.
+   Beside "DFX" at 1280 px the segmented control stays in English with a balance of two digits before the point ("Credit $12.34").
+   A larger one in English, as "Credit $123,456.78", and in German already "Guthaben 12,34 $" leave less than 24rem, and the period is its button.
    Then the control itself, down to its button.
    Last the name in the organization switcher and, from 640 px and below `lg`, the words of the credit, each down to a touch target of 44 px.
    "Create", the bell and the account entry keep their size and place, and the bar its 64 px.

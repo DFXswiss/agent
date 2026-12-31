@@ -148,9 +148,10 @@ test.describe('with the switch on', () => {
     });
     const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
     for (const { language, usd, words, wideAt1280 } of [
-      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: true },
+      { language: 'de', usd: 12.34, words: /^Guthaben 12,34\s\$$/, wideAt1280: false },
       { language: 'de', usd: 123456.78, words: /^Guthaben 123\.456,78\s\$$/, wideAt1280: false },
-      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: true },
+      { language: 'en', usd: 12.34, words: /^Credit \$12\.34$/, wideAt1280: true },
+      { language: 'en', usd: 123456.78, words: /^Credit \$123,456\.78$/, wideAt1280: false },
     ]) {
       await page.evaluate((balance) => sessionStorage.setItem('e2e.balance', balance), String(usd));
       await navigateInApp(page, '/settings/preferences');
