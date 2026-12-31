@@ -318,11 +318,15 @@ describe('the full list of the work logs', () => {
       const { t } = await world();
       const [first, corrected, whole] = steps.map((step) => step.map(id));
       const log = (n: number) => logs(t, n, 1)[0]!;
-      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, (_body, target) => {
+      // the short list reads on by itself: its second page comes only once the correction stands
+      let further!: () => void;
+      const corrects = new Promise<void>((resolve) => (further = resolve));
+      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, async (_body, target) => {
         if (older && target.includes('sort=')) throw new HubError('request_invalid', 400);
-        return target.includes('before=')
-          ? { worklogs: [log(older ? 1 : 3)], next_before: null, time }
-          : { worklogs: older ? [log(3), log(2)] : [log(1), log(2)], next_before: 'c1', time };
+        if (!target.includes('before='))
+          return { worklogs: older ? [log(3), log(2)] : [log(1), log(2)], next_before: 'c1', time };
+        await corrects;
+        return { worklogs: [log(older ? 1 : 3)], next_before: null, time };
       });
       t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => ({
         worklog: { ...log(9), created_at: '2026-12-15T10:00:00.000Z', replaces_id: id(2) },
@@ -334,7 +338,9 @@ describe('the full list of the work logs', () => {
       chooseLogAction(document.querySelector<HTMLElement>(`[data-worklog="${id(2)}"]`)!, 'correct');
       fireEvent.click(await screen.findByTestId('task.time.correct.form.save'));
       await waitFor(() => expect(shown()).toEqual(corrected));
+      toEnd('task.worklogs.page.rows');
       readOn('task.worklogs.page.rows');
+      await act(async () => further());
       await waitFor(() => expect(shown()).toEqual(whole));
       expect(document.querySelector(`[data-worklog="${id(2)}"]`)).toHaveAttribute('data-state', 'replaced');
     },
