@@ -2,7 +2,7 @@
 `agent_hub.automerge.mergestore`): every event that may change by which level Review 2 follows the merge of a pull
 request has the answer stored at once, outside the request and in bounded pages, and tells the browsers only then.
 
-No test here runs the job `coordinator.next_steps`, the safety net. Each one lets the event happen through the hub's
+Only the test of the safety net runs the job `coordinator.next_steps`. Each other one lets the event happen through the hub's
 own entry point and runs one pass of the job the event wakes. `Page` reads the pull request as a browser does when the
 frame `pulls` reaches it: so a frame before the new level is stored shows as an old level in `Page.told`.
 
@@ -24,6 +24,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub.automerge import asked, heads, jobs, mergereleases, mergestore, selfmerge
+from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import core_repos, frames, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
@@ -336,6 +337,25 @@ def test_an_append_to_the_organizations_log_asks_for_its_pull_requests(checkpoin
 
 
 # --------------------------------------------------------------------------------------------- the pass
+
+
+def test_what_only_the_safety_net_finds_is_logged_as_a_defect_of_the_event_path(
+    checkpoints: Checkpoints, page: Page, caplog: pytest.LogCaptureFixture
+) -> None:
+    """KONZEPT E-105 point 6: a rule written past every event is stored by the job `coordinator.next_steps` and logged;
+    one whose event asked for the answers is not, also when that job comes first."""
+    waiting_for_review_2(checkpoints)
+    page.settle()
+    nextstore.run_job(page.context)
+    found = "no event asked for it, a defect of the event path"
+    assert found not in caplog.text
+    assert put_rule(checkpoints, repo=OTHER)[0] == 200
+    nextstore.run_job(page.context)
+    assert (page.shown(), found in caplog.text) == (("org", True), False)
+    page.run()
+    merge_rule(checkpoints.outbox.desk, OTHER, "both")
+    nextstore.run_job(page.context)
+    assert (page.shown(), found in caplog.text) == ((None, True), True)
 
 
 def test_an_ask_that_failed_is_kept_and_told_later(

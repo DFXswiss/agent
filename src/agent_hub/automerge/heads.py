@@ -140,7 +140,7 @@ update), so the head they make reaches the hub with the push that publishes it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -604,10 +604,23 @@ def expire(connection: Connection, now: datetime) -> list[UUID]:
     return [row[0] for row in rows]
 
 
+_RELAY: list[Callable[[UUID], object] | None] = [None]
+
+
+def relay(to: Callable[[UUID], object] | None) -> None:
+    """In a process that decides nothing - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `decide_again` tells
+    the hub instead; None: this process decides."""
+    _RELAY[0] = to
+
+
 def decide_again(repo: UUID) -> None:
     """After the commit of a new row or answer: the pull requests of `repo` that waited for the proof of their head are
     decided again at once (`hubdecide.again`), and what their pages show is stored anew (`asked.repos`); memory only, no
-    statement."""
+    statement, by the hub (`relay`)."""
+    to = _RELAY[0]
+    if to is not None:
+        to(repo)
+        return
     from agent_hub.automerge import hubdecide  # noqa: PLC0415 - auto-merge imports the outbox's neighbours
 
     asked.repos([repo])

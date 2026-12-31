@@ -9,7 +9,8 @@ hub of that release still writes it during a deployment, and its answer must nev
 end it settles the figures of each organization with an overview setting. Beside them it stores by which level Review 2
 follows the merge of each (`hub.core_pull_merge_after`, ADR-1153, `agent_hub.automerge.mergereleases.store`), only as a
 safety net: the job `automerge.merge_after` stores that at once after each event that changes it
-(`agent_hub.automerge.asked`). The request reads those rows and works out nothing. The answer changes with the
+(`agent_hub.automerge.asked`), and a change this pass finds that no event asked for is logged as a defect of that path
+(KONZEPT E-105). The request reads those rows and works out nothing. The answer changes with the
 coordinator's state, the sessions, the operations, the checks and the merge requests of a pull request, and with the
 time alone (a wait whose bound passed), so a pass looks at all of them instead of following each write.
 
@@ -52,7 +53,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import features
-from agent_hub.automerge import mergereleases
+from agent_hub.automerge import asked, mergereleases
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames, overview, shown
@@ -105,7 +106,15 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
         for ident, item in facts.items()
     }
     changed = shown.store(connection, facts, steps, now)
-    return {**changed, **mergereleases.store(connection, sorted(facts), now)}, set(facts)
+    lost = mergereleases.store(connection, sorted(facts), now)
+    if lost and asked.ASKED.idle():
+        LOG.warning(
+            "the merge level of %d pull requests changed and no event asked for it, a defect of the event path"
+            " (agent_hub.automerge.asked): first %s",
+            len(lost),
+            min(lost),
+        )
+    return {**changed, **lost}, set(facts)
 
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
