@@ -82,5 +82,7 @@ No merge, auto-merge, Ready, review record or start of a check reads these rows,
 
 - There is no feature switch, no list and no manual step.
 - A pull request that is closed and opened again in a repository without a webhook is not noticed by itself.
+- The CI controller of a device registers no release pull request it opens (`src/agent_runner/ci/controller.py`, `_releases`).
+  Outside the core repositories the hub therefore knows such a one only by an owner webhook.
 - The reader reads the organization of the hub's own installation; for another organization the pull request is shown as not reached.
 - The chart counts such a pull request only while its repository has a current count.
