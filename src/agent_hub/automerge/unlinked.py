@@ -60,9 +60,11 @@ from agent_hub.automerge import holds, hubfacts, owners, review_columns, selfmer
 from agent_hub.automerge.conditions import Conditions, first_missing, ready_wanted
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints as wg_constraints
+from agent_hub.mergepolicy import kept as wg_kept
 from agent_hub.merging import is_release
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
+from agent_hub.notifications import constraints as constraints_alarm
 
 LOG = logging.getLogger("agent_hub.automerge")
 Connection = psycopg.Connection[Any]
@@ -76,7 +78,7 @@ RELEASE = ("main", "master", "staging")
 TOLD_MAX = 20_000
 """The memory bound of `TOLD`: at the bound it is emptied, which costs one audit row more."""
 TOLD: dict[tuple[str, int, str], str] = {}
-"""The reason last audited per pull request and head of this process (`_told`)."""
+"""The reason, with its cause, last audited per pull request and head of this process (`_told`)."""
 _TOLD_LOCK = threading.Lock()
 
 LASTING: LiteralString = (
@@ -205,17 +207,29 @@ def key_of(repo: str, number: int, head_sha: str, attempt: int = 1) -> str:
     return f"owner-{digest}-{attempt}"
 
 
+def _cause(connection: Connection, wg: UUID, now: datetime) -> str | None:
+    """Why the hub keeps no current constraints of the workgroup it does not judge (`store._cause`), None when its
+    settings themselves leave the merge to a person; the organization's admins learn of it."""
+    cause = wg_constraints.causes(connection, [wg])[wg]
+    constraints_alarm.noticed(wg, cause, now)
+    return None if cause.state == wg_kept.CURRENT else cause.state
+
+
 def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str, now: datetime) -> None:
-    """Audit why the head of the pull request waits, once per head and reason (`TOLD`)."""
+    """Audit why the head of the pull request waits, once per head, reason and cause (`TOLD`, `_cause`)."""
     org, wg, repo, head, pull_id = row[0], row[1], str(row[2]), str(row[4]), row[5]
-    key = (repo.lower(), number, head)
+    cause = _cause(connection, cast(UUID, wg), now) if reason == store.CONSTRAINTS_UNJUDGED else None
+    key, told = (repo.lower(), number, head), reason if cause is None else f"{reason}:{cause}"
     with _TOLD_LOCK:
-        if TOLD.get(key) == reason:
+        if TOLD.get(key) == told:
             return
         if len(TOLD) >= TOLD_MAX:
             TOLD.clear()
-        TOLD[key] = reason
+        TOLD[key] = told
     merged_by = "hub" if reason in WAITS_FOR_THE_HUB else "person"
+    detail: dict[str, Any] = {"number": number, "reason": reason, "merged_by": merged_by}
+    if cause is not None:
+        detail["cause"] = cause
     append_audit(
         connection,
         AuditRow(
@@ -227,7 +241,7 @@ def _told(connection: Connection, row: tuple[Any, ...], number: int, reason: str
             wg_id=cast(UUID, wg),
             target_kind="pull",
             target_id=str(pull_id),
-            detail={"number": number, "reason": reason, "merged_by": merged_by},
+            detail=detail,
         ),
     )
 

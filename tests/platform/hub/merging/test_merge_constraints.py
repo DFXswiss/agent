@@ -3,11 +3,11 @@ and applies them to its own merges, never weaker ones.
 
 A person with `wg:write` (never a session, never a device: KONZEPT E-88) publishes the constraints of exactly the newest
 `settings.workgroup` event of the workgroup scope the hub holds (`409 conflict` `settings_stale` otherwise); only the
-event's author - the person or their own connected agent - sets its row, and other constraints for the same event dispute the row (`constraints_mismatch`) until the
-next settings event; the publication is audited and its history kept. The check behind the assessment's seam
-(`constraints.KeptCriteria`) refuses a request whose workgroup has no current undisputed kept constraints, a protected
-base, passed verdicts or separate duties it cannot count, and checks or approvals of exactly the pinned head that the
-hub's own fresh facts do not show.
+event's author - the person or their own connected agent - sets its row, and other constraints for the same event
+dispute the row (`constraints_mismatch`) until the next settings event; the publication is audited and its history kept.
+The check behind the assessment's seam (`constraints.KeptCriteria`) refuses a request whose workgroup has no current
+undisputed kept constraints, a protected base, passed verdicts or separate duties it cannot count, and checks or
+approvals of exactly the pinned head that the hub's own fresh facts do not show.
 
 Red on the old state: the hub kept no constraint at all and refused every merge with `merge_criteria`."""
 

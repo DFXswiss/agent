@@ -1059,9 +1059,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
     a pull request no task of the workgroup is linked to is `404 not_found`; read audit `read.workgroup.merge_conditions`
 - Endpoint: `GET /v1/workgroups/{wg}/merge-constraints` / `PUT …/merge-constraints` **(ADR-1316 D-7, ADR-1660 amendment of 2026-12-19)**
   - Right: wg:read / wg:write (never a session, `403 mode_needs_instruction`)
-  - Request → Response: → `{constraints: merge_constraints|null, newest_seq}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
+  - Request → Response: → `{constraints: merge_constraints|null, newest_seq, state}` / `merge_constraints_publication` `{scope_seq, event_id, merge_criteria, separate_duties, protected_branches}` → `merge_constraints`: the merge constraints of the workgroup's settings in the clear (`hub.wg_merge_constraints`), which the hub applies to its own merges while `current` and not `disputed`.
     The hub keeps a publication only for exactly the newest `settings.workgroup` event of the workgroup scope it holds (`scope_seq` 0 and `event_id` null: none), else `409 conflict` reason `settings_stale`.
-    Only the event's author (a person) sets its row; another person only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
+    `state` is exactly one of `current` (the hub merges by them), `stale` (the newest settings event has no published constraints: publish them), `disputed` (two publications of it differ: save the settings again) and `unpublished` (neither a settings event nor a publication).
+    Only the event's author sets its row: the person who wrote it, or whose connected agent did by the hub's own rows (`hub.agent`; the agent of a session counts only as the person's hosted orchestrator); anybody else only confirms a kept row (`409 conflict` reason `not_settings_author` without one).
+    The author may publish the newest event again at any time; an accepted publication lets the hub decide the waiting merges again at once, and a refusal `not_settings_author` or `constraints_mismatch` tells the organization's admins (`workgroup.merge_constraints`, section 4.9).
     No device publishes them (KONZEPT E-88, ADR-1316): a workgroup no person published has no kept constraints, and its finished links wait `constraints_unjudged` (WP-29a: no device merges instead).
     The same event with other constraints disputes the row and is `409 conflict` reason `constraints_mismatch` (also every later publication of that event); the same ones are unchanged.
     The web client and `agent-platform wg settings` publish right after every save; audit `workgroup.merge_constraints {scope_seq, passed_verdicts, verdict_profile, checks_green, github_approvals, separate_duties, protected_count}`, a dispute as result `rejected` with `disputed` true; read audit `read.workgroup.merge_constraints`
@@ -4286,6 +4288,8 @@ The kind `model.access_none` (2026-12-14) has the detail `{until}`, the release 
 
 The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<request ID>` and the detail `{target, request}`, opens the approval page of the request (target kind `deploy` `{org, deploy_target, request}`) and is pushed with the variant `deploy`.
 
+The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup and settings event) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
+
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per
 kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{category,reason,occasion}`,
@@ -7404,8 +7408,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the first missing condition of `enums/auto-merge-reasons.json` (`agent_hub.automerge.conditions`, fail closed) `waiting` with it
     (`not_eligible` right after the reasons without facts for a head in no class, ADR-1276, decided on the class of the hub's facts for every link, also one set `on` or of a task with the mode, with its `class_reason` kept on the state),
     or - none missing and facts other than those of the last ordered attempt - a new attempt (`merging`), which goes only to the hub's merge executor (ADR-1660 section 3, a request of origin `auto_merge` or `merge_order` keyed by the attempt); the answer's `attempt` is always null (WP-29a, RG-04: no device merges).
-    An attempt the hub cannot hand over is taken back and the link waits with the reason why, decided again at its next report, audited as `waiting` when the head or the reason is new and never told to the task:
-    `executor_unavailable` (the hub hands nothing over - executor, `merge_criteria_hub` or the shared provider not ready - or its merge writer cannot write for the link's organization), `out_of_scope` (the repository is outside the organization's authorized scope) or `constraints_unjudged` (the executor cannot pass the workgroup's own constraints, ADR-1316 D-7).
+    An attempt the hub cannot hand over is taken back and the link waits with the reason why, decided again at its next report, audited as `waiting` when the head, the reason or its cause is new and never told to the task:
+    `executor_unavailable` (the hub hands nothing over - executor, `merge_criteria_hub` or the shared provider not ready - or its merge writer cannot write for the link's organization), `out_of_scope` (the repository is outside the organization's authorized scope) or `constraints_unjudged` (the executor cannot pass the workgroup's own constraints, ADR-1316 D-7; while the hub keeps no current ones with `detail` `{code, message}`: `stale`, `disputed` or `unpublished` and the sentence that names the repair).
     The outcome of an attempt a device still holds from a hub before WP-29a is taken from the report as above.
     While an attempt is open, a report without its outcome changes nothing.
     A link that is no candidate any more takes the pending outcome of its attempt as above (`merged` audited and counted also when the outcome route or the task's completion came first) but gets no new order;

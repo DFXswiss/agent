@@ -4,8 +4,9 @@ or is refused because the constraints are not `current`.
 
 One cause has one word everywhere (`STATES`), and one sentence names it and its repair (`REPAIRS`):
 
-- a link that waits `constraints_unjudged` carries `told` as its `detail` (`hub.auto_merge_state.reason_detail`), its
-  audit row and that of a pull request without a link (`pr.auto_merge`, `pr.merge_held`) the word as `constraints`;
+- a link that waits `constraints_unjudged` carries `told` as its `detail` (`hub.auto_merge_state.reason_detail`) and
+  the word as `code` of its audit row `pr.auto_merge`; that of a pull request without a link (`pr.merge_held`) as
+  `cause`;
 - a refused merge request keeps the code of `BLOCKERS` behind `merge_criteria` in its `blockers`, answered with the
   sentence (`agent_hub.merging.requests.REASON_TEXTS`);
 - the tree of the merge conditions names it in the value `state` of the entry `criteria_kept`
@@ -21,9 +22,7 @@ from collections.abc import Mapping
 CURRENT, STALE, DISPUTED, UNPUBLISHED = "current", "stale", "disputed", "unpublished"
 STATES = (CURRENT, STALE, DISPUTED, UNPUBLISHED)
 
-_PUBLISH = (
-    'run "agent-platform wg settings publish" or publish them on the workgroup\'s settings page in the web app.'
-)
+_PUBLISH = 'run "agent-platform wg settings publish" or publish them on the workgroup\'s settings page in the web app.'
 REPAIRS: Mapping[str, str] = {
     STALE: f"The merge rules of the workgroup's newest settings are not published: {_PUBLISH}",
     DISPUTED: "Two publications of the workgroup's newest merge rules differ: save the workgroup's settings again.",

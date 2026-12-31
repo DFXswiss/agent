@@ -30,8 +30,8 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     never merges on constraints that may be weaker than the sealed ones (ADR-1316 D-7).
   Every accepted change is audited (`AUDIT`) and its old values stay in `hub.row_history`.
 - **Read** (`read`, `GET /v1/workgroups/{wg}/merge-constraints`, `wg:read`): the kept constraints, the newest settings
-  event's `scope_seq`, whether they mirror it (`current`) and whether they are disputed (`disputed`), and as `state` what
-  this means for the workgroup's merges (`agent_hub.mergepolicy.kept`): `current`, `disputed`, `stale` (the newest
+  event's `scope_seq`, whether they mirror it (`current`) and whether they are disputed (`disputed`), and as `state`
+  what this means for the workgroup's merges (`agent_hub.mergepolicy.kept`): `current`, `disputed`, `stale` (the newest
   settings event has no kept constraints, only an older one or none at all) or `unpublished` (neither constraints nor
   a settings event).
 - **Cause** (`causes`): why the constraints of a workgroup are not `current`, for every merge that waits or is refused

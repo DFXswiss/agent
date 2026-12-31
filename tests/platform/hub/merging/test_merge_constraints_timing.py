@@ -5,8 +5,9 @@ executor's check (`constraints.KeptCriteria`) stays below 100 ms.
 Volume: 300,000 events of the measured workgroup's scope (`prompt`), all after its settings events, so a read of the
 newest settings event that walks the scope's primary key backwards passes all of them (the index `event_wg_settings`
 answers it with one probe); 20,000 settings events of 20,000 other workgroup scopes, each with its kept constraints
-(`hub.wg_merge_constraints`), 20,000 merge requests of other workgroups, and the measured request's pull request with
-its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
+(`hub.wg_merge_constraints`), 20,000 merge requests of other workgroups, 20,000 notifications
+(`workgroup.merge_constraints`) of the organization's admin for other workgroups, and the measured request's pull
+request with its kept facts and 60 check runs of its head among 20,000 check runs of other heads.
 
 Each call is measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack (`Timer`, `Bench`), every one of `CALLS` calls of each route below 100 ms (section 1); the 99th percentile and the
@@ -35,6 +36,9 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from agent_hub.mergepolicy import constraints
+from agent_hub.notifications import constraints as alarm
+from agent_hub.profiles.model import ORCHESTRATOR
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -64,12 +68,16 @@ SELECT {V7}, {V7}, {V7}, 'dfxswiss/app', n, 'develop', repeat('a', 40), 'hub', '
 INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)
 SELECT {V7}, %(org)s, %(repo)s, CASE WHEN n <= 60 THEN %(head)s ELSE md5(n::text) || repeat('0', 8) END,
   'check_run', 'check-' || n, 'completed', 'success', n, now() FROM generate_series(1, 20000) n;
+INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, ref, created_at)
+SELECT {V7}, %(admin)s, 'workgroup.merge_constraints', %(org)s, {V7}, 'stale:' || n, now()
+  FROM generate_series(1, 20000) n;
+ANALYZE hub.notification;
 ANALYZE hub.event;
 ANALYZE hub.wg_merge_constraints;
 ANALYZE hub.merge_request;
 ANALYZE hub.core_check
 """
-SEEDED = ("hub.event", "hub.wg_merge_constraints", "hub.merge_request", "hub.core_check")
+SEEDED = ("hub.event", "hub.wg_merge_constraints", "hub.merge_request", "hub.core_check", "hub.notification")
 NUMBER = 77
 JOB_CALLS = 200
 """Executions of each statement of the executor's check, as many as the calls of a route: `figures` takes the 99th
@@ -160,6 +168,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "wg": str(desk.wg),
         "org": str(desk.org),
         "user": scene_.writer.id,
+        "admin": scene_.admin.id,
         "sig": bytes(64),
         "start": int(start) + 1,  # the settings event below takes the first number
         "repo": repo_id(checkpoints),
@@ -167,14 +176,16 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     }
     latest: dict[str, Any] = {}
 
-    def settings_event() -> None:
+    agent = stored_agent(hub, UUID(scene_.writer.id))  # the writer's own connected agent (`constraints.OWN_AGENT`)
+
+    def settings_event(kind: str = "user") -> None:
         event = uuid7()
         owner.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
             " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %(wg)s, max(scope_seq) + 1, %(id)s, 'wg',"
-            " %(org)s, %(wg)s, %(user)s, 'user', 'settings.workgroup', '', 1, now(), 0, '', '', %(sig)s, 0, now()"
+            " %(org)s, %(wg)s, %(author)s, %(kind)s, 'settings.workgroup', '', 1, now(), 0, '', '', %(sig)s, 0, now()"
             " FROM hub.event WHERE scope_id = %(wg)s",
-            {**values, "id": event},
+            {**values, "id": event, "author": agent.agent_id if kind == "agent" else scene_.writer.id, "kind": kind},
         )
         [(seq,)] = owner.execute(
             "SELECT scope_seq FROM hub.event WHERE scope_id = %s AND id = %s", (desk.wg, event)
@@ -227,6 +238,9 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         "PUT /v1/workgroups/{wg}/merge-constraints (new)": ticked(
             lambda: answered(writer.put(path, json=body(latest["seq"], latest["event"])), 200)
         ),
+        "PUT /v1/workgroups/{wg}/merge-constraints (new, the agent's)": ticked(
+            lambda: answered(writer.put(path, json=body(latest["seq"], latest["event"])), 200)
+        ),
         "PUT /v1/workgroups/{wg}/merge-constraints (unchanged)": ticked(
             lambda: answered(writer.put(path, json=body(latest["seq"], latest["event"])), 200)
         ),
@@ -245,10 +259,12 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     }
     bench.resets = {
         "PUT /v1/workgroups/{wg}/merge-constraints (new)": settings_event,
+        "PUT /v1/workgroups/{wg}/merge-constraints (new, the agent's)": lambda: settings_event("agent"),
         "PUT /v1/workgroups/{wg}/merge-constraints (not author)": settings_event,
         "PUT /v1/workgroups/{wg}/merge-constraints (disputed)": kept_by_author,
     }
     bench.task = str(request)
+    bench.session = str(agent.agent_id)
     return bench
 
 
@@ -276,6 +292,15 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_100_ms(
         "constraints.FACTS_BEFORE": (constraints.FACTS_BEFORE, named),
         # auto-merge's hand-over: the workgroups of one report's links at once (`store._judged`)
         "constraints.JUDGED": (constraints.JUDGED, (report,)),
+        # why their constraints are not current, read once per report or refused request
+        "constraints.CAUSES": (constraints.CAUSES, (report,)),
+        # whether the settings event's author is an agent of the publishing person
+        "constraints.OWN_AGENT": (
+            constraints.OWN_AGENT,
+            (bench.session, checkpoints.scene.writer.id, ORCHESTRATOR),
+        ),
+        # the admins the notification worker tells (`agent_hub.notifications.constraints.rule`)
+        "notifications.constraints.ADMINS": (alarm._ADMINS, {"wg": wg, "refs": ["stale:1", "disputed:1"]}),
     }
     with hub.pool.connection() as connection:
         for name, (statement, params) in statements.items():

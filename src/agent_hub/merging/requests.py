@@ -67,6 +67,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy import kept
 from agent_hub.merging import ENDED_SHOWN, REPO_NAME, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
@@ -116,6 +117,8 @@ REASON_TEXTS: dict[str, str] = {
     "policy_changed": "The hub's merge policy changed since the request; ask again.",
     "assessment_failed": "The hub's merge assessment does not pass this head.",
     "merge_criteria": "The hub keeps no current, undisputed merge criteria of the workgroup.",
+    # why, and what repairs it: named behind `merge_criteria` (`merging.executor._with_cause`)
+    **{code: kept.REPAIRS[state] for state, code in kept.BLOCKERS.items()},
     "branch_protected": "The workgroup's settings protect the base branch.",
     "merge_verdicts_unread": "The workgroup's criteria ask for passed verdicts, which the hub cannot count.",
     "separate_duties_unread": "The workgroup asks for separate duties, which the hub cannot show for its merges.",

@@ -36,6 +36,7 @@ from agent_hub.automerge.store import conditions_of
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import constraints, engine, tree
+from agent_hub.mergepolicy.kept import state_of
 from agent_hub.merging import policy
 from agent_hub.merging.requests import PULL_OFF
 from agent_hub.orgs import rights
@@ -274,6 +275,7 @@ def source(connection: Connection, wg: UUID, repo: str, number: int, now: dateti
             for run, count, at, harms in reviews
         ),
         kept=kept,
+        kept_state=state_of(row[1], row[6], disputed=bool(row[7])),
         facts=held if known else UNREAD,
         green_asked=green or not known,
         approvals_asked=approvals if known else None,

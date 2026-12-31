@@ -131,9 +131,11 @@ from psycopg_pool import ConnectionPool
 from agent_hub.automerge import owners, release_hold
 from agent_hub.coordinator import light
 from agent_hub.crypto.ids import uuid7
+from agent_hub.mergepolicy import constraints, kept
 from agent_hub.merging import freeze, grants, policy, requests
 from agent_hub.merging.github_writer import SCOPE_REFUSED, SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Assessment, Assessor, Pinned, ProofLost, Writer, Written
+from agent_hub.notifications import constraints as constraints_alarm
 from agent_hub.orgs import rights
 from agent_hub.release import exception as release_exception
 from agent_hub.release import gate as release_gate
@@ -1071,6 +1073,20 @@ def _since_assessed(connection: Connection, row: tuple[Any, ...], assessment: As
     return policy.FACTS_PENDING if _facts_moved(connection, row, assessment.generation, now) else None
 
 
+def _with_cause(connection: Connection, wg: UUID, reasons: tuple[str, ...], now: datetime) -> tuple[str, ...]:
+    """The failing rules of a refused request with, right behind `merge_criteria`, why the hub keeps no current
+    constraints of the workgroup (`mergepolicy.kept.BLOCKERS`, whose sentence names the repair); unchanged when it
+    keeps them. The organization's admins learn of it (`agent_hub.notifications.constraints`)."""
+    if constraints.CRITERIA not in reasons:
+        return reasons
+    cause = constraints.causes(connection, [wg])[wg]
+    constraints_alarm.noticed(wg, cause, now)
+    if cause.state not in kept.BLOCKERS:
+        return reasons
+    at = reasons.index(constraints.CRITERIA) + 1
+    return (*reasons[:at], kept.BLOCKERS[cause.state], *reasons[at:])
+
+
 def _cleared(
     pool: Pool,
     clock: Callable[[], datetime],
@@ -1122,6 +1138,7 @@ def _cleared(
         if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
             reason = held if named else _failed(assessment)
             reasons = () if assessment.passes else (assessment.blockers or assessment.reasons)
+            reasons = _with_cause(connection, cast(UUID, fresh[WG]), reasons, now)
         elif reason is None and assessment is not None:
             reason = _since_assessed(connection, fresh, assessment, now)
             reasons = (BLOCKED,) if reason == FAILED else ()
