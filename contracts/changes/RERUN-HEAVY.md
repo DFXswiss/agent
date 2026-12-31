@@ -29,6 +29,7 @@ Check H4d of the registration refuses it now, also for a run of the task's own p
 ## Compatibility
 
 - An older runner with this hub: it gets the same refusal without a reason and reads the general sentence.
+  For a heavy run of the task's own that sentence is wrong until the runner is updated: it says that the run is not of the task's pull request and that an admin re-runs it.
 - A runner before `rerun_target` ([ADR-3800](ADR-3800.md)) names no facts, so the hub cannot tell the workflow and its own task's runs pass as before.
 - This runner with an older hub: the hub refuses no heavy run of the task's own, as before.
 - No guest needs the change: the parameters of `github.rerun` are unchanged.

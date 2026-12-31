@@ -205,7 +205,7 @@ A run keeps the workflow of its commit, so `github.rerun` of an old run of the t
   Check H4d asks this first, before `own`.
 - **The list.**
   `HEAVY` of `agent_hub.workflowruns.catalog` names the files per repository, beside the lists of the workflows the hub starts, because `test.yml` was heavy in `DFXswiss/agent` and is a light check in `DFXswiss/front-api`.
-  They are the files each repository names as removed in its own check of the CI: `DFXswiss/agent`, `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front-api` and `DFXswiss/wallet-api`.
+  They are the files that did the heavy work, as each repository's own check of the CI or that check's test names them: `DFXswiss/agent`, `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front-api` and `DFXswiss/wallet-api`.
 - **What to do instead.**
   The sentence of the refusal says it: the touched test runs with `test.run` and their rows, visual baselines with the script the repository names.
 - **What stays.**

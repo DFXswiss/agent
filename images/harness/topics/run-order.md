@@ -48,6 +48,7 @@ for that act alone and is no order to you to leave this order.
   as goldens.
 - The script that makes the visual baselines runs only when your change alters what the images show, after a Review 1
   without a defect and green light checks, for the specs concerned alone, and as a `test.run`.
+  A light check that is red only because a new baseline is not committed yet does not hold the script.
   The new images are more than CSV, so their head needs a new Review 1, unless a visual review approves them (above).
 
 ## Heavy runs
