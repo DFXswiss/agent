@@ -898,6 +898,9 @@
   "src/agent_hub/deliveryledger/redelivery.py": {
    "MAX_HOLD_SECONDS": "time"
   },
+  "src/agent_hub/deliveryledger/signing.py": {
+   "MAX_RUNS": "answer"
+  },
   "src/agent_hub/deliveryledger/store.py": {
    "MAX_GAPS": "page",
    "MAX_HOOKS": "answer"
