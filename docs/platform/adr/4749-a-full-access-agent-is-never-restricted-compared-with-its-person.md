@@ -92,6 +92,8 @@ The [inventory](../agent-parity-inventory/README.md) lists every place found whe
 
 Pull request #4743 repairs the merge rules of the workgroup settings, at the hub, in the tool and in the web client.
 
+**The rule texts** of `CONTRIBUTING.md` and `REVIEW.md` come with pull request #4876, which merges after this one, because rules documents change only in a pull request of their own ([E-108](../KONZEPT.md#e-108)).
+
 ### 4. Steps still kept for the person at the time of this decision, each a defect to be opened
 
 This list is a list of defects, not of permissions.
@@ -186,7 +188,7 @@ Paths without a directory of their own lie in `src/agent_hub/`.
   Place: `CONTRIBUTING.md`; the hub refuses none of it to an agent with full access.
   Blocks: a merge grant into a release base and the merge freeze.
   Set by: [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), amendment of 2026-12-22.
-  This decision lifts the text; no code has to change.
+  This decision lifts the limit, and pull request #4876 brings the new text of `CONTRIBUTING.md`; no code has to change.
 
 #### Group C: acts on GitHub with the person's own account
 

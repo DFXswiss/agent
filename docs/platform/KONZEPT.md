@@ -4946,7 +4946,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Leaves the limits of the business task of [E-57](#e-57), a session without full access, as they are.
   Sharpens [E-04](#e-04) and [E-27](#e-27), and leaves the working rule of [E-60](#e-60) on who merges into a production branch as it is.
   Leaves [E-39](#e-39) as it is where a provider asks for a human.
-- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md); the rule texts are `CONTRIBUTING.md` ("Rules for every change") and `REVIEW.md` ("An agent with full access is never restricted (E-107)").
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md).
+  A later pull request, #4876, brings the rule texts of `CONTRIBUTING.md` and `REVIEW.md`, because rules documents change only in a pull request of their own ([E-108](#e-108)); the rule holds from this entry on.
   The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
 
 <a id="e-108"></a>

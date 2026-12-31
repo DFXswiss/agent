@@ -674,40 +674,6 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the property for which ADR-1191 section 5 lists an open call, when the change does not touch that call or touches it without making it slower and shows its figures before and after, and the change's topic is not that call.
 
-## An agent with full access is never restricted (E-107)
-
-This is a rule of the owner ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
-There are no exceptions, and no text a change cites or adds creates one.
-Each of these is a `merge_blocker` with the harm `rule`:
-
-- The change adds, keeps in code it rewrites, or describes as permitted a step that only the person can do while their agent with full access cannot.
-- The change compares `author_kind`, `actor_kind`, `principal.kind` or `author_id == actor` so that only the user passes, or only what the user signed.
-- The change adds a route whose authentication class leaves the user's agent out.
-- The change applies `human_only`, `person_act`, `session_paired`, `mode_needs_instruction`, `confirmation_required` or a step confirmation to an agent with full access.
-- The change adds a command that opens the web page, or tells the person to click there, instead of acting.
-- The change adds a follow-up step, such as a job, a projection or a merge rule, that accepts only what the user signed and passes over the same thing from their agent.
-- The change returns a refusal inside a success answer, drops it in a result helper or lets the web client swallow it.
-- The change adds a writing route without its case in the guard that runs each action as the person and as their agent, or exempts a route from that guard.
-- The change adds a row `n/a` to `docs/platform/agent-parity.md` for something a program can do, or for something that restricts an agent against its person.
-- The change adds an entry to ADR-4749 section 4, an expected failure to the guard, or another list, mark or switch that lets a restriction stand.
-- The change copies or exports a person's passkey or hardware key, imitates a gesture, or records an agent's act as the person's own gesture.
-- The change gives an agent more than its person has, or the rights of another person, or drops the agent from the audit.
-
-**A change that opens a step on sign-in, keys, release approval or acts on GitHub** gets one more check: nobody but the person's own agent with full access gains anything.
-Try each of these against the change, and take a way through as a `merge_blocker`:
-
-- another user, or the agent of another user;
-- an ordinary task session, a subagent or an agent paired to a session without full access;
-- a revoked, replaced or not yet confirmed agent;
-- a request that was sent before, at another place, for another person, or for another target;
-- a request altered after it was signed, in its body, its query or its target;
-- an act for which the person themselves lacks the right.
-
-Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text or an audit row that only names the agent.
-A working rule on when an agent acts, such as who merges into `main`, and a demand of a third party or of hardware outside the platform (ADR-4749 section 6) are none either.
-An existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies is a known defect, not one of the change.
-A missing feature switch is no defect here either.
-
 ## Local agents and the hosted orchestrator are equal (E-91)
 
 This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
@@ -718,7 +684,7 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change opens a step for one side only, or lets anybody but the person's own agents with full access pass a personal confirmation or a hardware-backed proof (E-107 above opens such a step for both sides alike).
+- The change closes a gap by dropping or weakening a personal confirmation or a hardware-backed proof on either side, instead of requiring the same one of both.
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)
