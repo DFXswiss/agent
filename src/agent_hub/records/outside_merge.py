@@ -413,12 +413,11 @@ def named(codes: tuple[str, ...]) -> str:
 def _left_to_a_person(row: Any, repo: str) -> bool:
     """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open: a release base of the
     build or of the newest read, a head the hub asked for before, one with a link set `off` until a person takes that
-    back, a pull request the assessment never lets the hub merge
-    unattended (no admin's or owner's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`.
-    The build is judged as of its own time, so its age says nothing; without its facts only the first three and the admin
-    or owner count. A file of the profile that did not read decides no pair of branches and no allowed base yet, but a
-    head of a fork, and a protected path of a pull request of no owner (`owners`), stay with a person whatever it
-    says."""
+    back, a pull request the assessment never lets the hub merge unattended (no admin's or owner's, in no class, a pair
+    of branches off the profile's path) and one of `BY_A_PERSON`. The build is judged as of its own time, so its age
+    says nothing; without its facts only the first three and the admin or owner count. A file of the profile that did
+    not read decides no pair of branches and no allowed base yet, but a head of a fork, and a protected path of a pull
+    request of no owner (`owners`), stay with a person whatever it says."""
     read = row[10] if isinstance(row[10], Mapping) else {}
     if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")) or _off(row):
         return True

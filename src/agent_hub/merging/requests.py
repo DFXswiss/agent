@@ -854,9 +854,7 @@ OUTSIDE_OFF = (
     " OR EXISTS (SELECT 1 FROM "
     + _NAMED
     + " JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND (coalesce(fl.same_epoch, fl.epoch), coalesce(fl.same_tag,"
-    " fl.tag)) = (coalesce(fm.same_epoch, fm.epoch), coalesce(fm.same_tag, fm.tag))"
-    + _UNNAMED_OFF
-    + ")"
+    " fl.tag)) = (coalesce(fm.same_epoch, fm.epoch), coalesce(fm.same_tag, fm.tag))" + _UNNAMED_OFF + ")"
     # an unnamed link of a task that works on it
     " OR EXISTS (SELECT 1 FROM (SELECT p.task_id UNION SELECT fm.task_id FROM "
     + _NAMED

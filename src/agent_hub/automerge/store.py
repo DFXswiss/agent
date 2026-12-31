@@ -2362,9 +2362,7 @@ def _take_back_offs(
     wg, epoch, tag = key
     params = {"setting": setting, "user": user, "now": now, "wg": wg, "epoch": epoch, "tag": tag}
     rows = [
-        row
-        for statement in (_TAKE_BACK, _TAKE_BACK_NAMED)
-        for row in connection.execute(statement, params).fetchall()
+        row for statement in (_TAKE_BACK, _TAKE_BACK_NAMED) for row in connection.execute(statement, params).fetchall()
     ]
     return [(int(row[0]), str(row[1]), cast(UUID, row[2]), row[3]) for row in rows]
 
