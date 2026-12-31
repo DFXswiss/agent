@@ -59,7 +59,8 @@ const LISTS: Readonly<Record<string, Listed>> = {
     path: `${pullPath('org-1', REF)}/records`,
     asked: { limit: '5', heads: 'earlier' },
     answer: { records: [], next: null, total: 0 },
-    read: (context, before, view) => readRecords(context, 'org-1', REF, before, { limit: 5, earlier: true, view }),
+    read: (context, before, view) =>
+      readRecords(context, 'org-1', REF, before, { limit: 5, earlier: true, ...(view && { view }) }),
   },
   'days of the billing': {
     path: '/v1/orgs/org-1/billing',

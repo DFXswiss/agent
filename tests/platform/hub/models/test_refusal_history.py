@@ -632,8 +632,8 @@ def test_the_history_comes_in_both_orders(keys: Keys, subscription_kind: str) ->
     `limit` a page of `PAGE` in either order."""
     keys.kind = subscription_kind
     record, _at = _deferrals(keys, 5)
-    reader, named = keys.bill.scene.writer.browser, {"cursor": "cursor", "following": "next_cursor"}
-    listed = both_orders(reader, _path(record), "limits", **named)
+    reader = keys.bill.scene.writer.browser
+    listed = both_orders(reader, _path(record), "limits", cursor="cursor", following="next_cursor")
     assert listed == _history(keys, record)["limits"]
     whole = reader.get(_path(record), params={"sort": "oldest"}).json()
     assert (whole["limits"], whole["next_cursor"], "total" in whole) == (listed[::-1], None, False)
