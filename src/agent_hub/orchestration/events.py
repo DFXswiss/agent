@@ -36,13 +36,13 @@ _OF_STATE: Mapping[str, str] = {
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,
-    "unknown": FAILED,
     "paused": STOPPED,
     "closed": STOPPED,
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
-started has none. A task whose computer is silent (`unknown`) wakes the orchestrator like a failed one: somebody must
-look at it, and the look reads the state itself."""
+started has none. Neither has one whose computer is silent (`unknown`): whether its agent works is not known, and no
+kind of `hub.orchestrator_watch.event` says that, so it is never told as failed. The next pass by the schedule reads
+the state itself."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
