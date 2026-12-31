@@ -2334,23 +2334,31 @@ held. An `off` of a link of another workgroup stays, also for an admin, who may 
 one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
 probe of the partial index `pr_link_auto_merge_off`."""
 _TAKE_BACK_NAMED = (
-    "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM (SELECT nb.epoch, nb.tag FROM hub.pr_link_pull na JOIN hub.pr_link_pull nb ON nb.repo = na.repo"
-    " AND nb.number = na.number AND nb.org_id = na.org_id AND nb.wg_id = na.wg_id"
-    " WHERE na.wg_id = %(wg)s AND na.epoch = %(epoch)s AND na.tag = %(tag)s"
-    " UNION SELECT g.epoch, g.tag FROM hub.pr_link me JOIN hub.pr_link g ON g.wg_id = me.wg_id"
+    # `mine`: the links marked same with the link, itself among them
+    "WITH mine AS (SELECT g.wg_id, g.epoch, g.tag FROM hub.pr_link me JOIN hub.pr_link g ON g.wg_id = me.wg_id"
     " AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
     " = (coalesce(me.same_epoch, me.epoch), coalesce(me.same_tag, me.tag))"
-    " WHERE me.wg_id = %(wg)s AND me.epoch = %(epoch)s AND me.tag = %(tag)s AND NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link_pull gn WHERE gn.wg_id = g.wg_id AND gn.epoch = g.epoch AND gn.tag = g.tag)) k"
+    " WHERE me.wg_id = %(wg)s AND me.epoch = %(epoch)s AND me.tag = %(tag)s),"
+    # `pull`: the pull request the link is named as, without a name of its own the one of a link marked same
+    " pull AS (SELECT DISTINCT n.org_id, n.repo, n.number FROM mine JOIN hub.pr_link_pull n USING (wg_id, epoch, tag)"
+    " WHERE (n.epoch, n.tag) = (%(epoch)s, %(tag)s) OR NOT EXISTS (SELECT 1 FROM hub.pr_link_pull own"
+    " WHERE own.wg_id = %(wg)s AND own.epoch = %(epoch)s AND own.tag = %(tag)s)),"
+    " named AS (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb ON nb.repo = pull.repo"
+    " AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s)"
+    " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
+    " FROM (SELECT epoch, tag FROM named UNION SELECT u.epoch, u.tag FROM (SELECT wg_id, epoch, tag FROM mine"
+    " UNION SELECT g.wg_id, g.epoch, g.tag FROM named JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
+    " JOIN hub.pr_link g ON g.wg_id = nl.wg_id AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
+    " = (coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag))) u WHERE NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_pull gn WHERE gn.wg_id = u.wg_id AND gn.epoch = u.epoch AND gn.tag = u.tag)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
     " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
     " AND os.repo_id IS NULL AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
 """`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list): those
-named as the same pull request (`pr_link_pull_number`) and the unnamed ones marked same with the link (`pr_link_root`).
-An unnamed link that only shares the task keeps its `off`, since it may be another pull request's
+named as the same pull request (`pr_link_pull_number`) - a link without a name is that of the links marked same with it -
+and the unnamed ones marked same with the link or with one of those (`pr_link_root`). An unnamed link that only shares the task keeps its `off`, since it may be another pull request's
 (`merging.requests.OUTSIDE_OFF`); a person sets that link itself, or names it first."""
 
 

@@ -175,7 +175,9 @@ BUILD_DUE: LiteralString = (
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
-    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
+    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at"
+    " OR (COALESCE(p.merge_failure, '') = 'held:opt_out' AND NOT " + requests.OUTSIDE_OFF + ")"
+    " OR (p.merge_built_at < %(stale)s AND COALESCE(p.merge_failure, '') <> 'held:opt_out'"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
     " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked')"
@@ -185,7 +187,6 @@ BUILD_DUE: LiteralString = (
     + owners.OUTSIDE
     + "))"
     " OR (COALESCE(p.merge_failure, '') = 'held:waits_for' AND " + personwaits.WAITS + ")"
-    " OR (COALESCE(p.merge_failure, '') = 'held:opt_out' AND " + requests.OUTSIDE_OFF + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:no_change_yet' AND COALESCE(p.facts ->> 'no_change_yet', '') = 'true')"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
@@ -200,7 +201,8 @@ the profile's path or a head asked before), or whose head is asked and not held 
 rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
 request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
 person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a link set `off`
-(`held:opt_out`) once no link is (`requests.OUTSIDE_OFF`), one held for a head without a change
+(`held:opt_out`) at once when no link is any more, whatever its age (`requests.OUTSIDE_OFF`), so a take-back waits for
+no timer, one held for a head without a change
 (`held:no_change_yet`) once the hub's read counts one, and one of no
 admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person

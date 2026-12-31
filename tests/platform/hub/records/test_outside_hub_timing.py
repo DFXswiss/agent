@@ -503,6 +503,12 @@ LINK_SEED = (
     " %(now)s FROM hub.pr_link_pull n",
     "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
     " SELECT l.wg_id, l.epoch, l.tag, 'inherit', '{}', %(user)s, %(now)s FROM hub.pr_link l WHERE l.epoch = 2",
+    # every open pull request is ready for the merge with an old build: with an `off` held for it, else for good
+    "UPDATE hub.pull_record_pull SET facts = facts || jsonb_build_object('draft', false, 'head_sha', head_sha),"
+    " merge_head = head_sha, merge_base = 'develop', merge_facts = '{}'::jsonb,"
+    " merge_failure = CASE WHEN number %% 10 = 0 THEN 'held:opt_out' ELSE 'held:release_base' END,"
+    " merge_built_at = %(now)s - interval '20 minutes', updated_at = %(now)s - interval '1 day'"
+    " WHERE org_id = %(org)s AND state = 'open'",
 )
 """The links of the pull requests with their names and settings (`requests.OUTSIDE_OFF`)."""
 
@@ -512,7 +518,7 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
-    `requests.PULL_OFF`, the settings of 50 links as a report reads them (`store.links`) and a person's take-back
+    `requests.PULL_OFF`, `outside_merge.BUILD_DUE` over every row held for an `off` (Review 1 of #4723), the settings of 50 links as a report reads them (`store.links`) and a person's take-back
     (`store._TAKE_BACK_NAMED`), each on another pull request per round."""
     task, _session = ops.session()
     tasks = [ops.session()[0] for _ in range(LINK_TASKS)]
@@ -539,6 +545,11 @@ def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_m
             found, ms = _timed(partial(connection.execute, f"SELECT {requests.PULL_OFF}", pull))
             assert found.fetchone() == (number % 10 == 0,)
             took.setdefault("executor", []).append(ms)
+            stale = now - timedelta(seconds=hubfacts.MAX_AGE_S)
+            due = {"org": ops.desk.org, "stale": stale, "limit": outside_merge.PER_PASS}
+            found, ms = _timed(partial(connection.execute, outside_merge.BUILD_DUE, due))
+            assert round_ > 0 or found.fetchall() == []  # the first round before any take-back: every `off` stands
+            took.setdefault("build due, all held", []).append(ms)
             keys = [(key[0], key[1], key[2]) for key in links[round_ * 50 : round_ * 50 + 50]]
             shown, ms = _timed(partial(store.links, connection, keys))
             assert len(shown) == 50
