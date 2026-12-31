@@ -279,12 +279,12 @@ def test_every_statement_of_a_page_reads_one_snapshot(watch: Watch, monkeypatch:
     changed: list[str] = []
     after = read._after
 
-    def between(alias: str, *args: Any) -> str:
+    def between(alias: str, *args: Any, way: str) -> str:
         # `_after` builds the condition of the read of the VMs first, then the one of the read of the sessions
         if alias == "s":
             watch.desk.execute("UPDATE hub.vm SET state = 'deleted' WHERE id = %s", scene.vms[0])
             changed.append(active(watch, watch.session(watch.own, watch.mine.default_wg)[1], 0, None))
-        return after(alias, *args)
+        return after(alias, *args, way=way)
 
     monkeypatch.setattr(read, "_after", between)
     assert page(watch, watch.admin) == before
