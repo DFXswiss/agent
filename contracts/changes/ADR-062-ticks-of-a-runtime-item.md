@@ -33,5 +33,7 @@ From now on the item keeps each measurement, and the hub charges it as if each h
 
 - An older runner with this hub: its items carry no `ticks`, so each is one measurement and is charged as before.
 - This runner with an older hub: the hub's `billing.api` is 4 or lower, so the runner sends no `ticks` (an older hub refuses the field) and no combined item, but an item per measurement as before the items were combined.
+- A hub that goes back to an older version while combined items wait in the outbox: it refuses each with `request_invalid` and charges nothing, and the runner sends what the item measured again as new items, one per measurement (`agent_runner.sync.resync.as_before`).
+  When the answer with the refusal is lost, the hub answers `replayed` and nothing follows, since a repeat could charge twice.
 - An item kept in `runner.billing_item` without `ticks`, by a runner between the two changes: it is written as it is and continued by none; the hub charges it as one measurement.
 - Hub and runner may be updated in any order; the number of items falls once both are.

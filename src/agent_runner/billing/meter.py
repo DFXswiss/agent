@@ -57,7 +57,8 @@ intervals of a tick are therefore kept in `runner.billing_item` and combined (`_
   begins or a Mac's minimum ends, and rounds each tick's amount, so an item costs exactly what an item per tick cost.
 - Only a hub of `billing.api >= 5` takes `ticks` (`state.ticks`). Towards an older one nothing is combined: every tick
   is written at once as items of its own, without the limit of `MAX_ITEMS`, and what was combined before is written tick
-  by tick (`_sent`).
+  by tick (`_sent`). A combined item that was already in the outbox when the hub went back to an older one is refused
+  there, and what it measured follows tick by tick (`agent_runner.sync.resync.as_before`).
 - An item is written when it covers `ITEM_S`, and at the tick that does not continue it: another person, capacity,
   booking or number of sharers, a session that holds the VM no longer, a VM that stopped, metering switched off.
 - An item of several ticks lies within one UTC hour. The tick that reaches the next hour is an item of its own, as
@@ -101,6 +102,7 @@ from agent_runner.credentials import acting
 from agent_runner.model.gateways import running_service
 from agent_runner.prompts import hub_queue
 from agent_runner.sessions.records import time_text
+from agent_runner.sync import resync
 from agent_runner.vm.capacity import LEGACY_VM_DISK_GIB
 
 TICK_S = 5.0
@@ -345,16 +347,7 @@ def _sent(body: Mapping[str, Any], combined: bool) -> list[dict[str, Any]]:
     ticks = body.get("ticks", ())
     if combined and len(ticks) > 1:
         return [dict(body)]
-    alone = {name: value for name, value in body.items() if name != "ticks"}
-    if len(ticks) <= 1:
-        return [alone]
-    found, begin = [], datetime.fromisoformat(body["from"])
-    for length, share in ticks:
-        end = begin + length * MILLISECOND
-        span = {"from": time_text(begin.timestamp()), "to": time_text(end.timestamp()), "runtime_ms": share}
-        found.append(alone | span)
-        begin = end
-    return found
+    return resync.per_tick(body)
 
 
 async def _combine(

@@ -221,7 +221,7 @@ has no account).
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
-`billing`: `{"api": 4, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
+`billing`: `{"api": 5, "active": bool, "orgs": {"<org_id>": {"exhausted": bool}}}`, always present on a hub of this
 release; `active` = a price list is in force; `orgs` lists every organization with a workgroup assigned to the device.
 When an org's `exhausted` changes the hub sends `reconcile {}` to the devices assigned to it.
 

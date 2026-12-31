@@ -98,6 +98,8 @@ device can therefore neither cause nor avoid a charge.
   The CHF equivalent of a charge, which is shown and never debited, is still rounded once per stored charge, so it may differ by a few micro-CHF from that of separate items.
   Only a hub of `billing.api` 5 takes `ticks`.
   Towards an older one the runner combines nothing: it sends one item per tick, as before, and divides what it had already combined into its ticks.
+  A combined item already in the outbox when the hub goes back to an older one is refused there and charged nothing; what it measured follows as new items, one per tick, behind the items already written.
+  Only when the answer with that refusal is lost does nothing follow: the hub then answers `replayed`, as it does for an item it took, and a repeat could charge twice.
   An item is written when it covers 120 s, and at the tick that does not continue it (another person, capacity, booking or number of sharers, a session that let go of the VM, a stopped VM, metering switched off).
   The tick that reaches a full UTC hour is an item of its own, so no combined item spans two hours or two days.
   The first interval of a dedicated Mac is written at once, because it starts a workgroup's booking.
