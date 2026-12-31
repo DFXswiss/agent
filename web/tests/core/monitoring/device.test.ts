@@ -4,7 +4,14 @@ import { describe, expect, it, vi } from 'vitest';
 import vmsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/vms-of-a-device.json';
 import sessionsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/sessions-of-a-vm.json';
 import workvmsPage from '../../../../contracts/fixtures/api/monitoring-overview.response/valid/workvms-of-a-session.json';
-import { loadDevice, loadVmSessions, loadWorkvmsOfSession, withSessions } from '../../../src/core/monitoring/device';
+import {
+  loadDevice,
+  loadDeviceVms,
+  loadSessionsOfVm,
+  loadVmSessions,
+  loadWorkvmsOfSession,
+  withSessions,
+} from '../../../src/core/monitoring/device';
 import { HubError } from '../../../src/core/net/signedFetch';
 import type { RequestsContext } from '../../../src/core/requests/client';
 
@@ -56,6 +63,35 @@ describe('the reads of the detail of a device', () => {
       `/v1/monitoring/overview?org=org-1&part=session&session=${SESSION}&limit=100`,
       `/v1/monitoring/overview?org=org-1&part=session&session=${SESSION}&before=c1&limit=100`,
     ]);
+  });
+
+  it('names the order of the VMs and of the sessions; an older hub that refuses one list still gives both', async () => {
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    const answer = (target: string) => (target.includes('part=vm&') ? sessionsPage : vmsPage);
+    const request = vi.fn(async (_method: string, target: string): Promise<unknown> => answer(target));
+    const context = { client: { request } } as unknown as RequestsContext;
+    expect(await loadDeviceVms(context, 'org-1', DEVICE, null, view)).toMatchObject({
+      rows: [{ vm_id: VM }],
+      meta: { device_id: DEVICE },
+      viewed: true,
+    });
+    expect(await loadSessionsOfVm(context, 'org-1', VM, 'c1', view)).toMatchObject({
+      rows: [{ session: { session_id: SESSION } }],
+      viewed: true,
+    });
+    expect(request.mock.calls.map(([, target]) => target)).toEqual([
+      `/v1/monitoring/overview?org=org-1&part=device&device=${DEVICE}&sort=oldest&limit=100`,
+      `/v1/monitoring/overview?org=org-1&part=vm&vm=${VM}&sort=oldest&before=c1&limit=100`,
+    ]);
+    request.mockClear();
+    request.mockImplementation(async (_method, target) => {
+      if (target.includes('part=device') && target.includes('sort=')) throw new HubError('request_invalid', 400);
+      return answer(target);
+    });
+    expect(await loadDeviceVms(context, 'org-1', DEVICE, null, view)).toMatchObject({ viewed: false });
+    // the refusal of one part says nothing of the other one
+    expect(await loadSessionsOfVm(context, 'org-1', VM, null, view)).toMatchObject({ viewed: true });
+    expect(request.mock.calls.map(([, target]) => target.includes('sort='))).toEqual([true, false, true]);
   });
 
   it('leaves out a malformed number and refuses a malformed answer', async () => {

@@ -396,7 +396,7 @@ describe('MailboxesSection', () => {
     mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m?sort=name');
     const cards = () => screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).map((card) => card.dataset.testid);
     // until then in the order of the hub, and the page says so
-    expect(await screen.findByTestId('mailboxes.all.reading')).toHaveTextContent('once every mailbox is loaded');
+    expect(await screen.findByTestId('mailboxes.all.reading')).toHaveTextContent('once the whole list is loaded');
     await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(0)}`));
     release();
     await waitFor(() => expect(cards()[0]).toBe(`mbcard.${id(26)}`));

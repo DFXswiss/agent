@@ -47,7 +47,8 @@ pass at a time. A pass:
    changes first, `hubfacts.CONCURRENT` at once; the ones a merge waits for are built by the job `pulls.ready` beside
    the pass, at once by their event, `agent_hub.pulls.ready`), then the carry-over
    of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
-   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
+   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476), both only while the review
+   comments decide;
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
    changed.
 
@@ -167,6 +168,15 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     branches |= {f"entries{index}": spec.entries for index, spec in enumerate(files)}
     branches |= {f"production{index}": beside for index, beside in _production(files).items()}
     return branches
+
+
+def _default_branch(repo: store.Repo, page: Page) -> str | None:
+    """The default branch a first page names, also where GitHub failed on its tip, or the stored one where GitHub
+    failed on the branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3; Review 1 of #4589):
+    an error never writes NULL over the branch the hub knows."""
+    if page.default_read or page.default_branch is not None:
+        return page.default_branch
+    return repo.default_branch
 
 
 def _production(files: Any) -> dict[int, str]:
@@ -470,7 +480,7 @@ class Reader:
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
                 changed, outdated = self._write_first(context, repo, page, now, ask=ask, answers=answers)
-                counting_base = derive.counting_base(repo.branches, page.default_branch)
+                counting_base = derive.counting_base(repo.branches, _default_branch(repo, page))
             for listed in page.pulls:
                 seen.add(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
@@ -582,12 +592,14 @@ class Reader:
         answers: Mapping[str, bool | None],
         decide: bool = True,
         confirm: bool = True,
+        default: bool = True,
     ) -> bool:
         """Keep what the first page proved of the default branch's ancestry for `ask` (`heads.answered`), in a
         transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
         whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
         (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
-        break is kept (`_partial`). With `decide` auto-merge decides the repository again after the commit when the read
+        break is kept (`_partial`), without `default` only one of the GitHub ID (`graphql.Chain.default_read`). With
+        `decide` auto-merge decides the repository again after the commit when the read
         confirmed the chain (`heads.decide_again`); whether it did is the answer."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
@@ -603,6 +615,7 @@ class Reader:
                 began=now,
                 now=context.clock(),
                 confirm=confirm,
+                default=default and page.default_read,
             )
         if began and decide:
             heads.decide_again(repo.id)
@@ -614,11 +627,22 @@ class Reader:
         """A first page GitHub answered in part, whose rest does not parse (a null pull request node beside an error):
         what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
         it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
-        `confirm`; follow-up of #4526, point S5). Nothing is kept where GitHub names an error of those parts or of no
-        part, or they do not parse themselves (`parse_chain`)."""
+        `confirm`; follow-up of #4526, point S5). Where GitHub names an error of the default branch, of a comparison or
+        of no part, only another GitHub ID is kept as a break (`parse_chain`, follow-up of #4558); nothing is kept where
+        the ID itself failed or does not parse."""
         chain = parse_chain(answer, bases)
         if chain is not None:
-            self._chain(context, repo, now, ask=ask, page=chain, answers=chain.compared, decide=False, confirm=False)
+            self._chain(
+                context,
+                repo,
+                now,
+                ask=ask,
+                page=chain,
+                answers=chain.compared,
+                decide=False,
+                confirm=False,
+                default=chain.default_read,
+            )
 
     def _write_first(
         self,
@@ -646,7 +670,7 @@ class Reader:
                 repo,
                 github_id=page.github_id,
                 private=page.private,
-                default_branch=page.default_branch,
+                default_branch=_default_branch(repo, page),
                 open_issues=int(page.open_issues or 0),
                 one_review_authors=page.guard,
                 now=now,

@@ -192,6 +192,25 @@ def test_the_executors_other_ends_settle_the_attempt(
     assert (found["state"], found["reason"], found["attempt"]) == (state, shown_reason, None)
 
 
+@pytest.mark.parametrize("reason", sorted(merge_requests.PASSING_ENDS))
+def test_an_end_without_an_answer_of_github_never_stops_the_link(checkpoints: Checkpoints, reason: str) -> None:
+    """GitHub fails for a while and the executor's requests end `failed` without an answer, more often than
+    `MAX_REFUSALS`: nothing counts against the head and the same facts are handed over again each time (red before: the
+    third one stopped the link for good)."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
+    for _ in range(merge_requests_rounds()):
+        desk.execute(
+            "UPDATE hub.merge_request SET state = 'failed', reason = %s, ended_at = now() WHERE state = 'queued'",
+            reason,
+        )
+        assert decided(checkpoints, merge_item(facts())) == [{"state": "merging", "reason": None, "attempt": None}]
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(0,)]
+    assert len(desk.rows("SELECT 1 FROM hub.merge_request")) == merge_requests_rounds() + 1
+
+
 def test_a_freeze_orders_nothing_and_never_reaches_the_device(
     checkpoints: Checkpoints,
 ) -> None:

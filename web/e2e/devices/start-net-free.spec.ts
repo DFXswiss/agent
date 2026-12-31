@@ -8,6 +8,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { answer, reportQuotas } from '../helpers/credentials.ts';
 import { expectStacked, expectStackedAtEveryWidth } from '../helpers/charts.ts';
 import { mainSession, walk } from '../helpers/director.ts';
+import { choosePeriod } from '../helpers/home.ts';
 import { axeViolations, layoutProblems } from '../helpers/layout-checks.ts';
 import { seedUsage } from '../helpers/monitoring.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -76,7 +77,7 @@ test('the start page shows net free of DFX Workspace and the two charts as "My s
   const charts = card.getByTestId('home.availability.charts');
   await expectStackedAtEveryWidth(page, charts);
   await expect(charts.getByRole('radio')).toHaveCount(0);
-  await page.getByTestId('home.period.7d').click();
+  await choosePeriod(page, '7d');
   await expect(page).toHaveURL(/[?&]range=7d(&|$)/);
   for (const chart of ['subscriptions.history', 'subscriptions.hours'])
     await expect(charts.getByTestId(chart)).toHaveAttribute('data-range', '7d');
