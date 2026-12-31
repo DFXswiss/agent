@@ -173,7 +173,9 @@ _UPDATE_ALL = (
     " ELSE s.bound_model_id END,"
     f" wait_until = CASE WHEN k.sets THEN k.wait_until WHEN {_CLEARS} THEN NULL ELSE s.wait_until END,"
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
-    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
+    f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END,"
+    # a turn that began ends the announced continuation of the refused one, the runner's and the hub's (ADR-4686)
+    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
     " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"

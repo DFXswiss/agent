@@ -13,7 +13,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.db.pool import transaction
-from agent_hub.models import refused_login
+from agent_hub.models import limits, refused_login
 from agent_hub.models.access import SHARED, Order
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
@@ -71,8 +71,13 @@ def _on_own(keys: Keys, kind: str, count: int = 2) -> list[str]:
         session, order = _placed(keys)
         assert order == Order("subscription", "own")
         found.append(session)
-    keys.hub.clock.advance(120)
+    _settled(keys)
     return found
+
+
+def _settled(keys: Keys) -> None:
+    """The login was stored so long ago that no request still carries its former token (`limits.REACH`)."""
+    keys.hub.clock.advance(limits.REACH.total_seconds() + 1)
 
 
 @each_kind()
@@ -141,6 +146,7 @@ def test_the_owner_of_a_shared_subscription_is_the_one_who_is_told(keys: Keys, s
     record = _further(keys, owner, 20)
     session, order = _placed(keys)
     assert order == Order("subscription", SHARED, record)
+    _settled(keys)
     _stopped(keys, session)
     keys.hub.clock.advance(331)
     assert _run(keys) == {}

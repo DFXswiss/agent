@@ -849,6 +849,7 @@ FIX-02 amendment 2026-12-11 (hub migration `20261210235036_retry_wait`):
 `session.retry_wait_until` and `session.retry_wait_at` timestamptz NULL - the time the runner continues by itself the
 turn of the session that a model error ended and the device time of that report (item `session_wait` with
 `cause: model_retry`); a live session's time that has not passed gives the task `working/model_retry` with that time.
+The hub writes the time of its own continuation there as well (`model_wake`), and a transition to `working` clears it (ADR-4686).
 
 Process analysis (KOR-53, [ADR-097](../adr/097-process-analysis.md), migration `0039_process_analysis`):
 `task.analysis` jsonb NULL (`{scope: org|wg, since, until}` of an analysis task, plaintext metadata of the request);

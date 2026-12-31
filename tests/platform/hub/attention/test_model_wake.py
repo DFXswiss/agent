@@ -126,6 +126,18 @@ def test_the_hub_continues_a_refused_session_once(situation: Situation, publishe
     assert found == [("hub", "planned", RATE), ("device", "delivered", RATE)]
 
 
+def test_a_person_who_writes_first_ends_the_planned_continuation(situation: Situation) -> None:
+    task, session = _refused(situation)
+    due = _planned(situation, session)
+    situation.step(session, "working")
+    assert situation.kind(task) == ("working", "working")  # no longer named as one that waits
+    situation.step(session, "idle")
+    _until(situation, due)
+    assert _run(situation) == {}
+    assert _notices(situation) == []
+    assert situation.kind(task) == ("done", "idle")
+
+
 def test_two_passes_at_once_plan_one_continuation(situation: Situation) -> None:
     _task, session = _refused(situation)
     situation.hub.clock.advance(30)
@@ -178,6 +190,25 @@ def test_a_new_chain_begins_after_an_answered_or_a_persons_turn(situation: Situa
     situation.step(session, "idle", OVERLOAD)
     _planned(situation, session)
     assert _wakes(situation, session)[-1][:3] == ("planned", OVERLOAD, 1)
+
+
+def test_a_pause_between_two_refusals_leaves_them_one_chain(situation: Situation) -> None:
+    _task, session = _refused(situation)
+    situation.step(session, "suspended")
+    situation.step(session, "working", "platform_prompt")
+    situation.step(session, "idle", RATE)
+    _planned(situation, session)
+    assert _wakes(situation, session)[-1][:3] == ("planned", RATE, 2)
+
+
+def test_a_stop_another_writer_decided_first_changes_nothing(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _task, session = _refused(situation)
+    situation.hub.clock.advance(30)
+    monkeypatch.setattr(model_wake, "write", lambda *_args, **_kwargs: False)
+    assert _run(situation) == {}
+    assert situation.desk.rows("SELECT retry_wait_until FROM hub.session WHERE id = %s", session) == [(None,)]
 
 
 def test_a_continuation_the_runner_named_is_left_to_it(situation: Situation) -> None:
