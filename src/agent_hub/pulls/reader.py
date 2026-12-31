@@ -159,7 +159,7 @@ class Answer:
     missed: int = 0
 
 
-def _state(check: Check | derive.CheckRow) -> derive.CheckState:
+def _said(check: Check | derive.CheckRow) -> derive.CheckState:
     return check.kind, check.github_id, check.conclusion
 
 
@@ -563,7 +563,7 @@ class Reader:
         newer = ("check_run", stored.superseded_by)
         run = frozenset(row for row in stored.judged if (row.kind, row.github_id) == newer)
         shown = run or (stored.judged if stored.miscounted else run)
-        unlisted = [row for row in shown if _state(row) not in last.checks]
+        unlisted = [row for row in shown if _said(row) not in last.checks]
         runs = (row for row in unlisted if row.kind == "check_run")
         newest = max(runs, key=lambda row: row.github_id, default=None)
         if newest and newest != awaited and (awaited is None or newest.github_id >= awaited.github_id):
@@ -583,7 +583,7 @@ class Reader:
             if awaited and any(_settles(check, awaited) for check in pull.checks):
                 awaited = None
             missed = last.missed + (awaited is not None or given != ci)
-            self.answers[key] = Answer(pull.head_sha, frozenset(map(_state, pull.checks)), given, awaited, missed)
+            self.answers[key] = Answer(pull.head_sha, frozenset(map(_said, pull.checks)), given, awaited, missed)
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse
