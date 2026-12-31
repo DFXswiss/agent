@@ -3,7 +3,8 @@ changed only by a pull request, and the hard deny, an assertion of its own that 
 
 - `ARTEFACT`: the workflows a session may start for its own pull request (`contracts/workflow-dispatch.json`,
   `$defs/allowed` without `$defs/light`), on the branch of an open pull request whose head has a clean Review 1. They
-  make files on that branch and are no check.
+  make files on that branch and are no check. `dfxswiss/app` has none: its own script makes its visual baselines
+  outside the CI (ADR-1259, amendment of 2026-12-31).
 - `LIGHT`: the light checks (`agent_hub.coordinator.light.LIGHT`), on the same branches under the same condition. A run
   of them that a push to develop, staging or main started may be re-run, not started.
 
@@ -68,10 +69,7 @@ WORKFLOWS: Mapping[str, tuple[Workflow, ...]] = MappingProxyType(
             _light("platform-pr-check.yml"),
             _light("platform-static.yml"),
         ),
-        "dfxswiss/app": (
-            Workflow("visual-update.yml", ARTEFACT, (PULL,), (PULL,)),
-            _light("pr.yml", {"base": "{base}"}),
-        ),
+        "dfxswiss/app": (_light("pr.yml", {"base": "{base}"}),),
         "realunitch/app": (Workflow("golden-regenerate.yaml", ARTEFACT, (PULL,), (PULL,)),),
     }
 )
