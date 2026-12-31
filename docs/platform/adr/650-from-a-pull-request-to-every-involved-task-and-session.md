@@ -323,8 +323,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   lost the adoption that should deny it.
   The CI controller's question which session created a pull request (`ci.area.Area.pull`) compares the ID of the pull
   request in the same way since the follow-up of #4598: the controller names GitHub's ID of each open pull request
-  (`pull_id`) and a creation whose result names another ID does not count; the hub's links of other devices
-  (`ci.links.HubPulls`) are asked without it.
+  (`pull_id`) and a creation whose result names another ID does not count.
+  The hub's links (`ci.links.HubPulls`) name repository and number only: a link of a session whose creation on this
+  device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
   `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
   the same repository, head and base may have opened it (`_other_span`); a session of the same GitHub account on

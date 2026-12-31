@@ -225,6 +225,9 @@ executor refuses a stored rule above it before it orders a build."""
 NUMBER_MAX = 2**31 - 1
 PULL_ID_MAX = 2**63 - 1
 """The largest GitHub ID of a pull request the op `pull` takes (`pull_id`, PostgreSQL's `bigint`)."""
+PULL_ROWS = 64
+"""At most this many creations of one repository name and number the op `pull` reads, newest first: each reuse of the
+name after a deletion adds one, so more than a few never occur."""
 UNPACK_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -xz --no-same-owner --strip-components=1 -f - -C "$1"'
 FETCH_SCRIPT = (
     'umask 077 && IFS= read -r url && t="$(mktemp)"'
@@ -867,7 +870,8 @@ class Area:
         rename numbers its pull requests anew. `pull_id`, GitHub's immutable ID of the pull request where the
         controller read one: an operation whose result names another ID opened another pull request of the same name
         and number (a repository made anew under the name) and does not count; a missing ID on either side separates
-        nothing (`contexts.store.SAME_PULL`)."""
+        nothing (`contexts.store.SAME_PULL`). Nor does the hub's link of such an operation's session count: a link
+        names repository and number only, so that session registered it for the old pull request."""
         repo, number, org = repo_name(body.get("repo")), body.get("number"), body.get("org_id")
         pull_id = body.get("pull_id")
         if repo is None or not isinstance(number, int) or isinstance(number, bool) or not 0 < number <= NUMBER_MAX:
@@ -879,20 +883,25 @@ class Area:
         async with self.db.connection() as conn:
             cursor = conn.cursor(row_factory=dict_row)
             await cursor.execute(
-                "SELECT org_id::text, wg_id::text, task_id::text, session_id::text FROM runner.operation"
+                "SELECT org_id::text, wg_id::text, task_id::text, session_id::text,"
+                " COALESCE(%s::bigint IS NOT NULL AND jsonb_typeof(result->'id') = 'number'"
+                " AND result->'id' <> to_jsonb(%s::bigint), false) AS other FROM runner.operation"
                 " WHERE type = 'github.create_pull_request' AND state = 'succeeded' AND org_id IS NOT NULL"
                 " AND (result->'existing') IS DISTINCT FROM 'true'::jsonb"
                 " AND jsonb_typeof(params->'repo') = 'string' AND lower(params->>'repo') = lower(%s)"
                 " AND jsonb_typeof(result->'number') = 'number' AND (result->>'number')::bigint = %s"
-                " AND (%s::bigint IS NULL OR jsonb_typeof(result->'id') IS DISTINCT FROM 'number'"
-                " OR result->'id' = to_jsonb(%s::bigint))"
-                " ORDER BY updated_at DESC, id LIMIT 1",
-                (repo, number, pull_id, pull_id),
+                " ORDER BY updated_at DESC, id LIMIT %s",
+                (pull_id, pull_id, repo, number, PULL_ROWS),
             )
-            row = await cursor.fetchone()
+            rows = await cursor.fetchall()
+        row = next((row for row in rows if not row["other"]), None)
         if row is not None:
             return {"owner": Owner(row["org_id"], row["wg_id"], row["task_id"], row["session_id"]).body()}
         found = None if self.pulls is None else await self.pulls.find(repo, number, org)
+        if found is not None and found.session_id in {row["session_id"] for row in rows}:
+            # the hub's link names repository and number only: a session of this device whose creation names another
+            # ID registered it for the old pull request of the number
+            found = None
         return {"owner": None if found is None else found.body()}
 
     async def review(self, body: Mapping[str, Any]) -> Mapping[str, Any]:
