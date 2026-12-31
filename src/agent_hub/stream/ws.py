@@ -294,7 +294,9 @@ class DeviceSocket:
             await self._wake.wait()
 
     async def _beat(self, on_heartbeat: Any, capacity: dict[str, Any]) -> None:
-        if not await on_heartbeat(capacity):
+        """Record one heartbeat, unless the socket ended while it waited for its turn: the end of the socket waits for
+        what has begun (`Backlog.drained`), and the device is told offline only then."""
+        if self.close_code is None and not await on_heartbeat(capacity):
             self.close(POLICY)
 
     async def receive_loop(

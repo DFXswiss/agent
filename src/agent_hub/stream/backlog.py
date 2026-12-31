@@ -90,7 +90,8 @@ class Backlog:
 class Asked[Q, A]:
     """Questions answered together: `answer` gets all that wait, at most `TOGETHER`, in one worker thread and returns
     their answers in the same order. What arrives meanwhile waits for the next round, so the wait is that of at most
-    two rounds however many devices ask. A failure of `answer` is the answer of its whole round."""
+    two rounds however many devices ask. A round that fails is asked once more, so one broken connection does not end
+    the sockets of all its askers; a second failure is the answer of the whole round."""
 
     def __init__(self, owner: str, answer: Callable[[Sequence[Q]], Sequence[A]]) -> None:
         self._owner = owner
@@ -114,8 +115,13 @@ class Asked[Q, A]:
             self._task = None
 
     async def _round(self, asked: list[tuple[Q, asyncio.Future[A]]]) -> None:
+        questions = [question for question, _ in asked]
         try:
-            answers = await asyncio.to_thread(self._answer, [question for question, _ in asked])
+            try:
+                answers = await asyncio.to_thread(self._answer, questions)
+            except Exception:
+                LOG.warning("%d questions of %s are asked again", len(questions), self._owner, exc_info=True)
+                answers = await asyncio.to_thread(self._answer, questions)
         except Exception as error:
             for _, future in asked:
                 if not future.done():  # its asker may be gone

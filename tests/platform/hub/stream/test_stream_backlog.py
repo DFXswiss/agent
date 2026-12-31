@@ -17,7 +17,7 @@ from collections.abc import Callable, Coroutine, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from functools import partial
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import pytest
@@ -27,6 +27,7 @@ from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld, AuditRow
 from agent_hub.http import timing
 from agent_hub.stream import backlog
 from agent_hub.stream.backlog import Asked, Backlog, Rows
+from agent_hub.stream.ws import INTERNAL, DeviceSocket
 from agent_hub.workplace import stream as workstream
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.conftest import HubHarness
@@ -258,7 +259,46 @@ def test_questions_that_wait_are_answered_together_and_a_failure_is_that_of_its_
         assert rounds == [[1], [2, 3, 4]]
         failed = await asyncio.gather(asked.ask(13), asked.ask(14), return_exceptions=True)
         assert [str(error) for error in failed] == ["away", "away"]
+        assert rounds[2:] == [[13, 14], [13, 14]]  # asked once more, and no further time
         assert await asked.ask(5) == 10
+
+    _run(body)
+
+
+def test_a_round_that_fails_once_is_answered_all_the_same() -> None:
+    async def body() -> None:
+        failures = [RuntimeError("the connection broke")]
+
+        def answer(questions: Sequence[int]) -> list[int]:
+            if failures:
+                raise failures.pop()
+            return [2 * question for question in questions]
+
+        asked = Asked("live.ends", answer)
+        assert await asyncio.gather(asked.ask(1), asked.ask(2)) == [2, 4]
+
+    _run(body)
+
+
+def test_a_heartbeat_that_waits_when_its_socket_ends_is_not_begun() -> None:
+    async def body() -> None:
+        begun: list[int] = []
+        go = asyncio.Event()
+        socket = DeviceSocket(uuid.uuid4(), cast(Any, None), datetime.now(UTC))
+
+        async def on_heartbeat(capacity: dict[str, int]) -> bool:
+            begun.append(capacity["beat"])
+            await go.wait()
+            return True
+
+        work = Backlog(_unexpected)
+        for number in (1, 2):
+            await work.add("heartbeat", partial(socket._beat, on_heartbeat, {"beat": number}))
+        await asyncio.sleep(0.05)
+        socket.close(INTERNAL)
+        go.set()
+        await work.drained()
+        assert begun == [1]
 
     _run(body)
 
