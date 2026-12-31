@@ -89,19 +89,41 @@ describe('the full list of the watchers', () => {
     expect(asked).toEqual(['limit=200', 'limit=200&before=c1', 'limit=200&before=c1']);
   });
 
-  it('gives the whole list oldest first, whose further page it reads for that', async () => {
+  it('orders by name once the last page is read, and keeps the order of the hub until then', async () => {
     const { t } = await world();
-    const watcher = (n: number) => ({ user_id: id(n), since: '2026-12-11T10:00:00.000Z', source: 'manual' });
+    const watcher = (user: string) => ({ user_id: user, since: '2026-12-11T10:00:00.000Z', source: 'manual' });
+    const waiting: { fail: () => void; answer: () => void }[] = [];
     t.client.on(`GET /v1/tasks/${TASK}/watchers`, (_body, target) =>
       target.includes('before=')
-        ? { watchers: [watcher(2), watcher(1)], next_before: null, total: 4 }
-        : { watchers: [watcher(4), watcher(3)], next_before: 'c1', total: 4 },
+        ? new Promise((resolve, reject) =>
+            waiting.push({
+              fail: () => reject(new HubError('unavailable', 503)),
+              answer: () => resolve({ watchers: [watcher(t.me.id)], next_before: null, total: 3 }),
+            }),
+          )
+        : { watchers: [watcher(id(4)), watcher(id(3))], next_before: 'c1', total: 3 },
     );
     mountPage(t, 'watchers');
     const people = () => screen.getAllByTestId('task.watchers.item').map((row) => row.dataset.user);
-    await waitFor(() => expect(people().slice(0, 2)).toEqual([id(4), id(3)]));
-    fireEvent.change(screen.getByTestId('task.watchers.page.sort'), { target: { value: 'oldest' } });
-    await waitFor(() => expect(people()).toEqual([id(1), id(2), id(3), id(4)]));
+    await waitFor(() => expect(people()).toEqual([id(4), id(3)]));
+    const sort = screen.getByTestId('task.watchers.page.sort');
+    // the browser turns no order of the hub round
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'name']);
+    fireEvent.change(sort, { target: { value: 'name' } });
+    // the last page is late: the rows stand as the hub gave them, and the page says so
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(screen.getByTestId('task.watchers.page.reading')).toHaveTextContent('once the whole list is loaded');
+    expect(people()).toEqual([id(4), id(3)]);
+    // it fails: still no order over a part of the list
+    await act(async () => waiting[0]!.fail());
+    const failed = await screen.findByTestId('task.watchers.page.more-failed');
+    expect(screen.getByTestId('task.watchers.page.reading')).toBeVisible();
+    expect(people()).toEqual([id(4), id(3)]);
+    fireEvent.click(within(failed).getByTestId('task.watchers.page.more-failed.retry'));
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer());
+    await waitFor(() => expect(people()).toEqual([t.me.id, id(4), id(3)]));
+    expect(screen.queryByTestId('task.watchers.page.reading')).toBeNull();
   });
 
   it('says a failed first read instead of the list, and reads again on request', async () => {
@@ -206,8 +228,6 @@ describe('the full list of the work logs', () => {
     mountPage(t, 'worklogs');
     const shown = () => screen.getAllByTestId('task.worklogs.item').map((row) => row.dataset.worklogRow);
     await waitFor(() => expect(shown()).toEqual([id(0), id(1), id(2)]));
-    fireEvent.change(screen.getByTestId('task.worklogs.page.sort'), { target: { value: 'oldest' } });
-    await waitFor(() => expect(shown()).toEqual([id(2), id(1), id(0)]));
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'paired' } });
     await waitFor(() => expect(screen.getAllByTestId('task.worklogs.item')).toHaveLength(1));
     expect(screen.getByTestId('task.worklogs.item')).toHaveAttribute('data-worklog-row', id(1));

@@ -232,7 +232,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/pulls/linked`
-  - Screen: the full list of the pull requests linked to the task, newest first as the hub answers them, or oldest first (§5.2b, §5.6, ADR-796)
+  - Screen: the full list of the pull requests linked to the task, newest first as the hub answers them (§5.2b, §5.6, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/ci`
   - Screen: the full list of the runs of the platform's own checks for the task (§5.6a, ADR-796)
@@ -3280,8 +3280,8 @@ The task list links here
 **Search and order of the list pages of a task** (C4 of §12.3c; `useListSorts` of `ui/screens/task/work/sorts.ts`): each has a search over what its rows show and offers the hub's order first.
 
 - Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
-- Linked pull requests: newest first or oldest first.
-- Watchers, work logs and the runs of the rules: newest first, oldest first or by name, of the person or of the rule, which only the client knows.
+- Linked pull requests: newest first, the hub's one order, so the page has no choice of it.
+- Watchers, work logs and the runs of the rules: newest first, the hub's one order of time, or by name, of the person or of the rule, which only the client knows.
 - The files of a run: newest first, oldest first or by path.
 - The queue: the next one first or last.
 - Custom fields, labels and people: the order of the task or by name.
@@ -6154,8 +6154,9 @@ the client shows nothing of this section and sends no `handling`.
 
 - `/o/:org/audit`: filters action, actor, workgroup, task, session, time; the hub applies every filter, the time
   window too (`from`/`to`, both inclusive; rule E-58 – the client computes no filter of its own and shows the rows the
-  hub sends); newest first; rows show actor display
+  hub sends); newest or oldest first, both the hub's (§12.3c C4); rows show actor display
   name, action, result, target names (decrypted where available), link to the referenced event.
+  The hub names no number of the rows, so the page states none, and its live region says each changed filter or order or that no entry matches (`narrowedBy`).
   Admin: "Verify chain"
   (`GET /v1/orgs/{org}/audit/verify`) with result.
   The result shows what the hub's job `audit.verify` stored (ADR-1191), from the answer's fields only.
@@ -7987,9 +7988,12 @@ A **list page** is a sub-page whose single purpose is one list.
     A search text goes to the hub in the signed body of a request of its own (`POST <list>/search`), never in an address, because the log of an older hub holds the address of every request.
     A failed read of the first page says so with "Try again".
     The lists of the costs are ordered by the hub as well, by the head of a column instead of the control.
-    A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, and the addresses of the counted subscriptions.
-    These lists have the hub's one order and no choice, because the hub offers no other and an order made in the browser would be computed while the page asks (KONZEPT E-101):
-    the lists of the billing, the runs of the platform's own checks, the earlier records of a pull request, the refusals and limits of a subscription, the open pull requests per repository, the persons of a workgroup's pull requests, and its merged ones while `pulls_one_page` is off.
+    A name the hub holds only sealed is ordered by the browser over the whole list (KONZEPT E-58): mailboxes, vault items, organizations with a KAS login or with held tasks, workgroups to be released again, the addresses of the counted subscriptions, and the names of a task's watchers, of the persons of its work logs and of its rules.
+    Such an order applies only once every page of the list is read.
+    Until then, also after a page that could not be read, the rows stand in the hub's order and the page says that the chosen one applies once the whole list is loaded.
+    These lists have the hub's one order of their stored values and no other, because the hub offers no other and an order made in the browser would be computed while the page asks (KONZEPT E-101):
+    the lists of the billing, the runs of the platform's own checks, the earlier records of a pull request, the refusals and limits of a subscription, the open pull requests per repository, the persons of a workgroup's pull requests, its merged ones while `pulls_one_page` is off, and of a task the linked pull requests, the watchers, the work logs and the runs of the rules.
+    The oldest first by the hub follows in a next change for those of them that stand by a time.
     The rights profiles stand by name, which is how a person looks for one.
     The outdated VMs have one order because a VM can have several holds or none, so there is no one stored time to order it by.
     The work VMs of a session stand by ID, because the hub stores the time of their newest sample and none of their creation.

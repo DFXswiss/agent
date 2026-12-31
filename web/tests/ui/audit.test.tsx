@@ -327,6 +327,40 @@ describe('audit view', () => {
     expect(router.state.location.search).toBe('?sort=oldest');
   });
 
+  it('states no number, and says each filter to a screen reader, also that no entry matches', async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) => {
+      const query = new URL(target, 'http://x').searchParams;
+      if (query.get('action') !== 'log') return { rows: rowsOf(w, wg), next_before: null };
+      // the walk of the hub finds none on its first page and none on its last
+      return { rows: [], next_before: query.has('before') ? null : 'c1' };
+    });
+    mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    const region = screen.getByTestId('audit.changed');
+    const size = () => row(9).closest('[aria-setsize]')?.getAttribute('aria-setsize');
+    expect(region).toBeEmptyDOMElement();
+    expect(size()).toBe('-1');
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    choose(screen.getByTestId('audit.filter.action'), 'event');
+    await waitFor(() => expect(region).toHaveTextContent(/^The list was updated\.$/));
+    expect(size()).toBe('-1');
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    choose(screen.getByTestId('audit.filter.action'), 'log');
+    await screen.findByTestId('audit.rows.older');
+    // the hub has more: neither the page nor the region says that nothing matches
+    expect(screen.queryByTestId('audit.empty')).toBeNull();
+    expect(region).not.toHaveTextContent('No entry');
+    readOn('audit.rows');
+    await waitFor(() => expect(region).toHaveTextContent(/^No entry matches this selection\.$/));
+    expect(screen.getByTestId('audit.empty')).toBeVisible();
+    expect(screen.queryByTestId('audit.count')).toBeNull();
+    // without the filter the whole log stands again, and that is said as well
+    fireEvent.click(screen.getByTestId('audit.filter.reset'));
+    await waitFor(() => expect(region).toHaveTextContent(/^The list was updated\.$/));
+    expect(screen.getAllByTestId('audit.row')).toHaveLength(5);
+  });
+
   it('shows the log of an older hub, the newest first, and offers no order then', async () => {
     const { w, wg } = await world();
     w.client.on(`GET /v1/orgs/${w.org}/audit`, (_body, target) => {

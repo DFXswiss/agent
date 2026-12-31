@@ -146,14 +146,6 @@ export function LinkRow({ item }: { readonly item: LinkEntry }) {
 
 export const linkKey = (entry: LinkEntry) => `${entry.link.epoch} ${entry.link.tag}`;
 
-/** What a list page reads on with for an order over the whole list (`useListSorts`). */
-export const linkPaging = ({ list, more }: Links) => ({
-  hasMore: list.nextCursor !== null,
-  loading: list.status === 'loading',
-  failed: list.status === 'error',
-  loadMore: more,
-});
-
 /** The newest links of one task (the task's tab "Pull requests"; module comment). */
 export function LinkList({
   org,

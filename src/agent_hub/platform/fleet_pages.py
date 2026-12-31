@@ -29,10 +29,10 @@ over the rows, the orders, the filters and the figures (`View`), also for the wh
 
 **Order.** Devices by ID descending (a UUIDv7 begins with its time, so the newest comes first), or by `sort`, where
 devices of the same value come the newest first in both directions. VMs by kind, then ID (`sort=kind`), or with
-`sort=memory` by the share of their memory in use (`memory_share`), those of one share by kind and ID. The labels of the
-devices are sealed:
-`sort=name` and `q` know only the names the hub itself has, the host name and the hardware name. A cursor names the
-place of the last row and stays valid in the next stored answer; a device or VM whose figure changed may move.
+`sort=memory` by the share of their memory in use (`memory_share`), those of one share by kind and ID and those without
+the figure last, in both directions. The labels of the devices are sealed: `sort=name` and `q` know only the names the
+hub itself has, the host name and the hardware name. A cursor names the place of the last row and stays valid in the
+next stored answer; a device or VM whose figure changed may move.
 
 **Numbers.** The build also counts what the pages say of their lists and stores it (KONZEPT E-101): `devices_total`,
 `vms_total`, `low_total`, `waiting_total`, the `total` of `part=devices` and `part=overview` for every choice of their
@@ -195,7 +195,7 @@ def prepared(body: dict[str, Any], places: dict[str, list[int]], pulls: Sequence
     sections["vm_states"] = [vm["state"] for vm in vms]
     sections["vm_names"] = [_joined(vm["vm_id"], vm.get("session_id"), vm.get("task_id")) for vm in vms]
     sections["vm_images"] = [(vm.get("assignment") or {}).get("image") for vm in vms]
-    sections[_VM_MEMORY] = _ranks([_vm_memory(vm) for vm in vms])
+    sections[_VM_MEMORY] = _vm_ranks(vms)
     vms_by, sections["vm_counts"], sections["vm_counted"] = _vm_counts(devices, vms)
     sections["totals"] = _totals(sections["flags"], len(sections[WAITING]), len(vms), vms_by)
     org_numbers = {org["org_id"]: number for number, org in enumerate(body["orgs"])}
@@ -214,9 +214,12 @@ def _ranks(values: list[Any]) -> list[int]:
     return [ranks[found] for found in values]
 
 
-def _vm_memory(vm: dict[str, Any]) -> float:
-    """The share of its memory a VM uses, as its row names it; one without a figure comes before every other."""
-    return _share(vm.get("memory_share"))[0]
+def _vm_ranks(vms: Iterable[dict[str, Any]]) -> list[int]:
+    """The rank of each VM by the share of its memory in use, as its row names it (`memory_share`), ascending; -1 for
+    one without the figure, which comes last in both directions."""
+    shares = [vm.get("memory_share") for vm in vms]
+    ranks = {found: rank for rank, found in enumerate(sorted({found for found in shares if found is not None}))}
+    return [ranks.get(found, -1) for found in shares]
 
 
 def _joined(*names: str | None) -> str:
@@ -320,7 +323,7 @@ class Index:
         if _VM_MEMORY in self._place:
             stored: list[int] = self[_VM_MEMORY]
             return stored
-        return _ranks([_vm_memory(json.loads(self.text(VMS, number))) for number in range(len(self[VMS]) - 1)])
+        return _vm_ranks(json.loads(self.text(VMS, number)) for number in range(len(self[VMS]) - 1))
 
     @cached_property
     def orgs(self) -> dict[str, int]:
@@ -852,15 +855,19 @@ def _vms(view: View, wanted: Asked) -> ordered.Page[int]:
     page = wanted.page
     forms: tuple[type[ordered.Scalar], ...] = VM_PLACE
     sign, mark = -1 if wanted.descending else 1, _vm_mark(wanted)
-    if wanted.sort is not None:  # VMs of one share stay in their own order in both directions
+    if wanted.sort is not None:  # in both directions VMs of one share stay in their own order, those without one last
         ranks = index.vm_memory
-        numbers, forms = sorted(numbers, key=lambda number: sign * ranks[number]), (str, float, *VM_PLACE)
+        numbers = sorted(numbers, key=lambda number: (ranks[number] < 0, sign * ranks[number]))
+        forms = (str, int, float, *VM_PLACE)
         if page.before is not None and ordered.parsed(page.before, forms)[0] != mark:
             raise _invalid("before")
 
     def place(number: int) -> ordered.Key:
         vm = json.loads(index.text(VMS, number))
-        return _vm_place(vm) if wanted.sort is None else (mark, sign * _vm_memory(vm), *_vm_place(vm))
+        if wanted.sort is None:
+            return _vm_place(vm)
+        used = vm.get("memory_share")
+        return (mark, int(used is None), 0.0 if used is None else sign * float(used), *_vm_place(vm))
 
     found = ordered.page_of_sorted(numbers, place, forms, before=page.before, limit=page.limit)
     return found if wanted.search is not None else replace(found, total=view.vms_by(wanted))
@@ -994,10 +1001,7 @@ def orgs_page(pool: Any, view: View, wanted: Asked, own: Mapping[str, Any]) -> d
     """`part=orgs`: one page of the organizations the device is an active member of, by ID or, with `sort=newest`, the
     other way round; none for a device the answer does not list. `total` is the number the build stored with the device
     (`orgs_total`), absent while the stored answer is one of a release before it. The caller read `view`, so its right
-    is checked."""
-    number = view.index.numbers.get(wanted.device or "")
-    if number is None or number in view.dropped:
-        return {"part": ORGS, "orgs": [], "next_before": None, "total": 0, **own}
+    is checked. The cursor is checked before the device is looked up: a wrong one is refused of any device."""
     named = (views.NEWEST, str(wanted.device)) if wanted.sort == views.NEWEST else ()
     after = None
     if wanted.page.before is not None:
@@ -1008,6 +1012,9 @@ def orgs_page(pool: Any, view: View, wanted: Asked, own: Mapping[str, Any]) -> d
             raise _invalid("before") from None
         if order != list(named):
             raise _invalid("before")
+    number = view.index.numbers.get(wanted.device or "")
+    if number is None or number in view.dropped:
+        return {"part": ORGS, "orgs": [], "next_before": None, "total": 0, **own}
     asked = {"device": wanted.device, "after": after, "limit": wanted.page.limit + 1}
     statement = ORGS_NEWEST_SQL if named else ORGS_SQL
     with pool.connection() as connection:

@@ -20,7 +20,7 @@ A request without the new parameter gets exactly the answer of before.
 - Sessions stand by their last activity: `oldest` begins with the session that has rested longest.
 - VMs of the platform: `kind` is the order without `sort`, named so that a client learns from the first page whether the hub orders them; it takes no `dir`.
 - VMs of the platform: `memory` is the share of its memory a VM has in use, as its row names it (`memory_share`).
-  A VM without the figure comes before every other, and VMs of one share stand by kind and ID in both directions.
+  In both directions a VM without the figure comes last, and VMs of one share stand by kind and ID.
 - Organizations of a device: their IDs begin with the time of their creation, so the order by ID is `oldest`, the order without `sort`.
 - Audit of an organization: `oldest` begins with the first row the reader may read and that the filters keep.
   A row written while the list is read stands at its end.

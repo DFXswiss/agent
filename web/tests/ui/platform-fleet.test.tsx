@@ -1993,7 +1993,7 @@ describe('platform overview: one device', () => {
   const orderedPages = (knows: boolean) => (_body: unknown, target: string) => {
     const query = new URL(`https://hub.invalid${target}`).searchParams;
     const sort = query.get('sort');
-    if (!knows && sort !== null) throw new HubError('request_invalid', 400);
+    if (!knows && sort !== null) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
     const none = { org_id: null, wg_id: null };
     const vms = [vmJson('vm-00000001', none), vmJson('vm-00000002', none)];
     const orgs = [

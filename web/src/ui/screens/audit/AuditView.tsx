@@ -913,6 +913,8 @@ export function useAuditView(org: string, task: string | null, limit?: number) {
     /** The filters of the address as its query, the fixed task among them. */
     query,
     admin,
+    /** The hub answered this view: the rows are its list, also when there is none. */
+    ready: rows.length > 0 || view.status === 'ready',
     items: useAuditItems(org, rows, names, view.actors),
     /** The orders of the list page, none while the hub knows none. */
     sorts: ordered ? sorts : undefined,

@@ -1,9 +1,10 @@
 // The full list of the watchers of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/watchers`, the sub-page of the task page, whose detail column shows the hub's count and the first
 // watchers and "Show all {n} watchers" to here (`WatchersField.tsx`). Every watcher the hub answers to this reader (only
-// people who read the task, invariant 2), the newest first as the hub orders them, the oldest first or by name, read in
-// pages of 200 as it is scrolled, each with since when and why the person watches, in the shared sub-page shell. The
-// route belongs to work management (`WORK_ROUTE`): while the hub has it off, the address shows the not-found page.
+// people who read the task, invariant 2), the newest first as the hub orders them or by name, which only the client
+// knows and applies to the whole list alone, read in pages of 200 as it is scrolled, each with since when and why the
+// person watches, in the shared sub-page shell. The route belongs to work management (`WORK_ROUTE`): while the hub has
+// it off, the address shows the not-found page.
 import { useEffect, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import { parseTime } from '../../../../core/encoding/time';
@@ -87,7 +88,7 @@ function WatchersPage({ row }: { readonly row: TaskRow }) {
   const sorts = useListSorts(
     read.items,
     watcherKey,
-    { given: 'newest', back: true, name: nameOf },
+    { given: 'newest', name: nameOf },
     {
       hasMore: read.next !== null,
       loading: read.status === 'loading',

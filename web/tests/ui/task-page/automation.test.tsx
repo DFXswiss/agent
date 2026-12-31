@@ -906,18 +906,22 @@ describe('the full list of the runs on a task', () => {
     expect(asked).toEqual(['limit=200', `limit=200&before=${runId(199)}`, `limit=200&before=${runId(199)}`]);
   });
 
-  it('gives the whole list oldest first, whose further page it reads for that', async () => {
+  it('orders the whole list by the name of the rule, whose further page it reads for that', async () => {
     const { t } = await world();
     t.client.on(`GET /v1/tasks/${TASK}/rule-runs`, (_body, target) =>
       target.includes('before=')
         ? { runs: [run(2)], next_before: null }
-        : { runs: [run(0), run(1)], next_before: runId(1) },
+        : { runs: [run(1), run(0)], next_before: runId(0) },
     );
     mountPage(t);
     const shown = () => screen.getAllByTestId('task.rule-runs.item').map((row) => row.dataset.run);
-    await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(0), runId(1)]));
-    fireEvent.change(screen.getByTestId('task.rule-runs.page.sort'), { target: { value: 'oldest' } });
-    await waitFor(() => expect(shown()).toEqual([runId(2), runId(1), runId(0)]));
+    await waitFor(() => expect(shown().slice(0, 2)).toEqual([runId(1), runId(0)]));
+    const sort = screen.getByTestId('task.rule-runs.page.sort');
+    // the browser turns no order of the hub round
+    expect([...sort.querySelectorAll('option')].map((option) => option.value)).toEqual(['newest', 'name']);
+    fireEvent.change(sort, { target: { value: 'name' } });
+    // the rule without a readable name comes last
+    await waitFor(() => expect(shown()).toEqual([runId(0), runId(2), runId(1)]));
   });
 
   it('says above the list that the names of the rules could not be read, the runs then without them', async () => {

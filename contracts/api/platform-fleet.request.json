@@ -68,7 +68,7 @@
         "newest",
         "oldest"
       ],
-      "description": "the order of the devices, ascending without `dir`; `name` is the host name or else the hardware name, since a label is sealed; `status` is the one state of the device in its precedence (offline, paused, restricted, online) and `load` its one load figure; a device without the figure comes first; with `part=vms` only `kind`, the order as without `sort` and without a direction, and `memory`, the share of its memory a VM has in use, one without the figure first; with `part=orgs` only `newest` and `oldest`, the organization created last or first in front, `oldest` as without `sort` (LISTS-VIEWS-DEVICES)"
+      "description": "the order of the devices, ascending without `dir`; `name` is the host name or else the hardware name, since a label is sealed; `status` is the one state of the device in its precedence (offline, paused, restricted, online) and `load` its one load figure; a device without the figure comes first; with `part=vms` only `kind`, the order as without `sort` and without a direction, and `memory`, the share of its memory a VM has in use, one without the figure last in both directions; with `part=orgs` only `newest` and `oldest`, the organization created last or first in front, `oldest` as without `sort` (LISTS-VIEWS-DEVICES)"
     },
     "dir": {
       "type": "string",

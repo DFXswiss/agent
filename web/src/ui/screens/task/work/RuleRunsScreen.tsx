@@ -1,7 +1,7 @@
 // The full list of the runs of the rules on a task (ADR-906 sections 8 and 10; calm pages C4; work package WM-15b):
 // route `/o/:org/t/:task/rule-runs`, the sub-page of the task page, whose detail column shows the newest runs and "Show
 // all runs on this task" to here (`AutomationField.tsx`). Every run the hub answers on the task, newest first (the
-// hub's order), oldest first or by the name of its rule, read in
+// hub's one order) or by the name of its rule, which only the client knows and applies to the whole list alone, read in
 // pages of 200 as it is scrolled, each with its rule by name, its outcome, its step in a chain and its time, in
 // the shared sub-page shell; the hub names no total of a task's runs, so the page names none and counts none
 // (invariant 7). Only the people of the task's workgroup read them: the hub answers `404` to anybody else, which the page
@@ -78,7 +78,7 @@ function RuleRunsPage({ row }: { readonly row: TaskRow }) {
   const sorts = useListSorts(
     items,
     itemKey,
-    { given: 'newest', back: true, name: itemName },
+    { given: 'newest', name: itemName },
     {
       hasMore: read.next !== null,
       loading: read.status === 'loading',

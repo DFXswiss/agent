@@ -20,7 +20,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.capacity import starts
-from agent_hub.events import ordered, paging
+from agent_hub.events import ordered, paging, views
 from agent_hub.health import restarts
 from agent_hub.monitoring import read
 from agent_hub.platform import fleet, fleet_pages, fleet_state, fleet_store, routes
@@ -785,8 +785,8 @@ def test_the_vms_are_filtered_and_come_by_kind(watch: Watch) -> None:
 
 
 def test_the_vms_come_by_the_share_of_their_memory_in_use(watch: Watch) -> None:
-    """`sort=memory` over the pages of the VMs, a VM without the figure before every other, in both directions; a cursor
-    of one direction, filter or search is none of another."""
+    """`sort=memory` over the pages of the VMs, a VM without the figure last in both directions; a cursor of one
+    direction, filter or search is none of another."""
     user = admin(watch)
     reader, ids = user.browser, scene(watch)
     watch.sample("vm", ids["agent"], watch.own, age=3, memory=MEMORY, cpus=4)
@@ -797,17 +797,20 @@ def test_the_vms_come_by_the_share_of_their_memory_in_use(watch: Watch) -> None:
     assert None in shares
     assert len(shares) > 1
 
-    def share(vm: dict[str, Any]) -> float:
-        found = vm.get("memory_share")
-        return -1.0 if found is None else float(found)
+    def ranked(vms: list[dict[str, Any]], *, reverse: bool = False) -> list[dict[str, Any]]:
+        known = [vm for vm in vms if vm.get("memory_share") is not None]
+        unknown = [vm for vm in vms if vm.get("memory_share") is None]
+        return sorted(known, key=lambda vm: float(vm["memory_share"]), reverse=reverse) + unknown
 
     for limit in (1, 2, 200):
-        for direction, sign in (("asc", 1), ("desc", -1)):
+        for direction in ("asc", "desc"):
             found, totals = walk(reader, PATH, "vms", limit=limit, part="vms", sort="memory", dir=direction)
-            assert (found, totals) == (sorted(order, key=lambda vm: sign * share(vm)), {len(order)}), direction
+            assert (found, totals) == (ranked(order, reverse=direction == "desc"), {len(order)}), direction
+            assert found[0].get("memory_share") is not None
+            assert found[-1].get("memory_share") is None
     own = [vm for vm in order if vm["device_id"] == watch.own.id]
     found, totals = walk(reader, PATH, "vms", limit=1, part="vms", sort="memory", device=watch.own.id)
-    assert (found, totals) == (sorted(own, key=share), {len(own)})
+    assert (found, totals) == (ranked(own), {len(own)})
     asked = {"part": "vms", "sort": "memory", "dir": "desc", "limit": "1"}
     cursor = reader.get(PATH, params=asked).json()["next_before"]
     plain = reader.get(PATH, params={"part": "vms", "limit": "1"}).json()["next_before"]
@@ -833,8 +836,8 @@ def test_an_index_of_a_release_before_orders_the_vms_as_well() -> None:
     before = fleet_pages.Index(answer, b"\n".join((json.dumps(names).encode(), *texts)))
     index = fleet_pages.Index(answer, stored)
     assert before.vm_memory == index.vm_memory == index["vm_memory"]
-    assert index.vm_memory[0] == 0  # without a figure before every other
-    assert len(set(index.vm_memory)) == 6
+    assert [rank < 0 for rank in index.vm_memory] == [vm["memory_share"] is None for vm in vms]
+    assert set(index.vm_memory) == {-1, 0, 1, 2, 3, 4}
 
 
 def test_the_summary_holds_the_figures_alone(watch: Watch) -> None:
@@ -929,11 +932,22 @@ def test_the_organizations_of_a_device_are_read_by_pages(watch: Watch) -> None:
     assert refused(reader, PATH, kind="org", **path) == ["/kind"]
     for user in (watch.admin, watch.member):
         assert user.browser.get(PATH, params=path).status_code == 403
-    unknown = reader.get(PATH, params={**path, "device": watch.member.id}).json()
-    assert (unknown["orgs"], unknown["next_before"], unknown["total"]) == ([], None, 0)
+    absent = {**path, "device": watch.member.id}
+
+    def nothing_of(asked: dict[str, str], others: str) -> None:
+        """A device the answer does not list gives no organization, and refuses a wrong cursor as every device does."""
+        fitting = ordered.cursor((views.NEWEST, asked["device"], every[0]))
+        for given in ({}, {"before": own_order}, {"sort": "newest"}, {"sort": "newest", "before": fitting}):
+            empty = reader.get(PATH, params={**asked, **given}).json()
+            assert (empty["orgs"], empty["next_before"], empty["total"]) == ([], None, 0), given
+        for wrong in ("x", ordered.cursor(("x",)), others):
+            assert refused(reader, PATH, **asked, before=wrong) == ["/before"]
+            assert refused(reader, PATH, **asked, sort="newest", before=wrong) == ["/before"]
+
+    nothing_of(absent, turned)
     watch.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", own)
     laid(reader)
-    assert reader.get(PATH, params=path).json()["orgs"] == []
+    nothing_of(path, ordered.cursor((views.NEWEST, watch.member.id, every[0])))
 
 
 def _without_total(devices: list[dict[str, Any]]) -> list[dict[str, Any]]:

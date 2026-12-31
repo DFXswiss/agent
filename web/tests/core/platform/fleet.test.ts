@@ -690,7 +690,8 @@ describe('parseFleet', () => {
     const hub = (knows: boolean) => ({
       request: async (_method: string, target: string) => {
         calls.push(target);
-        if (!knows && target.includes('sort=')) throw new HubError('request_invalid', 400);
+        // the hub of before names the first parameter the part does not take
+        if (!knows && target.includes('sort=')) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
         return target.includes('part=vms') ? pageVms : pageOrgs;
       },
     });

@@ -1,8 +1,8 @@
 // The full list of the work logs of a task (ADR-906 sections 9 and 10; calm pages C4; work package WM-17): route
 // `/o/:org/t/:task/worklogs`, the sub-page of the task page, whose detail column shows the newest logs and "Show all
 // work logs" to here (`TimeField.tsx`). Every log the hub holds - live, voided and replaced alike, nothing is ever
-// removed - newest first (the hub's order), oldest first or by the person's name, read in pages of 200 as the list is
-// scrolled, each as the row of the task page with its sealed note and, where allowed, "Correct" and "Void". The notes
+// removed - newest first (the hub's one order) or by the person's name, which only the client knows and applies to the
+// whole list alone, read in pages of 200 as the list is scrolled, each as the row of the task page with its sealed note and, where allowed, "Correct" and "Void". The notes
 // are read for the rows the windowed list renders, as they come into view (`useNotes`: the newest page of notes once,
 // an older note by its log's ID), so an older log never reads "no note" while one is stored. The search covers the
 // person, the duration and the note of every loaded log: every note the store holds counts, and while a search is on
@@ -78,7 +78,7 @@ function WorkLogsPage({ row }: { readonly row: TaskRow }) {
   const sorts = useListSorts(
     pages.logs,
     logKey,
-    { given: 'newest', back: true, name: nameOf },
+    { given: 'newest', name: nameOf },
     {
       hasMore: pages.next !== null,
       loading: pages.status === 'loading',

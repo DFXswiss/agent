@@ -19,7 +19,7 @@ import {
 export function AuditScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
-  const { admin, items, sorts, paging, filterCard, failure, none } = useAuditView(org, null);
+  const { admin, query, ready, items, sorts, paging, filterCard, failure, none } = useAuditView(org, null);
   return (
     <FullListPage<AuditItem>
       listId="audit"
@@ -39,7 +39,10 @@ export function AuditScreen() {
       Row={AuditLine}
       rowAttributes={attributes}
       maxRows={MAX_ROWS}
-      ready={items.length > 0 || paging.hasMore}
+      // the filters stand in the card of the audit; the hub names no number of the rows, so the page states none (E-101)
+      narrowedBy={query}
+      uncounted
+      ready={ready || paging.hasMore}
       empty={none}
       hasMore={paging.hasMore}
       loading={paging.loading}

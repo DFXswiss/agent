@@ -407,6 +407,56 @@ describe('the facts of the card "Model availability" of "My subscriptions"', () 
     await waitFor(() => expect(held()).toEqual(['2', '7']));
   });
 
+  it('orders by name only once the last page is read, also when that page is late or fails', async () => {
+    const t = await taskWorld();
+    switched(t, true);
+    putEvents(t.store, ORG, [named(ORG, 'Zebra')]);
+    putEvents(t.store, OTHER, [named(OTHER, 'Acme')]);
+    const third = '0190f000-0000-7000-8000-0000000000e3';
+    const part = (entries: unknown[], next: string | null) => ({
+      at: '2026-12-01T09:30:00.000Z',
+      general: null,
+      fable: null,
+      part: 'urgency_holds',
+      entries,
+      next_before: next,
+      total: 3,
+    });
+    const waiting: { fail: () => void; answer: () => void }[] = [];
+    t.client.on('GET /v1/me/subscriptions/summary', (_body, target) =>
+      target.includes('before=')
+        ? new Promise((resolve, reject) =>
+            waiting.push({
+              fail: () => reject(new HubError('not_found', 404)),
+              answer: () => resolve(part([{ org_id: third, held: 1 }], null)),
+            }),
+          )
+        : part(
+            [
+              { org_id: ORG, held: 7 },
+              { org_id: OTHER, held: 2 },
+            ],
+            'c1',
+          ),
+    );
+    mount(t, [{ path: '/subscriptions/paused', element: <UrgencyHoldsScreen /> }], '/subscriptions/paused?sort=name');
+    const held = () => screen.getAllByTestId('subscriptions.urgency.org').map((link) => link.dataset.held);
+    // the second page is late: the order of the hub, and the page says that the chosen one follows
+    await waitFor(() => expect(waiting).toHaveLength(1));
+    expect(held()).toEqual(['7', '2']);
+    expect(screen.getByTestId('subscriptions.paused.sort')).toHaveValue('name');
+    expect(screen.getByTestId('subscriptions.paused.reading')).toHaveTextContent('once the whole list is loaded');
+    // it fails: no order over a part of the list
+    await act(async () => waiting[0]!.fail());
+    fireEvent.click(await screen.findByTestId('subscriptions.paused.rows.retry'));
+    expect(held()).toEqual(['7', '2']);
+    expect(screen.getByTestId('subscriptions.paused.reading')).toBeVisible();
+    await waitFor(() => expect(waiting).toHaveLength(2));
+    await act(async () => waiting[1]!.answer());
+    await waitFor(() => expect(held()).toEqual(['2', '1', '7']));
+    expect(screen.queryByTestId('subscriptions.paused.reading')).toBeNull();
+  });
+
   it('keeps the organizations and says so when they could not be read again', async () => {
     const t = await taskWorld();
     switched(t, true);
