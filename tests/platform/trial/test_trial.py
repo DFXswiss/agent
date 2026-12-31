@@ -3,9 +3,12 @@ GitHub, the order of its driver, its figures and its limits (`scripts/coordinato
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
+import sys
 import threading
+import time
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
@@ -53,7 +56,8 @@ from tests.platform.trial.github import (
     UnknownRoute,
 )
 from tests.platform.trial.load import AuditLock
-from tests.platform.trial.memory import Memory, unheld
+from tests.platform.trial.memory import EXCEPT, Memory, modules, unheld
+from tests.platform.trial.process import HubProcess
 
 TREE = {"README.md": "start\n", "src/trial/shared.py": "SHARED = 0\n"}
 
@@ -871,6 +875,137 @@ def test_a_restart_forgets_what_every_module_keeps() -> None:
 
 def test_no_module_keeps_what_a_restart_cannot_take_back() -> None:
     assert unheld() == []
+
+
+def test_a_restart_covers_every_module_of_the_hub_but_the_named_ones() -> None:
+    """Red before: only the packages of a list by hand were looked at."""
+    names = {module.__name__ for module in modules()}
+    loaded = {name for name in sys.modules if name.partition(".")[0] == "agent_hub" and not name.endswith("__main__")}
+    assert loaded - names == {name for name in EXCEPT if name in sys.modules}
+    assert {"agent_hub.operations.jobs", "agent_hub.tasks.reader", "agent_hub.github_calls"} <= names
+    assert all(EXCEPT.values())
+
+
+HOLDER = """
+import functools
+import itertools
+import queue
+import weakref
+from concurrent.futures import ThreadPoolExecutor
+
+
+class Key:
+    pass
+
+
+KEY = Key()
+NESTED = ({"inner": [1]}, frozenset({2}))
+PLAIN = (1, "a", frozenset({2}))
+WEAK = weakref.WeakKeyDictionary()
+COUNT = 0
+LINES = queue.SimpleQueue()
+TURNS = ({"next": itertools.count(1)},)
+WORKER = ThreadPoolExecutor(max_workers=2)
+DONE = []
+
+
+class Kept:
+    @staticmethod
+    @functools.lru_cache
+    def asked(value):
+        return [value]
+
+
+def count():
+    global COUNT
+    COUNT += 1
+"""
+
+
+def _holder(tmp_path: Path) -> Any:
+    """A module of the hub that keeps something in every way a walk must see."""
+    source = tmp_path / "holder.py"
+    source.write_text(HOLDER, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location("agent_hub.holder_of_the_trial", source)
+    assert spec is not None
+    assert spec.loader is not None
+    found = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(found)
+    return found
+
+
+def test_a_restart_forgets_what_lies_in_a_tuple_a_weak_mapping_and_a_global_name(tmp_path: Path) -> None:
+    held = _holder(tmp_path)
+    memory = Memory([held])
+    name = "agent_hub.holder_of_the_trial"
+    assert memory.names == {f"{name}.{one}" for one in ("KEY", "NESTED", "WEAK", "COUNT", "TURNS", "DONE")}
+    assert memory.lost == {f"{name}.LINES", f"{name}.TURNS"}
+    held.NESTED[0]["inner"].append(2)
+    held.NESTED[0]["more"] = 1
+    held.WEAK[held.KEY] = 1
+    held.KEY.seen = True
+    held.count()
+    first = held.Kept.asked(1)
+    for _ in range(3):
+        held.WORKER.submit(lambda: (time.sleep(0.05), held.DONE.append(1)))
+    memory.restore()
+    assert (held.NESTED[0], len(held.WEAK), vars(held.KEY), held.COUNT) == ({"inner": [1]}, 0, {}, 0)
+    assert held.Kept.asked(1) is not first
+    assert held.DONE == []  # the work of its threads ended before, so nothing comes after it
+    held.WORKER.shutdown()
+    assert held.DONE == []
+
+
+class _Process(HubProcess):
+    """The hub process without a database: its app is only counted."""
+
+    def __init__(self, driver: Driver) -> None:
+        super().__init__(driver.clock, GitHub(driver.clock, TREE), driver)
+        self._memory = Memory([coordinator_jobs, noted])
+        self.began = 0
+
+    def _start(self) -> None:
+        self.began += 1
+
+    def _rebind(self) -> None:
+        assert (coordinator_jobs._stepped, noted.NOTED._called) == ({}, False)
+
+    def start_jobs(self) -> None:
+        self.driver.start_jobs([Job("trial.job", 60.0, lambda _context: None)], self.run_job, {})
+
+    def run_job(self, _job: Job) -> object:
+        coordinator_jobs._stepped[UUID(int=1)] = 1.0
+        noted.NOTED._called = True
+        if self.restarts < 2:
+            self.driver.die()
+        return None
+
+
+def test_the_hub_that_dies_starts_again_with_nothing_in_memory_and_the_trial_goes_on() -> None:
+    noted.NOTED._called = False
+    coordinator_jobs._stepped.clear()
+    crew, work, repo = _led(machine.CHECKS_PENDING)
+    process = _Process(crew.driver)
+    crew.driver.every(60, "sample", crew.sample, 60)
+    process.start_jobs()
+    crew.driver.run(30 * 60, lambda: False)
+    assert (process.restarts, process.began, crew.driver.deaths) == (2, 2, 2)
+    assert _judged(work, repo) == []
+    assert crew.driver.failures == {}
+    coordinator_jobs._stepped.clear()
+    noted.NOTED._called = False
+
+
+def test_a_restart_that_fails_fails_the_trial() -> None:
+    crew, work, repo = _led(machine.CHECKS_PENDING)
+    process = _Process(crew.driver)
+    process._memory = cast(Any, SimpleNamespace(restore=lambda: 1 / 0))
+    process.start_jobs()
+    crew.driver.run(5 * 60, lambda: False)
+    work.ended = 100.0
+    assert _verdict(work, repo, failures=dict(crew.driver.failures)) == ["failed: death (1 times)"]
+    coordinator_jobs._stepped.clear()
+    noted.NOTED._called = False
 
 
 @pytest.mark.parametrize(
