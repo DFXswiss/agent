@@ -73,6 +73,7 @@ from agent_hub.attention.derive import (
     GITHUB_WAIT,
     HUB_CONTINUES,
     HUB_UNKNOWN,
+    LOGIN_STOP,
     MODEL_REFUSED,
     MODEL_RETRY,
     NO_AGENT_STEP,
@@ -239,7 +240,7 @@ _RUNS = (
 """Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), since when a device
 one of them depends on is silent, and whether one is a test the hub was never asked to place (`Inputs.run_untold`)."""
 _SESSIONS = (
-    "SELECT depth, state, wait_until, github_wait_until, retry_wait_until,"
+    "SELECT depth, state, state_reason, wait_until, github_wait_until, retry_wait_until,"
     f" {INTERRUPTED_SQL} AS interrupted,"
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = device_id) AS silent_at"
     " FROM hub.session WHERE task_id = t.id"
@@ -276,8 +277,8 @@ _INPUTS = (
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
     # delivery a device reports after the escalation never takes its place), or else the guard of open pull requests
-    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is the
-    # last column).
+    # used up its wakes for one of the task's (`LIMIT`, ADR-1517 section 10; its other part, the silent device, is a
+    # column of its own below).
     # Both parts run in every statement built from `_INPUTS`, that is `_INPUTS_ALL`, in these calls:
     # - `refresh` / `refresh_all` of a task that is not closed: `sessions.taskstate` (`refresh_task`, `settle_all`,
     #   `close_tasks`, and so every writer of a session's or an operation's state), `sessions.transitions.record_all`,
@@ -314,7 +315,7 @@ _INPUTS = (
     # and for a prompt no turn took yet
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
-    f" {silent('t.id', 'm.id')},"
+    f" {silent('t.id', 'm.id')}, s.subagent_login,"
     # ADR-4783: what of the task works now, the silent device it depends on, and what the hub does with a resting one
     " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
     " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
@@ -334,6 +335,10 @@ _INPUTS = (
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until,"
+    # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
+    # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
+    " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
+    f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login,"
     " COALESCE(bool_or(state = 'working' AND NOT interrupted AND wait_until IS NULL AND silent_at IS NULL), false)"
     " AS turn_runs,"
     # a silent device matters where it carries a turn, a start or a wait of rules 3c and 3d
@@ -597,7 +602,7 @@ def _read(
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at = row[25:29]
     wake_undelivered, wake_since, main_silent, unheard_since = row[29:33]
-    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[33:40]
+    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[34:41]
     woken = state == "idle" and wake_since is not None
     silences = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
     inputs = Inputs(
@@ -624,7 +629,7 @@ def _read(
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
         # the query keeps only a time that has not passed
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now),
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[33])),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),

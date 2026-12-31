@@ -6,6 +6,9 @@ KOR-50, ADR-081 sections 5 and 6).
 `model_quota_exhausted` (1), the cause `github_quota` of `session_wait` (3, `operations.pipeline`). An older hub has no
 `model_fallback`; the runner then sends none of them (the hub would refuse them).
 
+`child_login(desired)`: the hub's schedule of the continuations of a subagent's turn a refused login ended
+(`model_fallback.child_login`, contracts/changes/CHILD-LOGIN-RETRY.md, ADR-820 section 4), carried out by `model.retry`.
+
 `logs_read(desired, task_id)`: the hub's mark that the task has read production logs (`logs_read` of an entry of the
 task, ADR-775 section 3) - read by the runner's check of an order outside the permitted provider families
 (`model.ordered.outside`: DFX access), never for a choice.
@@ -26,6 +29,25 @@ def api(desired: Mapping[str, Any] | None, version: int = 1) -> bool:
     found = None if desired is None else desired.get("model_fallback")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= version
+
+
+CHILD_LOGIN_WAITS = 9
+CHILD_LOGIN_WAIT_S = 3600
+"""The contract's bounds of `child_login.backoff_s` (`contracts/api/device-state.response.json`)."""
+
+
+def child_login(desired: Mapping[str, Any] | None) -> tuple[float, ...]:
+    """The seconds before each continuation of a subagent's turn a refused login ended, as the hub orders them; their
+    number is the number of continuations. Empty without the field (an older hub, no device state yet) and for a value
+    the contract does not allow: this device has no schedule of its own and continues no such turn."""
+    found = None if desired is None else desired.get("model_fallback")
+    given = found.get("child_login") if isinstance(found, Mapping) else None
+    waits = given.get("backoff_s") if isinstance(given, Mapping) else None
+    if not isinstance(waits, list) or not 1 <= len(waits) <= CHILD_LOGIN_WAITS:
+        return ()
+    if not all(isinstance(s, int) and not isinstance(s, bool) and 0 <= s <= CHILD_LOGIN_WAIT_S for s in waits):
+        return ()
+    return tuple(float(seconds) for seconds in waits)
 
 
 def logs_read(desired: Mapping[str, Any] | None, task_id: str) -> bool:

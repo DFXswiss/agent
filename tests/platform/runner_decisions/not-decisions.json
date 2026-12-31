@@ -412,6 +412,9 @@
     "agent_runner.model.ordered": {
       "POLL_S": "transport"
     },
+    "agent_runner.model.policy": {
+      "CHILD_LOGIN_WAIT_S": "format"
+    },
     "agent_runner.notices.delivery": {
       "PENDING_S": "transport"
     },
