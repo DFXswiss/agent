@@ -17,6 +17,7 @@ The hub serves its own state of the link from this reader only while `hub.core_p
 Amended by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (2026-12-17): the reader also reads the repositories of the core organization's overview setting that `core_repos.json` does not list, with `coordinated` false, and only coordinated repositories take part in A38 coordination and in the summary of section 7.
 Amended by [ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) (2026-12-26): the reader also keeps the lists of test runs and response times of the core repositories (sections 3 and 4).
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the state of a repository's pull requests is readable by the members of a workgroup the repository is assigned to and by admins, no longer by every member of the organization (sections 7 and 8); the reader itself reads on as before, with tokens narrowed to the repository it reads (package RA-11).
+Amended by [ADR-4554](4554-no-workflow-runs-a-heavy-suite.md) (2026-12-30): the hub's list names no heavy suites, and no check is marked as one (sections 1, 4 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-83](../KONZEPT.md#e-83), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78)
 - Deviates from DESIGN.md: no (the legacy design's hub reads GitHub itself; the platform rules this changes are listed under "Rules this decision changes")
@@ -68,8 +69,8 @@ The design also needed the workgroup keys on that device to seal names, titles a
 
 ### 1. The scope: the core repositories of `docs/a38.md`, automatically
 
-- The hub's list is the versioned file `src/agent_hub/pulls/core_repos.json`: one entry per repository of the section "Core repositories" of `docs/a38.md`, with its branches (`develop`, `staging`, `main` as the row names them) and the names of its heavy suites.
-- A test (`tests/platform/hub/pulls/test_core_repos_doc.py`) parses that section and fails when the file and the document differ in a repository, a branch or a heavy suite name, so a repository added to or removed from the document is added to or removed from the file in the same pull request.
+- The hub's list is the versioned file `src/agent_hub/pulls/core_repos.json`: one entry per repository of the section "Core repositories" of `docs/a38.md`, with its branches (`develop`, `staging`, `main` as the row names them).
+- A test (`tests/platform/hub/pulls/test_core_repos_doc.py`) parses that section and fails when the file and the document differ in a repository or a branch, so a repository added to or removed from the document is added to or removed from the file in the same pull request.
 - The document names two repositories without their names (the private API repository, the organization's internal repository); the file names them by an alias (`api`, `internal`), and the hub's environment maps each alias to its `owner/name` (`AGENT_HUB_CORE_REPO_ALIASES`, for example `api=DFXswiss/<name>`), so no private name enters this public repository.
 - At start and every 10 minutes the hub writes the file's list into `hub.core_repo`: a new repository gets a row (`listed_at`), a repository no longer in the file gets `unlisted_at` and is no longer read, and its rows stay (E-66).
 - An alias without a mapping, or a repository the App cannot read, is kept with its error (`read_error`: `alias_unmapped`, `not_installed`, `forbidden`) and shown in every answer; it is never skipped silently.
@@ -208,7 +209,7 @@ This list is the complete set of columns; section 8 and 04-crypto.md section 7 n
   - `comments`, the newest comment's ID, author and time.
   - Computed at write time: `release`, `counted`, `merge_ready` and the class (section 5); `read_at` and the delivery (its `seq`) or reconciliation that wrote it.
 - `hub.core_check`: one row per check suite, check run or commit status of a head that is or was the head of a pull request or a listed branch.
-  Its columns: head SHA, kind (`check_suite`, `check_run`, `status`), name (the suite's app or workflow name, the run's name, the status's context), workflow, status, conclusion, GitHub's ID, `started_at`, `completed_at`, `updated_at`, and for a release pull request whether it is a heavy suite of the repository's row.
+  Its columns: head SHA, kind (`check_suite`, `check_run`, `status`), name (the suite's app or workflow name, the run's name, the status's context), workflow, status, conclusion, GitHub's ID, `started_at`, `completed_at`, `updated_at`, and `heavy`, which is written no more (ADR-4554).
 - `hub.core_review`: one row per A38 review comment (section 5): comment ID, pull request, run, the head it names, the result and the number of defects, its author and its time.
 - `hub.core_pull_change`: append-only, one row per change the hub writes (`opened`, `merged`, `closed`, `reopened`, `head`, `draft`, `mergeable`, `ci`, `review`, `class`, `comment`, `task`), with the field's old and new value, its time and the delivery or read that caused it.
 - `hub.core_pull_task`: per pull request and source its task, session, operation, role, source (`operation`, `title`) and time (section 6).
@@ -319,7 +320,7 @@ In the clear, every column of section 4:
 - per listed branch: its name, head SHA, CI state and counts, the time of its read, the times it was listed and unlisted;
 - per pull request: number, title, author, the names of its labels, draft, state, base and head branch, head SHA, who merged it, GitHub's times, GitHub's review decision (`reviewDecision`);
   the merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state, the count of comments and the newest comment's ID, author and time, `release`, `counted`, `merge_ready`, the class, and what wrote the row when;
-- per check suite, check run and commit status of such a head: head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times, whether it is a heavy suite;
+- per check suite, check run and commit status of such a head: head SHA, kind, name, workflow, status, conclusion, GitHub's ID, times, and in a row from before ADR-4554 whether it was a heavy suite;
 - per A38 review comment: its ID, pull request, run, the head it names, the result and number of defects, its author and its time;
 - every change with its old and new value, time and cause, and the task link of section 6 (task, session, operation, role, source, time).
 Readable by: every member of the organization of `AGENT_HUB_CORE_REPOS_ORG`, also for a private core repository.

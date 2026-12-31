@@ -2,8 +2,8 @@
 (contracts/changes/WORKFLOW-RUNS.md; the group `workflow` holds the workflows of tasks, `agent_platform.workflows`).
 
 The hub alone decides and writes: it holds the reviewed list of the workflows and the branches they may run on, checks
-the user's right, allows one heavy run at a time per branch and sends each request to GitHub at most once. The tool
-calls no GitHub and judges nothing; it prints what the hub answered.
+the user's right and sends each request to GitHub at most once. The tool calls no GitHub and judges nothing; it prints
+what the hub answered. No heavy suite starts this way, on no branch (ADR-4554).
 
 - `start` and `rerun` answer as soon as the hub stored the request (`queued`); `show` reads its state, its outcome and
   the run it made. Each carries an `idempotency_key` (`--key`, else a new one): the same command with the same key gets
@@ -54,7 +54,7 @@ GITHUB_SAID = {
 """What the end of a request says beyond its reason."""
 OWN_WAIT_S = 60
 """How long `rerun --own-account` waits for GitHub's answer to the person's act."""
-WORDS = "workflow run start rerun re-run dispatch heavy suite ci github actions schwer starten wiederholen"
+WORDS = "workflow run start rerun re-run dispatch light check ci github actions starten wiederholen"
 
 
 def _named(value: str, pattern: re.Pattern[str], reason: str) -> str:
@@ -239,10 +239,11 @@ def register(tree: Tree) -> None:
         group,
         "start",
         _start,
-        "start a permitted workflow on develop, staging or main, or on the branch of an open pull request; one heavy"
-        " run at a time per branch",
+        "start a permitted workflow, a light check or one that makes files, on the branch of an open pull request; no"
+        " heavy suite starts this way",
         writes=True,
-        example="agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop",
+        example="agent-platform workflow-run start --repo <owner>/<name> --workflow platform-static.yml"
+        " --branch <branch>",
         words=WORDS,
         then="agent-platform workflow-run show <request_id>",
     )

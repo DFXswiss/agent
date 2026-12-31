@@ -4,37 +4,37 @@
   "suites": [
     {
       "name": "test",
-      "workflow": "test.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "legacy"
+      "check": null
     },
     {
       "name": "platform-runner",
-      "workflow": "platform-runner.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "platform"
+      "check": null
     },
     {
       "name": "platform-guest-linux",
-      "workflow": "platform-guest-linux.yml",
-      "called_by": "platform-runner",
+      "workflow": null,
+      "called_by": null,
       "check": null
     },
     {
       "name": "platform-hub-volume",
-      "workflow": "platform-hub-volume.yml",
+      "workflow": null,
       "called_by": null,
       "check": null
     },
     {
       "name": "platform-web",
-      "workflow": "platform-web.yml",
+      "workflow": null,
       "called_by": null,
-      "check": "web"
+      "check": null
     },
     {
       "name": "platform-web-e2e",
-      "workflow": "platform-web-e2e.yml",
+      "workflow": null,
       "called_by": null,
       "check": null
     }
