@@ -215,8 +215,10 @@ describe('the overview "Pull Requests" (switch on)', () => {
     ]);
     expect(bars.map((bar) => bar.querySelector<HTMLElement>('[style]')!.style.width)).toEqual(['100%', '2.5%', '0.5%']);
     expect(bars[0]).toHaveTextContent('1,200');
-    expect(bars[1]).toHaveAccessibleName('Without a responsible person: 30');
-    expect(bars[2]).toHaveAccessibleName('In a workgroup you cannot read: 6');
+    // the name is the text of the bar; jsdom drops the space between two elements that a browser keeps
+    expect(bars[1]).toHaveAccessibleName(/^Without a responsible person:\s*30$/);
+    expect(bars[2]).toHaveAccessibleName(/^In a workgroup you cannot read:\s*6$/);
+    for (const bar of bars) expect(bar).not.toHaveAttribute('aria-label');
     for (const bar of bars) {
       expect(pathOf(bar.getAttribute('href'))).toBe(`/o/${t.org}/pulls/open`);
       expect(paramsOf(bar.getAttribute('href'))).toEqual({ person: bar.dataset.person, age: '3d' });

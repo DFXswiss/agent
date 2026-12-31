@@ -41,12 +41,15 @@ export function PersonBars({
           key={person}
           to={to(person)}
           className={BAR}
-          aria-label={`${name(person)}: ${formatNumber(open, locale)}`}
           data-testid="pulls.one.bar"
           data-person={person}
           data-count={open}
         >
-          <span className="min-w-0 group-hover:underline [overflow-wrap:anywhere]">{name(person)}</span>
+          {/* its text is its name (WCAG 2.5.3): "<person>: <number>" for a screen reader */}
+          <span className="relative min-w-0 group-hover:underline [overflow-wrap:anywhere]">
+            {name(person)}
+            <span className="sr-only">: </span>
+          </span>
           {/* the space at the end holds the number of the largest bar */}
           <span className="block min-w-0 pr-14">
             <span
