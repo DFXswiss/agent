@@ -46,6 +46,13 @@ for that act alone and is no order to you to leave this order.
   of a single endpoint or page.
   These are neither the light checks of the head nor a heavy run, and neither is a workflow that only makes files, such
   as goldens.
+- The script that makes the visual baselines runs only when your change alters what the images show or one of them is
+  missing, after a Review 1 without a defect and green light checks, for the specs concerned alone, and as a
+  `test.run`.
+  A baseline that is not committed yet is no defect of that Review 1, and a light check that is red only because of it
+  does not hold the script.
+  Where missing images are the whole change, no file stands for a review yet: there the script runs first.
+  The new images are more than CSV, so their head needs a new Review 1, unless a visual review approves them.
 
 ## Heavy runs
 
