@@ -1,15 +1,18 @@
-"""The guard of the person's agent with full access, over every writing route (`docs/platform/spec/11-agent-access.md`
-section 6): what a person may do, the person's connected agent may do too, with the same outcome.
+"""The guard of the person's agent with full access, over every writing route (KONZEPT E-107, ADR-4749): what a person may
+do, the agent the person connected and the person's hosted orchestrator may do too, with the same outcome.
 
-Two checks, both through the real routes of two fresh hubs that differ in nothing but the caller:
+All checks send real requests to fresh hubs that differ in nothing but the caller (`route_parity_stage.py`):
 
-- the generic comparison sends the same request to every route of `route_parity_table.py` as the person and as the agent
-  - the IDs of the scene in the path, a valid body of the route's contract - and requires the same answer. Where a
-  written decision keeps the agent out, it requires exactly the refusal of the table and that the person passes;
-- the parity cases (`route_parity_cases.py`) play what depends on who signed or wrote something and compare every answer
-  and every row the hub keeps afterwards.
+- the generic comparison sends the same request to every route of `route_parity_table.py` as the person and as each
+  agent - the IDs of the scene in the path, a valid body of the route's contract - and requires the same answer;
+- the parity cases (`route_parity_cases.py`, `route_parity_kept.py`) play what depends on who signed or wrote something
+  and compare every answer and every row the hub keeps afterwards;
+- the other side: a revoked agent of the person, another user's agent and the agent of an ordinary session send the same
+  requests, and pass nowhere they must not.
 
-That every route has its entry is checked in the light checks (`tests/platform/test_agent_route_parity_table.py`).
+What the hub still keeps for the person is the list `route_parity_table.KEPT`: a case of it is a strict expected failure,
+so opening a step without taking its row out fails here, and so does a difference no row names. That every route has its
+entry is checked in the light checks (`tests/platform/test_agent_route_parity_table.py`).
 """
 
 from __future__ import annotations
@@ -17,23 +20,30 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from functools import cache
+from dataclasses import dataclass
+from functools import cache, lru_cache
 from typing import Any
 
 import pytest
 
+from agent_hub.agents import scope
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.agents import route_parity_cases as cases
+from tests.platform.hub.agents import route_parity_kept as kept_cases
 from tests.platform.hub.agents import route_parity_table as table
-from tests.platform.hub.agents.route_parity_stage import Role, Stage, Unequal, compare_state, plain, staged
-from tests.platform.hub.conftest import contracts_registry, endpoints
+from tests.platform.hub.agents.route_parity_stage import Side, Stage, Unequal, compare_state, plain, staged
+from tests.platform.hub.agents.route_parity_table import Agent, Role
+from tests.platform.hub.community.conftest import Member
+from tests.platform.hub.conftest import SignedClient, contracts_registry, endpoints
 from tests.platform.hub.milestones.support import tag
 
 NO_CONTRACT = {"contract": False}
 UUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
-LAST = ("POST /v1/session/end", "DELETE /v1/me/registration")
+LAST = ("DELETE /v1/me/agents", "POST /v1/session/end", "DELETE /v1/me/registration")
 """The routes that end the caller's own access: compared after every other one."""
+GATED = frozenset(f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS))
+"""The routes at whose gate the agent of an ordinary session is refused before anything else is looked at."""
 FIXED = {
     "epoch": "1",
     "index": "0",
@@ -51,6 +61,10 @@ FIXED = {
 """Path parameters that are no ID."""
 
 Json = dict[str, Any]
+Answers = dict[str, tuple[int, Any]]
+
+
+# --- the generic comparison -------------------------------------------------------------------------------------------
 
 
 @cache
@@ -97,16 +111,22 @@ def _placed(body: Any, known: Json) -> Any:
     return [_placed(item, known) for item in body] if isinstance(body, list) else body
 
 
-def _order(route: str) -> tuple[int, int, str]:
-    """What creates comes before what changes and what removes, so the later requests find something."""
+def _order(route: str) -> tuple[bool, int, int, str]:
+    """What creates comes before what changes and what removes, so the later requests find something. A route with a
+    kept step comes after all others: only the person changes something there."""
     method, path = route.split(" ", 1)
-    return ("PUT", "POST", "PATCH", "DELETE").index(method), path.count("{"), path
+    kept = any(route in row.routes and row.whole for row in table.KEPT)
+    return kept, ("PUT", "POST", "PATCH", "DELETE").index(method), path.count("{"), path
 
 
-def _sent(stage: Stage, routes: list[str]) -> dict[str, tuple[int, Any]]:
-    """`{route: (status, plain answer)}` of one request per route by the stage's actor. The clock moves on between two
-    requests, so the limit of requests per minute is met by neither side."""
-    known, bodies = _known(stage), _bodies()
+def _routes() -> list[str]:
+    return [*sorted(table.ENTRIES - set(LAST), key=_order), *LAST]
+
+
+def _sent(stage: Stage, client: SignedClient, known: Json) -> Answers:
+    """`{route: (status, plain answer)}` of one request per route by `client`. The clock moves on between two requests,
+    so the limit of requests per minute is met by no side."""
+    bodies = _bodies()
     made: dict[str, str] = {}
     answers = {}
 
@@ -116,102 +136,190 @@ def _sent(stage: Stage, routes: list[str]) -> dict[str, tuple[int, Any]]:
             return str(stage.scene.org)
         return str(known.get(name) or FIXED.get(name) or made.setdefault(name, uuid7()))
 
-    for route in routes:
+    for route in _routes():
         method, path = route.split(" ", 1)
         options: Json = {"extensions": NO_CONTRACT}
         if method != "DELETE":
             options["json"] = _placed(bodies.get(PARAM.sub("{}", route), {}), known)
-        response = stage.actor.browser.request(method, PARAM.sub(value, path), **options)
+        response = client.request(method, PARAM.sub(value, path), **options)
         body = response.json() if response.content else None
         answers[route] = (response.status_code, plain(body, {**stage.names, **{i: f"<{n}>" for n, i in made.items()}}))
         stage.hub.clock.advance(1)
     return answers
 
 
+@cache
+def _generic(by: Role, side: Side) -> Answers:
+    with staged(by, side) as stage:
+        return _sent(stage, stage.actor.browser, _known(stage))
+
+
 def _code(answer: tuple[int, Any]) -> tuple[int, Any]:
     return answer[0], answer[1].get("error") if isinstance(answer[1], dict) else None
 
 
-@pytest.mark.parametrize("by", ["admin", "writer"])
-def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role) -> None:
-    """The organization's admin and the writer of a workgroup, each against the own agent."""
-    routes = [
-        *sorted(table.ENTRIES - table.EXCEPTED - set(LAST), key=_order),
-        *sorted(table.EXCEPTED, key=_order),
-        *LAST,
-    ]
-    sides = []
-    for as_agent in (False, True):
-        with staged(by, as_agent=as_agent) as stage:
-            sides.append(_sent(stage, routes))
-    person, agent = sides
-    # a refusal of the handler comes after the check of the right, which only the admin has
-    refusals = {**table.EXCEPTIONS, **(table.HANDLER if by == "admin" else {})}
-
-    def equal(route: str) -> bool:
-        if route in table.OWN_SIGN_IN:
-            return _code(person[route]) == _code(agent[route])
-        return person[route] == agent[route]
-
-    different = {
-        route: {"person": person[route], "agent": agent[route]}
-        for route in routes
-        if route not in refusals and route not in table.AGENT_ONLY and not equal(route)
-    }
-    assert different == {}, "the agent of a person gets another answer than the person: " + json.dumps(
-        different, indent=1, default=str
+@pytest.mark.parametrize("agent", table.AGENTS)
+@pytest.mark.parametrize("by", table.ROLES)
+def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role, agent: Agent) -> None:
+    """The organization's admin and the writer of a workgroup, each against both own agents. Exactly the routes of
+    `KEPT` differ."""
+    own = _generic(by, agent)
+    different = {}
+    for route in _routes():
+        person = _generic(by, "local" if route in table.LAPTOP else "person")[route]
+        same = _code(person) == _code(own[route]) if route in table.OWN_SIGN_IN else person == own[route]
+        if not same:
+            different[route] = {"person": person, "agent": own[route]}
+    kept = {route for route in _routes() if table.kept_route(route, by, agent)}
+    unnamed = {route: answers for route, answers in different.items() if route not in kept}
+    assert unnamed == {}, "the agent of a person gets another answer than the person: " + json.dumps(
+        unnamed, indent=1, default=str
     )
-    # a written decision keeps the agent out: exactly this refusal, and the person is not refused
-    expected = {route: (refusal.status, refusal.code) for route, refusal in refusals.items()}
-    assert {route: _code(agent[route]) for route in expected} == expected
-    assert [route for route in expected if _code(person[route]) == expected[route]] == []
-    bridge = {route: (refusal.status, refusal.code) for route, refusal in table.AGENT_ONLY.items()}
-    assert {route: _code(person[route]) for route in bridge} == bridge
-    assert [route for route in bridge if _code(agent[route]) == bridge[route]] == []
+    opened = sorted(kept - set(different))
+    assert opened == [], f"{opened}: the agent gets the person's answer now, so take the step out of `KEPT`"
 
 
 def test_the_generic_comparison_reaches_the_handlers() -> None:
     """The comparison would hold trivially if both sides were refused at the door: the person passes a good part of the
     routes, and no route answers with a fault of the hub."""
-    routes = sorted(table.ENTRIES - table.EXCEPTED - set(LAST), key=_order)
-    with staged("admin", as_agent=False) as stage:
-        answers = _sent(stage, routes)
+    answers = _generic("admin", "person")
     assert {route: answer for route, answer in answers.items() if answer[0] >= 500 and answer[0] != 503} == {}
     assert sum(status < 300 for status, _body in answers.values()) >= 40
 
 
-def _named(name: str) -> Any:
-    repair = table.PENDING.get(name)
-    marks = [] if repair is None else [pytest.mark.xfail(strict=True, raises=Unequal, reason=repair)]
-    return pytest.param(name, marks=marks)
+@pytest.mark.parametrize("by", table.ROLES)
+def test_nobody_else_passes_a_writing_route_for_the_person(by: Role) -> None:
+    """The same requests by a revoked agent of the person, by another user's agent and by the agent of an ordinary
+    session of the person."""
+    with staged(by, "person", others=True) as stage:
+        others, known = stage.client.others, _known(stage)
+        assert others is not None
+        revoked = _sent(stage, others.revoked, known)
+        session = _sent(stage, others.session, known)
+        another = _sent(stage, others.another, known)
+    assert {route: _code(answer) for route, answer in revoked.items() if _code(answer) != (401, "key_revoked")} == {}
+    assert {route: answer for route, answer in session.items() if answer[0] < 400 and _limited(route)} == {}
+    assert {route: _code(session[route]) for route in GATED if _code(session[route]) != (403, "forbidden")} == {}
+    passed = {route: answer for route, answer in another.items() if answer[0] < 400}
+    assert {route: answer for route, answer in passed.items() if route not in table.OWN_ACCOUNT} == {}
+
+
+def _limited(route: str) -> bool:
+    return route in table.NOT_FOR_SESSIONS
+
+
+# --- the parity cases -------------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Played:
+    """What one side got and left: its answers, the rows of the hub, and the step that could not go on."""
+
+    answers: list[tuple[str, int, Any]]
+    state: Mapping[str, list[str]]
+    broken: Exception | None
+
+
+@lru_cache(maxsize=2)
+def _played(name: str, side: Side) -> Played:
+    case, broken = cases.CASES[name], None
+    with staged(case.by, side) as stage:
+        try:
+            case.play(stage)
+        except Exception as error:  # a step that needed the answer of a refused one: the answers say which
+            broken = error
+        return Played(stage.answers(), stage.state(case.own), broken)
+
+
+def _params() -> list[Any]:
+    found = []
+    for name in sorted(cases.CASES):
+        for agent in table.AGENTS:
+            if cases.CASES[name].like == agent:
+                continue
+            rows = table.kept_case(name, agent)
+            reason = "; ".join(row.reason for row in rows)
+            marks = [pytest.mark.xfail(strict=True, raises=Unequal, reason=reason)] if rows else []
+            found.append(pytest.param(name, agent, marks=marks, id=f"{name}-{agent}"))
+    return found
 
 
 def test_every_case_of_the_table_is_played() -> None:
     assert set(cases.CASES) == set(table.CASES)
+    assert kept_cases.OwnSignature.__doc__  # the one place of the agent's own signature
 
 
-@pytest.mark.parametrize("name", [_named(name) for name in sorted(cases.CASES)])
-def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str) -> None:
+def test_the_expected_failures_are_the_list_of_kept_steps() -> None:
+    """A case is marked exactly when `KEPT` names it for that agent."""
+    marked = {tuple(param.values) for param in _params() if param.marks}
+    assert marked == {(row.case, agent) for row in table.KEPT for agent in row.agents}
+
+
+@pytest.mark.parametrize(("name", "agent"), _params())
+def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str, agent: Agent) -> None:
     """The same steps by the person and by the person's agent: every answer and everything the hub keeps is equal,
     apart from who is named as the author. The person's steps all succeed and are the routes the table names."""
     case = cases.CASES[name]
-    with staged(case.by, as_agent=False) as stage:
-        case.play(stage)
-        person, kept = stage.answers(), stage.state(case.own)
-    assert [answer for answer in person if answer[1] >= 300] == []
-    assert {route for route, _status, _body in person} == set(table.CASES[name])
-    broken: Exception | None = None
-    with staged(case.by, as_agent=True) as stage:
-        try:
-            case.play(stage)
-        except Exception as error:  # a step that needed the answer of a refused one; the answers below say which
-            broken = error
-        agent, kept_after = stage.answers(), stage.state(case.own)
-    if agent != person:
-        pairs = [{"person": left, "agent": right} for left, right in zip(person, agent, strict=False) if left != right]
-        raise Unequal(f"{len(person)} answers for the person, {len(agent)} for the agent; different: {pairs}")
-    if broken is not None:
-        raise broken
-    different = [line for line in compare_state(kept, kept_after) if line.partition(":")[0] not in case.apart]
+    person = _played(name, case.like)
+    if person.broken is not None:
+        raise person.broken
+    assert [answer for answer in person.answers if answer[1] >= 300] == []
+    assert {route for route, _status, _body in person.answers} == set(table.CASES[name])
+    own = _played(name, agent)
+    if own.answers != person.answers:
+        pairs = [
+            {"person": left, "agent": right}
+            for left, right in zip(person.answers, own.answers, strict=False)
+            if left != right
+        ]
+        kept = {route for row in table.kept_case(name, agent) for route in row.routes}
+        if kept and pairs:  # an expected failure hides no other one
+            assert pairs[0]["person"][0] in kept, pairs
+        raise Unequal(
+            f"{len(person.answers)} answers for the person, {len(own.answers)} for the agent; different: {pairs};"
+            f" stopped by: {own.broken!r}"
+        )
+    if own.broken is not None:
+        raise own.broken
+    different = [line for line in compare_state(person.state, own.state) if line.partition(":")[0] not in case.apart]
     if different:
         raise Unequal("the hub keeps something else after the agent:\n" + "\n".join(different))
+
+
+@pytest.mark.parametrize("name", sorted(cases.CASES))
+def test_nobody_else_takes_the_steps_of_the_person(name: str) -> None:
+    """Each request of the steps, with everything it needs prepared, is sent first by a revoked agent of the person, by
+    another user's agent and, where the case says so, by the agent of an ordinary session: none passes, and the steps
+    still succeed afterwards."""
+    case = cases.CASES[name]
+    with staged(case.by, case.like, others=True) as stage:
+        others = stage.client.others
+        assert others is not None
+        others.session_refused = case.session_refused
+        case.play(stage)
+        assert others.passed == []
+        assert [answer for answer in stage.answers() if answer[1] >= 300] == []
+
+
+# --- reads that depend on whose agent asks ----------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("agent", table.AGENTS)
+def test_the_agent_reads_what_its_person_reads(agent: Agent) -> None:
+    """The person's place in the community, and whether a session can be made an orchestrator."""
+    with staged("writer", agent, others=True) as stage:
+        others = stage.client.others
+        assert others is not None
+        founder, member = Member(stage.hub, stage.scene.stranger), Member(stage.hub, stage.person)
+        founder.join()
+        assert founder.create_epoch().status_code == 200
+        member.join()
+        assert founder.post().status_code == 200
+        session = f"/v1/sessions/{stage.session}/orchestrator"
+        for path in ("/v1/community", "/v1/community/messages", session):
+            person, own = stage.person.browser.get(path), stage.actor.browser.get(path)
+            assert (person.status_code, own.status_code) == (200, 200), (path, person.text, own.text)
+            assert own.json() == person.json(), path
+            assert others.revoked.get(path).status_code == 401, path
+        assert others.another.get(session).status_code == 404
+        assert others.session.get(session).status_code == 403

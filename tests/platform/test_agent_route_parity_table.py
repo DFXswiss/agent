@@ -2,8 +2,9 @@
 person's agent with full access (`tests/platform/hub/agents/route_parity_table.py`).
 
 The table is compared with the hub's own route registry, so a route added later fails here, in the light checks of its
-own pull request, until its author decided how the agent is treated there: like the person (a parity case or the generic
-comparison), or differently because a written decision says so. The requests themselves are sent to the real hub by
+own pull request, until its author covered it: with a parity case or with the generic comparison. There is no entry that
+excepts a route (KONZEPT E-107). What the hub still keeps for the person is compared with ADR-4749 section 4 and with the
+gate of the hub, so a step kept in the code alone fails here too. The requests themselves are sent to the real hub by
 `tests/platform/hub/agents/test_agent_person_parity_routes.py`.
 """
 
@@ -23,6 +24,7 @@ from tests.platform.hub.agents import route_parity_table as table
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
+DECISION = ROOT / "docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md"
 PARAM = re.compile(r"\{[^}]*\}")
 
 
@@ -59,40 +61,39 @@ def test_every_other_route_is_out_of_a_persons_reach_by_its_class() -> None:
 
 
 def test_a_route_has_one_kind_of_entry() -> None:
-    assert sorted(table.DEEP & table.EXCEPTED) == []
-    assert sorted(table.BASELINE & (table.DEEP | table.EXCEPTED)) == []
+    assert sorted(table.BASELINE & table.DEEP) == []
     assert set(table.OWN_SIGN_IN) <= table.BASELINE
 
 
-def test_the_exceptions_are_those_of_the_gate() -> None:
-    """The gate of the hub refuses exactly the routes the table names; an exception added in the code alone fails."""
+def test_every_route_the_gate_keeps_is_a_kept_step() -> None:
+    """A route the gate of the hub refuses to an agent is a defect with its row in `KEPT`, for every person and both
+    agents; one added in the code alone fails. The agent of an ordinary session keeps being refused there."""
     gate = {f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS)}
-    assert set(table.EXCEPTIONS) == gate
-    assert not set(table.HANDLER) & gate
+    whole = [row for row in table.KEPT if (row.agents, row.whole) == (table.AGENTS, table.ROLES)]
+    assert sorted(gate - {route for row in whole for route in row.routes}) == []
+    assert sorted(gate - table.NOT_FOR_SESSIONS) == []
 
 
-def _decisions() -> list[table.Decision]:
-    refusals = [*table.EXCEPTIONS.values(), *table.HANDLER.values(), *table.AGENT_ONLY.values()]
-    return list(dict.fromkeys([*(item.decision for item in refusals), *(item.decision for item in table.LIMITS)]))
+def test_the_kept_steps_are_those_of_the_decision() -> None:
+    """Every row of ADR-4749 section 4 is in `KEPT`, or `ELSEWHERE` says why no writing route shows it, and the
+    reverse."""
+    rows = re.findall(r"^- \*\*([A-D]\d+), ", DECISION.read_text(encoding="utf-8"), re.MULTILINE)
+    assert len(rows) == len(set(rows)) > 30
+    steps = {row.step for row in table.KEPT}
+    assert not steps & set(table.ELSEWHERE)
+    assert {step for step in steps if not re.fullmatch(r"#\d+", step)} | set(table.ELSEWHERE) == set(rows)
 
 
-@pytest.mark.parametrize("decision", _decisions(), ids=lambda decision: Path(decision.document).stem)
-def test_every_difference_names_a_written_decision(decision: table.Decision) -> None:
-    text = (ROOT / "docs" / "platform" / decision.document).read_text(encoding="utf-8")
-    assert decision.names in text
-    assert len(decision.protects) > 20
+@pytest.mark.parametrize("row", table.KEPT, ids=lambda row: f"{row.step}-{row.case}")
+def test_a_kept_step_has_its_case(row: table.Kept) -> None:
+    assert set(row.routes) <= set(table.CASES[row.case])
+    assert row.routes
+    assert row.agents
+    assert row.why
 
 
-@pytest.mark.parametrize("limit", table.LIMITS, ids=lambda limit: limit.when)
-def test_every_limit_of_a_kind_of_request_has_its_proof(limit: table.Limit) -> None:
-    assert set(limit.routes) <= table.DEEP | table.BASELINE
-    path, name = limit.proof.split("::", 1)
-    assert re.search(rf"^def {re.escape(name)}\(", (ROOT / path).read_text(encoding="utf-8"), re.MULTILINE)
-
-
-def test_every_pending_case_names_its_repair() -> None:
-    assert set(table.PENDING) <= set(table.CASES)
-    assert all(re.search(r"#\d+", repair) for repair in table.PENDING.values())
+def test_the_lists_of_the_other_callers_name_routes_of_the_table() -> None:
+    assert sorted((table.NOT_FOR_SESSIONS | table.OWN_ACCOUNT | table.LAPTOP) - table.ENTRIES) == []
 
 
 # --- what a caller signs ---
@@ -147,5 +148,5 @@ def test_every_route_that_takes_a_signature_has_a_parity_case() -> None:
     generic comparison cannot sign, so such a route is played with a valid signature of each side."""
     signed = signed_routes()
     assert {"POST /v1/events", "POST /v1/tasks", "PUT /v1/vault/items/{id}"} <= signed
-    missing = sorted(signed - table.DEEP - table.EXCEPTED)
+    missing = sorted(signed - table.DEEP)
     assert missing == [], f"{missing}: a route that takes a signature needs a parity case. {table.HOW_TO_COVER}"

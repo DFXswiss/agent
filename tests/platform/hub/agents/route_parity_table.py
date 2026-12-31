@@ -1,19 +1,19 @@
-"""The table of the parity guard: how every writing route a person can call treats that person's connected agent with
-full access (`docs/platform/spec/11-agent-access.md` section 6).
+"""The table of the parity guard: every writing route a person can call, and how the guard compares that person with the
+person's agent with full access (KONZEPT E-107, ADR-4749).
 
-The rule: what a person may do, the person's agent with full access may do too, with the same outcome - the same answer
-and the same state of the hub afterwards. Only who is named as the author differs.
+The rule has no exception, so the table has no entry that allows one: what a person may do, the person's agent with full
+access - the locally connected one and the hosted orchestrator - may do too, with the same outcome. Only who is named as
+the author differs. Every route of the hub's own registry with a writing method and an authentication class a person's
+browser passes (`PERSON_AUTH`) has exactly one of two entries:
 
-Every route of the hub's own registry with a writing method and an authentication class a person's browser passes
-(`PERSON_AUTH`) has exactly one entry here:
+- `CASES`: a parity case of `route_parity_cases.py` or `route_parity_kept.py`. The person and each of the person's
+  agents play the same steps on a fresh hub of their own, and every answer and every stored row is compared. A route that
+  takes something its caller signed needs one, since there the hub sees who the author is.
+- `BASELINE`: the generic comparison alone: the same request as the person and as the agent has the same answer. Every
+  route of `CASES` passes it as well.
 
-- `CASES`: a parity case of `route_parity_cases.py`. It plays the same steps on two fresh hubs, once as the person and
-  once as the person's own agent, and compares every answer and every stored row. A route that takes something its
-  caller signed needs one, since there the hub sees who the author is.
-- `EXCEPTIONS`: the routes where a written decision treats the agent differently, with the exact refusal (`HANDLER`:
-  the same, decided in the route's own handler; `AGENT_ONLY`: the other way round).
-- `BASELINE`: the generic comparison alone. It sends the same request as the person and as the agent and requires the
-  same status and error code. Every route of `CASES` passes it as well.
+`KEPT` is the one list of what the hub still keeps for the person (ADR-4749 section 4): a defect, not a permission. Its
+cases and routes are strict expected failures, so the pull request that opens a step has to take its row out.
 
 `tests/platform/test_agent_route_parity_table.py` compares the table with the registry in the light checks of every pull
 request, so a new route fails there until it has its entry. `test_agent_person_parity_routes.py` beside this file sends
@@ -24,10 +24,17 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from typing import Literal
 
-from agent_hub.agents import scope
 from agent_hub.app import discovered_routers
 from agent_hub.http.routing import route_spec
+
+Role = Literal["admin", "writer"]
+"""The person who acts: the organization's admin, or the writer of its workgroup."""
+Agent = Literal["local", "hosted"]
+"""The two agents with full access: the one the person connected, and the person's hosted orchestrator."""
+AGENTS: tuple[Agent, ...] = ("local", "hosted")
+ROLES: tuple[Role, ...] = ("admin", "writer")
 
 WRITING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 PERSON_AUTH = frozenset({"browser", "anon_or_browser"})
@@ -52,146 +59,264 @@ def registered() -> Iterator[tuple[str, str]]:
                 yield f"{method} {getattr(route, 'path', '')}", spec.auth
 
 
-@dataclass(frozen=True)
-class Decision:
-    """A written decision that treats the agent differently: the document below `docs/platform/`, a text of it that
-    names the case, and what the decision protects."""
-
-    document: str
-    names: str
-    protects: str
-
-
-@dataclass(frozen=True)
-class Refusal:
-    """What the agent gets on the route where the person is admitted."""
-
-    decision: Decision
-    status: int
-    code: str
-
-
-@dataclass(frozen=True)
-class Limit:
-    """A written decision about one kind of request of a route, not about the route: every other request of it is equal.
-    `proof` is the test that holds the refusal of the agent and lets the person pass."""
-
-    routes: tuple[str, ...]
-    when: str
-    decision: Decision
-    proof: str
-
-
-CEREMONY = Decision(
-    "spec/11-agent-access.md", "WebAuthn", "the ceremony of a passkey needs the person's authenticator (ADR-056)"
-)
-G1 = Decision(
-    "adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md",
-    "G1",
-    "a step of the person needs the person's confirmation of exactly this request (gap G1, ADR-1528 section 3)",
-)
-RELEASE = Decision(
-    "adr/1821-one-step-production-release-of-dfxswiss-agent.md",
-    "### 4. One action on the pull request: one approval",
-    "a release into production has the signature of a person's passkey",
-)
-SCREEN = Decision(
-    "adr/106-vnc-when-a-human-is-needed.md",
-    "### 3a. The button in the web",
-    "the pass belongs to the button of the person's page; an agent opens the screen itself (section 3b)",
-)
-BRIDGE = Decision(
-    "adr/904-hosted-session-with-the-owners-full-capabilities.md",
-    "### 4. Laptop bridge",
-    "the bridge is a part of the person's agent tool on the laptop, so only that agent writes it",
-)
-REVEAL = Decision(
-    "adr/418-subscription-mailboxes-from-kas.md",
-    "### The password and the reveal",
-    "the password of the provider account is shown to a person only",
-)
-RELEASE_REVIEW = Decision(
-    "pull-request-records.md",
-    "never an agent of any kind",
-    "no agent orders the review of a release into `main`",
-)
-RULE_ACTOR = Decision(
-    "adr/906-work-management.md",
-    "**The actor of a trigger**",
-    "an automation rule never takes the act of an agent for an act of the person (section 8)",
-)
-LEAD = Decision(
-    "adr/2807-both-orchestrators-of-a-user-have-the-same-mission.md",
-    "### 1. One mission",
-    "two orchestrators of one person do not write on the same task; the lead can be taken over at any time",
-)
-
-_CEREMONIES: Mapping[str, Decision] = {
-    "POST /v1/passkeys/register/begin": CEREMONY,
-    "POST /v1/passkeys/register/finish": CEREMONY,
-    "POST /v1/me/recovery/begin": CEREMONY,
-    "POST /v1/me/step-confirmations/{confirmation_id}/confirm": G1,
-    "POST /v1/workgroups/{wg}/release-approvals": RELEASE,
-    "POST /v1/vnc/{request}/passes": SCREEN,
-}
-"""The routes of `agent_hub.agents.scope.EXCEPTIONS`; the light test requires the two to name the same routes."""
-
-STEPS = frozenset(f"{method} {path}" for method, path in scope.ORCHESTRATOR_EXCEPTIONS)
-"""The steps of the person (`agent_hub.agents.scope.ORCHESTRATOR_EXCEPTIONS`): the agent takes one with the person's
-confirmation of exactly this request, and without it gets `confirmation_required`."""
-
-EXCEPTIONS: Mapping[str, Refusal] = {
-    **{route: Refusal(decision, 403, "forbidden") for route, decision in _CEREMONIES.items()},
-    **{route: Refusal(G1, 403, "confirmation_required") for route in STEPS},
-}
-
-HANDLER: Mapping[str, Refusal] = {"POST /v1/orgs/{org}/kas/reveal": Refusal(REVEAL, 403, "forbidden")}
-"""The routes whose own handler refuses the agent, after the check of the right: whoever lacks the right gets the same
-answer as person and as agent. That the person sees the password is held by `tests/platform/hub/subscriptions/
-test_org_kas.py::test_a_reveal_is_audited_without_the_value_and_only_for_the_person`."""
-
 OWN_SIGN_IN: Mapping[str, str] = {
     "POST /v1/session/renew": "the answer describes the signing key of the caller: a browser session's ends, an agent's"
     " does not"
 }
 """The routes whose answer is about the caller's own sign-in: only the status and the error code are compared."""
 
-AGENT_ONLY: Mapping[str, Refusal] = {
-    route: Refusal(BRIDGE, 403, "forbidden")
-    for route in ("PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer")
-}
-"""The other way round: the person's browser is refused and the person's agent is admitted."""
+LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer"})
+"""The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
+agent the person connected, and the hosted orchestrator is compared with that one."""
 
-LIMITS: tuple[Limit, ...] = (
-    Limit(
-        ("POST /v1/orgs/{org}/log",),
-        "the batch holds the confirmation of an organization by its name (`trust`)",
-        G1,
-        "tests/platform/hub/stepconfirm/test_step_confirmation.py::"
-        "test_the_trust_of_an_organization_needs_the_persons_confirmation",
+
+@dataclass(frozen=True)
+class Kept:
+    """A step the hub still keeps for the person: a row of ADR-4749 section 4 (`step`, for example `A1`), or a repair
+    another pull request holds (`#<number>`).
+
+    `case` plays the target behaviour and `routes` are its routes that treat the agents `agents` differently. `whole`:
+    the persons for whom even the plain request of the generic comparison is answered differently (none: only some
+    requests of the route are kept). `why` says what the hub does today."""
+
+    step: str
+    case: str
+    routes: tuple[str, ...]
+    why: str
+    agents: tuple[Agent, ...] = AGENTS
+    whole: tuple[Role, ...] = ROLES
+
+    @property
+    def reason(self) -> str:
+        """The reason of the expected failure, with the group of ADR-4749 section 4."""
+        place = f"#{self.step[1:]} repairs it" if self.step.startswith("#") else f"group {self.step[0]}, {self.step}"
+        return f"{place}: {self.why}"
+
+
+GATE = "every agent is refused at the gate"
+CONFIRM = "refused until the person confirms exactly this request"
+
+KEPT: tuple[Kept, ...] = (
+    # A: agents, sign-in and keys
+    Kept("A1", "agent_connect", ("POST /v1/me/agents",), CONFIRM),
+    Kept("A2", "agent_revoke", ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"), CONFIRM),
+    Kept(
+        "A3",
+        "orchestrator_make",
+        (
+            "POST /v1/sessions/{session}/orchestrator",
+            "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
+        ),
+        CONFIRM,
     ),
-    Limit(
-        ("POST /v1/tasks",),
-        "the body names `release_review`",
-        RELEASE_REVIEW,
-        "tests/platform/hub/release/test_release_reviews.py::test_no_agent_starts_a_review",
+    Kept("A4", "passkey_add", ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"), GATE),
+    Kept("A5", "passkey_remove", ("DELETE /v1/passkeys/{credential_id}",), CONFIRM),
+    Kept("A6", "recovery_begin", ("POST /v1/me/recovery/begin",), GATE),
+    Kept("A7", "bundle_replace", ("PUT /v1/me/bundles/{slot}",), CONFIRM),
+    Kept("A7", "credentials_rotate", ("POST /v1/me/credentials/rotate",), CONFIRM),
+    Kept("A8", "admin_appoint", ("POST /v1/orgs/{org}/log",), "an entry that makes an admin", ("hosted",), ()),
+    Kept("A8", "admin_invite", ("POST /v1/orgs/{org}/invites",), "an invitation of an admin", ("hosted",), ()),
+    Kept("A9", "organization_trust", ("POST /v1/orgs/{org}/log",), f"a `trust` entry is {CONFIRM}", whole=()),
+    Kept("A10", "step_confirm", ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",), GATE),
+    Kept("A11", "message_confirm", ("PUT /v1/vault/items/{id}/confirmations/{operation}",), CONFIRM),
+    Kept("A11", "session_confirm", ("PUT /v1/vault/items/{id}/vm/sessions/{session}",), CONFIRM),
+    Kept(
+        "A12",
+        "confirmation_settings",
+        ("PUT /v1/vault/items/{id}/vm", "PUT /v1/vault/items/{id}/send", "PUT /v1/mailboxes/{id}/write"),
+        CONFIRM,
     ),
-    Limit(
-        ("POST /v1/tasks", "PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/close"),
-        "an automation rule asks who made the change",
-        RULE_ACTOR,
-        "tests/platform/hub/automation/test_engine.py::test_the_condition_and_the_actor_decide",
+    # B: the approval of production
+    Kept("B1", "release_approve", ("POST /v1/workgroups/{wg}/release-approvals",), GATE),
+    Kept(
+        "B2",
+        "approval_passkey",
+        (
+            "POST /v1/me/approval-passkeys/register/begin",
+            "POST /v1/me/approval-passkeys/register/finish",
+            "DELETE /v1/me/approval-passkeys/{credential_id}",
+        ),
+        CONFIRM,
     ),
-    Limit(
-        ("POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
-        "another named orchestrator of the person leads the task (also the other routes of `orchestration.gate`)",
-        LEAD,
-        "tests/platform/hub/orchestration/test_gate.py::"
-        "test_each_write_of_another_orchestrator_is_refused_while_the_task_is_led",
+    Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM),
+    Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM),
+    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", whole=()),
+    # C: acts on GitHub with the person's own account
+    Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM),
+    # D: screens, bridges, secrets and what acts between two agents
+    Kept("D1", "screen_pass", ("POST /v1/vnc/{request}/passes",), GATE),
+    Kept("D3", "screen_open", ("POST /v1/device-requests",), "`vnc.open` is refused", ("hosted",), ()),
+    Kept("D4", "laptop_bridge", tuple(sorted(LAPTOP)), "`personal_agent_only`", ("hosted",)),
+    Kept("D4", "laptop_release", ("PUT /v1/workgroups/{wg}/host",), "`personal_agent_only`", ("hosted",)),
+    Kept(
+        "D5",
+        "organization_login_shown",
+        ("POST /v1/orgs/{org}/kas/reveal",),
+        "every agent is refused with `human_only`",
+        whole=("admin",),
+    ),
+    Kept(
+        "D6",
+        "organization_login",
+        ("PUT /v1/orgs/{org}/kas", "DELETE /v1/orgs/{org}/kas", "POST /v1/orgs/{org}/kas/move"),
+        "refused with `human_only`",
+        ("hosted",),
+        ("admin",),
+    ),
+    Kept(
+        "D6",
+        "organization_key_with_login",
+        ("POST /v1/orgs/{org}/credentials/rotate",),
+        "the rotation is refused while the organization's login is stored",
+        ("hosted",),
+        (),
+    ),
+    Kept(
+        "D13",
+        "led_task",
+        ("PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
+        "`led_by_other`, also at the other routes of `orchestration.gate.GUARDED`",
+        ("hosted",),
+        (),
+    ),
+    # repaired by another pull request
+    Kept(
+        "#4743",
+        "merge_constraints",
+        ("PUT /v1/workgroups/{wg}/merge-constraints",),
+        "the hub takes the constraints only of settings the person signed",
+        whole=(),
     ),
 )
+"""Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
+
+ELSEWHERE: Mapping[str, str] = {
+    "B6": "repaired with this guard: the case `release_review`",
+    "B7": "a limit of a text alone, which ADR-4749 lifts",
+    "C2": "commands the tool does not offer; the hub's route is C1",
+    "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
+    "D7": "the tool alone",
+    "D8": "the tool alone",
+    "D9": "the reach of a support person's agent, no single writing route",
+    "D10": "the runner alone",
+    "D11": "the runner alone",
+    "D12": "the runner alone",
+    "D14": "repaired with this guard: the case `automation_actor`",
+    "D15": "the tool alone",
+}
+"""The rows of ADR-4749 section 4 no writing route of the hub shows as a kept step, and why."""
+
+NOT_FOR_SESSIONS = frozenset(
+    {
+        "DELETE /v1/me/agents",
+        "DELETE /v1/me/agents/{agent_id}",
+        "DELETE /v1/me/approval-passkeys/{credential_id}",
+        "DELETE /v1/passkeys/{credential_id}",
+        "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
+        "POST /v1/deploy-targets/{id}/signatures",
+        "POST /v1/me/agents",
+        "POST /v1/me/approval-passkeys/register/begin",
+        "POST /v1/me/approval-passkeys/register/finish",
+        "POST /v1/me/credentials/rotate",
+        "POST /v1/me/host/answer",
+        "POST /v1/me/host/poll",
+        "POST /v1/me/recovery/begin",
+        "POST /v1/me/step-confirmations/{confirmation_id}/confirm",
+        "POST /v1/orgs/{org}/kas/move",
+        "POST /v1/orgs/{org}/kas/reveal",
+        "POST /v1/orgs/{org}/person-acts",
+        "POST /v1/passkeys/register/begin",
+        "POST /v1/passkeys/register/finish",
+        "POST /v1/sessions/{session}/orchestrator",
+        "POST /v1/vnc/{request}/passes",
+        "POST /v1/workgroups/{wg}/deploy-targets",
+        "POST /v1/workgroups/{wg}/release-approvals",
+        "PUT /v1/mailboxes/{id}/write",
+        "PUT /v1/me/bundles/{slot}",
+        "PUT /v1/me/host",
+        "PUT /v1/orgs/{org}/kas",
+        "PUT /v1/vault/items/{id}/confirmations/{operation}",
+        "PUT /v1/vault/items/{id}/send",
+        "PUT /v1/vault/items/{id}/vm",
+        "PUT /v1/vault/items/{id}/vm/sessions/{session}",
+        "PUT /v1/workgroups/{wg}/host",
+        "DELETE /v1/orgs/{org}/kas",
+    }
+)
+"""The routes the agent of an ordinary session never passes (rule E-72). Opening a step of `KEPT` for the agent with
+full access takes nothing out of this list."""
+
+OWN_ACCOUNT = frozenset(
+    {
+        "DELETE /v1/community/mutes/{user}",
+        "DELETE /v1/me/agents",
+        "DELETE /v1/me/credentials/{kind}",
+        "DELETE /v1/me/model-credentials/{kind}",
+        "DELETE /v1/me/push-subscriptions/{id}",
+        "DELETE /v1/me/registration",
+        "POST /v1/community/join",
+        "POST /v1/me/orchestration/claim",
+        "POST /v1/me/orchestration/passes",
+        "POST /v1/me/pr-involvement",
+        "POST /v1/me/push-subscriptions",
+        "POST /v1/me/host/poll",
+        "POST /v1/me/recovery/begin",
+        "POST /v1/me/step-confirmations/search",
+        "POST /v1/me/telegram/test",
+        "POST /v1/notifications/read",
+        "POST /v1/session/end",
+        "POST /v1/session/renew",
+        "PUT /v1/community/mutes/{user}",
+        "PUT /v1/community/read",
+        "PUT /v1/me/github-account",
+        "PUT /v1/me/host",
+        "PUT /v1/me/settings",
+    }
+)
+"""The routes that act on the account of whoever calls them and name nothing of another person: another user's agent
+passes them for that user, never for the person."""
 
 CASES: Mapping[str, tuple[str, ...]] = {
+    "admin_appoint": ("POST /v1/orgs/{org}/log",),
+    "admin_invite": ("POST /v1/orgs/{org}/invites",),
+    "agent_connect": ("POST /v1/me/agents",),
+    "agent_revoke": ("DELETE /v1/me/agents/{agent_id}", "DELETE /v1/me/agents"),
+    "approval_passkey": (
+        "POST /v1/me/approval-passkeys/register/begin",
+        "POST /v1/me/approval-passkeys/register/finish",
+        "DELETE /v1/me/approval-passkeys/{credential_id}",
+    ),
+    "automation_actor": ("POST /v1/tasks", "PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/close"),
+    "bundle_replace": ("PUT /v1/me/bundles/{slot}",),
+    "confirmation_settings": (
+        "PUT /v1/vault/items/{id}/vm",
+        "PUT /v1/vault/items/{id}/send",
+        "PUT /v1/mailboxes/{id}/write",
+    ),
+    "credentials_rotate": ("POST /v1/me/credentials/rotate",),
+    "deploy_sign": ("POST /v1/deploy-targets/{id}/signatures",),
+    "deploy_target": ("POST /v1/workgroups/{wg}/deploy-targets",),
+    "laptop_bridge": ("PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer"),
+    "led_task": ("PUT /v1/tasks/{task}/fields", "POST /v1/tasks/{task}/prompts", "POST /v1/tasks/{task}/close"),
+    "message_confirm": ("PUT /v1/vault/items/{id}/confirmations/{operation}",),
+    "orchestrator_make": (
+        "POST /v1/sessions/{session}/orchestrator",
+        "POST /v1/agent-pairings/{pairing_id}/orchestrator-handover",
+    ),
+    "organization_key_with_login": ("POST /v1/orgs/{org}/credentials/rotate",),
+    "organization_login_shown": ("POST /v1/orgs/{org}/kas/reveal",),
+    "organization_trust": ("POST /v1/orgs/{org}/log",),
+    "passkey_add": ("POST /v1/passkeys/register/begin", "POST /v1/passkeys/register/finish"),
+    "passkey_remove": ("DELETE /v1/passkeys/{credential_id}",),
+    "person_act": ("POST /v1/orgs/{org}/person-acts",),
+    "recovery_begin": ("POST /v1/me/recovery/begin",),
+    "release_approve": ("POST /v1/workgroups/{wg}/release-approvals", "POST /v1/tasks"),
+    "release_canary": ("POST /v1/tasks",),
+    "release_review": ("POST /v1/tasks",),
+    "screen_open": ("POST /v1/device-requests",),
+    "screen_pass": ("POST /v1/vnc/{request}/passes",),
+    "session_confirm": ("PUT /v1/vault/items/{id}/vm/sessions/{session}",),
+    "step_confirm": ("POST /v1/me/step-confirmations/{confirmation_id}/confirm",),
     "task": (
         "POST /v1/tasks",
         "POST /v1/tasks/{task}/prompts",
@@ -285,17 +410,10 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "DELETE /v1/community/messages/{id}",
     ),
     "community_member": ("POST /v1/community/join", "PUT /v1/community/request", "POST /v1/community/wraps"),
-    "community_read": ("PUT /v1/community/read",),
+    "community_read": ("PUT /v1/community/read", "DELETE /v1/community/messages/{id}"),
     "direct_messages": ("POST /v1/direct-messages", "PUT /v1/direct-messages/read"),
 }
-"""The parity cases and the routes each of them calls as the person and as the agent."""
-
-PENDING: Mapping[str, str] = {
-    "merge_constraints": "#4743 repairs it",
-    "community_read": "#4749 repairs it (docs/platform/agent-parity-inventory/hub-identity.md, U2)",
-}
-"""The cases whose difference is known and not repaired yet, with the repair: strict expected failures, so the repair
-takes the entry out."""
+"""The parity cases and the routes each of them calls as the person and as each agent."""
 
 BASELINE = frozenset(
     {
@@ -422,12 +540,22 @@ BASELINE = frozenset(
 """The routes whose outcome depends on nobody's signature: the generic comparison is their guard."""
 
 DEEP = frozenset(route for routes in CASES.values() for route in routes)
-EXCEPTED = frozenset(EXCEPTIONS) | frozenset(HANDLER) | frozenset(AGENT_ONLY)
-ENTRIES = DEEP | EXCEPTED | BASELINE
+ENTRIES = DEEP | BASELINE
+
+
+def kept_case(case: str, agent: Agent) -> tuple[Kept, ...]:
+    """The rows of `KEPT` that make the case an expected failure for this agent."""
+    return tuple(row for row in KEPT if row.case == case and agent in row.agents)
+
+
+def kept_route(route: str, by: Role, agent: Agent) -> tuple[Kept, ...]:
+    """The rows of `KEPT` that make the generic comparison of the route an expected failure for this person's agent."""
+    return tuple(row for row in KEPT if route in row.routes and by in row.whole and agent in row.agents)
+
 
 HOW_TO_COVER = (
     "a writing route a person can call has no entry in tests/platform/hub/agents/route_parity_table.py. The person's"
-    " agent with full access must get what the person gets there. Add the route to a parity case (`CASES`, played in"
-    " route_parity_cases.py) when its outcome depends on who signed or wrote something, to `BASELINE` when it does not,"
-    " or to `EXCEPTIONS` with the written decision that keeps the agent out."
+    " agent with full access must get what the person gets there; there is no exception (KONZEPT E-107). Add the route"
+    " to `CASES`, with a case in route_parity_cases.py, when its outcome depends on who signed or wrote something, else"
+    " to `BASELINE`."
 )

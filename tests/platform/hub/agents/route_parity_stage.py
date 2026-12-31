@@ -1,9 +1,14 @@
-"""The stage of the parity guard: two fresh hubs with the same scene, on which the same steps are played once by the
-person and once by the person's own agent with full access, and the comparison of what they got and what the hub keeps.
+"""The stage of the parity guard: fresh hubs with the same scene, on which the same steps are played once by the person
+and once by each of the person's agents with full access, and the comparison of what they got and what the hub keeps.
 
-`staged(by, as_agent)` runs a hub of its own (database, pool, app) with the scene of the credentials suites and an agent
-of the person `by` (the organization's admin or the writer of its workgroup). The agent is paired on both sides, so the
-two hubs differ in nothing but the caller: `Stage.actor`, whose writing requests are recorded with their answers.
+`staged(by, side)` runs a hub of its own (database, pool, app) with the scene of the credentials suites, an agent of the
+person `by` (the organization's admin or the writer of its workgroup), and the person's private organization with a task
+and its main session. All of it is there on every side, so the hubs differ in nothing but the caller, `Stage.actor`,
+whose writing requests are recorded with their answers: the person, the agent as the locally connected one, or the same
+agent paired to that session as the hosted orchestrator.
+
+With `others` every writing request of the caller is sent before by those who must not pass (`Others`): a revoked agent
+of the person, another user's agent, and the agent of an ordinary session of the person.
 
 `plain(...)` takes out of an answer or a stored row what differs between any two runs - IDs, times, keys, sealed bytes -
 and what names the author (`ATTRIBUTION`). Everything else has to be equal. A person's ID stays visible as the label of
@@ -15,6 +20,8 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import secrets
+import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -26,9 +33,13 @@ import httpx
 from agent_core.record.connection import parse_connection_string
 from agent_hub.config import load_config
 from agent_hub.db.pool import open_pool
+from agent_hub.release import gate, trust
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents import route_parity_table as table
 from tests.platform.hub.agents.conftest import clean_state
+from tests.platform.hub.agents.route_parity_table import Role
+from tests.platform.hub.agents.support import TestAgent, stored_agent
+from tests.platform.hub.agents.test_orchestrator import execute, insert_session
 from tests.platform.hub.conftest import (
     FixedClock,
     HubDatabase,
@@ -40,13 +51,20 @@ from tests.platform.hub.conftest import (
     own_database,
     start_hub,
 )
+from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.github.support import Studio
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World
+from tests.platform.hub.outbox.support import Outbox
 from tests.platform.hub.subscriptions.test_org_kas import _member_agent
+from tests.platform.hub.tasks.support import Desk as Tasks
 
 Json = dict[str, Any]
-Role = Literal["admin", "writer"]
+Side = Literal["person", "local", "hosted"]
+"""Who plays: the person, or one of the two agents with full access (`route_parity_table.AGENTS`)."""
+PROFILE = '{"name": "orchestrator", "operations": [], "reads": "all"}'
+"""The built-in profile of the hosted orchestrator's task (`agent_hub.agents.keys.resolve_agent`)."""
 
 ATTRIBUTION = frozenset(
     {
@@ -146,14 +164,44 @@ def route_of(method: str, path: str) -> str:
     return next((route for route, pattern in _patterns() if pattern.fullmatch(wanted)), wanted)
 
 
-class Recording(SignedClient):
-    """A client that keeps its writing requests and their answers."""
+@dataclass
+class Others:
+    """The callers that must not pass where the person and the person's agents do, and what they passed."""
 
-    def __init__(self, client: SignedClient) -> None:
+    revoked: SignedClient
+    another: SignedClient
+    session: SignedClient
+    session_refused: bool = False
+    """Whether every request of the steps is one the agent of an ordinary session is refused."""
+    passed: list[str] = field(default_factory=list)
+
+    def send(self, method: str, url: str, kwargs: Mapping[str, Any]) -> None:
+        """The request of the caller, sent by each of the others; who passes is kept in `passed`."""
+        route = route_of(method, url.partition("?")[0])
+        sent = {**kwargs, "extensions": {**(kwargs.get("extensions") or {}), "contract": False}}
+        refused = self.revoked.request(method, url, **sent)
+        if refused.status_code != 401 or refused.json().get("error") != "key_revoked":
+            self.passed.append(f"{route}: {refused.status_code} for a revoked agent")
+        tried = {} if route in table.OWN_ACCOUNT else {"another user's agent": self.another}
+        if self.session_refused:
+            tried["the agent of a session"] = self.session
+        for who, client in tried.items():
+            answer = client.request(method, url, **sent)
+            if answer.status_code < 400:
+                self.passed.append(f"{route}: {answer.status_code} for {who}")
+
+
+class Recording(SignedClient):
+    """A client that keeps its writing requests and their answers; `others` send each of them first."""
+
+    def __init__(self, client: SignedClient, others: Others | None = None, calls: list[Call] | None = None) -> None:
         super().__init__(client.base, client.auth)
-        self.calls: list[Call] = []
+        self.calls: list[Call] = [] if calls is None else calls
+        self.others = others
 
     def request(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
+        if self.others is not None and method in table.WRITING:
+            self.others.send(method, url, kwargs)
         response = super().request(method, url, **kwargs)
         if method in table.WRITING:
             body = response.json() if response.content else None
@@ -172,7 +220,20 @@ class Stage:
     actor: Actor
     client: Recording
     studio: Studio
+    private: OrgDraft
+    """The person's private organization, in which the hosted orchestrator's session runs."""
+    session: str
+    """The main session of the private organization the hosted orchestrator is paired to."""
     names: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def checkpoints(self) -> Checkpoints:
+        """The scene as the suites of the merge requests, the releases and the persons' acts take it."""
+        return Checkpoints(Outbox(Tasks(self.scene), self.desk.fleet))
+
+    def also(self, client: SignedClient) -> Recording:
+        """Another browser session of the person, recorded like the first."""
+        return Recording(client, self.client.others, self.client.calls)
 
     @property
     def hub(self) -> HubHarness:
@@ -237,20 +298,56 @@ def fresh_hub() -> Iterator[tuple[HubDatabase, HubHarness]]:
                 yield database, hub
         finally:
             pool.close()
+            gate.forget()
+            trust.install(None)
+
+
+def paired(hub: HubHarness, agent_id: object, session: str) -> None:
+    """The agent belongs to the session: the hosted orchestrator when the session's task has its profile, else the
+    agent of an ordinary session."""
+    execute(
+        hub,
+        "UPDATE hub.agent SET session_id = %s, device_id = (SELECT device_id FROM hub.session WHERE id = %s),"
+        " device_sig = %s WHERE id = %s",
+        *(session, session, secrets.token_bytes(64), str(agent_id)),
+    )
+
+
+def session_agent(hub: HubHarness, person: Actor, private: OrgDraft, device: Actor) -> TestAgent:
+    """An agent of the person paired to an ordinary session of the person's own private organization."""
+    _task, session = insert_session(hub, private, person, device)
+    agent = stored_agent(hub, uuid.UUID(person.id))
+    paired(hub, agent.agent_id, session)
+    return agent
 
 
 @contextmanager
-def staged(by: Role, *, as_agent: bool) -> Iterator[Stage]:
-    """The stage with the person `by`, played by the person or by the person's agent."""
+def staged(by: Role, side: Side, *, others: bool = False) -> Iterator[Stage]:
+    """The stage with the person `by`, played by the person or by one of the person's agents; `others`: with those who
+    must not pass (module docstring)."""
     with fresh_hub() as (database, hub):
         desk = Desk.build(World(hub))
         scene = desk.scene
         person: Actor = getattr(scene, by)
         agent = _member_agent(desk, person)
-        caller = agent if as_agent else person
-        client = Recording(caller.browser)
+        private, platform = stored_org(desk.world, person, private=True), desk.world.device("platform")
+        task, session = insert_session(hub, private, person, platform)
+        execute(hub, "UPDATE hub.task SET agent_profile = %s::jsonb WHERE id = %s", PROFILE, task)
+        if side == "hosted":
+            paired(hub, agent.id, session)
+        kept_out = None
+        if others:
+            kept_out = Others(
+                stored_agent(hub, uuid.UUID(person.id), state="revoked").client(hub),
+                stored_agent(hub, uuid.UUID(scene.stranger.id)).client(hub),
+                session_agent(hub, person, private, platform).client(hub),
+            )
+        caller = person if side == "person" else agent
+        client = Recording(caller.browser, kept_out)
         actor = dataclasses.replace(caller, client=client)
         names = {
+            private.id: "<private org>",
+            private.default_wg: "<private wg>",
             scene.org: "<org>",
             scene.wg: "<wg>",
             scene.draft.default_wg: "<default wg>",
@@ -269,7 +366,7 @@ def staged(by: Role, *, as_agent: bool) -> Iterator[Stage]:
                 if other.id != person.id
             },
         }
-        yield Stage(database, desk, person, agent, actor, client, Studio(desk), names)
+        yield Stage(database, desk, person, agent, actor, client, Studio(desk), private, session, names)
 
 
 class Unequal(AssertionError):

@@ -1,8 +1,9 @@
-"""The parity cases of the guard: the steps the person and the person's agent both play (`route_parity_stage.py`).
+"""The parity cases of the guard: the steps the person and each of the person's agents play (`route_parity_stage.py`).
 
 A case prepares what it needs with the clients of the scene and acts with `stage.actor` alone, which signs what it sends
 with its own identity: the person's, or the agent's (ADR-082). The routes it calls are those of its row in
-`route_parity_table.CASES`. `test_agent_person_parity_routes.py` plays each case on two fresh hubs.
+`route_parity_table.CASES`. `test_agent_person_parity_routes.py` plays each case on fresh hubs. The cases of the steps
+the hub still keeps for the person are in `route_parity_kept.py`.
 """
 
 from __future__ import annotations
@@ -10,13 +11,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
-from types import SimpleNamespace
-from typing import Any
+from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub import subscription_addresses
-from tests.platform.hub.agents.route_parity_stage import Role, Stage
+from tests.platform.hub.agents.route_parity_stage import Side, Stage
+from tests.platform.hub.agents.route_parity_table import Role
+from tests.platform.hub.agents.support import stored_agent
+from tests.platform.hub.automation import support as automation
 from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.directmessages.conftest import Scene as Messages
@@ -28,6 +31,8 @@ from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
 from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
+from tests.platform.hub.release.canary_support import Release
+from tests.platform.hub.release.test_release_reviews import Page
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
 from tests.platform.hub.subscriptions import test_org_rotation_parts as rotation_suite
@@ -42,26 +47,36 @@ WORKED_AT = "2026-11-20T08:00:00.000Z"
 
 @dataclass(frozen=True)
 class Case:
-    """The steps, the person who plays them, and the two kinds of tables that need care (`case`)."""
+    """The steps, the person who plays them, the side the agents are compared with, whether each request is one the
+    agent of an ordinary session is refused, and the two kinds of tables that need care (`case`)."""
 
     play: Callable[[Stage], None]
     by: Role
     apart: frozenset[str]
     own: frozenset[str]
+    session_refused: bool
+    like: Side
 
 
 CASES: dict[str, Case] = {}
 
 
 def case(
-    by: Role, *, apart: frozenset[str] = frozenset(), own: frozenset[str] = frozenset()
+    by: Role,
+    *,
+    apart: frozenset[str] = frozenset(),
+    own: frozenset[str] = frozenset(),
+    session_refused: bool = False,
+    like: Side = "person",
 ) -> Callable[[Callable[[Stage], None]], None]:
-    """Register the steps under the name of the function, for the person `by`. `apart` names tables the two sides fill
+    """Register the steps under the name of the function, for the person `by`. `apart` names tables the sides fill
     differently by design, `own` tables whose rows stand for the caller itself, so the agent's ID is read there as its
-    person's and the rest of the row is compared (say why at the case)."""
+    person's and the rest of the row is compared (say why at the case). `session_refused`: no request of the steps
+    passes for the agent of an ordinary session (rule E-72). `like` is `local` only where no browser is served
+    (`route_parity_table.LAPTOP`)."""
 
     def register(play: Callable[[Stage], None]) -> None:
-        CASES[play.__name__] = Case(play, by, apart, own)
+        CASES[play.__name__] = Case(play, by, apart, own, session_refused, like)
 
     return register
 
@@ -76,6 +91,41 @@ def task(stage: Stage) -> None:
     actor.browser.post(f"/v1/tasks/{ident}/prompts/{event['header']['id']}/withdraw", json={})
     actor.browser.put(f"/v1/tasks/{ident}/fields", json={"urgency": "high"})
     actor.browser.post(f"/v1/tasks/{ident}/close", json={})
+
+
+@case("writer")
+def automation_actor(stage: Stage) -> None:
+    """Rules that ask who made a change: the creation, a field and the close of a task are the person's (ADR-906
+    section 8), so the rules that act on the person and those that wait for nobody run alike."""
+    tasks, actor = Tasks(stage.scene), stage.actor
+    to_actor = {"kind": "assign", "to": "actor"}
+    points = {"kind": "field", "field": "points", "value": 5}
+    for who in ("person", "nobody", stage.person.id):
+        automation.rule(tasks, automation.spec("task_created", points if who == "nobody" else to_actor, actor=who))
+        automation.rule(
+            tasks, automation.spec("field_changed", {"kind": "watch", "who": "actor"}, field="urgency", actor=who)
+        )
+        automation.rule(tasks, automation.spec("status_changed", {"kind": "notify", "to": "assignee"}, actor=who))
+    ident = automation.capture(tasks, actor)
+    automation.run(tasks)
+    automation.fields(tasks, ident, {"urgency": "high"}, actor)
+    automation.run(tasks)
+    actor.browser.post(f"/v1/tasks/{ident}/close", json={})
+    automation.run(tasks)
+
+
+@case("writer", session_refused=True)
+def release_review(stage: Stage) -> None:
+    """The review of a release the person starts on its page (docs/platform/pull-request-records.md)."""
+    page = Page.opened(stage.checkpoints)
+    page.post(page.body(page.asked(), stage.actor), stage.actor)
+
+
+@case("writer", session_refused=True)
+def release_canary(stage: Stage) -> None:
+    """The canary task of a release the person approved (ADR-1821 section 13)."""
+    release = Release.approved(stage.checkpoints)
+    stage.actor.browser.post("/v1/tasks", json=release.body(stage.actor))
 
 
 @case("writer")
@@ -107,17 +157,12 @@ def merge_constraints(stage: Stage) -> None:
         scene.post(author, event)
         ident = event["header"]["id"]
         [(seq,)] = scene.rows("SELECT scope_seq FROM hub.event WHERE id = %s", ident)
-        suite.publish(_checkpoints(stage), suite.body(seq, ident, merge_criteria=criteria), actor)
-
-
-def _checkpoints(stage: Stage) -> Any:
-    """What the helpers of the merge suites take of their scene."""
-    return SimpleNamespace(scene=stage.scene, outbox=SimpleNamespace(desk=Tasks(stage.scene), hub=stage.hub))
+        suite.publish(stage.checkpoints, suite.body(seq, ident, merge_criteria=criteria), actor)
 
 
 @case("admin")
 def merge_grant(stage: Stage) -> None:
-    checkpoints, client = _checkpoints(stage), stage.actor.browser
+    checkpoints, client = stage.checkpoints, stage.actor.browser
     path = merging.grants_path(checkpoints)
     body = {"person_id": stage.scene.writer.id, "repo": merging.REPO, "base": "develop"}
     made = client.post(path, json=body).json()
@@ -126,7 +171,7 @@ def merge_grant(stage: Stage) -> None:
 
 @case("writer")
 def merge_request(stage: Stage) -> None:
-    checkpoints, client = _checkpoints(stage), stage.actor.browser
+    checkpoints, client = stage.checkpoints, stage.actor.browser
     merging.pull(checkpoints, 7, task=stage.scene.new_task())
     status, granted = merging.grant(checkpoints, stage.person.id)
     assert status == 200, granted
@@ -137,7 +182,7 @@ def merge_request(stage: Stage) -> None:
 @case("admin")
 def merge_settings(stage: Stage) -> None:
     """What the hub merges and repairs by itself: rules, owners, orders, the hub's lead, and one pull request."""
-    checkpoints, client, scene = _checkpoints(stage), stage.actor.browser, stage.scene
+    checkpoints, client, scene = stage.checkpoints, stage.actor.browser, stage.scene
     organization, workgroup = f"/v1/orgs/{scene.org}", f"/v1/workgroups/{scene.wg}"
     ident = scene.new_task()
     merging.pull(checkpoints, 7, task=ident)
@@ -156,7 +201,7 @@ def merge_settings(stage: Stage) -> None:
 @case("writer")
 def ci_start(stage: Stage) -> None:
     """The checks of a reviewed pull request, asked for by the person."""
-    checkpoints = _checkpoints(stage)
+    checkpoints = stage.checkpoints
     merging.pull(checkpoints, 7, task=stage.scene.new_task())
     checks.review_row(checkpoints, 7)
     merging.set_pull(checkpoints, 7, review1_result="no_defect", review1_head_sha=merging.HEAD, review1_count=1)
@@ -176,19 +221,26 @@ def task_modes(stage: Stage) -> None:
     stage.actor.browser.delete(path)
 
 
+def lead(stage: Stage, task: str) -> None:
+    """A further agent of the person, which calls itself `release-lead`, leads the task (ADR-2807)."""
+    holder = stored_agent(stage.hub, UUID(stage.person.id)).client(stage.hub)
+    until = format_time(stage.hub.clock() + timedelta(hours=1))
+    body = {"action": "set", "target": {"task_id": task}, "until": until}
+    led = holder.post(f"{ORCHESTRATION}/leads", headers={"Agent-Lead": "release-lead"}, json=body)
+    assert led.status_code == 200, led.text
+
+
 @case("writer")
 def orchestration(stage: Stage) -> None:
     """What the person tells the own orchestrators: tasks to watch, and the end of a lead one of them holds."""
     client, ident = stage.actor.browser, stage.scene.new_task()
-    led = {"action": "set", "target": {"task_id": ident}, "until": format_time(stage.hub.clock() + timedelta(hours=1))}
-    lead = stage.agent.browser.post(f"{ORCHESTRATION}/leads", headers={"Agent-Lead": "release-lead"}, json=led)
-    assert lead.status_code == 200, lead.text
+    lead(stage, ident)
     client.post(f"{ORCHESTRATION}/leads", json={"action": "end", "target": {"task_id": ident}, "force": True})
     for action in ("add", "remove"):
         client.post(f"{ORCHESTRATION}/watched", json={"action": action, "task_id": ident})
 
 
-@case("writer")
+@case("writer", session_refused=True)
 def laptop_release(stage: Stage) -> None:
     """The person's laptop released to a workgroup of the person's private organization and taken back."""
     private = stored_org(stage.world, stage.person, private=True)
@@ -331,7 +383,7 @@ def company_account(stage: Stage) -> None:
     actor.browser.delete(f"/v1/github-identities/{record['header']['id']}")
 
 
-@case("admin")
+@case("admin", session_refused=True)
 def organization_login(stage: Stage) -> None:
     """The organization's one provider login: stored, removed, and moved from the person's own record."""
     suite, studio, actor = org_kas_suite, stage.studio, stage.actor
@@ -412,13 +464,19 @@ def community_member(stage: Stage) -> None:
 
 @case("writer")
 def community_read(stage: Stage) -> None:
-    """The messages of the community the person joined, marked as read."""
+    """The messages of the community the person joined, marked as read, and one the person wrote, taken back."""
     founder, member = Member(stage.hub, stage.scene.stranger), Member(stage.hub, stage.person)
     founder.join()
     assert founder.create_epoch().status_code == 200
-    assert founder.post().status_code == 200
     member.join()
+    assert member.request().status_code == 200
+    assert founder.serve().status_code == 200
+    member.open_request()
+    assert founder.post().status_code == 200
+    written = member.message()
+    assert member.post(written).status_code == 200
     stage.actor.browser.put("/v1/community/read", json={"seq": 1})
+    stage.actor.browser.delete(f"/v1/community/messages/{written['header']['id']}")
 
 
 @case("writer")
