@@ -6376,7 +6376,8 @@ The agent tool's `deploy pending` and `deploy sign` (ADR-849 step 7) read the op
 
 A measuring run renews every row of the two lists of a core repository at one commit of develop (`agent_hub.measuring`).
 No feature switch: the repositories of `measuring/repositories.json` that the organization lists can be measured.
-A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start (`lists_moved`: they changed before the plan, `lists_not_read`: not held within 15 minutes; both end the run).
+A start writes only the run; the job `measuring.plan` plans its VMs outside of the request, once the hub holds both lists of the run's commit, the newest head of develop the hub knew at the start.
+Without them the run ends: at once with `lists_moved` (they changed before the plan) or `lists_refused` (the hub refused one, because it does not know its form or it is too long), after 15 minutes with `lists_not_read` (not held until then).
 After a lost delivery of a push the hub knows the head before it until the pull reader's next read, and a start measures that one.
 The job `measuring.night` starts the runs of the night (`night` their date, `started_by` null).
 It also keeps the nights without one, which the read only shows.
@@ -7309,7 +7310,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `POST /v1/device/ci-placements/room` **(ML-20, ADR-2020)**
   - Right: device
   - Request → Response: `{session_id, cpus}` → `{room}`: whether an eligible device of the session's workgroup has room for a CI check of `cpus` cores now (spec 16 §18.1a, `agent_hub.ciplace.store.room`); decides nothing.
-    Without room anywhere the hub keeps the check as waiting for 60 seconds (`hub.ci_wait`), so no measuring VM takes the room it waits for (spec 16 §18.1b).
+    Without room anywhere the hub keeps the check as waiting for 60 seconds (`hub.ci_wait`), so no measuring VM beyond the guaranteed share takes the room it waits for (spec 16 §18.1b).
     Only from a device assigned to the session's workgroup for a session whose pull-request link is registered (else `403 forbidden`), only while the feature `ci_check_anywhere` is on (else the route does not exist).
 - Endpoint: `POST /v1/device/ci-placements` **(ML-20, ADR-2020)**
   - Right: device

@@ -1320,7 +1320,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `ci_wait` (migration `20261230110000_measuring_capacity_bound`)
   - Columns: (`source_id` → `device` on delete cascade, `wg_id`, `cpus` 1-64) PK, `asked_at`
   - Notes: the CI checks the hub had room for on no device (`POST /v1/device/ci-placements/room`): the controller's device, the workgroup, the size of the VM and when the hub last answered no.
-    Every further such answer renews `asked_at`; a row older than 60 seconds counts for nothing, so the measuring VMs let waiting checks go first (ADR-2852, `agent_hub.measuring.precedence`).
+    Every further such answer renews `asked_at`; a row older than 60 seconds counts for nothing, so the measuring VMs beyond the guaranteed share let waiting checks go first (ADR-2852, `agent_hub.measuring.precedence`).
     A momentary state: no history and not in the export.
 - Table / column: `operation.triggered_by` NULL
   - Content: the person whose instruction the operation follows from (the runner's stamp of ADR-070; for a typed turn the attached writer, a guess - none for a typed `subagent.request` or `subagent.instruct`, whose person a child would take over, ADR-636 point 5, ADR-631 §7), for the audit only:
