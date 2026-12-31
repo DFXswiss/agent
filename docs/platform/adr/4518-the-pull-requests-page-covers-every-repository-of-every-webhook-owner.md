@@ -64,13 +64,24 @@ GitHub's archive flag reaches the job with the list of what the installation rea
 That list is asked for every 300 seconds, so it is only the safety net for the archive.
 The event is GitHub's `repository` delivery with the action `archived` or `unarchived`, which the relay hands on like every delivery of an owner webhook (`src/agent_hub/webhooks/relay.py`, `repository_told` in `src/agent_hub/pulls/covered/delivery.py`):
 
+- The delivery wakes the relay, and no timer lies on its way.
+  The transaction of `POST /v1/github/webhooks` that stores the delivery announces it (`announce` in `src/agent_hub/webhooks/store.py`).
+  The announcement leaves with the commit as a database notification on the channel `hub_deliveries` of the hub's live bus (`src/agent_hub/stream/bus.py`), the way the hub's processes already learn of stored events: the bus of the storing process sends it right after the commit, so the request runs no statement for it and no storing transaction holds the server's lock of notifying commits.
+  The listener of every hub process wakes its job `webhooks.relay` (`agent_hub.jobs.wake`), which begins its pass at once, with its order, its transaction per delivery, its lock and its position as before, for the core repositories too.
+  A rolled back transaction announces nothing, an announcement the bus could not send is sent again, and a gap of the listener wakes the relay as well.
+  The relay's pass every second stays, only as the safety net for an announcement that was lost.
+  Nothing of the relay, no settlement and no read of GitHub runs inside the webhook's request.
 - In the transaction of the relayed delivery the repository becomes `archived`, or `covered` again and due for a reading at once, and the stored row of the repositories outside the figures is brought up to date.
-- After the commit, in the same pass of the relay, the figures of the organization are settled and its browsers get the frame `pulls` of the live connection.
+- At the end of that pass, after its last delivery is handed on and outside every delivery's transaction, the figures of each organization of which a repository changed are settled once, however many deliveries of the pass changed it, and its browsers get the frame `pulls` of the live connection.
   The page then reads the figures and the states again through the Agent API.
 - The row keeps when the delivery was received (`archive_told_at`).
   The list of the installations changes the archive state of such a row only with an answer GitHub was asked for at least 60 seconds after that time, so an older list never undoes the delivery, and a later one corrects a delivery that never came.
+  Such a correction of a repository the hub knew is a lost event: the job logs it as a defect of the event path, by GitHub's ID of the repository (`_corrected` in `src/agent_hub/pulls/covered/repos.py`, rule E-105 point 6).
 - The scope keeps the facts of a list together with its names, under the same check of the number of the ask (`Scope._publish` in `src/agent_hub/github_access.py`).
   Of two asks that end in the other order the later one decides both, and a dropped or failed answer changes neither.
+  That holds for the one App of the platform as for the reader App: the provider answers the names, their completeness and the facts of the same ask as one value that is never changed (`reach_answer` in `src/agent_hub/dfx_app/provider.py`) and keeps no facts beside it, so an ask the scope does not accept leaves nothing behind.
+  The facts of a further installation are those of its verification that is in force.
+  A fact says what GitHub said of a repository and never grants access.
 
 A stored delivery can name a repository by a name it no longer has.
 The hub therefore takes GitHub's ID of the repository from the delivery.
@@ -122,11 +133,16 @@ The reader takes at most 30 new pull requests a pass, and only those of installa
 A full read answers after it was asked, and a delivery can arrive in between.
 The read of a pull request is therefore stored only where it is not older than the stored row; an older answer changes nothing and the pull request is read again.
 GitHub's `updated_at` has the precision of a second and does not tell a delivery from an answer of the same second.
-Every `pull_request` delivery that writes a row therefore counts the row's `generation` up, and a read keeps the number it found when GitHub was asked.
+Every `pull_request` delivery that writes a row therefore gives the row a new `generation`, the next turn of one counter of all covered repositories (the sequence `hub.covered_turn`), and a read keeps the number it found when GitHub was asked.
 Its answer is the older one when the number moved since, or when its `updated_at` is before the stored one.
 A delivery of a pull request the hub does not hold yet is stored as well, also an ended one, so a first read that is on its way finds the row and writes nothing over it.
 A pull request GitHub no longer finds is marked closed only when nothing arrived for it since the read was claimed.
-A failed read stores the list's state of a reopened pull request only when no delivery wrote the row since that read was claimed.
+
+The list of a reconciliation has a bound of its own, since its read may be claimed long after the list was answered: a held budget lies between them, and a delivery of that time is inside the claim already.
+The reconciliation therefore takes a turn of the same counter before it asks GitHub for the list and keeps it with the pull requests that wait for their first read.
+A failed read stores the list's state of a pull request the hub holds as ended only when no delivery wrote the row after that turn and none since the read was claimed.
+Otherwise the delivery's state stays, also at the same `updated_at`, and the repository is due again at once, so a fresh list says whether the pull request was reopened since.
+A pull request that was reopened without a delivery in between has no such row and is open again as before.
 
 A failure stays where it happened:
 
@@ -137,7 +153,7 @@ A failure stays where it happened:
   It is read again after 300 seconds.
 - **A new pull request:** when its first full read fails, the hub stores what GitHub's list says of it, so the count lacks none.
   Where the list has no values the hub can store either, the repository is not current.
-- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list.
+- **A reopened pull request:** when the hub holds it as closed, GitHub's list names it open and its full read fails, the hub stores the list's state and values, unless the stored row is newer than the list, by its `updated_at` or by the turn of the delivery that wrote it.
   It is open on the page with a merge state that is not current, and is read again after 300 seconds.
 - **A refusal:** when GitHub refuses the repository during any read, the repository is named as not readable.
 - **The chart:** a covered repository without a current read at the end of a slot is not counted in that slot.

@@ -5,18 +5,25 @@ GitHub takes one away."""
 
 from __future__ import annotations
 
+import logging
+import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.pulls import jobs, shown
-from agent_hub.pulls.covered import reader, repos, store
+from agent_hub.pulls.covered import delivery, reader, repos, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.dfx_app.support import GitHub as AppGitHub
+from tests.platform.hub.dfx_app.support import provider as app_provider
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
 OWNERS = ("home-org", "second-org", "third-org", "fourth-org")
@@ -503,12 +510,131 @@ def test_a_repository_never_read_whole_is_pending_with_its_reason(covered: World
     assert covered.pending() == [("second-org/app", "not_read_yet")]
 
 
-def test_the_facts_come_from_the_process_s_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shared, "current", lambda: None)
-    assert repos.facts_of() == {}
+def test_the_facts_come_from_the_scope_and_never_from_the_provider_beside_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one App of DFX Agent: the facts are those of the answer the scope accepted (`reach_answer`), whatever a
+    provider would say beside it."""
     held = {"a/b": fact()}
-    monkeypatch.setattr(shared, "current", lambda: SimpleNamespace(repository_facts=lambda: held))
-    assert repos.facts_of() == held
+    beside = SimpleNamespace(repository_facts=lambda: {"a/b": fact(archived=True)}, reach_answer=lambda: None)
+    monkeypatch.setattr(shared, "current", lambda: beside)
+    monkeypatch.setattr(github_access, "process_scope", lambda: None)
+    assert FACTS_OF() == {}
+    scope = github_access.Scope(ORG, reach=lambda: (frozenset(held), False, held))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    assert FACTS_OF() == {}  # no answer accepted yet
+    scope.refresh_installed()
+    assert FACTS_OF() == held
+
+
+def archive_answer(archived: bool) -> tuple[int, Any, dict[str, str]]:
+    """GitHub's list of the installation's repositories, with the one repository in this archive state."""
+    listed = {"full_name": "DFXswiss/tool", "id": 70, "private": True, "archived": archived, "default_branch": "main"}
+    return 200, {"repositories": [listed]}, {}
+
+
+def test_two_refreshes_of_the_shared_app_that_end_in_reverse_order_leave_the_newer_archive_state(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657, on the real path of the one App of DFX Agent (`DfxAppProvider.reach_answer` behind
+    `github_access.Scope`): the provider kept the facts of whichever ask ended last, before the scope accepted its
+    names, so an ask that began earlier and ended later left its older archive state behind names of a newer ask. Red
+    before: the reconciliation took the repository out of the archive again."""
+    path, name = ("GET", "/installation/repositories"), "dfxswiss/tool"
+    github = AppGitHub(selected=frozenset({"tool"}))
+    held, arrived, asks = threading.Event(), threading.Event(), [0]
+
+    def answered(request: httpx.Request) -> httpx.Response:
+        response = github.handler(request)  # what GitHub says at the moment it is asked
+        if request.url.path == path[1]:
+            asks[0] += 1
+            if asks[0] == 2:  # the answer of this ask is on its way for long
+                arrived.set()
+                assert held.wait(10)
+        return response
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    made = app_provider(github, key, transport=httpx.MockTransport(answered))
+    tick = [1000.0]
+    scope = github_access.Scope(ORG, reach=made.reach_answer, clock=lambda: tick[0])
+    world.scope = scope
+    monkeypatch.setattr(repos, "facts_of", FACTS_OF)  # the job's own, in place of the world's
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    world.hook("dfxswiss")
+    world.writer.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)", (ORG, [name], world.clock())
+    )
+    github.answers[path] = archive_answer(False)
+    assert scope.refresh_installed() == frozenset({name})
+    world.pass_()
+    assert world.states() == {name: "covered"}
+    # the first ask begins while the repository is not archived, and its answer stays on its way
+    tick[0] += github_access.INSTALLED_SECONDS
+    first = threading.Thread(target=scope.refresh_installed)
+    first.start()
+    assert arrived.wait(10)
+    # GitHub archives the repository; the second ask begins later and ends first
+    github.answers[path] = archive_answer(True)
+    scope.refresh_installed()
+    assert scope.facts()[name].archived
+    held.set()
+    first.join(10)
+    assert not first.is_alive()
+    assert asks[0] == 3
+    # the first ask's answer came last and is dropped, names and facts alike
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), True)
+    assert not hasattr(made, "repository_facts")
+    world.pass_(60)
+    assert world.states() == {name: "archived"}
+    assert world.unreadable() == [(name, "archived")]
+    # a refresh that fails changes neither
+    tick[0] += github_access.INSTALLED_SECONDS
+    github.answers[path] = (502, {"message": "no"}, {})
+    scope.refresh_installed()
+    assert asks[0] == 4
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), True)
+    world.pass_(60)
+    assert world.states() == {name: "archived"}
+
+
+def corrections(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "corrected" in record.getMessage()]
+
+
+def test_an_archive_state_the_job_corrects_is_logged_as_a_defect_of_the_event_path(
+    covered: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 of #4657 (CONTRIBUTING.md, the hard rule of events, point 6): GitHub says the archive state with a
+    `repository` delivery, and this job's comparison is only the safety net. A state it has to correct is a lost
+    event and is logged as a defect of the event path, by GitHub's ID; a first sighting and a state a delivery told are
+    none."""
+    name, said = "second-org/app", "pulls.covered_repos github_id=71 archived=%s corrected from the list"
+    caplog.set_level(logging.WARNING, logger="agent_hub.pulls")
+    covered.facts = {name: fact(github_id=71), "third-org/app": fact(github_id=72, archived=True)}
+    covered.pass_()
+    assert covered.states()["third-org/app"] == "archived"
+    assert corrections(caplog) == []  # seen for the first time: no delivery could have said it
+    covered.facts[name] = fact(github_id=71, archived=True)
+    covered.pass_(60)
+    assert covered.states()[name] == "archived"
+    [line] = corrections(caplog)
+    assert line.startswith(said % "True")
+    assert "a defect of the event path" in line
+    assert name not in line  # never a name in a log
+    covered.pass_(60)
+    assert len(corrections(caplog)) == 1  # corrected once
+    # the delivery says the next change itself: nothing is corrected, also against an older list
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 71, "full_name": name}}
+        told = delivery.repository_told(covered.writer, "unarchived", payload, covered.clock(), covered.clock())
+    assert told == [UUID(ORG)]
+    covered.pass_(60)
+    assert covered.states()[name] == "covered"
+    assert len(corrections(caplog)) == 1
+    # no delivery says that it is archived again: the list of a later ask does, and that is logged
+    later = covered.clock() + timedelta(seconds=repos.TOLD_SECONDS + 60)
+    covered.facts[name] = fact(github_id=71, archived=True, asked_at=later)
+    covered.pass_(repos.TOLD_SECONDS + 120)
+    assert covered.states()[name] == "archived"
+    assert len(corrections(caplog)) == 2
 
 
 def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(

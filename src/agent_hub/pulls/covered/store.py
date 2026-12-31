@@ -24,6 +24,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import IntEnum
 from typing import Any, LiteralString, NamedTuple, cast
 from uuid import UUID
 
@@ -173,8 +174,22 @@ _PUT: LiteralString = (
 )
 
 
+TURN: LiteralString = "SELECT nextval('hub.covered_turn')"
+"""The next value of the counter of this area (migration `20261231160000_covered_told`): it only grows, across every
+repository, and a value drawn later is the greater one also when the transaction that drew the earlier one ends
+later."""
+
+
+def turn(connection: Any) -> int:
+    """The next turn (`TURN`): the `generation` of a row a `pull_request` delivery writes (`delivery`), and the mark a
+    reconciliation draws before it asks GitHub for its list (`reader.Waiting.mark`). So a row with a `generation` above
+    a mark was written by a delivery after that mark was drawn."""
+    return int(connection.execute(TURN).fetchone()[0])
+
+
 def found(connection: Any, repo: Repo, number: int) -> dict[str, Any] | None:
-    """The stored values of a pull request, held to the end of the transaction; None for one the hub does not hold."""
+    """The stored values of a pull request, its row held to the end of the transaction; None for one the hub does not
+    hold, of which nothing is held: a writer that then adds it meets the other writer at the unique key of `_PUT`."""
     row = connection.execute(_FOUND, (repo.id, number)).fetchone()
     return None if row is None else dict(zip(_VALUES, row, strict=True))
 
@@ -288,9 +303,10 @@ class Claim(NamedTuple):
     again: datetime
     """When it is due again unless the read is written."""
     generation: int = 0
-    """How many `pull_request` deliveries had written the row (`delivery`), 0 also for one the hub does not hold. A
-    delivery that comes while GitHub answers counts it up, so the answer finds another number and is not written:
-    GitHub's `updated_at` has the precision of a second and does not tell the two apart."""
+    """The turn of the `pull_request` delivery that wrote the row last (`turn`, `delivery`), 0 for a row no delivery
+    wrote and for one the hub does not hold. A delivery that comes while GitHub answers gives the row a new one, so the
+    answer finds another number and is not written: GitHub's `updated_at` has the precision of a second and does not
+    tell the two apart."""
 
 
 def claim(connection: Any, repo: Repo, number: int, now: datetime) -> Claim:
@@ -379,7 +395,8 @@ when a delivery asked for it meanwhile (`LEAST` passes over the null of a claim 
 
 def overtaken(before: Mapping[str, Any] | None, claim: Claim) -> bool:
     """Whether a `pull_request` delivery wrote the row since the read was claimed: its `generation` is no longer the
-    claim's. So it is for a row that came with a delivery while the first read of the pull request ran."""
+    claim's. So it is for a row that came with a delivery while the first read of the pull request ran. It says nothing
+    of a delivery from before the claim (`write_unread`, `mark`)."""
     return before is not None and before["generation"] != claim.generation
 
 
@@ -438,6 +455,18 @@ def write_read(connection: Any, repo: Repo, pull: Pull, *, asked: datetime, clai
     connection.execute(READ, (now, repo.id))
 
 
+class Unread(IntEnum):
+    """What `write_unread` found of the pull request whose full read failed; false only for `ABSENT`."""
+
+    ABSENT = 0
+    """The hub holds nothing of it and the list said nothing it can store."""
+    STORED = 1
+    """The hub holds it: with its stored state, or with what the list says."""
+    OVERTAKEN = 2
+    """The hub holds it as ended by a delivery that is newer than the list that names it open: the stored state stays,
+    and only a fresh list can say whether it was reopened since (`write_again`)."""
+
+
 def write_unread(
     connection: Any,
     repo: Repo,
@@ -447,29 +476,34 @@ def write_unread(
     asked: datetime,
     now: datetime,
     claim: Claim | None = None,
-) -> bool:
-    """The full read GitHub was asked for at `asked` failed; whether the hub holds the pull request. A stored one keeps
-    its state, with a merge state that is not current, so it is never shown as ready. One the hub does not hold gets
-    what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. So does one the
-    hub holds as ended that GitHub lists as open again (reopened), unless the stored state is the newer one: its
-    repository would count as read completely without it. The stored state is the newer one when its `updated_at` is
-    the later, and when a delivery wrote the row since the failed read was claimed (`claim`, `overtaken`): the list is
-    older than that delivery, also at the same `updated_at`. It is read again `CLAIM_SECONDS` after `asked`."""
+    mark: int | None = None,
+) -> Unread:
+    """The full read GitHub was asked for at `asked` failed; what the hub holds of the pull request (`Unread`). A stored
+    one keeps its state, with a merge state that is not current, so it is never shown as ready. One the hub does not
+    hold gets what GitHub's list says of it (`listed`), without a check or a review, like a new one of a delivery. So
+    does one the hub holds as ended that GitHub lists as open again (reopened), unless the stored state is the newer
+    one: its repository would count as read completely without it. The stored state is the newer one
+
+    - when its `updated_at` is the later;
+    - when a delivery wrote the row after the list was asked for: its `generation` is above the `mark` the
+      reconciliation drew before its list request (`turn`). The claim of the failed read does not tell this: a delivery
+      that came after the list and before the claim is inside the claim already;
+    - when a delivery wrote the row since the failed read was claimed (`claim`, `overtaken`).
+
+    In the last two the list is the older word also at the same `updated_at`, which has the precision of a second
+    (`Unread.OVERTAKEN`). A pull request that was reopened without a delivery between has no such row and is open
+    again. It is read again `CLAIM_SECONDS` after `asked`."""
     before = found(connection, repo, number)
-    reopened = (
-        before is not None
-        and before["state"] != "open"
-        and listed is not None
-        and listed.state == "open"
-        and listed.updated_at >= before["updated_at"]
-        and not (claim is not None and overtaken(before, claim))
-    )
-    if before is not None and not reopened:
+    names_open = before is not None and before["state"] != "open" and listed is not None and listed.state == "open"
+    newer = names_open and before is not None and listed is not None and listed.updated_at >= before["updated_at"]
+    after_list = before is not None and mark is not None and before["generation"] > mark
+    late = after_list or (before is not None and claim is not None and overtaken(before, claim))
+    if before is not None and not (newer and not late):
         if before["mergeable_current"]:
             put(connection, repo, number, {"mergeable_current": False}, before=before, now=now)
-        return True
+        return Unread.OVERTAKEN if newer and late else Unread.STORED
     if listed is None:
-        return False
+        return Unread.ABSENT
     unknown: dict[str, Any] = {}
     if before is not None:  # reopened: a new head has no check yet, and the merge state is of before it ended
         unknown = dict(NO_CHECKS) if before["head_sha"] != listed.head_sha else {"mergeable_current": False}
@@ -491,7 +525,16 @@ def write_unread(
         "due_at": asked + timedelta(seconds=CLAIM_SECONDS),
     }
     put(connection, repo, number, values, before=before, now=now)
-    return True
+    return Unread.STORED
+
+
+AGAIN: LiteralString = "UPDATE hub.covered_repo SET due_at = %s WHERE id = %s AND state = 'covered'"
+
+
+def write_again(connection: Any, repo: Repo, due_at: datetime) -> None:
+    """The list of the repository's reconciliation was older than a delivery (`Unread.OVERTAKEN`): it is due again from
+    `due_at`, the start of that reconciliation, so the next pass compares it anew whatever its lane says."""
+    connection.execute(AGAIN, (due_at, repo.id))
 
 
 READ: LiteralString = "UPDATE hub.covered_repo SET read_at = %s WHERE id = %s AND state = 'covered'"

@@ -28,6 +28,7 @@ covered again only by an answer of GitHub newer than what took it out (`_state`)
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
@@ -43,6 +44,7 @@ from agent_hub.pulls.covered import store
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks.deliveries import MAX_BIGINT
 
+LOG = logging.getLogger("agent_hub.pulls")
 PASS_SECONDS = 60.0
 BATCH = 500
 """Stored deliveries one statement of `note` reads."""
@@ -401,6 +403,28 @@ def _written(row: Row, now: datetime) -> dict[str, Any]:
     }
 
 
+CORRECTED = (
+    "pulls.covered_repos github_id=%s archived=%s corrected from the list of the installations:"
+    " no repository delivery said it (a defect of the event path)"
+)
+"""The log line of an archive state this job corrects (`_corrected`)."""
+
+
+def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
+    """Log every archive state of a known repository that this pass takes from the list of the installations; how
+    many. GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
+    safety net behind it: a state it has to correct is one no delivery told, a lost event, which is logged as a defect
+    of the event path (CONTRIBUTING.md, the hard rule of events, point 6). A repository the hub sees for the first time
+    is no correction: no delivery could have told its state before. By GitHub's ID, never by a name."""
+    logged = 0
+    for row in found:
+        before = stored.get(row.full_name)
+        if before is not None and before.github_id is not None and before.archived != row.archived:
+            LOG.warning(CORRECTED, row.github_id, row.archived)
+            logged += 1
+    return logged
+
+
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
     """Bring the organization's rows to what GitHub reaches now; how many changed. Another hub at work: none."""
     reach = cover.reach
@@ -411,6 +435,7 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
+    _corrected(stored, found)
     changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
@@ -422,15 +447,11 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
 
 
 def facts_of() -> Mapping[str, Any]:
-    """GitHub's facts of the reached repositories by name, as this process last read them with the list of what its
-    installation reaches: from the provider of the one App, else from the scope of the reader App
-    (`github_access.Scope.facts`: the facts of the very answer whose names the scope holds). Either way the archive
+    """GitHub's facts of the reached repositories by name, from the scope this process reads with
+    (`github_access.Scope.facts`): the facts of the very answer whose names the scope accepted, for the one App of DFX
+    Agent (`DfxAppProvider.reach_answer`) and for the reader App (`InstalledRepositories.answer`) alike. An ask that
+    began earlier and ended later is dropped with its facts, so it never takes a newer archive state back. The archive
     flag is among them, so an archived repository is named `archived` and never read. Empty before the first answer."""
-    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports the access module
-
-    provider = shared.current()
-    if provider is not None:
-        return cast(Mapping[str, Any], provider.repository_facts())
     scope = github_access.process_scope()
     return {} if scope is None else scope.facts()
 

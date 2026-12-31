@@ -69,7 +69,7 @@
     "columns": [
       "the display state of one pull request of a covered repository, with the columns of hub.core_pull a list reads",
       "(ADR-4518, migration 20261230120622_covered_pulls)",
-      "migration 20261231160000_covered_told: how many pull_request deliveries wrote the row"
+      "migration 20261231160000_covered_told: the turn of the pull_request delivery that wrote the row last"
     ],
     "plaintext_allowed": [
       "the pull requests of the covered repositories, in the clear as those of the core repositories: the title (300",

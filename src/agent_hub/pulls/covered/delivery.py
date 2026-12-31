@@ -7,7 +7,8 @@ all of it:
 - `pull_request`: the fields of the payload, so an opened, closed or moved pull request shows at once. A new head has no
   check, no merge state and no review yet. One the hub does not hold is added as well, also an ended one: its first
   full read may be on its way with an older answer, which then finds the row and its `generation` and writes nothing
-  (`store.write_read`). Every such write counts the row's `generation` up.
+  (`store.write_read`). Every such write gives the row a new `generation`, the next turn of the area (`store.turn`),
+  so a read and a list of GitHub can tell whether a delivery wrote the row since they were asked for.
 - a review, a review comment, a comment of a pull request, a check or a status: only the mark for the next read.
 - a push needs none: a new head comes with its own `pull_request` delivery, and the reconciliation compares the merge
   states after the base moved.
@@ -70,7 +71,7 @@ def _pull_request(connection: Any, repo: store.Repo, payload: Mapping[str, Any],
     if before is not None and before["updated_at"] > fields["updated_at"]:
         return
     values: dict[str, Any] = {name: fields[name] for name in _FIELDS}
-    values["generation"] = (0 if before is None else before["generation"]) + 1
+    values["generation"] = store.turn(connection)
     if before is not None and before["head_sha"] != fields["head_sha"]:
         values |= store.NO_CHECKS
     elif before is not None and before["base"] != fields["base"]:

@@ -17,8 +17,9 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   `APP_HOOK_HANDOFF` is off (ADR-695 addendum of 2026-12-30, follow-up of #4526, point S3);
 - a `repository` delivery of the actions `archived` and `unarchived` also changes the covered repository at once
   (`_told`, `agent_hub.pulls.covered.delivery.repository_told`, ADR-4518), under the same condition as the signs: its
-  state, and the stored row of the repositories outside the figures, in the step's transaction; after the commit the
-  figures of its organizations are settled and their browsers get the frame `pulls` (`_tell`), in the same pass;
+  state, and the stored row of the repositories outside the figures, in the step's transaction; at the end of the
+  pass, after its last delivery is handed on, the figures of each such organization are settled once and its browsers
+  get the frame `pulls` (`_tell`);
 - after the commit the reads the hand-off asked for go into the reader's dirty queue (`handoff.enqueue`), and every
   active platform device gets the content-free hint `github_events` once per `HINT_EVERY` relayed feed rows and at the
   end of a pass;
@@ -47,7 +48,9 @@ never skips a delivery; a failed reader never loses a stored one (ADR-1937 secti
 shows as the job's errors and, for an owner with open pull requests, after 30 minutes as the alert
 `agent-hub-github-hook-silent` (the feed's last delivery of its hook).
 
-A pass relays at most `PASS_LIMIT` deliveries; the job runs every `PASS_SECONDS`. A delivery that is relayed late is
+A pass relays at most `PASS_LIMIT` deliveries. The job begins a pass when a delivery is committed (the store
+transaction's announcement wakes it, `agent_hub.webhooks.jobs`) and, as the safety net for a lost announcement, every
+`PASS_SECONDS`. A delivery that is relayed late is
 late for the readers only: the stored row, the answer to GitHub and its 10 seconds do not depend on it.
 """
 
@@ -201,12 +204,14 @@ def _told(connection: Any, stored: store.Stored, now: datetime) -> list[UUID]:
 
 
 def _tell(context: Any, orgs: list[UUID]) -> None:
-    """Tell the browsers of `orgs` that a covered repository changed its state, after the step's commit and in the same
-    pass, so no interval of a job lies between GitHub's delivery and the page: the figures of each organization are
-    settled at once (`nextstore.settle_between`), then each gets the frame `pulls` of the Agent API's live connection
-    (`agent_hub.pulls.frames`) and reads the repositories and the figures again. Guarded: a failure is logged and
-    never reaches the relay, whose step is committed; the next pass of `coordinator.next_steps` settles the figures
-    then."""
+    """Tell the browsers of `orgs` that a covered repository changed its state, at the end of the pass that relayed the
+    deliveries, so no interval of a job lies between GitHub's delivery and the page: the figures of each organization
+    are settled once (`nextstore.settle_between`), however many deliveries of the pass changed it, then each gets the
+    frame `pulls` of the Agent API's live connection (`agent_hub.pulls.frames`) and reads the repositories and the
+    figures again. It runs after the last delivery of the pass is handed on, outside every step's transaction and
+    lock, so no delivery waits for it; a pass the delivery woke holds as a rule that one delivery (`webhooks.jobs`).
+    Guarded: a failure is logged and never reaches the relay, whose steps are committed; the next pass of
+    `coordinator.next_steps` settles the figures then."""
     if not orgs:
         return
     from agent_hub.coordinator import nextstore  # noqa: PLC0415 - only this rare step needs the coordinator's store
@@ -295,26 +300,31 @@ def drain(context: Any, limit: int = PASS_LIMIT, clock: Callable[[], datetime] |
     counted = contained.on(getattr(getattr(context, "config", None), "features", None))  # none: off, as `_page_switch`
     relayed = unhinted = 0
     position: int | None = None
-    while relayed < limit:
-        with transaction(context.pool) as connection:
-            step = relay_one(connection, now_of(), count_contained=counted)
-        if isinstance(step, Idle):
-            position = step.position
-            break
-        if step is BUSY:
-            break
-        relayed += 1
-        handoff.enqueue(step.reads)
-        _tell(context, step.told)
-        _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
-        unhinted += step.fed
-        if unhinted >= HINT_EVERY:
+    told: dict[UUID, None] = {}  # the organizations to tell at the pass's end, each once, in the order of arrival
+    try:
+        while relayed < limit:
+            with transaction(context.pool) as connection:
+                step = relay_one(connection, now_of(), count_contained=counted)
+            if isinstance(step, Idle):
+                position = step.position
+                break
+            if step is BUSY:
+                break
+            relayed += 1
+            handoff.enqueue(step.reads)
+            told.update(dict.fromkeys(step.told))
+            _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
+            unhinted += step.fed
+            if unhinted >= HINT_EVERY:
+                _hint(context)
+                unhinted = 0
+        if unhinted:
             _hint(context)
-            unhinted = 0
-    if unhinted:
-        _hint(context)
-    now = now_of()
-    _echo("judge", lambda: github_echo.ECHO.judge(now, position is not None, position))
+        now = now_of()
+        _echo("judge", lambda: github_echo.ECHO.judge(now, position is not None, position))
+    finally:
+        # last, also when a later step failed: no delivery of the pass waits for the figures of another one
+        _tell(context, list(told))
     return relayed
 
 

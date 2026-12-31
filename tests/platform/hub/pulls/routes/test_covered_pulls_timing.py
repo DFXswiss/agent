@@ -20,7 +20,7 @@ from __future__ import annotations
 import time
 from datetime import timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 import pytest
@@ -28,8 +28,12 @@ import pytest
 from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
 from agent_hub.pulls import every, history, shown
+from agent_hub.stream import publish
+from agent_hub.webhooks import relay
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
+from tests.platform.hub.pulls.routes.test_covered_pulls import repository_delivery
 from tests.platform.hub.pulls.timing_links import job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -244,6 +248,71 @@ def test_the_counts_and_the_states_as_whole_requests_with_every_list_at_its_boun
             lines.append(f"{who} {route}: {took} ({said})")
     print("\nwhole requests at the hub:\n" + "\n".join(lines))
     job_summary("`routes/test_covered_pulls_timing.py` (whole requests at the hub): " + "; ".join(lines))
+
+
+RUN = 40
+"""Repository deliveries of one pass of the relay in the measurement below, each of another repository."""
+
+
+@pytest.mark.timing
+def test_a_run_of_repository_deliveries_settles_the_figures_once_at_the_end_of_the_relay_s_pass(
+    desk: Desk,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    published: publish.MemoryPublisher,
+) -> None:
+    """Review 1 of #4657: every `repository` delivery that changed a state settled the figures of its organization
+    inside the relay's pass, before the next delivery was handed on. Now the pass hands every delivery on first and
+    settles each organization once at its end. Measured at 150 counted repositories with 1,000 open pull requests: a
+    pass of one delivery, as the delivery's wake-up begins it, and a pass of `RUN` deliveries, each with the time its
+    deliveries took to be handed on and the time of the one settlement after them. The figures are printed; the test
+    judges no time (ADR-3753) and asserts what holds on every machine: one settlement and one frame per pass, after
+    the last delivery, and the figures without the archived repositories."""
+    seeded(desk, owner, migrated_db)
+    while a_pass(desk, "next_steps"):
+        pass
+    org, context = UUID(str(desk.scene.org)), desk.hub.app.state.hub
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        shown.keep_outside(connection, org)
+    quiet(migrated_db, *STORED, "hub.covered_cursor")
+    seed = CoveredSeed(desk.hub.pool, desk.scene.org, desk.hub.clock())
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    settled: list[tuple[float, float, int]] = []  # when it began, how long it took in ms, of how many organizations
+    settle = nextstore.settle_between
+
+    def timed(given: Any, orgs: Any) -> None:
+        began = time.perf_counter()
+        settle(given, orgs)
+        settled.append((began, (time.perf_counter() - began) * 1000, len(orgs)))
+
+    monkeypatch.setattr(nextstore, "settle_between", timed)
+    lines: list[str] = []
+    seq = 0
+    for size in (1, RUN):
+        for _ in range(size):
+            seq += 1
+            repository_delivery(desk, seed, hook, f"example-org/other-{seq}", "archived", seq=seq)
+        settled.clear()
+        published.clear()
+        began = time.perf_counter()
+        assert timing.owned("job", "webhooks.relay", relay.drain)(context) == size
+        whole = (time.perf_counter() - began) * 1000
+        [(at, took, orgs)] = settled  # once, however many deliveries of the pass changed a state
+        assert orgs == 1
+        assert [item.data for item in published.items() if item.frame == "pulls"] == [{"org_id": str(org)}]
+        handed = (at - began) * 1000
+        lines.append(
+            f"a pass of {size} deliveries: {whole:.1f} ms in all, {handed:.1f} ms until the last one was handed on"
+            f" ({handed / size:.1f} ms each), then {took:.1f} ms for the one settlement"
+        )
+    counts = desk.scene.admin.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+    assert (len(counts["repos"]), counts["unreadable_total"]) == (CORE + COVERED - RUN - 1, RUN + 1)
+    assert counts["total"] < CORE_OPEN + COVERED_OPEN
+    print("\nthe relay with repository deliveries at the size of the page:\n" + "\n".join(lines))
+    job_summary("`routes/test_covered_pulls_timing.py` (repository deliveries in the relay): " + "; ".join(lines))
 
 
 @pytest.mark.timing

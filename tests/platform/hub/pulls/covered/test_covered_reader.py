@@ -384,7 +384,8 @@ def test_a_close_of_the_same_second_as_the_answer_is_not_reopened(
     at = answered_second(scene)
     assert scene.world.pull(11, "updated_at, generation") == (datetime.fromtimestamp(at, UTC), 0)
     during_the_read(scene, monkeypatch, lambda: delivered(scene, "closed", at=at, state="closed", closed=at))
-    assert scene.world.pull(11, "state, due_at, merge_ready, generation") == ("closed", None, False, 1)
+    assert scene.world.pull(11, "state, due_at, merge_ready") == ("closed", None, False)
+    assert scene.world.pull(11, "generation") > (0,)  # the delivery's turn
     assert scene.world.pull(11, "updated_at") == (datetime.fromtimestamp(at, UTC),)
     assert scene.failure() == ("covered", None, None)
 
@@ -398,16 +399,18 @@ def test_a_head_of_the_same_second_as_the_answer_is_not_taken_back(
     scene.world.clock.advance(60)
     at, newer = answered_second(scene), comments.OTHER
     during_the_read(scene, monkeypatch, lambda: delivered(scene, "synchronize", at=at, head=newer))
-    assert scene.world.pull(11, "head_sha, ci, mergeable, mergeable_current, merge_ready, generation") == (
+    assert scene.world.pull(11, "head_sha, ci, mergeable, mergeable_current, merge_ready") == (
         *(newer, "none", None),
-        *(False, False, 1),
+        *(False, False),
     )
+    (turn,) = scene.world.pull(11, "generation")
+    assert turn > 0  # the delivery's turn
     assert scene.due() == 60  # the read is tried again, a minute after GitHub was asked
     # GitHub answers the new head, still in that second: nothing came since this read was claimed, so it is written
     scene.github.repos[NAME].pulls[11].head_sha = newer
     scene.run(60)
     assert scene.asked() == [("pull", "app", 11)]
-    assert scene.world.pull(11, "head_sha, ci, mergeable_current, generation") == (newer, "success", True, 1)
+    assert scene.world.pull(11, "head_sha, ci, mergeable_current, generation") == (newer, "success", True, turn)
     assert scene.world.pull(11, "updated_at") == (datetime.fromtimestamp(at, UTC),)
 
 
@@ -429,7 +432,8 @@ def test_a_close_during_the_first_read_of_a_pull_request_stays(scene: Scene, mon
     monkeypatch.setattr(scene.reader, "_pull", meanwhile)
     scene.run(300)
     assert ("pull", "app", 12) in scene.asked()
-    assert scene.world.pull(12, "state, due_at, read_at, generation") == ("closed", None, None, 1)
+    assert scene.world.pull(12, "state, due_at, read_at") == ("closed", None, None)
+    assert scene.world.pull(12, "generation") > (0,)
     assert scene.reader.waiting == {}  # the reconciliation lacks nothing: the pull request is stored, as ended
     assert scene.reader.claims == {}
 
@@ -447,16 +451,73 @@ def test_a_list_does_not_reopen_what_a_delivery_closed_during_the_failed_read(
     assert listed is not None
     with world.writer.transaction():
         claim = store.claim(world.writer, repo, 11, world.clock())
-    assert claim.generation == 1
+    assert (claim.generation,) == world.pull(11, "generation") > (0,)
     delivered(scene, "closed", at=at, state="closed", closed=at)  # once more, while the read runs and fails
     with world.writer.transaction():
-        assert store.write_unread(world.writer, repo, 11, listed, asked=world.clock(), now=world.clock(), claim=claim)
-    assert world.pull(11, "state, generation") == ("closed", 2)
+        kept = store.write_unread(world.writer, repo, 11, listed, asked=world.clock(), now=world.clock(), claim=claim)
+    assert kept is store.Unread.OVERTAKEN
+    assert world.pull(11, "state") == ("closed",)
+    assert world.pull(11, "generation") > (claim.generation,)  # a later turn than the claim's
     # nothing came since the claim: the list reopens it, as before
     with world.writer.transaction():
         claim = store.claim(world.writer, repo, 11, world.clock())
         assert store.write_unread(world.writer, repo, 11, listed, asked=world.clock(), now=world.clock(), claim=claim)
     assert world.pull(11, "state") == ("open",)
+
+
+def test_a_list_does_not_reopen_what_a_delivery_closed_before_the_failed_read_was_claimed(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657: the list names a new pull request as open, the budget holds its installation before the full
+    read is claimed, and the close comes meanwhile, in the very second the list's node names. The claim of the later
+    read holds that delivery's `generation` already, so it does not tell that the list is the older word. Red before:
+    the failed read stored the list's state, `open` again at the same `updated_at`, and the repository counted it."""
+    scene.run()
+    scene.github.repos[NAME].pulls[12] = ready(12)
+    held, lists = [False], scene.reader._page
+
+    async def then_held(repo: store.Repo, cursor: str | None) -> Any:
+        answer = await lists(repo, cursor)
+        held[0] = True  # the installation's budget is used up with the list
+        return answer
+
+    monkeypatch.setattr(scene.reader, "_page", then_held)
+    monkeypatch.setattr(reader.Budget, "admits", lambda self, repo, now: not (held[0] and repo == NAME))
+    scene.run(300)
+    assert scene.asked() == [("reconcile", "app", None)]
+    waiting = scene.reader.waiting[scene.world.repo(NAME).id]
+    assert (waiting.numbers, waiting.again) == ({12}, False)
+    assert waiting.mark is not None
+    assert scene.world.one("SELECT count(*) FROM hub.covered_pull WHERE number = 12") == (0,)
+    # GitHub's delivery of the close, with exactly the `updated_at` of the list's node
+    at = answered_second(scene, 12)
+    node = reader.from_list(waiting.nodes[12])
+    assert node is not None
+    assert (node.state, node.updated_at) == ("open", datetime.fromtimestamp(at, UTC))
+    delivered(scene, "closed", number=12, at=at, state="closed", closed=at)
+    (turn,) = scene.world.pull(12, "generation")
+    assert turn > waiting.mark  # written after the list was asked for
+    # the budget admits the installation again, and the full read fails
+    held[0] = False
+    broken_reads(scene, 12)
+    scene.run(5)
+    assert scene.asked() == []  # the double keeps no read it answers broken
+    assert scene.world.pull(12, "state, generation, due_at, updated_at") == (
+        *("closed", turn),
+        *(None, datetime.fromtimestamp(at, UTC)),
+    )
+    assert scene.world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open'") == (1,)  # number 11 alone
+    assert (scene.reader.waiting, scene.reader.claims) == ({}, {})
+    assert dict(scene.world.countable())[NAME]  # complete: every pull request of the list is stored
+    # a fresh comparison is arranged: the repository is due at once, whatever its lane
+    assert scene.lane()[1] <= 0
+    scene.reader.app = scene.app(scene.github.transport())
+    del scene.github.repos[NAME].pulls[12]  # as GitHub has it since the close
+    scene.run(5)
+    assert scene.asked() == [("reconcile", "app", None)]
+    assert scene.world.pull(12, "state, generation") == ("closed", turn)
+    assert scene.lane()[1] > 0
+    assert scene.reader.waiting == {}
 
 
 def test_a_reopened_pull_request_whose_read_fails_is_open_again(scene: Scene) -> None:

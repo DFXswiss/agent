@@ -327,7 +327,7 @@ class Scope:
         org_id: str,
         installed: Callable[[], frozenset[str] | None] | None = None,
         *,
-        reach: Callable[[], tuple[frozenset[str], bool] | None] | None = None,
+        reach: Callable[[], tuple[Any, ...] | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
     ) -> None:
@@ -335,7 +335,8 @@ class Scope:
         self._source = installed
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
-        same answer, whether it may lack those of a further installation."""
+        same answer, whether it may lack those of a further installation; a third value, where the source gives one, is
+        what the same answer said of each repository beside its name (`_ask`)."""
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
@@ -396,7 +397,10 @@ class Scope:
         beside its name (None: a source that says none, `_publish`); None for no answer."""
         if self._reach is not None:
             reached = self._reach()
-            return None if reached is None else (reached[0], reached[1], None)
+            if reached is None:
+                return None
+            # the one answer of the shared App carries the facts of its names (`DfxAppProvider.reach_answer`)
+            return reached[0], reached[1], reached[2] if len(reached) > 2 else None
         whole = getattr(self._source, "answer", None)
         if whole is not None:  # the names with their facts, of one ask (`InstalledRepositories.answer`)
             answered = whole()
@@ -824,15 +828,16 @@ class _Process:
     scope: Scope | None = None
 
 
-def _provider_reach() -> tuple[frozenset[str], bool] | None:
+def _provider_reach() -> tuple[Any, ...] | None:
     """What the installations of the one App of DFX Agent reach for the organization, as GitHub reports it to the
-    process's provider, and whether that may lack the repositories of a further one (`DfxAppProvider.reach`); None while
-    the key has not arrived from the secrets socket or GitHub gives no answer (the scope stays unknown or keeps its
-    last answer)."""
+    process's provider, whether that may lack the repositories of a further one, and GitHub's facts of exactly these
+    repositories, in one value of one ask (`DfxAppProvider.reach_answer`): the scope takes all of it or none
+    (`Scope._publish`). None while the key has not arrived from the secrets socket or GitHub gives no answer (the scope
+    stays unknown or keeps its last answer)."""
     from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
 
     provider = shared.current()
-    return None if provider is None else provider.reach()
+    return None if provider is None else provider.reach_answer()
 
 
 def _shared_reader(config: Any) -> bool:

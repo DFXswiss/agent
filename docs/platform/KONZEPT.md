@@ -5211,6 +5211,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ab RA-05 entscheidet der Hub über Git-Transport, GitHub-Operationen der Aufgaben und deren Tokens, mit RA-06 folgen seine eigenen Ausführer, mit RA-07 die Lese-Routen, mit RA-09 die Deploy-Ziele, RA-11 begrenzt die weiten Tokens, und mit RA-12 stellt kein Gerät mehr selbst Tokens der App aus
 - Regel / Stelle: [E-105](#e-105) Events in under one second
   - Gebauter Stand heute (`develop` 1a6cb8b0): Many pages of the web client read the hub again by an interval of 1 second to 5 minutes, some beside a live frame and some without one, and several jobs of the hub move a state the user sees by an interval, among them `webhooks.relay` and `pulls.read` with a pass every second.
+    Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.

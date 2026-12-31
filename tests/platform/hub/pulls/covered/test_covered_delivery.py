@@ -93,7 +93,7 @@ def test_an_edited_and_a_closed_pull_request(covered: World) -> None:
     opened(covered, at=2100, title="Add another thing")  # nothing a list shows changed
     assert covered.pull(12, "changed_at") == changed
     opened(covered, at=1500, title="An older delivery that came late")
-    assert covered.pull(12, "title, generation") == ("Add another thing", 3)  # each delivery that wrote counted up
+    assert covered.pull(12, "title, generation") == ("Add another thing", 3)  # each delivery that wrote took a turn
     hand(
         covered,
         "pull_request",
@@ -104,7 +104,7 @@ def test_an_edited_and_a_closed_pull_request(covered: World) -> None:
     # one the hub does not hold is kept as ended: its first full read may be on its way with an older answer, which
     # finds this row then and writes nothing (`store.write_read`)
     hand(covered, "pull_request", gh.pull_request(github(), pull(13, state="closed", closed=3000), "closed", 3000))
-    assert covered.pull(13, "state, due_at, generation") == ("closed", None, 1)
+    assert covered.pull(13, "state, due_at, generation") == ("closed", None, 5)  # one order across all of them
 
 
 def test_a_new_head_has_no_check_and_no_merge_state_yet(covered: World) -> None:
