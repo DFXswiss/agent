@@ -496,28 +496,38 @@ class Reader:
                 counting_base = derive.counting_base(repo.branches, default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
-                key, row = Key.pull(repo.id, listed.number), stored.get(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
-                differs = listed.number in outdated or _differs(row, listed, counting_base, models, records=records)
-                if differs or self._superseded(key, row):
-                    queued.add(key)
-                    if not self.queue.enqueue(key, "reconcile", delay=self.found_wait):
-                        self.superseding.pop(key, None)  # the queue is full: the next reconciliation orders it again
+                if (
+                    listed.number in outdated
+                    or _differs(stored.get(listed.number), listed, counting_base, models, records=records)
+                    or self._superseded(Key.pull(repo.id, listed.number), stored.get(listed.number))
+                ):
+                    queued.add(Key.pull(repo.id, listed.number))
+                    self._order(Key.pull(repo.id, listed.number))
             if page.cursor is None:
                 break
             cursor = page.cursor
-        for number, kept in stored.items():
-            if kept.state == "open" and number not in seen:
+        for number, row in stored.items():
+            if row.state == "open" and number not in seen:
                 queued.add(Key.pull(repo.id, number))
-                self.queue.enqueue(Key.pull(repo.id, number), "reconcile", delay=self.found_wait)
-        for ended in [key for key in self.superseding if key.repo_id == repo.id and key.number not in seen]:
-            del self.superseding[ended]
+                self._order(Key.pull(repo.id, number))
+        self._forget_ended(repo.id, seen)
         # every page is answered: complete now, or once every pull request queued here is written (`_written`)
         if queued:
             self.reconciling[repo.id] = Reconciling(now, queued)
         else:
             self._complete(context, repo, now)
         return changed
+
+    def _order(self, key: Key) -> None:
+        """Queue the read of a pull request the reconciliation found."""
+        if not self.queue.enqueue(key, "reconcile", delay=self.found_wait):
+            self.superseding.pop(key, None)  # the queue is full: the next reconciliation orders it again
+
+    def _forget_ended(self, repo_id: UUID, seen: set[int]) -> None:
+        """Drop what `superseding` holds of the repository's pull requests that are no longer open (not `seen`)."""
+        for key in [key for key in self.superseding if key.repo_id == repo_id and key.number not in seen]:
+            del self.superseding[key]
 
     def _superseded(self, key: Key, stored: store.Stored | None) -> bool:
         """Whether the stored red CI of a pull request may be out of date (`Stored.superseded_by`) by a run this reader
