@@ -120,11 +120,25 @@ def test_a_line_that_is_not_one_readable_record_stays_out(becomes: str, columns:
     ],
 )
 def test_a_line_nobody_can_read_names_the_row_whose_name_is_in_it(line: str) -> None:
-    """Else the list would get a second line for the row."""
+    """Else the list would get a second line for the row. Nobody renewed it, so it is no newer one."""
     text = f"endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n{line}\n"
-    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
-    carried = carry(text, [new], entries=True)
-    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /b",), ())
+    for was, entries in (("GET /b,0,0,", True), ("GET /b,0,0,", False), ("GET /b,8,w,", True)):
+        new = Change("response-times", "GET /b", was, "GET /b,7,y,")
+        carried = carry(text, [new], entries=entries)
+        assert (carried.text, carried.newer, carried.refused, carried.unreadable) == (text, (), (), (new,))
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_a_readable_line_of_the_row_counts_before_one_nobody_can_read(first: bool) -> None:
+    renewed, odd = "GET /b,9,x,", '"GET /b,9,x,'
+    lines = [renewed, odd] if first else [odd, renewed]
+    text = "\n".join(["endpoint,duration_ms,measured_at,ignored_until", *lines, ""])
+    later = Change("response-times", "GET /b", "GET /b,8,w,", "GET /b,7,y,")
+    carried = carry(text, [later], entries=True)
+    assert (carried.text, carried.newer, carried.unreadable) == (text, ("GET /b",), ())
+    same = Change("response-times", "GET /b", renewed, "GET /b,7,y,")
+    carried = carry(text, [same], entries=True)
+    assert (carried.text, carried.newer, carried.unreadable) == (text.replace(f"\n{renewed}", "\nGET /b,7,y,"), (), ())
 
 
 def test_a_readable_line_names_only_the_row_of_its_first_field() -> None:

@@ -32,7 +32,8 @@ from agent_hub.measuring.store import Change
 
 ROLE, OPERATION = "coordinator", "measuring.results"
 NOTHING_CHANGED = "nothing_changed"
-"""The code of a run whose rows all stand on develop already or do not fit there: there is nothing to propose."""
+"""The code of a run with nothing to propose: each of its rows is newer on develop, stands there in a line nobody can
+read, does not fit there, or came back without a sound new line (`agent_hub.measuring.publish.sound`)."""
 
 
 class NotWritten(Exception):
@@ -72,9 +73,9 @@ class Written:
     number: int
 
 
-Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change]], tuple[str, str]]
-"""Makes the title and the text of the pull request from the rows of each file that are newer on develop, and from the
-changes no list takes (`rows.Carried.refused`)."""
+Text = Callable[[Mapping[str, tuple[str, ...]], Sequence[Change], Sequence[Change]], tuple[str, str]]
+"""Makes the title and the text of the pull request from the rows of each file that are newer on develop, from the
+changes no list takes (`rows.Carried.refused`) and from those a line nobody can read holds back (`unreadable`)."""
 
 
 @dataclass(frozen=True)
@@ -146,12 +147,13 @@ class Repository:
 
     def write(self, standing: Standing, changes: Mapping[str, Sequence[Change]], proposal: Proposal) -> Written:
         """Write the commit and the pull request with the changed lines of each file (module docstring)."""
-        texts, newer, refused = self._carried(standing.base, changes)
-        if sum(map(len, newer.values())) + len(refused) == sum(map(len, changes.values())):
+        texts, newer, refused, unreadable = self._carried(standing.base, changes)
+        out = sum(map(len, newer.values())) + len(refused) + len(unreadable)
+        if out == sum(map(len, changes.values())):
             raise NotWritten(NOTHING_CHANGED)
         files = [{"path": path, "mode": "100644", "type": "blob", "content": text} for path, text in texts.items()]
         tree = str(self._ask("tree", "POST", "git/trees", json={"base_tree": standing.base, "tree": files})["sha"])
-        title, body = proposal.text(newer, refused)
+        title, body = proposal.text(newer, refused, unreadable)
         commit = self._commit(standing, tree, proposal, body)
         if proposal.refreshes is not None:
             self.finish(proposal.refreshes, commit, title, body)
@@ -174,17 +176,19 @@ class Repository:
 
     def _carried(
         self, base: str, changes: Mapping[str, Sequence[Change]]
-    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change]]:
-        """The text of each file with its changed lines on this head of develop, the rows that are newer there, and the
-        changes a file does not take."""
+    ) -> tuple[dict[str, str], dict[str, tuple[str, ...]], list[Change], list[Change]]:
+        """The text of each file with its changed lines on this head of develop, the rows that are newer there, the
+        changes a file does not take, and those a line nobody can read holds back."""
         texts, newer = {}, {}
         refused: list[Change] = []
+        unreadable: list[Change] = []
         for path, lines in changes.items():
             held, entries = self._list(path, base)
             carried = carry(held, lines, entries=entries)
             texts[path], newer[path] = carried.text, carried.newer
             refused += carried.refused
-        return texts, newer, refused
+            unreadable += carried.unreadable
+        return texts, newer, refused, unreadable
 
     def _move(self, commit: str) -> None:
         """Move the branch forward to the commit, never by force."""

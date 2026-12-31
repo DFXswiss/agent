@@ -299,7 +299,7 @@ def test_a_row_the_list_does_not_take_is_not_finished_and_not_entered() -> None:
         (TIME, name, "pass", 11.0, took(name, "0", "0"), took(name, AT, "11.0"), True, *[None] * 7)
         for name in ("GET /in", "GET /out")
     ]
-    said = publish.facts(run, rows, 0, {(TIME, "GET /out"), (TIME, "GET /earlier")})
+    said = publish.facts(run, rows, 0, {(TIME, "GET /out"): "", (TIME, "GET /earlier"): ""})
     assert (said.fast, [row.entry for row in said.unfinished]) == (1, ["GET /out", "GET /earlier"])
     body = text.body(said, []).split("\n")
     for line in (
@@ -328,6 +328,62 @@ def test_a_new_row_with_a_higher_maximum_or_none_stays_out_and_is_not_finished(s
     assert "- Endpoints and pages: 1 within 100 ms, 0 over 100 ms" in body
     assert {"**Not finished: 2**", "| `GET /none` |", "| `GET /out` |"} <= set(body)
     assert not any("Newer on develop" in line for line in body)
+
+
+def torn(line: str) -> str:
+    """The line with a quote nobody closed, which no program reads as one record."""
+    return f'"{line}'
+
+
+def test_a_row_a_line_nobody_can_read_holds_back_is_not_finished_and_says_why(scene: Scene) -> None:
+    """Its line on develop needs repair, and a reader learns so. Nobody renewed it, and it is not counted."""
+    lists_now = files(red="pass", green="fail")
+    lists_now[TESTS] = lists_now[TESTS].replace(ran("red", OLD, "pass"), torn(ran("red", OLD, "pass")))
+    scene.github.develop(lists_now)
+    scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    held, green = torn(ran("red", OLD, "pass")), ran("green", AT, "pass")
+    assert scene.github.branch().files[TESTS] == f"{RUNS}{held}\n{green}\n"
+    body = scene.body()
+    assert {
+        "- Test runs: 1 green, 0 red",
+        "**Not finished: 1**",
+        "| Row | Why |",
+        f"| `red` | {text.UNREADABLE} |",
+    } <= set(body)
+    assert not any("Newer on develop" in line or "From good to bad" in line for line in body)
+
+
+@pytest.mark.parametrize("open_rows", [[], ["red"]])
+def test_a_row_of_an_earlier_run_such_a_line_holds_back_is_not_finished_either(
+    scene: Scene, open_rows: list[str]
+) -> None:
+    """Whether the newest run had the row and did not finish it, or did not have it at all."""
+    scene.run(result("red", "fail", "pass"))
+    assert scene.publish() == 1
+    lists_now = files(red="pass", green="fail")
+    lists_now[TESTS] = lists_now[TESTS].replace(ran("red", OLD, "pass"), torn(ran("red", OLD, "pass")))
+    scene.github.develop(lists_now)
+    scene.run(result("green", "pass", "fail"), open_rows=open_rows)
+    assert scene.publish() == 1
+    body = scene.body()
+    assert {"**Not finished: 1**", f"| `red` | {text.UNREADABLE} |"} <= set(body)
+    assert "- Rows of earlier runs in this pull request that this run did not renew: 0" in body
+    assert not any("Newer on develop" in line for line in body)
+
+
+@pytest.mark.parametrize("case", ["unreadable", "unsound"])
+def test_a_run_none_of_whose_lines_can_be_entered_has_nothing_to_propose(scene: Scene, case: str) -> None:
+    """Each line of develop needs repair, or none the VM brought says what it measured."""
+    if case == "unreadable":
+        scene.github.develop({**files(), TESTS: f"{RUNS}{torn(ran('red', OLD, 'pass'))}\n"})
+        run = scene.run(result("red", "fail", "pass"))
+    else:
+        was, becomes = ran("red", OLD, "pass"), ran("red", AT, "pass")
+        run = scene.run((store.Report(TEST, "red", "a line", "fail"), was, becomes))
+    assert scene.publish() == 1
+    assert scene.state(run) == ("failed", writer.NOTHING_CHANGED, None, None)
+    assert scene.github.pulls == []
 
 
 def test_a_line_that_changes_a_maximum_stays_out_and_its_row_is_not_finished(scene: Scene) -> None:

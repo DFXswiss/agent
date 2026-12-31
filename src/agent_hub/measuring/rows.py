@@ -6,8 +6,8 @@ meanwhile keeps the newer line, so the commit never takes back a result of devel
 In a list with entries beside it (ADR-3245) the file may have no line for a row because only an entry names it. Such a
 row comes with one that never ran as it was, and gets its line at its place. If develop removed the row meanwhile, an
 entry says so and keeps it gone. A list without entries has a line for every row, so there the row has left the list.
-A line of develop that is not one readable record may be the line of any row whose name stands in it, so such a row
-gets no second one (`_names`).
+A line of develop that is not one readable record may be the line of any row whose name stands in it. Such a row gets no
+second one, and it is no newer one either: somebody has to repair the line (`Carried.unreadable`).
 The lines are content of the repository's scripts, taken over as they are.
 """
 
@@ -29,23 +29,27 @@ _APART = re.compile(r'[\s"\x00-\x1f\x7f-\x9f]+')
 
 @dataclass(frozen=True)
 class Carried:
-    """The text of the list with the changes, the entries whose line is another one by now, and the changes the list
-    does not take (`_fits`): those rows stay as they were."""
+    """The text of the list with the changes, the entries whose line is another one by now, the changes the list does
+    not take (`_fits`), and those of a row whose only line on develop nobody can read: these rows stay as they were."""
 
     text: str
     newer: tuple[str, ...]
     refused: tuple[Change, ...] = ()
+    unreadable: tuple[Change, ...] = ()
 
 
 def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
     """The list with the changes; `entries`: whether it has entries beside it (module docstring)."""
     lines = text.split("\n")
     places = {line: at for at, line in enumerate(lines)}
-    newer, refused, added = [], [], []
+    named, odd = _read(lines)
+    newer, refused, unreadable, added = [], [], [], []
     columns = len(_fields(lines[0]))
     for change in changes:
         at = places.get(change.was)
-        if at is None and not (entries and _never(change.was) and not _named(lines, change.entry)):
+        if at is None and change.entry not in named and _in(odd, change.entry):
+            unreadable.append(change)
+        elif at is None and (change.entry in named or not (entries and _never(change.was))):
             newer.append(change.entry)
         elif not _fits(change, columns, new=at is None):
             refused.append(change)
@@ -55,7 +59,7 @@ def carry(text: str, changes: Iterable[Change], *, entries: bool) -> Carried:
             lines[at] = change.becomes
     for change in added:
         _insert(lines, change, apart="\n\n" in text)
-    return Carried("\n".join(lines), tuple(newer), tuple(refused))
+    return Carried("\n".join(lines), tuple(newer), tuple(refused), tuple(unreadable))
 
 
 def _fields(line: str) -> tuple[str, ...]:
@@ -90,15 +94,23 @@ def _by_default(line: tuple[str, ...] | None, width: int, *, needed: bool) -> bo
     return _MAXIMUM.fullmatch(maximum) is not None and int(maximum) <= DEFAULT_MAXIMUM
 
 
-def _named(lines: Iterable[str], entry: str) -> bool:
-    return any(_names(line, entry) for line in lines)
+def _read(lines: Iterable[str]) -> tuple[set[str], list[str]]:
+    """The rows of the readable lines, by their first field, and the other lines as `_in` compares them."""
+    named, odd = set[str](), list[str]()
+    for line in lines:
+        found = lists.fields(line)
+        if found is None:
+            odd.append(_APART.sub("", line))
+        else:
+            named.add(found[0])
+    return named, odd
 
 
-def _names(line: str, entry: str) -> bool:
-    """Whether the line is the one of the row: by its first field, and in a line that is not one readable record by the
-    name anywhere in it. That may take another row for this one, which then waits; no row ever gets a second line."""
-    found = lists.fields(line)
-    return _APART.sub("", entry) in _APART.sub("", line) if found is None else found[0] == entry
+def _in(odd: Iterable[str], entry: str) -> bool:
+    """Whether a line that is not one readable record has the name in it. It may be the line of another row whose name
+    holds this one, and this row then waits as well: no row ever gets a second line."""
+    own = _APART.sub("", entry)
+    return any(own in line for line in odd)
 
 
 def _order(entry: str, name: str) -> tuple[str, str]:

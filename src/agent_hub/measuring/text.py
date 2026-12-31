@@ -26,12 +26,14 @@ WHY_ENTER = {
     rules.TOO_LATE: f"not entered within {rules.ENTERED_WITHIN // timedelta(hours=1)} hours after the start",
 }
 """The same for a row that was measured, by the reason of the job that enters it."""
+UNREADABLE = "a line of develop with this name in it cannot be read and needs repair"
+"""What the text says of a row such a line holds back (`agent_hub.measuring.rows`)."""
 
 
 @dataclass(frozen=True)
 class Row:
     """A row of the run. `value` is what the text shows of it: the duration of an endpoint, why the hub ended the wait
-    for its VM (`WHY`, `WHY_ENTER`), else nothing."""
+    for its VM (`WHY`, `WHY_ENTER`) or entered no line (`UNREADABLE`), else nothing."""
 
     entry: str
     value: str = ""

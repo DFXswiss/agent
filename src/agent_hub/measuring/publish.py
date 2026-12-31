@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -261,23 +261,27 @@ def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
 
-def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collection[Entry] = ()) -> text.Facts:
+def facts(
+    run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Mapping[Entry, str] | None = None
+) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
     it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
     production back (`returned`) holds that one, and any other one it did not enter was not finished. Before the run a
     row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
     line decides where the list holds this run already, or a newer one. The rows of `refused`, whose line the list did
-    not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request."""
-    good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
+    not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request; it holds
+    what the text says of each, or nothing."""
+    out = refused or {}
+    good:dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
     for name, entry, verdict, milliseconds, was, becomes, entered, why, *held in rows:
         develop = _develop(entry, held)
         change = None if was is None else store.Change(name, entry, was, becomes)
         if change is not None and (
-            (name, entry) in refused or not sound(change, verdict, milliseconds, develop, run.created_at)
+            (name, entry) in out or not sound(change, verdict, milliseconds, develop, run.created_at)
         ):
-            unfinished.append(text.Row(entry))
+            unfinished.append(text.Row(entry, out.get((name, entry), "")))
             continue
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
@@ -286,7 +290,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
-                unfinished.append(text.Row(entry, reasons.get(why, "")))
+                unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
         now = lists.row_of(name, becomes)
         if _good(now):  # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
@@ -297,7 +301,7 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
         if _good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
             worse.append(row)
     own = {(name, entry) for name, entry, *_ in rows}
-    unfinished += [text.Row(entry) for name, entry in sorted(set(refused) - own)]
+    unfinished += [text.Row(one[1], out[one]) for one in sorted(set(out) - own)]
     return text.Facts(
         head=run.head,
         started_at=run.created_at,
@@ -361,9 +365,12 @@ def _write(
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
-    def words(newer: Mapping[str, tuple[str, ...]], refused: Sequence[store.Change]) -> tuple[str, str]:
-        out = {(one.list, one.entry) for one in refused}
-        said = facts(run, rows, len(earlier - out), out)
+    def words(
+        newer: Mapping[str, tuple[str, ...]], refused: Sequence[store.Change], unreadable: Sequence[store.Change]
+    ) -> tuple[str, str]:
+        out = {(one.list, one.entry): "" for one in refused}
+        out |= {(one.list, one.entry): text.UNREADABLE for one in unreadable}
+        said = facts(run, rows, len(earlier.difference(out)), out)
         return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
     proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes)
