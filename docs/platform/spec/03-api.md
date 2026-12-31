@@ -2133,7 +2133,8 @@ away or its instance could not be confirmed gone, which keeps the VM stopped wit
 failed because the network boundary did not hold; the runner's own alert
 `agent-runner-vm-start-failed` fires on the starts that failed), sessions whose work VM or test VM the hub placed on
 the device, where it started, and whose source gave it up (`hub.work_placement` `cancelled` with the reason `stopped`
-after `started_at`) while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM
+after `started_at`) while a `workvm.request` or `test.run` of the session ran, made at most two hours before that
+start, that failed `workvm_unavailable` (the VM
 ran and never answered its session; it counts for the device the VM was placed on, since the rows cannot tell a device
 that does not answer from a stream the hub admitted too late, and when every device counts that way none is left out),
 and sessions that ended `failed` with `model_access_unavailable`
