@@ -1096,7 +1096,7 @@ def test_a_delivery_the_hub_asks_to_report_again_comes_again_and_the_job_is_done
 
 
 def test_a_hub_that_never_takes_a_delivery_fails() -> None:
-    crew, work, _order_, notice = _offered()
+    crew, work, _order, notice = _offered()
     crew.hub.answers = [BUSY] * (TRIES + 1)
     crew.take(crew.sessions["s"].device, notice)
     crew.driver.run(AGAIN * (TRIES + 2), lambda: False)
@@ -1119,7 +1119,7 @@ def test_a_hub_that_never_takes_a_delivery_fails() -> None:
 def test_only_a_404_for_a_job_the_hub_no_longer_has_for_the_session_is_right(
     status: int, kept: bool, newest: str, refused: bool
 ) -> None:
-    crew, work, _order_, notice = _offered()
+    crew, work, _order, notice = _offered()
     crew.hub.answers = [BUSY, httpx.Response(status, json={"error": "x"})]
     crew.take(crew.sessions["s"].device, notice)
     if not kept:
@@ -1132,7 +1132,7 @@ def test_only_a_404_for_a_job_the_hub_no_longer_has_for_the_session_is_right(
 
 
 def test_a_job_the_hub_took_back_before_it_took_the_report_is_not_done() -> None:
-    crew, work, _order_, notice = _offered()
+    crew, work, _order, notice = _offered()
     crew.hub.answers = [BUSY]
     crew.take(crew.sessions["s"].device, notice)
     crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number)]

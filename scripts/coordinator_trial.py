@@ -75,7 +75,7 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         disturbances.begin(options.profile, crew)
         process.start_jobs()
         driver.every(crew.times.sample, "sample", crew.sample, crew.times.sample)
-        limit = ready + options.minutes * 60
+        limit: float = ready + options.minutes * 60
 
         def cut() -> bool:
             return time.perf_counter() > limit
