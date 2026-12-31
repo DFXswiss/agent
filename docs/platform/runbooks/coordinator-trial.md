@@ -12,8 +12,8 @@ Who is needed:
 
 Three values are written down for every stage and used by every command and query below:
 
-- `<start>`: the time before the first task of the stage is created, at least one hour after the last start of the hub.
-- `<end>`: at least two minutes after the stage ended (section 2), so that the hub's last file holds everything; at a stop the time just before step 1 of section 9.
+- `<start>`: the time before the first task of the stage is created, at least ten minutes after the last start of the hub.
+- `<end>`: at least two minutes after the stage ended (section 2) and at least ten minutes after the last start of the hub, so that the hub's last file holds everything; at a stop the time just before step 1 of section 9.
 - `<range>`: the time from `<start>` to `<end>`, for example `26h`.
 
 ## 1. Check the preconditions
@@ -28,8 +28,15 @@ Precondition 8 is made once, before the first stage and before the small task of
 5. The way back works: one small task gets the mode as in stage 1, opens one pull request, loses the mode again by the steps of section 9, and its session leads on.
 6. Every query of sections 6.1, 6.2 and 7.4 returns values for the week before.
    The queries of section 6.3 return values for the hours of precondition 5, because the hub counts no pass while no task has the mode.
-   The limits of section 6.1 hold for a period without a start of the hub; where they never hold, nothing can be measured.
-7. No other trial and no known disturbance of GitHub or the platform runs, and the hub is not released or restarted from one hour before `<start>` until `<end>`.
+   The limits of section 6.1 hold for the week before or an earlier one; where they never hold, nothing can be measured.
+   How often the monitoring collects the hub's file is not known from this repository and is checked here, in an hour without a start of the hub:
+   the collection interval in seconds is 3600 divided by the answer of `count_over_time(agent_hub_textfile_timestamp_seconds[1h])`.
+   Where the greatest age of the file stays above 90 seconds although the hub is healthy, the person with access to the monitoring raises that limit to the collection interval plus 60 seconds.
+   They write the new limit down before `<start>`; it holds for the stage and for the earlier week, and it is never changed while a stage runs.
+   With an interval of 60 seconds or more a file can be replaced before it was collected, and its longest request with it: then section 6.2 cannot be measured.
+7. No other trial and no known disturbance of GitHub or the platform runs.
+   Releases of the hub go on during a stage, because a coordinator that survives them is part of what the trial shows; section 6.1 judges each start.
+   A release whose migration is expected to keep the hub stopped for longer than section 6.1 allows is made before `<start>` or after `<end>`.
 8. The usual change from one week to the next is known.
    The three newest whole weeks without hours of a trial (section 7) form two pairs: the newest with the second, the second with the third.
    The comparisons of section 7 are made for both pairs, with a `<range>` of `7d`.
@@ -68,7 +75,8 @@ Each stage holds every entry at least once, in the group with the mode and in th
 Every task opens at least one pull request in a core repository, because the figures count only those and the setting of stage 3 enrols a task only through one.
 Findings, conflicts and red checks are never made on purpose in production.
 Where a group saw none by the end of the stage, one more pair of tasks joins it, and the stage goes on until that pair ended too.
-Disturbances that would harm others, such as GitHub out of reach or a restart of the hub, belong to the test VM alone.
+Disturbances that would harm others, such as GitHub out of reach or a restart of the hub, are never made for the trial: they belong to the test VM alone.
+A release that is due anyway is made as usual; where a stage saw none, the result says so, because it then does not show that the coordinator survives a release.
 
 ## 3. The comparison group
 
@@ -209,6 +217,18 @@ It never counts as 0 and never as passed.
 - `outside` of an entry of `tasks` above 0 means that pull requests older than the period were left out, so `<start>` was written down too late and is corrected.
 - An answer with `state` `computing` or `failed` is no result; the command is run again.
 
+### 5.6 After each start of the hub
+
+The figures of section 5.3 are read twice after each start of section 6.1, beside the hourly reads:
+
+1. 10 to 30 minutes after it: `compare.doubled.mode.count` and `compare.skipped.mode.count` are 0.
+2. 2 hours and 15 minutes after it: `compare.lost.mode.count` is 0 as well, and the other two still are.
+   A job counts as lost only 2 hours after it was given, so the first look cannot show one that the start lost.
+   When every pull request of the stage ended before that, the read at `<end>` takes its place, because a job is lost only while its pull request is open.
+
+A count above 0 fails its criterion as at any other time; the entry in `items` with its time is written down beside the start, so that its cause can be found.
+A figure without a number goes by section 5.5.
+
 ## 6. The hub itself
 
 The metrics are described in [08-monitoring.md](../spec/08-monitoring.md).
@@ -216,24 +236,73 @@ The queries run in Prometheus or in Grafana's view "Explore", as an instant quer
 No query compares with a limit by itself, because an empty answer would then look the same for a healthy hub and for missing data.
 An empty answer to any query is therefore "not measured", and the criterion is not met.
 
-### 6.1 The samples are unbroken
+### 6.1 The samples are unbroken, and each start of the hub is known
 
 The hub writes its metrics into a file every minute, and `agent_hub_textfile_timestamp_seconds` is the time of that file.
+Everything below holds for the period of a stage and in the same way for each earlier period of section 7.4 and of precondition 8, at its own end.
+Where one point does not hold, the values of this section and of section 7.4 are not measured for that period, and their criteria are not met.
+
+**The starts.** The first query is read as a graph over the period, in parts of at most one day with a step of 15 seconds; the other two are instant queries.
+
+```text
+max(agent_hub_starts{window="1h"})
+sum_over_time(clamp_min(max(agent_hub_starts{window="1h"}) - max(agent_hub_starts{window="1h"} offset 15s), 0)[<range>:15s])
+sum_over_time(clamp_min(max(agent_hub_starts{window="24h"}) - max(agent_hub_starts{window="24h"} offset 15s), 0)[<range>:15s])
+```
+
+- Each rise of the graph is a start of the hub, a rise by two is two starts; the moment of the rise is the first complete file after it.
+- The other two queries count the rises.
+  Each can miss a start that comes in the same file in which an older one leaves its window, so the larger of the two has to be the number of starts in the list.
+- Each start is written down with its time and the commit that `/v1/health` names after it, and is compared with the releases of the hub to production, as the operator who made them recorded them.
+  For an earlier period the commit comes from that record too.
+  A release that turned red and took its way back can explain two starts.
+- A start without a release or another named cause is a finding.
+  It is explained before the stage counts; until then the stage has not passed.
+  The log line `hub.start` of that start says with `clean` whether the process before it stopped in order, and `oom_kill` whether memory ran out.
+- For an earlier period a start that nobody can explain means that the next earlier week is taken.
+
+**The gap around each start.** One minute after each rise, as an instant query, in seconds:
+
+```text
+max_over_time((max(agent_hub_textfile_timestamp_seconds) - max(agent_hub_textfile_timestamp_seconds offset 15s))[2m:15s])
+```
+
+- The answer is the time from the last file before the start to the first complete one after it, and all of it counts as unmeasured.
+  Two starts with one rise have one gap; a gap over the edge of the period counts whole.
+- Each gap is at most 180 seconds.
+  At a stop the last file is up to 60 seconds old, the hub takes up to about 10 seconds to end, and the new one writes its first file 30 to 40 seconds after its jobs began.
+  That is just under two minutes, and the third one is left for the change of the version, a short migration and the start itself.
+  A longer gap is no usual release.
+- All gaps together are at most 1 per cent of the seconds in `<range>`, judged at `<end>`.
+  This is an assumption with a reason: were 1 per cent of the requests missing, they would have to be 11 times as slow as the others on average to hide a rise of 10 per cent in section 7.4.
+  In a stage of one day it leaves room for four gaps of full length; a stage with one such gap has to last at least five hours.
+
+**The rest of the time.**
 
 ```text
 count_over_time(max(agent_hub_textfile_timestamp_seconds)[<range>:15s])
 max_over_time((time() - max(agent_hub_textfile_timestamp_seconds))[<range>:15s])
-max_over_time(max(agent_hub_starts{window="1h"})[<range>:15s])
 sum(increase(agent_hub_timing_failures_total[<range>]))
 ```
 
 - The first value is at least four times the number of minutes in `<range>`, less one.
-- The second one, the greatest age of the file in seconds, is at most 90.
-- The third one is 0: a start of the hub is a gap, because what the hub measured since its last file is lost with the old process.
-  It counts the starts of the hour before each moment, so a start in the hour before the period makes it 1 as well.
-- The fourth one, the failures of the hub's own measurement, is 0.
-- Where one of them does not hold, the values of this section and of section 7.4 are not measured for that period, and their criteria are not met.
-- An earlier period of section 7.4 or of precondition 8 is checked with the same four queries, at its own end.
+  Fewer are allowed only where the missing samples lie in the gap of a listed start, as the graph of `max(agent_hub_textfile_timestamp_seconds)` shows; at most 12 per gap.
+- The second one, the greatest age of the file in seconds, is at most 90, or the limit written down in precondition 6.
+  Where it is higher, the graph of `time() - max(agent_hub_textfile_timestamp_seconds)`, read like the one of the starts, shows when: each time above the limit has to lie in the gap of a listed start.
+  A gap without a start fails, however short it is.
+- The third one, the failures of the hub's own measurement, is 0.
+
+**What the counting queries miss at a start.** The counters of the hub begin at 0 with each start.
+
+- `increase` adds up the parts before and after a start, because it takes a smaller value for a new beginning; the queries therefore form `increase` first and the sum after it.
+- What the old process counted after its last file is missing: at most the time from that file to its end, about a minute.
+  Nothing is missing after the start, because the first file of the new process holds everything since its beginning.
+  A pass that ran at the stop is not counted at all.
+- `increase` does not see a start when the first value after it is not smaller than the last one before it; then it counts too little, also of the requests or passes over a limit.
+  That can happen to an endpoint that is seldom called; the query of the longest request does not depend on it and judges such an endpoint too.
+- For the passes it can happen when a start comes less than 10 minutes after the start before it, or less than 10 minutes after the first task got the mode.
+  The passes of that time are then read from the log lines `coordinator.sweep pass seconds=`; where nobody can read them, "No pass over its minute" is not met.
+- Where the production logs can be read, the lines `hub.request` of each gap show what the queries miss, and a request over its maximum in them fails the criterion too.
 
 ### 6.2 No endpoint over its maximum
 
@@ -271,7 +340,7 @@ Each value of the stage is compared with the same hours of an earlier week, `<sh
 - `<shift>` is a number of whole weeks, for example `7d` or `14d`: the smallest one for which the period from `<start - shift>` to `<end - shift>` holds no hour of a trial and ends before `<start>`.
   A stage longer than 7 days therefore has a `<shift>` of at least 14 days and never overlaps itself.
 - Hours of a trial are those from `<start>` of a stage, passed or not, or from the start of the small task of precondition 5, until the last step of section 9 for it.
-- For section 7.4 the earlier period needs unbroken samples as well (section 6.1); where the week of `<shift>` has a gap, the next earlier one that fulfils both conditions is taken for that section.
+- For section 7.4 the earlier period has to fulfil section 6.1 as well, with its own starts and gaps; where the week of `<shift>` does not, the next earlier one that fulfils both conditions is taken for that section.
 - `<shift>` is written down before the first value is compared and not changed afterwards.
 - A value fails when it is more than 1.10 times the older one, or when one of the two could not be measured.
 
@@ -346,7 +415,7 @@ sort_desc(
 - The last query stands on several lines and is one query.
 - A route is compared when it has at least 100 requests in each of the two periods; the others are listed as not compared, and section 6.2 still judges them.
 - A route above 1.10 fails.
-  The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests and unbroken samples in each week of both pairs: then this change is usual for it.
+  The only excuse is that its value was at least as high in both pairs of weeks of precondition 8, with at least 100 requests in each week of both pairs, each of which fulfils section 6.1: then this change is usual for it.
 
 ## 8. Limits of these reads
 
@@ -354,7 +423,9 @@ sort_desc(
 - The log lines `hub.request` and `coordinator.sweep pass seconds=` hold the same numbers one by one.
   An agent reads them only where the production logs are open to its workgroup and task.
 - This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
-- `increase()` misses the first value of a new counter: the first request of a route shows only in the query of the longest request, and the first pass after a start of the hub can be missed.
+- `increase()` misses the first value of a new counter: the first request of a route the monitoring did not know before shows only in the query of the longest request.
+  What it misses at a start of the hub stands in section 6.1.
+- The result of a stage holds for the commits that ran in it, which the list of the starts names.
 - A long poll holds its answer on purpose and is measured to that answer, so no query here judges it.
 - A statement of a background job belongs to no endpoint and has no maximum of its own here; the coordinator's job is judged by its passes.
 - The figures count only pull requests of the core repositories; those of other repositories are looked at on GitHub, and what was found is written down.
