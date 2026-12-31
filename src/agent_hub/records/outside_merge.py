@@ -46,7 +46,8 @@ the one merge executor carries it out.
    `requests.enqueue_automatic` refuses as well; it keeps `release_base` only once no rule a person waits for is open,
    `open_to_a_person`), the
    hub's newest read names the build's base (`base_refusal`: a pull request retargeted after its build, also to a
-   release base, is held `base_moved` or `release_base`) and the assessment passes, the merge executor is asked once per
+   release base, is held `base_moved` or `release_base`), the assessment passes and no link of the pull request is set
+   `off` (`requests.OUTSIDE_OFF`; else `opt_out`, `OPT_OUT`), the merge executor is asked once per
    head (`requests.enqueue_automatic`, origin `requests.OUTSIDE`, `ASKED`); else the row keeps why (`HOLD`,
    `held:<reason>`, `named`) until its next build. The first page of the pull request's records shows that hold and who
    can merge it (`merger`: the first open condition does not say that, so the base, an earlier ask and every condition
@@ -174,7 +175,9 @@ BUILD_DUE: LiteralString = (
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND (p.facts ->> 'checks') = 'success' AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
-    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
+    " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at"
+    " OR (COALESCE(p.merge_failure, '') = 'held:opt_out' AND NOT " + requests.OUTSIDE_OFF + ")"
+    " OR (p.merge_built_at < %(stale)s AND COALESCE(p.merge_failure, '') <> 'held:opt_out'"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
     " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked')"
@@ -197,7 +200,9 @@ row's head that is held for good (`HELD_FOR_GOOD`: a release base, a merge only 
 the profile's path or a head asked before), or whose head is asked and not held while its request lives (`LIVE`), is not
 rebuilt for its age, only once the row changed (the review findings of #2558 and #2665). One held for an earlier pull
 request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
-person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a head without a change
+person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), one held for a link set `off`
+(`held:opt_out`) at once when no link is any more, whatever its age (`requests.OUTSIDE_OFF`), so a take-back waits for
+no timer, one held for a head without a change
 (`held:no_change_yet`) once the hub's read counts one, and one of no
 admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
 builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
@@ -235,22 +240,35 @@ ROW: LiteralString = (
     + personwaits.WAITS
     + ", p.merge_asked, "
     + owners.OUTSIDE
+    + ", "
+    + requests.OUTSIDE_OFF
     + " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
 Review 1 and Review 2 that decide for its head (`outside.BLOCKERS_1`; null without a record), and
 whether an earlier pull request its text names is open (`holds.OUTSIDE`), whether it comes from an admin
 (`admins.OUTSIDE`), whether it waits for a person (`personwaits.WAITS`), the head the merge
-executor was asked for and whether it comes from a person whose pull requests the hub merges at once
-(`owners.OUTSIDE`, `OWNED`)."""
+executor was asked for, whether it comes from a person whose pull requests the hub merges at once
+(`owners.OUTSIDE`, `OWNED`) and whether a link of it is set `off` (`requests.OUTSIDE_OFF`, `OFF`)."""
 OWNED = 17
 """The index of `owners.OUTSIDE` in a row of `ROW`."""
+OFF = 18
+"""The index of `requests.OUTSIDE_OFF` in a row of `ROW`."""
+OPT_OUT = "opt_out"
+"""The reason of a build that passes while a link of the pull request is set `off` (`_refusal`): the hub does not merge
+it until a person takes that back, a person still can. The executor asks the same again right before its write
+(`requests.PULL_OFF`)."""
 
 
 def _owned(row: Any) -> bool:
     """The row of `ROW` names a pull request of a person whose pull requests the hub merges at once; a shorter row (of
     a caller that reads no such column) names none."""
     return len(row) > OWNED and row[OWNED] is True
+
+
+def _off(row: Any) -> bool:
+    """The row of `ROW` names a pull request with a link set `off`; every caller reads the whole row."""
+    return row[OFF] is True
 
 
 CANDIDATES: LiteralString = (
@@ -295,7 +313,8 @@ def self_merge() -> bool:
 
 
 def conditions() -> Conditions:
-    """The conditions of an outside pull request's merge: none of a link (it has none), with `self_merge` while the hub
+    """The conditions of an outside pull request's merge: none a link asks for beside its `off` (`OPT_OUT`), with
+    `self_merge` while the hub
     merges every finished pull request of an admin by itself (`self_merge`) and `Conditions` names it."""
     if not self_merge() or "self_merge" not in Conditions.__dataclass_fields__:
         return Conditions()
@@ -395,14 +414,14 @@ def named(codes: tuple[str, ...]) -> str:
 
 def _left_to_a_person(row: Any, repo: str) -> bool:
     """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open: a release base of the
-    build or of the newest read, a head the hub asked for before, a pull request the assessment never lets the hub merge
-    unattended (no admin's or owner's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`.
-    The build is judged as of its own time, so its age says nothing; without its facts only the first two and the admin
-    or owner count. A file of the profile that did not read decides no pair of branches and no allowed base yet, but a
-    head of a fork, and a protected path of a pull request of no owner (`owners`), stay with a person whatever it
-    says."""
+    build or of the newest read, a head the hub asked for before, one with a link set `off` until a person takes that
+    back, a pull request the assessment never lets the hub merge unattended (no admin's or owner's, in no class, a pair
+    of branches off the profile's path) and one of `BY_A_PERSON`. The build is judged as of its own time, so its age
+    says nothing; without its facts only the first three and the admin or owner count. A file of the profile that did
+    not read decides no pair of branches and no allowed base yet, but a head of a fork, and a protected path of a pull
+    request of no owner (`owners`), stay with a person whatever it says."""
     read = row[10] if isinstance(row[10], Mapping) else {}
-    if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
+    if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")) or _off(row):
         return True
     fresh = (*row[:5], None, row[6], row[6], *row[8:])
     owned = _owned(row)
@@ -653,7 +672,7 @@ def _refusal(connection: Any, row: Any, now: datetime, scope: Any) -> str | None
         return moved
     assessment, codes = judged(found, repo, now)
     if assessment.verdict == "merge" and assessment.head_sha == head:
-        return None
+        return OPT_OUT if _off(found) else None
     return named(codes) if codes else _withheld(assessment)
 
 
