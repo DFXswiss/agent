@@ -73,6 +73,10 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
+| `agent_hub_start_undecided_seconds` | gauge | `kind` (`order`, `placement`: longest start without a decision, 4 min) |
+| `agent_hub_access_pending_due` | gauge | - (access decisions a drain would take now) |
+| `agent_hub_access_pending_oldest_seconds` | gauge | - (time since the newest request of the oldest of them) |
+| `agent_hub_access_pending_still_seconds` | gauge | - (how long decisions were due while none was closed) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -143,6 +147,11 @@ The alert rule `agent-hub-device-prompts-late` fires after a prompt waited longe
 device: the runner there is delayed, whatever the load of the machine. The two lines come from the memory of the
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
+
+The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the hub
+for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the worst
+of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for more
+than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
@@ -422,13 +431,14 @@ def render(
     starts: Sequence[str] = (),
     mirror: Sequence[str] = (),
     pushes: Sequence[str] = (),
+    decisions: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
     statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
     hub's own starts and memory events (`starts`, `agent_hub.health.restarts`), the figures of the mirror of
-    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) and the parts of the outbox pushes (`pushes`,
-    `agent_hub.outbox.parts`) at Unix time `wall`."""
+    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
+    `agent_hub.outbox.parts`) and the late decisions of starts and accesses (`decisions`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -457,6 +467,7 @@ def render(
         *github_counts,
         *mirror,
         *pushes,
+        *decisions,
         *_holds(holds),
         *starts,
     ]
@@ -499,8 +510,10 @@ def write(
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
+    from agent_hub.sessions import start_figures  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
 
     now = datetime.fromtimestamp(wall, UTC)
@@ -539,6 +552,10 @@ def write(
             starts=restarts.prom_lines(restarts.STATE, now),
             mirror=figures.lines(figures.measured(connection, now)),
             pushes=parts.PUSHES.lines(),
+            decisions=[
+                *start_figures.lines(start_figures.STATE, now),
+                *pending_figures.lines(connection, pending_figures.PROGRESS, now),
+            ],
         ),
     )
     timing.TIMINGS.written()

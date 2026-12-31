@@ -357,7 +357,12 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   *Amended 2026-12-31 by #4724: the step after the answer shared one queue and one worker with every other decision, and children waited 14 to 24 minutes behind them in production.
   The registration therefore decides the access of a child on another device in its own transaction again, as for one on its parent's device, and its first answer names that order.
   The job `sessions.first_start` (`agent_hub.sessions.first_start`) finds a placed child without an order at the hub's start and every five seconds, starts it and logs it as a defect; it also carries out the starts an older hub left open.
-  A child that waits without a device keeps its named reason and is decided where it is placed.*
+  A child that waits without a device keeps its named reason and is decided where it is placed.
+  The queue of the other decisions keeps up (`agent_hub.models.pending`): a drain reads its list once and decides each row at the version the row has when its turn comes, claimed so that no second drain decides it as well;
+  it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and it waits for no lock longer than 80 ms.
+  Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
+  The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
+  The hub's textfile names how long a start is without a decision and how long the queue closes nothing, and an alert fires on each (`08-monitoring.md` section 3); `diagnose` names both.*
 
   *Amended 2026-12-23 with the Review 2 fallback of [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md):
   the model the hub decides for may differ from the request's - the hub puts the base's `review2_model` in place of

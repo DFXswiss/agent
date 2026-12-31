@@ -66,6 +66,8 @@ UIDS = [
     "agent-runner-hub-unreachable",
     "agent-hub-device-start-failing",
     "agent-hub-device-prompts-late",
+    "agent-hub-start-undecided",
+    "agent-hub-access-queue-still",
     "agent-hub-restarts-unclean",
     "agent-hub-github-budget-low",
     "agent-hub-github-quota-wait",

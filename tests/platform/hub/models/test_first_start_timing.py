@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -104,9 +105,44 @@ def _fill(keys: Keys, parent: str) -> None:
     effects.flush()
 
 
+def _former_drain(context: Any, *, older_than: float | None = None) -> int:
+    """The drain as it was before #4724: a batch at a time, every session decided under the locks."""
+    assert older_than is None
+    settings.bind(context.config)
+    verified, total = access.platform_once(context.config.platform_root_key), 0
+    with context.pool.connection() as connection:
+        while True:
+            with connection.transaction():
+                rows = pending.open_rows(connection, None, context.clock())
+            for row in rows:
+                now = max(row.requested_at, context.clock() - timedelta(seconds=pending.GRACE_SECONDS))
+                with connection.transaction():
+                    found = pending.asked(connection, row, now, context.config, verified)
+                for session in found:
+                    effects, notices = Effects(), list[Any]()
+                    with connection.transaction():
+                        access.decide_again(
+                            connection,
+                            [session],
+                            now,
+                            trigger=row.trigger,
+                            effects=effects,
+                            notices=notices,
+                            verified=verified,
+                            after_answer=True,
+                        )
+                    effects.flush()
+                with connection.transaction():
+                    connection.execute(pending._DECIDED, (context.clock(), row.pos))
+            total += len(rows)
+            if len(rows) < pending.BATCH:
+                return total
+
+
 def _queued(monkeypatch: pytest.MonkeyPatch) -> None:
     """The start as it was before #4724: the registration only leaves a row with the trigger `child`, and the queue
     carries it out in its turn. The registration then writes neither the decision nor the frame nor the derivation."""
+    monkeypatch.setattr(pending, "drain", _former_drain)
 
     def left(connection: Any, child: UUID, now: Any, *, trigger: str, effects: Effects) -> None:
         pending.sessions(connection, effects, [child], trigger, now)

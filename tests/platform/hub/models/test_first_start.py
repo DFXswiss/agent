@@ -147,7 +147,7 @@ def test_the_registration_starts_the_child_while_a_row_of_the_queue_fails(
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_again", refused)
+        patch.setattr(access, "changes", refused)
         assert drained(keys) == []
         child, _answer = _registered(parent)
     assert open_count(keys) == 1  # the failed row waits for its next try
@@ -174,7 +174,7 @@ def test_a_repeated_registration_answers_the_same_order_and_starts_nothing_again
 
 
 @pytest.mark.parametrize("queued", [True, False], ids=["an open row", "no trace"])
-def test_a_start_that_got_lost_is_found_and_logged(
+def test_a_start_that_got_lost_is_found_and_logged(  # noqa: PLR0917 - the fixtures and the case
     keys: Keys,
     parent: tuple[str, Any],
     published: publish.MemoryPublisher,

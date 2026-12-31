@@ -141,18 +141,16 @@ def test_a_failure_is_logged_served_and_tried_again(
     # not before its next try, then the same row again: a failing session now, the wait doubles
     assert drained(keys) == []
     keys.hub.clock.advance(pending.RETRY_SECONDS)
-    real = access.decide_again
 
-    def refused(connection: Any, sessions: Any, now: datetime, **options: Any) -> list[UUID]:
+    def refused(*_args: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_again", refused)
+        patch.setattr(access, "changes", refused)
         assert drained(keys) == []
     [(attempts, retry)] = keys.rows("SELECT attempts, retry_at FROM hub.access_pending WHERE decided_at IS NULL")
     assert (attempts, retry) == (2, _now(keys) + timedelta(seconds=2 * pending.RETRY_SECONDS))
     keys.hub.clock.advance(2 * pending.RETRY_SECONDS)
-    assert access.decide_again is real
     assert drained(keys) == [session]
     assert _me(keys) == ME_NONE
     assert pending.retry_at(_now(keys), 30) == _now(keys) + timedelta(seconds=pending.RETRY_MAX_SECONDS)
@@ -167,11 +165,11 @@ def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: py
     _mark(keys, OWN(writer), "blocked", session)  # before the store: the store ends it
     stored = _now(keys)
 
-    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+    def refused(*_args: Any) -> bool:
         raise RuntimeError("the hub's own state")
 
     with monkeypatch.context() as patch:
-        patch.setattr(access, "decide_again", refused)
+        patch.setattr(access, "changes", refused)
         left(
             keys,
             lambda connection, effects: pending.credential(connection, effects, UUID(writer), SUBSCRIPTION, stored),
@@ -231,13 +229,13 @@ def test_the_job_decides_the_rows_left_over_at_a_time_not_long_past(
     session, _pooled = _waiting(keys)
     [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
     asked: list[datetime] = []
-    real = access.decide_again
+    real = access.changes
 
-    def decide_again(connection: Any, sessions: Any, now: datetime, **options: Any) -> list[UUID]:
+    def changes(connection: Any, session: UUID, now: datetime, verified: Any) -> bool:
         asked.append(now)
-        return real(connection, sessions, now, **options)
+        return real(connection, session, now, verified)
 
-    monkeypatch.setattr(access, "decide_again", decide_again)
+    monkeypatch.setattr(access, "changes", changes)
     requested = _now(keys)
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.task(connection, Effects(), task, access.MODEL, requested, user=UUID(keys.bill.scene.writer.id))

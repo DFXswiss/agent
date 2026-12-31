@@ -26,7 +26,9 @@ the registration would commit a placed child without an order.
 
 Every find is a defect of the path that should have started the child, so each writes one line with the session, its age
 and the path: `first_start.recovered` once it is started, `first_start.held` when a lock was not free and
-`first_start.failed` with the class of the error.
+`first_start.failed` with the class of the error. Before it starts them, each pass measures how long the oldest of them,
+and the oldest main session the scheduler's worker has not judged, was without a decision, for the alarm
+(`agent_hub.sessions.start_figures`).
 """
 
 from __future__ import annotations
@@ -41,7 +43,7 @@ import psycopg
 from agent_hub.audit.chain import AuditHeld, brief_audit_lock
 from agent_hub.db.pool import transaction
 from agent_hub.scheduler import settings
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, start_figures
 from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
@@ -80,8 +82,14 @@ def found(connection: Connection, now: datetime) -> dict[UUID, tuple[str, dateti
 def run(context: Any) -> int:
     """One pass (module docstring); how many children it started."""
     settings.bind(context.config)
+    now = context.clock()
     with transaction(context.pool) as connection:
-        children = found(connection, context.clock())
+        children = found(connection, now)
+        due = {
+            start_figures.ORDER: min((since for _path, since in children.values()), default=None),
+            start_figures.PLACEMENT: start_figures.unjudged(connection, now),
+        }
+    start_figures.STATE.keep(now, due)
     return sum(_start(context, child, path, since) for child, (path, since) in children.items())
 
 

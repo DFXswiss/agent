@@ -697,11 +697,11 @@ def _answer(
     `tools`, whether it announced `profile.tools`, rule E-76 - a runner stores this answer and starts the child with it
     before the next desired state), `child_access` (the child's access order, null without a decision, as for a child
     that waits for a device; a child on another device starts from its own device's state, never from this answer) and
-    `child_model` (the model that order was decided for and whether it is required, `access.model_of`) only with `with_access`: for a device whose runner obeys
-    the orders; `child_vm_cpus` (the size of a new VM of the child, its workgroup's `session_vm_cpus`, ADR-1085) only
-    with `with_cpus`: for a device whose runner announced `vm.cpus`; `child_program` (the agent program of a child of
-    another program than the first one that this device starts, `_child_program`, ADR-1027), with whose model
-    `child_model` then agrees, only with `with_program`: for a device whose runner announced `child.program`; the error
+    `child_model` (the model that order was decided for and whether it is required, `access.model_of`) only with
+    `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of a new VM of the child, its
+    workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose runner announced `vm.cpus`;
+    `child_program` (the agent program of a child of another program than the first one that this device starts,
+    `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with `with_program`: for a device whose runner announced `child.program`; the error
     code in the form the device reads
     (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
     `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
