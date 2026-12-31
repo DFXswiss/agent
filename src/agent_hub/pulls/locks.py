@@ -33,7 +33,7 @@ from uuid import UUID
 
 
 def lock_heads(connection: Any, repo_id: UUID) -> None:
-    """Take the transaction-level advisory lock of the repository's heads (module docstring, 3), reentrant within the
+    """Take the transaction-level advisory lock of the repository's heads (module docstring, 2), reentrant within the
     transaction."""
     connection.execute(
         "SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('core_heads:' || %s::uuid, 0))",
