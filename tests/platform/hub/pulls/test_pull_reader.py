@@ -452,6 +452,34 @@ def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene
     assert scene.pull(11, "mergeable_current") == (False,)
 
 
+def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothing_and_is_read_again(
+    scene: Scene,
+) -> None:
+    """Follow-up of #4731 and #4777 (to-do 210, MEDIUM): a read of a pull request that began before the hand-off of a
+    `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off, `written_by` `delivery`) wrote its
+    older answer over it; after a repository was replaced under its name that answer can be the old pull request of
+    the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
+    older read writes nothing, is no read its reconciliation counts (`Reader.refused`) and is queued again for the same
+    reason (`store.Written.refused`). Red on develop at c523e917: the row took the older answer's title and author."""
+    scene.run()
+    repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
+    with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
+        scene.writer.execute(
+            "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s, written_by = 'delivery'"
+            " WHERE repo_id = %s AND number = 11",
+            (delivered, repo.id),
+        )
+    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
+    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(older, repo, 11, True))
+    found = scene.pull(11, "title, author, read_at, written_by")
+    assert tuple(found) == ("Replaced", "newcomer", delivered, "delivery"), "the older read wrote over the delivery"
+    assert changed is False
+    assert Key.pull(repo.id, 11) in scene.reader.refused, "the refused read would count for its reconciliation"
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
+    assert [("reconcile" in item.reasons) for item in again] == [True], "the refused read was not queued again"
+
+
 def test_an_ended_pull_request_is_read_and_stored_merged(scene: Scene) -> None:
     scene.run()
     pull = scene.github.repos[NAME].pulls[11]

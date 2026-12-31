@@ -20,15 +20,16 @@ No body, code or field of an existing answer changes.
   No row changes.
 - `agent_hub.pulls.tasks.link_operation` keeps the ID with the row of a creation or adoption.
 - `agent_hub.automerge.admins.creation_counts` decides at each decision whether a creation is proven to be that of the present pull request of its number.
-  - It is proven by the ID where the mirror holds the pull request (`hub.gh_pull`) with the reader's creation time, and never where the IDs differ; a mirror row with another creation time, such as the old pull request before the next read of the repository, is not compared.
+  - It is proven by the ID where the mirror holds the pull request (`hub.gh_pull`) with the reader's creation time and the reader's author (`hub.core_pull.author`, compared without case), and never where the IDs differ; a mirror row with another creation time or another login, such as the old pull request before the next read of the repository, is not compared.
+  - The mirror holds only the projection of stored deliveries (`agent_hub.ghmirror.projector`); a read of the repository writes no mirror row, so a pull request without a projected delivery has none.
   - Without an ID to compare it is proven only if the hub received the end of the operation (`hub.operation.finished_at`) no earlier than 60 seconds before GitHub created the present pull request, and the mirror holds no pull request of the creation's ID that GitHub created at another time.
   - Without the reader's row of the pull request it is not proven.
   - `admins.CORE` and `agent_hub.automerge.owners` let a proven creation count for an exemption; a row of anybody else, a creation or adoption too, counts against it whatever pull request it names.
-- `agent_hub.automerge.owners` reads the author of a pull request without a proven creation from the mirror's row only when GitHub's creation time in it is the reader's; otherwise the author is unknown and gives no exemption until the next read of the repository.
+- `agent_hub.automerge.owners` reads the author of a pull request without a proven creation from the mirror's row only when GitHub's creation time in it is the reader's and its login is the reader's author, compared without case; otherwise the author is unknown and gives no exemption: until the next read of a replaced repository, and after it until a delivery of the present pull request was projected.
 - Two gaps stay, each no worse than before (ADR-695, addendum of 2026-12-31).
   - A creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived.
-  - When the old repository and its replacement opened the number in the same second, the old mirror's row passes the comparison of the times until the next read of the repository, so the old ID proves the old creation and the old author counts.
-    The reader keeps no immutable ID the mirror's row could be compared with, so closing it needs a new column and a change of the reader.
+  - When the old repository and its replacement opened the number in the same second by the same account, the old mirror's row passes the comparison of the times and of the login until the next read of the repository, so the old ID proves the old creation; a pull request of another account is no longer part of it, so the old author never counts for somebody else.
+    The reader keeps no immutable ID the mirror's row could be compared with, so closing the rest needs a new column and a change of the reader.
 
 ## Roll-out
 

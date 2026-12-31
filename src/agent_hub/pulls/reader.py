@@ -62,6 +62,11 @@ nothing queued at once, else after the last of those reads, also in a later pass
 after the first page, is no such mark. A hold, a failed read of one of them, a repository error or a newer
 reconciliation of the repository drops the waiting mark, so a pass ended by a hold or a failure never sets it.
 
+A read is ordered by when it asked GitHub, not by when GitHub answered (follow-up of #4731 and #4777): a reconciliation
+whose first page finds the repository's row held by a read that began later writes nothing more and is no
+reconciliation (`store.RepoWritten.older`), and a read of a pull request whose row a `pull_request` delivery wrote after
+the read began writes nothing and is read again before its reconciliation counts it (`store.Written.refused`).
+
 A repository GitHub does not let the App read keeps its read error (`not_installed`, `forbidden`). A refusal of the
 rate guard (`throttled`) or of GitHub (`rate_limited`) ends the pass and keeps what it was reading in the queue; any
 other failure of a read is logged with its code only and left to the next reconciliation (within 60 seconds). Every
@@ -215,6 +220,9 @@ class Reader:
     the same change is read there meanwhile, which answers this one (`_answered`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
+    refused: set[Key] = field(default_factory=set)
+    """The pull requests whose last read wrote nothing because a delivery wrote the row after it began
+    (`store.Written.refused`): queued again, and no reconciliation counts that read (`_read_queue`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -487,9 +495,10 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                changed, outdated, default_branch = self._write_first(
-                    context, repo, page, now, ask=ask, answers=answers
-                )
+                written = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                if written is None:  # a newer read holds the repository: this one is no reconciliation of it
+                    return False
+                changed, outdated, default_branch = written
                 counting_base = derive.counting_base(repo.branches, default_branch)
             for listed in page.pulls:
                 seen.add(listed.number)
@@ -667,7 +676,7 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> tuple[bool, frozenset[int], str | None]:
+    ) -> tuple[bool, frozenset[int], str | None] | None:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
         branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Where
         GitHub failed on the default branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3;
@@ -675,14 +684,16 @@ class Reader:
         NULL over the branch the hub knows, nor a branch this read saw before over one another reader stored since
         (follow-up of #4589). Whether an answer changed, the open pull requests into a branch found at another head
         (`store.write_branch`), which this reconciliation reads again, and the default branch the row has now, which
-        the reconciliation counts with."""
+        the reconciliation counts with. None where a read that began later holds the repository's row
+        (`store.RepoWritten.older`, follow-up of #4731): this read writes nothing more, neither branches nor lists, and
+        the caller ends it without marking a reconciliation, since the newer read's own reconciliation answers it."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
-            changed, default_branch = store.write_repo(
+            changed, default_branch, older = store.write_repo(
                 connection,
                 repo,
                 github_id=page.github_id,
@@ -693,6 +704,10 @@ class Reader:
                 now=now,
                 default_read=page.default_read,
             )
+            if older:
+                if began:  # what the chain kept in its own transaction stands (`_chain`)
+                    heads.decide_again(repo.id)
+                return None
             outdated: frozenset[int] = frozenset()
             for branch in page.branches:
                 wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
@@ -784,7 +799,9 @@ class Reader:
                     read = self._answered(context, item)
                     if not read:
                         read = await self._guarded(context, self._read(context, repo, item), repo, changed)
-                    if read and item.key.kind == "pull":
+                    refused = item.key in self.refused
+                    self.refused.discard(item.key)
+                    if read and not refused and item.key.kind == "pull":
                         self._written(context, repo, item.key)
                 self.queue.done(pending.pop(0).key)
         finally:
@@ -869,6 +886,10 @@ class Reader:
             written = store.write_pull(
                 connection, repo, whole, context_of, cause="reconcile" if by_reconcile else "read", now=now
             )
+        if written.refused:  # a delivery wrote the row after this read began: read it again, for the same reason
+            self.refused.add(Key.pull(repo.id, number))
+            self.queue.enqueue(Key.pull(repo.id, number), "reconcile" if by_reconcile else "pull_request")
+            return False
         self._retry_mergeable(Key.pull(repo.id, number), written.pending)
         if self.beside and written.pending:
             self.asked[Key.pull(repo.id, number)] = now

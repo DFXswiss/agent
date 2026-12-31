@@ -280,6 +280,37 @@ def test_the_old_pull_request_s_id_does_not_count_before_the_repository_is_read_
     assert exempt(checkpoints, repo_id, owner) == NOBODY
 
 
+@pytest.mark.parametrize(
+    ("author", "expected"),
+    [("stranger", NOBODY), ("SOMEONE", OWNERS)],
+    ids=["another-login", "the-same-login-the-gap"],
+)
+def test_an_old_pull_request_opened_in_the_same_second_proves_no_creation_of_another_author(
+    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg, author: str, expected: tuple[bool, ...]
+) -> None:
+    """Follow-up of #4777 (to-do 206): the owner's creation of old #544 names its ID; the repository is replaced and a
+    delivery stores new #544, which GitHub created in the same second as the old one, before the next read moves the
+    repository's GitHub ID. The old mirror row passes the comparison of the times; it names the old author (`someone`),
+    so it proves no creation of new #544 by another login, neither by the ID nor by the times (red on develop at
+    c523e917: all three exemptions held). Opened by the same login, compared without case, it is the gap ADR-695 still
+    names (addendum of 2026-12-31), pinned here so that it never grows unnoticed."""
+    owner, session, repo_id = owner_task(checkpoints, ops)
+    opened = ops.hub.clock() - timedelta(seconds=10)
+    incarnation(ops, repo_id, OLD_REPO, OLD_PULL, opened)
+    core_org(ops.scene.org)
+    created = done(ops, session, "github.create_pull_request")
+    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    assert exempt(checkpoints, repo_id, owner) == OWNERS
+    ops.desk.execute(  # the delivery of new #544, created in the same second: the reader's row names its author
+        "UPDATE hub.core_pull SET author = %s, created_at = %s WHERE repo_id = %s AND number = %s",
+        author,
+        opened,
+        repo_id,
+        NUMBER,
+    )
+    assert exempt(checkpoints, repo_id, owner) == expected
+
+
 def test_the_creator_of_the_replacement_counts_against_a_creation_of_the_old_pull_request(
     checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg
 ) -> None:

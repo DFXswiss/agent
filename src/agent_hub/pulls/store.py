@@ -9,7 +9,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
 - `listed`: the listed repositories with their listed branches; the reader reads those with a name.
 - `set_reader`: the reader's state of a repository (`ok` with `reconcile_seconds`, `throttled` with
   `reader_reset_at`, `not_configured`), written only when it changed.
-- `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
+- `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`);
+  a read that began before the one the row holds (`hub.core_repo.read_at`) writes neither (`RepoWritten.older`).
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -47,7 +48,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 from psycopg.types.json import Jsonb
@@ -126,9 +127,14 @@ def set_reader(
 
 
 def set_read_error(connection: Any, repo: Repo, error: str, now: datetime) -> bool:
-    """The read error of a repository GitHub does not let the App read; its last read state stays."""
-    connection.execute("UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s", (error, now, repo.id))
-    return repo.read_error != error
+    """The read error of a repository GitHub does not let the App read; its last read state stays. `now` is when the
+    read began: one that began before the read the row holds writes nothing (`write_repo`)."""
+    written = connection.execute(
+        "UPDATE hub.core_repo SET read_error = %s, read_at = %s WHERE id = %s AND (read_at IS NULL OR read_at <= %s)"
+        " RETURNING id",
+        (error, now, repo.id, now),
+    ).fetchone()
+    return written is not None and repo.read_error != error
 
 
 def write_reconciled(connection: Any, repo: Repo, started: datetime) -> None:
@@ -183,6 +189,15 @@ def set_read_failure(connection: Any, repo: Repo, failure: Failure, now: datetim
     )
 
 
+class RepoWritten(NamedTuple):
+    """What `write_repo` did: whether an answered value changed, the default branch the row has now, and whether the
+    read began before the one the row holds and so wrote nothing (`older`)."""
+
+    changed: bool
+    default_branch: str | None
+    older: bool = False
+
+
 def write_repo(
     connection: Any,
     repo: Repo,
@@ -194,21 +209,30 @@ def write_repo(
     one_review_authors: tuple[str, ...] | None,
     now: datetime,
     default_read: bool = True,
-) -> tuple[bool, str | None]:
+) -> RepoWritten:
     """GitHub's facts of a repository after a successful read (its read error and its failed read cleared) and, when
     the reader read the guard file this time, its `one_review_authors` (an empty list for a missing file or key).
     Without `default_read` (GitHub failed on the default branch, `graphql.Page.default_read` false) a `default_branch`
     of None keeps the branch the row has under its lock, never one the caller read before: a reader that stored another
     branch meanwhile keeps it (Review 1 of #4589, follow-up). Whether an answered value changed, and the default branch
-    the row has now, which the caller counts with (`derive.counting_base`)."""
+    the row has now, which the caller counts with (`derive.counting_base`).
+
+    `now` is when the read began. Under the same lock a read that began before the read the row holds (`read_at`,
+    also of a read error) writes nothing, whatever it names and whether GitHub answered the tip or not: the row and
+    its default branch stay the newer read's, and the answer says so (`RepoWritten.older`), so the caller counts with
+    the row's branch and takes the older read for no reconciliation (follow-up of #4731, to-do 212). A read that began
+    at the same time writes, so equal facts stay a write without a change."""
     before = connection.execute(
-        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors FROM hub.core_repo"
-        " WHERE id = %s FOR UPDATE",
+        "SELECT github_id, private, default_branch, open_issues, read_error, one_review_authors, read_at"
+        " FROM hub.core_repo WHERE id = %s FOR UPDATE",
         (repo.id,),
     ).fetchone()
+    *facts, read_at = before
+    if read_at is not None and read_at > now:
+        return RepoWritten(False, facts[2], older=True)
     if not default_read and default_branch is None:
-        default_branch = before[2]
-    authors = before[5] if one_review_authors is None else list(one_review_authors)
+        default_branch = facts[2]
+    authors = facts[5] if one_review_authors is None else list(one_review_authors)
     connection.execute(
         "UPDATE hub.core_repo SET github_id = %s, private = %s, default_branch = %s, open_issues = %s,"
         " read_error = NULL, one_review_authors = %s, read_at = %s, read_failure = NULL, read_failure_status = NULL,"
@@ -216,7 +240,8 @@ def write_repo(
         " read_failure_reset_at = NULL WHERE id = %s",
         (github_id, private, default_branch, open_issues, authors, now, repo.id),
     )
-    return tuple(before) != (github_id, private, default_branch, open_issues, None, authors), default_branch
+    changed = tuple(facts) != (github_id, private, default_branch, open_issues, None, authors)
+    return RepoWritten(changed, default_branch)
 
 
 def _write_checks(connection: Any, repo: Repo, head_sha: str, checks: Sequence[Check], *, now: datetime) -> bool:
@@ -553,10 +578,13 @@ def runs(
 
 @dataclass(frozen=True)
 class Written:
-    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub."""
+    """What `write_pull` did: whether a value of the row changed and whether the merge state waits for GitHub; and
+    whether a delivery wrote the row after the read began, so the read wrote nothing and must be read again
+    (`refused`)."""
 
     changed: bool
     pending: bool
+    refused: bool = False
 
 
 _PULL_COLUMNS = (
@@ -794,15 +822,28 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
     return {"changed_files": before["changed_files"], "changed_files_head": before["changed_files_head"]}
 
 
+def _default_branch(connection: Any, repo: Repo) -> str | None:
+    """The default branch the repository's row has now, by its primary key; the one `repo` was read with where the row
+    names none (follow-up of #4731, hint of Review 1: `repo` is of the pass's start, before a newer read stored
+    another branch)."""
+    row = connection.execute("SELECT default_branch FROM hub.core_repo WHERE id = %s", (repo.id,)).fetchone()
+    return repo.default_branch if row is None or row[0] is None else str(row[0])
+
+
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
     taken before the row's (`tasks.lock_claims`). `now` is when the read began: a read that began before the one the
-    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716)."""
+    row holds writes nothing, since the reader beside this one asked GitHub later (`reader.Reader.beside`, ADR-4716);
+    nor does one that began before a `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off):
+    after a repository was replaced under its name such a read can name the old pull request of the number, and its
+    author and creation time would count for the new one (follow-up of #4777, to-do 210). The delivery's payload lacks
+    fields only a read gives, so that read is `refused` and read again; a read that began at the same time writes. The
+    class counts with the default branch the repository's row has now, not the one of the pass's start (`repo`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
-    if before is not None and before["written_by"] in READS and before["read_at"] > now:
-        return Written(False, False)
+    if before is not None and before["read_at"] is not None and before["read_at"] > now:
+        return Written(False, False, refused=before["written_by"] not in READS)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
     reviewed: Sequence[tuple[Any, a38_reviews.Review]] = ()
     if context.records_decide:
@@ -833,7 +874,7 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
         review2_result=second.result,
         review2_head_sha=second.head,
     )
-    derived = derive.derive(facts, derive.counting_base(repo.branches, repo.default_branch))
+    derived = derive.derive(facts, derive.counting_base(repo.branches, _default_branch(connection, repo)))
     newest = max(pull.comments, key=lambda comment: (comment.at, comment.comment_id), default=None)
     values: dict[str, Any] = {
         "title": pull.title,
