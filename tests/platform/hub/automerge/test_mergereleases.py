@@ -1,7 +1,9 @@
 """U-HUB-automerge (ADR-1153, amendment of 2026-12-30; `agent_hub.automerge.mergereleases`): an admin releases one pull
 request, or one task with every pull request of it, to merge after a clean Review 1 - the pull request's release, then
 its task's, then the organization's setting -, every decision reads it live, it lifts nothing but a Review 2 that is not
-there yet, and nobody else sets it.
+there yet, and nobody else sets it. What the pages show is stored: by the job and with each save the level of a pull
+request, with each decision the release it was taken with. The windows between the decision and the send are
+`test_merge_release_races.py`.
 
 Red on the old state: only the setting of a whole repository and base let Review 2 follow the merge."""
 
@@ -13,13 +15,19 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubdecide, hubfacts, mergereleases, mergerules, selfmerge, unlinked
 from agent_hub.automerge.conditions import first_missing
+from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine
+from agent_hub.mergepolicy.inputs import KEY as INPUTS
+from agent_hub.mergepolicy.inputs import config_subset
 from agent_hub.merging.policy import Pinned
 from agent_hub.operations import readying, releases
 from agent_hub.prflow import live
@@ -45,6 +53,7 @@ from tests.platform.hub.automerge.test_selfmerge import (
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.mergepolicy.corpus import REPOS
 from tests.platform.hub.pulls.routes.support import Seed
 
 __all__ = ["fresh_memory", "owner_role", "recorded"]  # the fixtures this module takes from its neighbours
@@ -91,6 +100,12 @@ def path_of(checkpoints: Checkpoints, level: str) -> str:
     return pull_path(checkpoints) if level == "pull" else task_path(task_of(checkpoints))
 
 
+def stored(checkpoints: Checkpoints) -> int:
+    """A pass of the job `coordinator.next_steps`, which stores what the page of a pull request shows; how many
+    changed."""
+    return nextstore.run_job(checkpoints.outbox.desk.hub.app.state.hub)
+
+
 def audited(checkpoints: Checkpoints, action: str) -> list[tuple[Any, ...]]:
     rows = checkpoints.outbox.desk.rows(
         "SELECT actor_kind, actor_id::text, target_kind, target_id::text, task_id::text, detail FROM hub.audit"
@@ -120,6 +135,8 @@ def test_an_admin_releases_one_pull_request_everybody_reads_it_and_it_is_audited
         "repo": OTHER, "number": NUMBER, "base": "develop", "merge_after": "inherit", "set_by": None, "set_at": None,
         "task": None, "level": None, "releasable": True,
     }  # fmt: skip
+    assert read(checkpoints, path) == {**nothing, "releasable": False}  # the hub just learned of it: nothing stored yet
+    stored(checkpoints)
     assert read(checkpoints, path) == nothing
     before_ = frames(published)  # those of the scene
     assert save(checkpoints, path, "inherit") == (200, nothing)  # the default without a row writes nothing
@@ -267,6 +284,67 @@ def test_a_reader_without_the_workgroup_learns_no_task(checkpoints: Checkpoints)
     assert error(checkpoints.scene.reader.browser.get(task_path(task), extensions=NOT_CONTRACT))[0] in (403, 404)
 
 
+def test_the_page_reads_what_is_stored_and_the_job_stores_what_changed(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher
+) -> None:
+    """KONZEPT E-101: the request works nothing out. What another input changes - here the setting, then the base -
+    shows with the next pass of the job, which tells the page by its frame; a pass that finds nothing new writes and
+    tells nothing. Red before: the request worked the level out itself."""
+    waiting_for_review_2(checkpoints)
+    desk, path = checkpoints.outbox.desk, pull_path(checkpoints)
+
+    def shown() -> tuple[str | None, bool]:
+        found = read(checkpoints, path)
+        return found["level"], found["releasable"]
+
+    stored(checkpoints)
+    assert (stored(checkpoints), shown()) == (0, (None, True))
+    merge_rule(desk, OTHER)
+    assert shown() == (None, True)
+    before = frames(published)
+    assert (stored(checkpoints), frames(published)) == (1, before + 1)
+    assert shown() == ("org", True)
+    desk.execute("UPDATE hub.core_pull SET base = 'staging' WHERE number = %s", NUMBER)
+    assert shown() == ("org", True)
+    stored(checkpoints)
+    assert shown() == (None, False)
+    asked = mergereleases._PULL
+    assert not [name for name in ("core_merge_rule", "core_pull_task", "task_merge_release") if name in asked]
+
+
+def test_a_later_release_never_stands_beside_an_older_decision(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101: the stored decision keeps the level, the person and the time of the release it was taken with;
+    another release, or none, shows with the next decision."""
+    waiting_for_review_2(checkpoints)
+    desk, admin = checkpoints.outbox.desk, str(checkpoints.scene.admin.id)
+    repo, _number = pull_of(checkpoints)
+    config = Jsonb({INPUTS: {"config": config_subset(REPOS[1].config()), "release_gate": None}})
+    switches = Switches("dev", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB}))
+
+    def kept() -> Any:
+        [(found,)] = desk.rows("SELECT rules -> 'release' FROM hub.core_pull_decision WHERE number = %s", NUMBER)
+        return found
+
+    def decided() -> Any:
+        desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE number = %s", config, NUMBER)
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            decide.decide_switched(connection, repo, NUMBER, desk.hub.clock(), switches)
+        return kept()
+
+    assert decided() is None
+    at = save(checkpoints, path_of(checkpoints, "task"))[1]["set_at"]
+    assert kept() is None
+    of_task = {"level": "task", "set_by": admin, "set_at": at}
+    assert decided() == of_task
+    assert save(checkpoints, path_of(checkpoints, "pull"))[0] == 200
+    assert kept() == of_task
+    assert decided()["level"] == "pull"
+    for level in ("pull", "task"):
+        assert save(checkpoints, path_of(checkpoints, level), "inherit")[0] == 200
+    assert kept()["level"] == "pull"
+    assert decided() is None
+
+
 def test_a_save_under_a_held_audit_lock_is_stored_and_its_audit_row_waits_for_its_place(
     checkpoints: Checkpoints,
 ) -> None:
@@ -313,6 +391,7 @@ def test_a_release_holds_for_that_pull_request_alone(checkpoints: Checkpoints, l
     else:
         assert save(checkpoints, task_path(other_task(checkpoints, admin=True)))[0] == 200
     assert again(checkpoints) == 0
+    stored(checkpoints)
     assert read(checkpoints, pull_path(checkpoints))["level"] is None
 
 
@@ -320,6 +399,7 @@ def test_the_order_of_the_levels_names_the_reason(checkpoints: Checkpoints) -> N
     """The pull request's release, then its task's, then the setting; each taken back leaves the word to the next."""
     waiting_for_review_2(checkpoints)
     merge_rule(checkpoints.outbox.desk, OTHER)
+    stored(checkpoints)
     of_pull, of_task = path_of(checkpoints, "pull"), path_of(checkpoints, "task")
 
     def level() -> str | None:
@@ -369,6 +449,7 @@ def test_an_unverified_link_or_one_that_wrote_nothing_is_no_release(
     )
     assert save(checkpoints, task_path(task))[0] == 200
     assert again(checkpoints) == 0
+    stored(checkpoints)
     assert read(checkpoints, pull_path(checkpoints))["level"] is None
 
 
@@ -608,6 +689,7 @@ def test_the_switch_that_lets_the_hub_merge_by_itself_is_asked_as_for_the_settin
     assert save(checkpoints, path_of(checkpoints, "pull"))[0] == 200
     selfmerge._BOUND[0] = False
     assert again(checkpoints) == 0
+    stored(checkpoints)
     assert read(checkpoints, pull_path(checkpoints))["level"] is None
 
 

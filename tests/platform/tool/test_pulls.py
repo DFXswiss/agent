@@ -1132,7 +1132,9 @@ def test_a_link_the_hub_knows_as_ended_is_not_read(tool: Tool, hub: HubFake, acc
     assert shown["links"][0]["outcome"] == "merged"
     refused = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (refused["error"], refused["reason"]) == ("pr_no_conflict", "merged")
-    assert len(core_paths(hub)) == before
+    # only the release, which stands after the merge too (ADR-1153)
+    core = f"/v1/orgs/{org}/pulls"
+    assert core_paths(hub)[before:] == [f"{core}/summary", f"{core}/octo/repo/5/merge-release"]
     # a link of an older hub without the fields counts as one without an outcome
     dropped = ("wg", "outcome", "outcome_at")
     older_rows = [{k: v for k, v in row.items() if k not in dropped} for row in reversed(index(hub).rows)]

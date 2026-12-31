@@ -1445,6 +1445,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
         ),
+        "core_pull_merge_after": (
+            "3c",
+            "by which level Review 2 follows the merge of a core pull request as its page shows it, replaced when the"
+            " job coordinator.next_steps or a changed release works out another answer (20261231101500_merge_after_stored);"
+            " derived from tables that keep their own history",
+        ),
         "covered_pull_shown": (
             "3c",
             "what a list shows of an open pull request of a covered repository, replaced as core_pull_shown"

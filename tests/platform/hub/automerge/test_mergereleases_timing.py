@@ -14,7 +14,9 @@ open pull requests each, 12,500 of them with a clean Review 1 and no Review 2):
 - `hubdecide._REVIEWED_ONCE` and `hubdecide._UNLINKED_REVIEWED`, every window of a whole round over them (`round_of`),
   which finds only released ones, those released by themselves behind all others included;
 - the order of the facts builds, `hubfacts.due` with `mergerules.NAMED` in it, over two repositories whose 2,000 open
-  pull requests all have a clean Review 1 and are due.
+  pull requests all have a clean Review 1 and are due;
+- `mergereleases.store`, which stores what the page of a pull request shows, for whole pages of the job
+  `coordinator.next_steps`.
 
 They judge no time (ADR-3753): the slowest call of each goes to `tests/platform/hub/measured.py` as its piece of work,
 and the row `WORK <name>` of the response times judges it. Synthetic data only."""
@@ -32,7 +34,8 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, hubfacts, owners, selfmerge, unlinked
+from agent_hub.automerge import hubdecide, hubfacts, mergereleases, owners, selfmerge, unlinked
+from agent_hub.coordinator import nextstore
 from agent_hub.http import limits, timing
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.automerge.test_merge_owners_timing import closed, seeded
@@ -170,6 +173,8 @@ def test_the_routes_of_the_releases_stay_below_100_ms(
 Pull = tuple[UUID, int]
 DUE_CALLS = 50
 """Calls of each form of `hubfacts.due`, none left out as a warm-up."""
+STORE_PAGES = 50
+"""Pages of the job of each case of `mergereleases.store`, none left out as a warm-up."""
 REVIEWED = """
 UPDATE hub.core_pull SET review2_on_head = false, review2_result = NULL, ci = 'success', base = 'develop',
   release = false WHERE org_id = %(org)s AND number %% 4 = 0
@@ -271,6 +276,33 @@ def test_the_selections_that_ask_for_a_release_are_measured(
         assert found <= ones
         if case.startswith("no"):  # an open link decides the others
             assert five <= found
+
+
+@pytest.mark.timing
+def test_the_store_of_what_the_page_shows_is_measured(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`mergereleases.store` for pages as the job `coordinator.next_steps` hands them over, `nextstore.PAGE` pull
+    requests each: every row new, every row changed, and nothing changed as in nearly every pass."""
+    hub, org, now, (_five, ones) = released(checkpoints, owner, migrated_db, monkeypatch)
+    # the released ones first, so that a page writes them too
+    rows = owner.execute("SELECT id, repo_id, number FROM hub.core_pull WHERE org_id = %s ORDER BY id", (org,))
+    listed = sorted(rows.fetchall(), key=lambda row: ((row[1], int(row[2])) not in ones, row[0]))
+    size = nextstore.PAGE
+    pages = [[row[0] for row in listed[start : start + size]] for start in range(0, STORE_PAGES * size, size)]
+    for case, written in (("new", size), ("changed", size), ("unchanged", 0)):
+        if case == "changed":
+            owner.execute("UPDATE hub.core_pull_merge_after SET releasable = NOT releasable")
+        durations = []
+        for page in pages:
+            with hub.pool.connection() as connection, connection.transaction():
+                started = time.perf_counter()
+                changed = mergereleases.store(connection, page, now)
+                durations.append(time.perf_counter() - started)
+            assert len(changed) == written
+        tell("merge_releases.store", f"mergereleases.store, {size} pull requests, {case}", durations)
+    released_ = owner.execute("SELECT count(*) FROM hub.core_pull_merge_after WHERE level IN ('pull', 'task')")
+    assert released_.fetchone() != (0,)
 
 
 @pytest.mark.timing

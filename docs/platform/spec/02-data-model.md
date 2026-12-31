@@ -2135,6 +2135,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `merge_request.origin` gains `owner`: the hub's own order of such a pull request of a core repository without a link to a task, once per head and again only after a refusal whose reason passes, at most three per head, each with the key of its attempt (partial index `merge_request_owner_head` on (`org_id`, `repo`, `number`, `head_sha`) WHERE `origin` = 'owner')
     `merge_request.owner_exempt` boolean NOT NULL DEFAULT false (hub migration `20261229120000_owner_head_writes`): the request's last assessment lifted such a person's exemption, so the executor asks that person's authority again right before the write and at each look in GitHub's merge queue (ADR-695 addendum of 2026-12-29, `merging.executor._owner_gone`).
     Hub migration `20261229142415_owner_head_write_repairs` sets it on every request still waiting in GitHub's merge queue (`queued` with `enqueued_at`) that was enqueued before the column came, whose exemption no column recorded
+    `merge_request.review2_follows` boolean NOT NULL DEFAULT false (hub migration `20261231101500_merge_after_stored`, which sets it on such waiting requests without a clean Review 2 of their head):
+    the request's last assessment let Review 2 follow the merge, so the executor asks that fact again right before every send and at each look in GitHub's merge queue (ADR-1153, amendment of 2026-12-30, `merging.executor._follow_gone`)
 - Table: `core_head_write`
   - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo`, `branch` text (1 to 255 characters, counted so since `20261229142415_owner_head_write_repairs`), `head_sha` text (40 or 64 hex), `before_sha` text NULL (40 or 64 hex), `created` boolean (only with `before_sha` NULL), `boundaries` text[] NULL (at most 4), `at` timestamptz, `base_sha` text NULL (40 or 64 hex)
   - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`), (`repo_id`, `head_sha`) INCLUDE (`task_id`, `boundaries`, `base_sha`)
@@ -2902,6 +2904,10 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `task_id` PK (no FK), `org_id`, `released` boolean, `set_by`, `set_at`, all NOT NULL; writer grants SELECT, INSERT, UPDATE; history trigger `task_merge_release_history`
   - Notes: the same for one task and every pull request it wrote to by an operation (`core_pull_task`, `source` `operation`), read with each decision (`mergerules.FACT`; same migration).
     Written by `PUT /v1/tasks/{task}/merge-release`, kept like the row above.
+- Table: `core_pull_merge_after` **(new, ADR-1153, amendment of 2026-12-30)**
+  - Columns: `pull_id` PK → `core_pull`, `org_id`, `level` NULL (`pull`, `task` or `org`; null: the hub waits for both reviews), `releasable` boolean, `release` jsonb NULL (`{level, set_by, set_at}` of the release that holds, of a task with its `task_id` and `wg_id`), `stored_at`; writer grants SELECT, INSERT, UPDATE
+  - Notes: what the page of the pull request shows of the two tables above and the setting ([KONZEPT E-101](../KONZEPT.md#e-101); hub migration `20261231101500_merge_after_stored`), written when it changed: by a save for the pull requests of its release, and by the job `coordinator.next_steps` for every open one (`mergereleases.store`).
+    No decision reads it; a pull request without a row shows as one that takes no release until the job's next pass.
 - Table: `org_release_branches` **(new, ADR-3800, amendment of 2026-12-29)**
   - Columns: `org_id` PK (no FK), `branches` text[] (at most 10 names in lower case, default `main`, `master`, `staging`), `set_by` NULL (null: the row the organization started with), `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_release_branches_history`
   - Notes: the release branches of an organization, whose workflow runs a session never re-runs outside the pull requests of its own task (check H4d; hub migration `20261229000500_org_release_branches`, which writes the default for every organization, as the genesis does for a new one).
@@ -4005,6 +4011,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (KONZEPT E-101, contracts/changes/PULLS-LINK-STATES.md): `pr_link_state`, `pr_link_figure` and `pr_link_task_total` (worked out by the job `contexts.link_states` from `pr_link`, `pr_link_watch`, `pr_link_pull`, `core_pull`, `core_repo`, the involvement rows, the auto-merge tables and the open obligations)
   - Tables (ADR-4518): `covered_pull_shown` (worked out by the job `coordinator.next_steps` from `covered_pull`, which keeps its own history)
+  - Tables (ADR-1153, amendment of 2026-12-30): `core_pull_merge_after` (worked out by the job `coordinator.next_steps` and each save from `core_pull_merge_release`, `task_merge_release`, `core_merge_rule` and `core_pull_task`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
   - Tables (ADR-2032 S3a): `gh_total` (the running totals of `gh_count`, `gh_compare` and the open reasons of `gh_sync_reason`, moved with their rows; `agent-hub ghmirror totals` counts them again)

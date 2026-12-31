@@ -10,8 +10,13 @@ head and follows the merge. It lifts nothing else.
   of `review1`: to hold a pull request back there is auto-merge `off`, a hold or a draft. So the order decides nothing
   but the reason that is named.
 - **One reader decides.** Every gate reads `mergerules.FACT`, which answers for the three levels together, live with
-  each decision; a release taken back before the merge restores the wait at once. `STANDING` names the release that
-  holds, with its level, its person and its time, for what is shown.
+  each decision; a release taken back before the merge restores the wait at once, also right before the merge is sent
+  (`agent_hub.merging.executor._follow_gone`). `STANDING` names the release that holds, with its level, its person and
+  its time, for what is shown.
+- **What is shown is stored** (KONZEPT E-101). The page of the pull request reads the level from
+  `hub.core_pull_merge_after`, which `store` writes in the background and with each save. The tree of the merge
+  conditions names the release the stored decision was taken with (`agent_hub.evaluation.decide`,
+  `agent_hub.mergepolicy.tree.stored`); a later release or one taken back shows with the next decision.
 - **Which task counts**: one that wrote to the pull request by an operation of its own (`mergerules.TASK_RELEASE`). One
   released task of several is enough.
 - **Which pull request takes a release**: an open or closed one of a listed, coordinated core repository, never a
@@ -27,7 +32,7 @@ head and follows the merge. It lifts nothing else.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Any, LiteralString
 from uuid import UUID
@@ -37,7 +42,7 @@ import psycopg
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.recorder import deferred, unchanged
-from agent_hub.automerge import mergerules, selfmerge
+from agent_hub.automerge import mergerules, owners, selfmerge
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
@@ -64,19 +69,49 @@ STANDING: LiteralString = (
 `wg_id`; null without one. The pull request's own comes first, then the oldest of its tasks'. It is one exactly when
 `mergerules.RELEASED` is true."""
 
-_PULL: LiteralString = (
-    "SELECT p.id, p.repo_id, p.base, p.release, "
-    + mergerules.RELEASABLE
-    + ", (SELECT jsonb_build_object('released', o.released, 'set_by', o.set_by, 'set_at', o.set_at)"
-    " FROM hub.core_pull_merge_release o WHERE o.repo_id = p.repo_id AND o.number = p.number), "
-    + STANDING
-    + ", "
-    + mergerules.FACT
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+_OF: LiteralString = " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+_LISTED_PULL: LiteralString = (
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""One pull request with its own setting, the release that holds and the fact every gate reads: the repository by
-`core_repo_listed_name`, the pull request by its unique key."""
+"""One pull request: the repository by `core_repo_listed_name`, the pull request by its unique key."""
+_PULL: LiteralString = (
+    "SELECT p.base, o.released, o.set_by, o.set_at, k.level, COALESCE(k.releasable, false), k.release"
+    + _OF
+    + " LEFT JOIN hub.core_pull_merge_release o ON o.repo_id = p.repo_id AND o.number = p.number"
+    " LEFT JOIN hub.core_pull_merge_after k ON k.pull_id = p.id" + _LISTED_PULL
+)
+"""One pull request with its own setting and the stored answer (`store`), all as stored: a request works out nothing
+(KONZEPT E-101). Until the first answer of a new pull request is stored it takes no release."""
+_TARGET: LiteralString = "SELECT p.id, p.repo_id, p.base, p.release, " + mergerules.RELEASABLE + _OF + _LISTED_PULL
+"""The pull request a save names, and whether it takes a release now."""
+_STORE: LiteralString = (
+    "INSERT INTO hub.core_pull_merge_after AS s (pull_id, org_id, level, releasable, release, stored_at)"
+    " SELECT n.pull_id, n.org_id, n.level, n.releasable, n.release, %(now)s FROM (SELECT c.pull_id, c.org_id,"
+    " CASE WHEN %(on)s AND c.fact = c.base THEN COALESCE(c.release ->> 'level', 'org') END AS level, c.releasable,"
+    " c.release FROM (SELECT p.id AS pull_id, p.org_id, p.base, "
+    + mergerules.RELEASABLE
+    + " AS releasable, "
+    + STANDING
+    + " AS release, "
+    + mergerules.FACT
+    + " AS fact FROM hub.core_pull p WHERE p.id = ANY(%(pulls)s::uuid[]) OFFSET 0) c OFFSET 0) n"
+    " LEFT JOIN hub.core_pull_merge_after k ON k.pull_id = n.pull_id WHERE k.pull_id IS NULL"
+    " OR (k.org_id, k.level, k.releasable, k.release) IS DISTINCT FROM (n.org_id, n.level, n.releasable, n.release)"
+    " ORDER BY n.pull_id ON CONFLICT (pull_id) DO UPDATE SET org_id = EXCLUDED.org_id, level = EXCLUDED.level,"
+    " releasable = EXCLUDED.releasable, release = EXCLUDED.release, stored_at = EXCLUDED.stored_at"
+    " RETURNING s.pull_id, s.org_id"
+)
+"""The answers of the given pull requests that changed, in the order of their IDs, so two writers never wait for each
+other in a circle. `OFFSET 0` keeps PostgreSQL from working out each expression once per use."""
+STORE_MAX = 100
+"""The most pull requests of one statement of `store`."""
+_TASK_PULLS: LiteralString = (
+    "SELECT DISTINCT p.id FROM hub.core_pull_task lt JOIN hub.core_pull p ON p.repo_id = lt.repo_id"
+    " AND p.number = lt.number WHERE lt.task_id = %s AND lt.source = 'operation' AND lt.role IN "
+    + owners.WRITES
+    + " ORDER BY p.id"
+)
+"""The pull requests a release of the task holds for (`mergerules.TASK_RELEASE`): a range of `core_pull_task_task`."""
 _LISTED: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
     " AND coordinated)"
@@ -119,8 +154,20 @@ def shown(standing: Mapping[str, Any] | None) -> dict[str, str] | None:
     return {"level": standing["level"], "set_by": standing["set_by"], "set_at": _time(standing["set_at"])}
 
 
-def _row(connection: Connection, org: UUID, repo: str, number: int) -> tuple[Any, ...] | None:
-    return connection.execute(_PULL, {"org": org, "repo": repo, "number": number}).fetchone()
+def store(connection: Connection, pulls: Sequence[UUID], now: datetime) -> dict[UUID, UUID]:
+    """Work out by which level Review 2 follows the merge of `pulls` (IDs of `hub.core_pull`) and store what changed
+    (`hub.core_pull_merge_after`); the organization of each changed one by its ID.
+
+    The job `coordinator.next_steps` calls it for every open pull request every few seconds
+    (`agent_hub.coordinator.nextstore.keep`), a save for the pull requests of its own release in its transaction, so its
+    answer and every later request read what it changed. The job's page reads one snapshot (`REPEATABLE READ`): where a
+    save changed a row after it, PostgreSQL refuses the page's older answer and the page runs again. No decision reads
+    the stored answer."""
+    found: dict[UUID, UUID] = {}
+    for start in range(0, len(pulls), STORE_MAX):
+        values = {"pulls": list(pulls[start : start + STORE_MAX]), "on": selfmerge.on(), "now": now}
+        found |= {row[0]: row[1] for row in connection.execute(_STORE, values).fetchall()}
+    return found
 
 
 def _task_of(connection: Connection, user: UUID, standing: Mapping[str, Any] | None) -> dict[str, Any] | None:
@@ -138,22 +185,20 @@ def _task_of(connection: Connection, user: UUID, standing: Mapping[str, Any] | N
 def pull(connection: Connection, org: UUID, user: UUID, ref: tuple[str, int]) -> dict[str, Any]:
     """The answer of `GET` and `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`: the pull request's own
     setting, who set it and when, the task's release that holds in its place, and the `level` by which Review 2 follows
-    the merge now, null while the hub waits for both reviews. `404 not_found` for one no core repository of the
-    organization holds."""
+    the merge, null while the hub waits for both reviews, both as stored (`store`). `404 not_found` for one no core
+    repository of the organization holds."""
     repo, number = ref
-    row = _row(connection, org, repo, number)
+    row = connection.execute(_PULL, {"org": org, "repo": repo, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
-    _id, _repo_id, base, _release, releasable, own, standing, fact = row
-    follows = selfmerge.review2_after({mergerules.KEY: fact}, base)
-    level = None if not follows else ORG if standing is None else standing["level"]
+    base, released, set_by, set_at, level, releasable, standing = row
     return {
         "repo": repo,
         "number": number,
         "base": base,
-        "merge_after": merge_after(own is not None and own["released"]),
-        "set_by": None if own is None else own["set_by"],
-        "set_at": None if own is None else _time(own["set_at"]),
+        "merge_after": merge_after(released),
+        "set_by": None if set_by is None else str(set_by),
+        "set_at": None if set_at is None else format_time(set_at),
         "task": _task_of(connection, user, standing),
         "level": level,
         "releasable": releasable,
@@ -175,16 +220,18 @@ def put_pull(  # noqa: PLR0917 - the setting of one pull request with who sets i
     """Set the release of one pull request (module docstring), after the caller checked the admin right and that no
     session asks; True when it changed."""
     repo, number = ref
-    row = _row(connection, org, repo, number)
+    row = connection.execute(_TARGET, {"org": org, "repo": repo, "number": number}).fetchone()
     if row is None:
         listed = connection.execute(_LISTED, (org, repo)).fetchone()
         raise HubError("not_found") if listed is not None and listed[0] else _refuse(NOT_CORE)
-    ident, repo_id, base, release, releasable = row[:5]
+    ident, repo_id, base, release, releasable = row
     if wanted == REVIEW1 and not releasable:
         raise _refuse(RELEASE_PULL if release else RELEASE_BASE)
     released = wanted == REVIEW1
     values = {"repo_id": repo_id, "number": number, "org": org, "released": released, "user": user, "now": now}
-    if connection.execute(_SET_PULL, values).fetchone() is None:
+    changed = connection.execute(_SET_PULL, values).fetchone() is not None
+    store(connection, [ident], now)
+    if not changed:
         unchanged()
         return False
     _record(
@@ -242,6 +289,7 @@ def put_task(  # noqa: PLR0917 - the setting of one task with who sets it and wh
     if connection.execute(_SET_TASK, values).fetchone() is None:
         unchanged()
         return False
+    store(connection, [row[0] for row in connection.execute(_TASK_PULLS, (task,)).fetchall()], now)
     _record(
         connection,
         AuditRow(

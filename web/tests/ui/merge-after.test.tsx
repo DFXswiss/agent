@@ -98,7 +98,8 @@ async function live(
   expect(reads()).toHaveLength(before + 2);
 }
 
-/** A live read that fails, as `not_found` too, leaves the shown answer; the next one that succeeds replaces it. */
+/** A live read that fails leaves the shown answer and says so beside it until a read succeeds, by "Try again" or by the
+ *  next frame; one the hub answers with `not_found` hides the card. */
 async function kept(
   card: typeof pullCard | typeof taskCard,
   none: object,
@@ -107,22 +108,39 @@ async function kept(
   holds: string,
 ) {
   let read = (): unknown => given;
-  const { t, reads } = await card({ member: true, read: () => read() });
-  expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(holds);
-  for (const error of [new HubError('unavailable', 503), new HubError('not_found', 404)]) {
-    const before = reads().length;
+  const { t } = await card({ read: () => read() });
+  const frame = () => act(() => frames.pulls(t.store, { org_id: t.org }));
+  const fail = (code: string, status: number) => {
     read = () => {
-      throw error;
+      throw new HubError(code, status);
     };
-    act(() => frames.pulls(t.store, { org_id: t.org }));
-    await waitFor(() => expect(reads()).toHaveLength(before + 1));
-    await act(() => new Promise<void>((done) => setTimeout(done, 0))); // the failure has arrived
-    expect(part('line')).toHaveTextContent(holds);
-    expect(screen.queryByTestId('merge.after.unread')).toBeNull();
-  }
-  read = () => none;
-  act(() => frames.pulls(t.store, { org_id: t.org }));
+    frame();
+  };
+  expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(holds);
+  fail('unavailable', 503);
+  expect(await screen.findByTestId('merge.after.unread')).toHaveAttribute('data-code', 'unavailable');
+  expect(part('line')).toHaveTextContent(holds);
+  expect(part('at')).toBeInTheDocument();
+  read = () => given;
+  fireEvent.click(part('retry'));
+  await waitFor(() => expect(screen.queryByTestId('merge.after.unread')).toBeNull());
+  expect(part('line')).toHaveTextContent(holds);
+  fail('unavailable', 503);
+  await screen.findByTestId('merge.after.unread');
+  fireEvent.click(part('take_back')); // the answer of a change is as good as a read
   await waitFor(() => expect(part('line')).toHaveTextContent(waits));
+  expect(screen.queryByTestId('merge.after.unread')).toBeNull();
+  fail('unavailable', 503);
+  await screen.findByTestId('merge.after.unread');
+  read = () => given;
+  frame();
+  await waitFor(() => expect(part('line')).toHaveTextContent(holds));
+  expect(screen.queryByTestId('merge.after.unread')).toBeNull();
+  fail('not_found', 404);
+  await waitFor(() => expect(screen.queryByTestId('merge.after')).toBeNull());
+  read = () => none;
+  frame();
+  expect(await screen.findByTestId('merge.after.line')).toHaveTextContent(waits);
 }
 
 const GIVEN = { merge_after: 'review1', set_by: '0190f000-0000-7000-8000-0000000000aa', set_at: AT };
@@ -164,7 +182,7 @@ describe('the release of a pull request', () => {
     await live(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
 
-  it('keeps the last answer when reading again fails', async () => {
+  it('keeps the last answer when reading again fails, and says so until a read succeeds', async () => {
     const given = { ...ANSWER, ...GIVEN, level: 'pull' };
     await kept(pullCard, ANSWER, given, 'The hub waits for both reviews', 'This pull request is released');
   });
@@ -231,7 +249,7 @@ describe('the release of a task', () => {
     await live(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
   });
 
-  it('keeps the last answer when reading again fails', async () => {
+  it('keeps the last answer when reading again fails, and says so until a read succeeds', async () => {
     const none = { task_id: TASK, ...NONE };
     await kept(taskCard, none, { ...none, ...GIVEN }, 'Not released', 'Every pull request of the task is released');
   });

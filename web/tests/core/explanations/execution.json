@@ -344,6 +344,7 @@
     "merge.reason.opt_out": "error",
     "merge.reason.order_ended": "error",
     "merge.reason.owner_changed": "state",
+    "merge.reason.review_rule_changed": "state",
     "merge.reason.policy_changed": "error",
     "merge.reason.pr_text": "error",
     "merge.reason.protected_path": "error",

@@ -303,15 +303,12 @@ Decision of the owner of 2026-12-27.
 Decision of the owner of 2026-12-30.
 The setting of 2026-12-26 speaks for a repository and base as a whole; an admin can now also say it for one pull request or for one task, without opening the repository for everything else.
 
-- **What a release says.**
-  For its pull request it is exactly the value `review1` of the setting: the hub merges after a clean Review 1 of the head, Review 2 is still ordered for the same head and follows the merge, and its findings are repaired in one follow-up pull request.
-  It lifts only the condition of a Review 2 that is not there yet, as the setting does ("It loosens nothing else" above).
-  A merge blocker any review recorded at the head, conflicts, red or missing checks, protected paths, `not_admin`, holds, the freeze and an auto-merge set to `off` keep their conditions.
-- **The levels.**
-  First the release of the pull request, then the one of its tasks, then the organization's setting.
-  Each of the first two is `review1` (released) or `inherit`, the default, which leaves the word to the next level.
-  No level can ask for both reviews against a rule of `review1`: a pull request is held back with auto-merge `off`, a hold or a draft.
-  So the order changes no decision; it only says which release is named as the reason.
+- **What a release says, and the levels.**
+  The rule, its values and the order of the levels stand in one place, [Which reviews Ready and a merge need](../../a38.md#which-reviews-ready-and-a-merge-need).
+  The command and the API take the values of a release as they stand there.
+- **Why no level asks for both reviews.**
+  A pull request is held back with auto-merge `off`, a hold or a draft already, so a second way would only add a contradiction between the levels.
+  So their order changes no decision; it only says which release is named as the reason.
 - **One pull request**: `hub.core_pull_merge_release`, one row per repository and number (migration `20261230231200_merge_release`).
   It holds for every later head of that pull request too.
 - **One task**: `hub.task_merge_release`, one row per task.
@@ -332,12 +329,17 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
 - **One reader decides.**
   `mergerules.FACT` answers for the three levels together, and every gate reads it live: the stored decision, auto-merge, the merge executor's last check, the hub's own Ready, the Ready a session asks for, the coordinator and the approval gate.
   So a release counts with the next decision, and one taken back before the merge restores the wait at once.
-  A merge that happened stays; its Review 2 and the obligation of decision 4 stay too.
+  The merge executor asks the same fact again right before every send of the merge, also before the one after a `401`, and at each look at a pull request in GitHub's merge queue (`merging.executor._follow_gone`, column `hub.merge_request.review2_follows`).
+  Where no level lets Review 2 follow any more, a release taken back as well as a setting changed to `both`, it sends nothing, takes the pull request out of the merge queue and puts the request back to `queued` with the reason `review_rule_changed`; its next claim assesses the head again.
+  A merge that happened stays, also when the take back came after the send; its Review 2 and the obligation of decision 4 stay too.
   As for the setting, it acts only while the hub merges by itself (`hub_self_merge`), and a head the approval gate judged before is judged again on the pull request's next event or on its hourly pass.
 - **Visible.**
   The two pages, `pr show` and the tree of the merge conditions name the level, the person and the time.
   Both cards follow a change live, by the frame `pulls` of the organization and again after a reconnect.
-  The stored decision names no level, since it would go stale with the next change.
+  No request works out what they show ([KONZEPT E-101](../KONZEPT.md#e-101)).
+  The page of the pull request reads the level from `hub.core_pull_merge_after` (migration `20261231101500_merge_after_stored`): a save writes it for the pull requests of its release, and the job `coordinator.next_steps` for every open one within seconds of any other change.
+  The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
+  So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders.
   A reader who may not read the workgroup of the released task sees the release without the task's ID.
 - **Kept.**
   Each change is the audit row `pr.merge_release` or `task.merge_release` with the person and the values before and after, the replaced row stays in `hub.row_history` (E-66), and the same value again changes nothing.

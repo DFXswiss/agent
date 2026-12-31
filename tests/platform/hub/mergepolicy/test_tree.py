@@ -532,19 +532,24 @@ def test_a_review_that_follows_the_merge_needs_nothing_before_it_and_says_so(
 
 @pytest.mark.parametrize("level", ["pull", "task"])
 def test_an_admins_release_is_named_as_the_reason_with_who_set_it_and_when(level: str) -> None:
-    """ADR-1153, amendment of 2026-12-30: the entry of the missing Review 2 names the release, its level, its person and
-    its time; one with defects is named as such, and without a rule that follows the release names nothing."""
+    """ADR-1153, amendment of 2026-12-30: the entry of the missing Review 2 names the release the decision was taken
+    with, its level, its person and its time; one with defects is named as such, and without a rule that follows the
+    release names nothing."""
     release = {"level": level, "set_by": "01a2c7b8-0000-7000-8000-000000000001", "set_at": format_time(NOW)}
     first, named = (tree.Review(1, 0, NOW),), {"by": release["set_by"], "at": release["set_at"]}
-    follows = rules_of(tree.FEATURE, review2=("not_applicable", "missing"))
-    found = answer(source(rules=follows, reviews=first, release=release))
+
+    def released(outcome: str, word: str) -> dict[str, Any]:
+        return {**rules_of(tree.FEATURE, review2=(outcome, word)), "release": release}
+
+    follows = released("not_applicable", "missing")
+    found = answer(source(rules=follows, reviews=first))
     assert_shape(found)
     node = path_of(found, "review2_given")[-1]
     assert (node["state"], node["found"]) == (tree.NOT_NEEDED, {"code": f"review_released_{level}", "values": named})
-    defects = rules_of(tree.FEATURE, review2=("not_applicable", "defects"))
-    held = answer(source(rules=defects, reviews=(*first, tree.Review(2, 1, NOW)), release=release))
+    defects = released("not_applicable", "defects")
+    held = answer(source(rules=defects, reviews=(*first, tree.Review(2, 1, NOW))))
     assert path_of(held, "review2_given")[-1]["found"]["code"] == "review_found"
-    waits = answer(source(rules=rules_of(tree.FEATURE, review2=("fail", "missing")), reviews=first, release=release))
+    waits = answer(source(rules=released("fail", "missing"), reviews=first))
     node = path_of(waits, "review2_given")[-1]
     assert (node["state"], node["found"]["code"]) == (tree.OPEN, "review_missing")
 

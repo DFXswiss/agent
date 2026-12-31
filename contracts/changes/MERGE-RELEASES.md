@@ -30,6 +30,8 @@ No feature switch.
 - Contract: `api/device-state.response.json`
   - `limits.review2_after` keeps its form and its content: it names the setting's pairs alone, and an older runner that knows only them holds a released pull request on Review 2.
 
+- Behaviour: merge requests have the further reason `review_rule_changed` ([HUB-MERGE-REQUESTS](HUB-MERGE-REQUESTS.md)), and a merge condition names the release its stored decision was taken with.
+
 ## Fixtures
 
 - `api/org-pull-merge-release.request/`, `api/task-merge-release.request/`: `valid/empty.json`, `invalid/extra-field.json`.

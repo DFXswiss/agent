@@ -14,10 +14,10 @@ import pytest
 from agent_platform import mergeafter
 
 from .conftest import Tool
-from .fakes.pulls import core_pull, keep_core
+from .fakes.pulls import core_pull, device_link, keep_core
 from .fakes.repo_overview import repos
 from .hubfake import HubFake, User
-from .seeding import default_wg, new_task, reader
+from .seeding import assign_device, default_wg, new_task, reader
 from .test_attention import org_of
 
 PULL = "Example-Org/Agent#7"
@@ -113,6 +113,30 @@ def test_pr_show_names_the_release(tool: Tool, hub: HubFake, org: str, account: 
     code, shown = tool.run("pr", "show", PULL)  # a read that fails is named and fails nothing
     assert (code, shown["merge_release"], shown["merge_release_error"]) == (0, None, "unavailable")
     assert "merge_release" not in tool.run("pr", "show", PULL, "--no-status")[1]
+
+
+@pytest.mark.parametrize("outcome", ["merged", "closed"])
+def test_pr_show_names_the_release_of_an_ended_pull_request(
+    tool: Tool, hub: HubFake, account: User, outcome: str
+) -> None:
+    """The outcome of the link spares the read of the row, never the release: it stands until it is taken back."""
+    org, wg, _device = assign_device(tool, hub, account)
+    repos(hub).releasable = {KEY: None}
+    keep_core(hub, org, "Example-Org/Agent")
+    device_link(hub, account, new_task(tool, wg), "Example-Org/Agent", 7, outcome=outcome, outcome_at=AT)
+    assert tool.run("pr", "merge-after", "--pr", PULL, "review1")[0] == 0
+    shown = tool.run("pr", "show", PULL)[1]
+    assert (shown["merge_state"], shown["merge_release"]["level"]) == (outcome, "pull")
+    assert f"released by {account.id} at {AT}" in shown["merge_release_line"]
+    assert tool.run("pr", "merge-after", "--pr", PULL, "inherit")[0] == 0
+    shown = tool.run("pr", "show", PULL)[1]
+    assert (shown["merge_state"], shown["merge_release"]["level"]) == (outcome, None)
+    assert shown["merge_release_line"] == "Merge after both reviews"
+    # the list of the repositories that cannot be read is named too and fails nothing
+    hub.hooks[("GET", f"/v1/orgs/{org}/pulls/summary")] = lambda body, request: (503, {"error": "unavailable"})
+    code, shown = tool.run("pr", "show", PULL)
+    assert (code, shown["merge_state"], shown["merge_release"]) == (0, outcome, None)
+    assert shown["merge_release_error"] == "unavailable"
 
 
 @pytest.mark.parametrize("words", [("review", "1", "merge", "release"), ("release", "merge", "after", "review", "1")])

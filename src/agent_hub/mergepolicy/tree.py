@@ -145,6 +145,7 @@ PLACES: Mapping[str, str] = {
     "link_conditions": "last_attempt",
     "link_opened": "last_attempt",  # an owner's merge a link that is open again takes over (ADR-695)
     "owner_changed": "same_policy",  # a merge owner's exemption that no longer holds: assessed again (ADR-695)
+    "review_rule_changed": "same_policy",  # Review 2 no longer follows the merge: assessed again (ADR-1153)
     "github_refused": "last_attempt",
     "workflows_permission_missing": "last_attempt",  # ADR-1759 section 3: GitHub's refusal of a workflow change
     # a refusal that may hide a merge waits for the hub's own facts (`merging.executor.UNCONFIRMED`, KONZEPT E-93); it
@@ -408,9 +409,6 @@ class Source:
     attempt: Attempt | None = None
     driver: Driver | None = None
     """None while the hub does not lead the pull request at its current head for a task of the workgroup."""
-    release: Mapping[str, str] | None = None
-    """The admin's release that holds now, `{level, set_by, set_at}` (`agent_hub.automerge.mergereleases.shown`); None
-    without one: then the setting of the repository and base says when Review 2 follows."""
 
 
 # ---------------------------------------------------------------------------------------------- the stored outcomes
@@ -444,8 +442,13 @@ BY_OWNER = "by_owner"
 at once (`agent_hub.automerge.owners`): the entry shows `from_owner`, not a free path or an admin."""
 
 
-def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
-    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them: codes and words only (E-67)."""
+def stored(
+    found: Assessment, inputs: Inputs, head_sha: str, release: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The rules of an assessment as `hub.core_pull_decision.rules` keeps them: codes and words only (E-67). Where
+    Review 2 follows the merge while an admin's `release` stands (`agent_hub.automerge.mergereleases.shown`), its level,
+    the ID of its person and its time are kept as `release`, so the entry names the release the decision was taken with,
+    never one that came later."""
     facts = inputs.facts
     rules: list[list[str | None]] = []
     for rule in found.rules:
@@ -470,7 +473,9 @@ def stored(found: Assessment, inputs: Inputs, head_sha: str) -> dict[str, Any]:
             rules.append([NOT_ADMIN, "pass", BY_OWNER])
         else:
             rules.append([NOT_ADMIN, "pass" if facts.from_admin is True else "fail", None])
-    return {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    kept = {"head": head_sha, "stage": found.stage, "authorization": found.authorization, "rules": rules}
+    follows = any(rule[:2] == ["review2", "not_applicable"] for rule in rules)
+    return {**kept, "release": dict(release)} if release is not None and follows else kept
 
 
 OUTCOMES: Mapping[str, str] = {"pass": MET, "fail": OPEN, "unknown": UNKNOWN, "not_applicable": NOT_NEEDED}
@@ -597,6 +602,10 @@ class Tree:
             rules, decided, judged = shown, _outcomes(shown), True
             self.facts_at = source.shown_at
         self.rules: dict[str, tuple[str, str | None]] = decided if judged else {}
+        release = rules.get("release") if judged else None
+        self.release: Mapping[str, Any] | None = release if isinstance(release, Mapping) else None
+        """The admin's release the shown outcomes were taken with (`stored`): None without one, then the setting of the
+        repository and base says that Review 2 follows."""
         self.aged = opened and judged and not self.real
         """`rules` are those of facts too old to decide on: shown with their time, never met (`settled`)."""
         stage = rules.get("stage") if self.current or judged else None
@@ -712,10 +721,10 @@ class Tree:
             given = self.reviewed(run, given)
         if given.state == NOT_NEEDED:  # it follows the merge (`Conditions.review2_after`)
             blocked = given.found == "review_blocked"
-            release = self.source.release
+            release = self.release
             if blocked or release is None:
                 given = replace(given, found="review_found" if blocked else "review_follows")
-            else:  # an admin's release is why, with who set it and when
+            else:  # an admin's release is why, with who set it and when, as the decision was taken (`stored`)
                 named = {"by": release["set_by"], "at": release["set_at"]}
                 given = replace(given, found=f"review_released_{release['level']}", values=named)
         found = [given]

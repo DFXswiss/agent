@@ -7,7 +7,8 @@
 //   release of its own.
 // - An admin of the organization releases or takes back with one button; everybody else only reads. The hub decides who
 //   may, and a refusal is said in words with its code.
-// - Both cards are live: another person's change shows without a reload (`useRelease`).
+// - Both cards are live: another person's change shows without a reload (`useRelease`). When such a read fails, the card
+//   keeps its last answer and says so with "Try again".
 // - A pull request that takes no release (into `staging` or `main`) and one the hub does not keep have no card.
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { meOrgs } from '../../core/account/session';
@@ -42,20 +43,24 @@ import '../../core/i18n/lazy/pulls';
 
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 
-type Load<T> =
-  | { readonly kind: 'loading' }
-  | { readonly kind: 'hidden' }
-  | { readonly kind: 'ready'; readonly value: T }
-  | { readonly kind: 'failed'; readonly code: string };
+interface Load<T> {
+  /** The last answer, null without one. */
+  readonly value: T | null;
+  /** The code of the newest read when it failed, null after one that succeeded and after a saved change. */
+  readonly failed: string | null;
+}
 
-/** The answer of `read`, hidden for what the hub does not keep, with "read again" and the answer of a change. It is read
- *  again on every live frame `pulls` of `org`, which the hub sends after each change of a release, of a pull request as
- *  of a task, and after every reconnect, since missed frames are not replayed. The answer shown stays until a newer one
- *  arrives, also when reading again fails; only an answer of another `read` is never kept. */
+const NOTHING = { value: null, failed: null };
+
+/** The answer of `read`, nothing for what the hub does not keep, with "read again" and the answer of a change. It is
+ *  read again on every live frame `pulls` of `org`, which the hub sends after each change of a release, of a pull request
+ *  as of a task, and after every reconnect, since missed frames are not replayed. The answer shown stays until a newer
+ *  one arrives; when reading again fails it stays with the failure beside it. Only an answer of another `read` is never
+ *  kept. */
 function useRelease<T>(org: string, read: () => Promise<T>) {
   const { app } = useAppEnv();
   const changes = useChanges(org);
-  const [load, setLoad] = useState<Load<T>>({ kind: 'loading' });
+  const [load, setLoad] = useState<Load<T>>(NOTHING);
   const [attempt, setAttempt] = useState(0);
   const answered = useRef<typeof read | null>(null);
   useEffect(() => {
@@ -64,12 +69,13 @@ function useRelease<T>(org: string, read: () => Promise<T>) {
       (value) => {
         if (!live) return;
         answered.current = read;
-        setLoad({ kind: 'ready', value });
+        setLoad({ value, failed: null });
       },
       (caught: unknown) => {
-        if (!live || answered.current === read) return;
+        if (!live) return;
         const none = caught instanceof HubError && caught.code === 'not_found';
-        setLoad(none ? { kind: 'hidden' } : { kind: 'failed', code: requestErrorCode(caught) });
+        const same = answered.current === read;
+        setLoad((last) => (none ? NOTHING : { value: same ? last.value : null, failed: requestErrorCode(caught) }));
       },
     );
     return () => {
@@ -78,8 +84,8 @@ function useRelease<T>(org: string, read: () => Promise<T>) {
   }, [read, attempt, changes]);
   const again = useCallback(() => setAttempt((value) => value + 1), []);
   useLiveReload(app.store, again);
-  const keep = useCallback((value: T) => setLoad({ kind: 'ready', value }), []);
-  return { load, again, keep };
+  const keep = useCallback((value: T) => setLoad({ value, failed: null }), []);
+  return { ...load, again, keep };
 }
 
 /** Whether the person is an admin of the organization by its verified log. */
@@ -179,7 +185,7 @@ function Change<T extends Release>({
   );
 }
 
-/** The failed first read, with "Try again". */
+/** The failed newest read, with "Try again"; beside it stays the last answer, if there is one. */
 function Failed({ code, again }: { readonly code: string; readonly again: () => void }) {
   const { t } = useI18n();
   return (
@@ -213,7 +219,7 @@ function OrgMergeAfter({
 }: {
   readonly org: string;
   readonly pull: PullRef;
-  /** The organization links or names the pull request: only then a failed read says so. */
+  /** The organization links or names the pull request: only then a failed first read says so. */
   readonly named: boolean;
   readonly several: boolean;
 }) {
@@ -223,10 +229,8 @@ function OrgMergeAfter({
   const admin = useAdmin(org);
   const { repo, number } = pull;
   const read = useCallback(() => loadPullRelease(app.tasks, org, repo, number), [app, org, repo, number]);
-  const { load, again, keep } = useRelease<PullRelease>(org, read);
-  if (load.kind === 'loading' || load.kind === 'hidden' || (load.kind === 'failed' && !named)) return null;
-  const value = load.kind === 'ready' ? load.value : null;
-  if (value !== null && !value.releasable && !value.released) return null;
+  const { value, failed, again, keep } = useRelease<PullRelease>(org, read);
+  if (value === null ? failed === null || !named : !value.releasable && !value.released) return null;
   const set = value === null ? null : value.level === 'pull' ? value.set : value.level === 'task' ? value.task : null;
   return (
     <AfterCard
@@ -236,7 +240,7 @@ function OrgMergeAfter({
       line={value === null ? null : { key: value.level ?? 'both', holds: value.level !== null }}
       by={set !== null && <By org={org} set={set} />}
     >
-      {load.kind === 'failed' && <Failed code={load.code} again={again} />}
+      {failed !== null && <Failed code={failed} again={again} />}
       {value !== null && admin && (
         <Change
           value={value}
@@ -255,9 +259,8 @@ export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
   const { task_id: task, org_id: org } = row;
   const admin = useAdmin(org);
   const read = useCallback(() => loadTaskRelease(app.tasks, task), [app, task]);
-  const { load, again, keep } = useRelease<Release>(org, read);
-  if (load.kind === 'loading' || load.kind === 'hidden') return null;
-  const value = load.kind === 'ready' ? load.value : null;
+  const { value, failed, again, keep } = useRelease<Release>(org, read);
+  if (value === null && failed === null) return null;
   return (
     <AfterCard
       title={t('merge.after.title')}
@@ -265,7 +268,7 @@ export function TaskMergeAfter({ row }: { readonly row: TaskRow }) {
       line={value === null ? null : { key: value.released ? 'released' : 'inherit', holds: value.released }}
       by={value !== null && value.released && value.set !== null && <By org={org} set={value.set} />}
     >
-      {load.kind === 'failed' && <Failed code={load.code} again={again} />}
+      {failed !== null && <Failed code={failed} again={again} />}
       {value !== null && admin && (
         <Change value={value} save={(released) => saveTaskRelease(app.tasks, task, released)} onSaved={keep} />
       )}

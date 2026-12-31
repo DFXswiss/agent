@@ -57,15 +57,20 @@ class Pinned:
     org: str = ""
     workflows: bool | None = None
     check: Callable[[], None] | None = field(default=None, compare=False, repr=False)
-    """The executor's check of a merge owner's exemption the write rests on (`executor._proof`), which the writer calls
+    """The executor's check of what the write rests on (`executor._proof`): a merge owner's exemption, or the word that
+    lets Review 2 follow the merge. The writer calls it
     right before every send of the merge write - the merge call, its send again after a `401`, the one write more with
-    `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when the exemption holds no
-    more, and nothing is sent (follow-up of #4526, point S4). None for a write that rests on no exemption."""
+    `workflows` and the enqueue - after any token it fetched for it: it raises `ProofLost` when that holds no
+    more, and nothing is sent (follow-up of #4526, point S4). None for a write that rests on neither."""
 
 
 class ProofLost(Exception):
-    """The merge owner's exemption a write rests on no longer holds right before its send (`Pinned.check`): nothing was
-    sent; the executor assesses the request again under the rules of everybody else (`executor.OWNER_CHANGED`)."""
+    """What a write rests on no longer holds right before its send (`Pinned.check`): nothing was sent; the executor
+    assesses the request again. `reason` is the request's (`executor.OWNER_CHANGED`, `executor.REVIEW_CHANGED`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 OUTSIDE = "records_outside"
@@ -114,6 +119,9 @@ class Assessment:
     owned: bool = False
     """The assessment found the pull request to be a merge owner's (`agent_hub.automerge.owners`), so it lifted that
     person's exemption: the executor writes it only while that authority still holds (`executor._owner_gone`)."""
+    follows: bool = False
+    """It passes without a clean Review 2, which follows the merge (ADR-1153): the executor writes it only while a
+    release or the organization's setting still says so (`executor._follow_gone`)."""
 
 
 @dataclass(frozen=True)

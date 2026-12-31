@@ -961,6 +961,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20261229140500_pull_figures), derived: the restored hub's job coordinator.next_steps works it out"
         " again within seconds"
     ),
+    "core_pull_merge_after": (
+        "by which level Review 2 follows the merge of each core pull request as its page shows it (migration"
+        " 20261231101500_merge_after_stored), derived: the restored hub's job coordinator.next_steps works it out again"
+        " within seconds"
+    ),
     "covered_pull_shown": (
         "core_pull_shown for the pull requests of the covered repositories (migration 20261230120622_covered_pulls),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"

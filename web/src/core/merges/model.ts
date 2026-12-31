@@ -55,6 +55,7 @@ export const REASONS = [
   // a merge owner's pull request (ADR-695, addendum of 2026-12-29)
   'link_opened',
   'owner_changed',
+  'review_rule_changed',
   'pull_unknown',
   'lease_expired',
   'facts_pending',

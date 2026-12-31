@@ -74,8 +74,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   in another form is null too and counted as `auto_fix_unverified`; a read that fails is `auto_fix_error` and never
   fails the command. `pr auto-fix <pull> [on|off] [--wg]` shows or sets the setting of the pull request in each
   organization of its links (`autofix.read`, `autofix.put`).
-- `pr show` of a pull request whose end the hub's link does not name also reads whether it merges after Review 1 and by
-  whose release (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
+- `pr show` also reads whether the pull request merges after Review 1 and by whose release, whatever became of it
+  (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
 """
 
 from __future__ import annotations
@@ -969,15 +969,15 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     name = str(links[0]["repo"]) if links else repo
     shown: dict[str, Any] = {"outcome": links[0]["outcome"] if links else None}
     _ended(shown)
+    # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
+    states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
     if shown["merge_state"] is None:
-        # the state of the organization of its link, else of the tasks that took part (ADR-650), never of a device
-        states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
         shown.update(_shown_state(states, orgs, name, number))
-        # only a core repository takes a release, which `Hub.repos` alone says
-        keeper = next((org for org in orgs if name.lower() in states.hub.repos(org)), None)
-        released = mergeafter.shown(account, keeper, name, number)
-    else:
-        released = mergeafter.shown(account, None, name, number)
+    # a release stands until an admin takes it back, also after the merge; only a core repository takes one, which
+    # `Hub.repos` alone says
+    released = mergeafter.shown(
+        account, lambda: next((org for org in orgs if name.lower() in states.hub.repos(org)), None), name, number
+    )
     fields = ("pull", "merge_state", "state_source", "state_current", "status_error", "hub", "state_line")
     return {
         **result,

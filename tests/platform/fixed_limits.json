@@ -410,6 +410,9 @@
    "READ_MAX": "size",
    "ROW_MAX": "size"
   },
+  "src/agent_hub/automerge/mergereleases.py": {
+   "STORE_MAX": "size"
+  },
   "src/agent_hub/automerge/mergerules.py": {
    "REPOS_MAX": "answer",
    "RULES_MAX": "setting",

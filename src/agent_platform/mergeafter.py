@@ -11,12 +11,14 @@ hub merges after a clean Review 1 and Review 2 follows the merge. The hub decide
   (`pullstate.Hub.repos`), else in the user's first one. A pull request that takes no release is refused with the hub's
   reason (`REASONS`).
 - `pr show` prints the pull request's answer as `merge_release` with the one line of `line`, which names the level that
-  decides, the person and the time. A read that fails is `merge_release_error` and never fails the command; a hub from
-  before the routes, and a pull request it does not keep, answer null.
+  decides, the person and the time, also after the merge: a release stands until it is taken back. A read that fails is
+  `merge_release_error` and never fails the command; a hub from before the routes, and a pull request it does not keep,
+  answer null.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from agent_platform.account import Account, unverified
@@ -128,14 +130,15 @@ def of_task(account: Account, task: str, setting: str | None = None) -> dict[str
     return answer
 
 
-def shown(account: Account, org: str | None, repo: str, number: int) -> dict[str, Any]:
-    """`merge_release`, `merge_release_line` and `merge_release_error` of `pr show` (module docstring)."""
+def shown(account: Account, keeper: Callable[[], str | None], repo: str, number: int) -> dict[str, Any]:
+    """`merge_release`, `merge_release_line` and `merge_release_error` of `pr show` (module docstring). `keeper` finds
+    the organization whose hub keeps the repository, None without one."""
     found: dict[str, Any] | None = None
     failed: str | None = None
-    if org is not None:
-        try:
-            found = of_pull(account, org, repo, number)
-        except PlatformError as error:
-            named = error.fields.get("hub_error")
-            failed = None if named == "not_found" else str(named or error.fields.get("reason") or error.code)
+    try:
+        org = keeper()
+        found = None if org is None else of_pull(account, org, repo, number)
+    except PlatformError as error:
+        named = error.fields.get("hub_error")
+        failed = None if named == "not_found" else str(named or error.fields.get("reason") or error.code)
     return {"merge_release": found, "merge_release_line": line(found), "merge_release_error": failed}

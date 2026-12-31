@@ -39,6 +39,7 @@ While the switch `e93_agent_db_authority` is on, every `INTERVAL_SECONDS` the jo
    head, the head the facts named, the verdict, every failing rule (point 6, not only the first), the policy version
    the executor pins (`engine.VERSION`), the times it read and the outcome of every rule (`rules`, codes only,
    `agent_hub.mergepolicy.tree.stored`; the page of the pull request shows them as the tree of the merge conditions),
+   with the admin's release where Review 2 follows by one, read in the same statement (`_RELEASE`),
    and the head it found ready (`ready_sha`, `Decision.ready`), which stays while the next decisions of the head only
    wait for GitHub's state (`READY_KEPT`; read by the status of a resting task, `agent_hub.attention.pulls`). Beside
    them, for the page alone, stand the outcomes of the rules on the newest kept facts of the head, also of facts too old
@@ -71,7 +72,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from itertools import dropwhile
@@ -80,7 +81,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import holds, review_columns
+from agent_hub.automerge import holds, mergereleases, review_columns
 from agent_hub.db.pool import transaction
 from agent_hub.features import (
     E93_AGENT_DB_AUTHORITY,
@@ -144,10 +145,14 @@ _FROM = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-_ROW = _COLUMNS + _FROM
+_RELEASE = ", " + mergereleases.STANDING
+"""The admin's release that stands as the decision reads whether Review 2 follows (`mergerules.FACT` in `holds.FACTS`):
+the last column of every statement of step 2, of the same snapshot, so the outcomes are kept with the release they were
+taken with (`tree.stored`; KONZEPT E-101)."""
+_ROW = _COLUMNS + _RELEASE + _FROM
 """Step 2: the pull request, its repository and the kept facts of its head, by the pull request's key; the first 15
-columns are those of `engine._ROW` after its origin. The statement while the switches `records_decide` and
-`finding_classes` are off, exactly the one from before both."""
+columns are those of `engine._ROW` after its origin, the last one is `_RELEASE`. The statement while the switches
+`records_decide` and `finding_classes` are off."""
 _FREEZE = ", z.frozen, COALESCE(z.revision, 0)"
 """The organization's freeze (`frozen_at`) and its revision (`revision_at`, 0 without a freeze row; ADR-2363)."""
 _REPO_REVISION = ", r.decision_revision"
@@ -157,16 +162,25 @@ _REPO_REVISION = ", r.decision_revision"
 and the scope -, none of which moves `p.changed_at` or `f.built_at` (#2383)."""
 _FROM_FROZEN = _FROM.replace(" WHERE ", " LEFT JOIN hub.merge_freeze z ON z.org_id = r.org_id WHERE ", 1)
 """`_FROM` with the organization's merge freeze, a read by its key (`hub.merge_freeze`, primary key `org_id`)."""
-_ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FREEZE + _REPO_REVISION + _FROM_FROZEN
+_ROW_RECORDED = _COLUMNS + ", " + review_columns.COLUMNS + _FREEZE + _REPO_REVISION + _RELEASE + _FROM_FROZEN
 """`_ROW` with the review columns of the pull request from position `REVIEWS` on (`review_columns.COLUMNS`), the
-organization's freeze and its revision (`frozen_at`, `revision_at`) and the repository's revision as its last column
-(`repo_revision_at`), read only while the switch `records_decide` is on and `finding_classes` off."""
-_ROW_BLOCKERS = _COLUMNS + ", " + engine.HEAD_BLOCKERS + _FROM
+organization's freeze and its revision (`frozen_at`, `revision_at`) and the repository's revision
+(`repo_revision_at`) before its last column, read only while the switch `records_decide` is on and `finding_classes`
+off."""
+_ROW_BLOCKERS = _COLUMNS + ", " + engine.HEAD_BLOCKERS + _RELEASE + _FROM
 """`_ROW` with the merge blockers of the review records at the pull request's head (`engine.HEAD_BLOCKERS`, the
 executor's own count) at `OPEN_BLOCKERS`, read only while the switch `finding_classes` is on and `records_decide` off
 (ADR-2294)."""
 _ROW_RECORDED_BLOCKERS = (
-    _COLUMNS + ", " + engine.HEAD_BLOCKERS + ", " + review_columns.COLUMNS + _FREEZE + _REPO_REVISION + _FROM_FROZEN
+    _COLUMNS
+    + ", "
+    + engine.HEAD_BLOCKERS
+    + ", "
+    + review_columns.COLUMNS
+    + _FREEZE
+    + _REPO_REVISION
+    + _RELEASE
+    + _FROM_FROZEN
 )
 """`_ROW` with the merge blockers of the head, then the review columns, the organization's freeze and its revision and
 the repository's revision, read only while both switches are on."""
@@ -203,8 +217,8 @@ def revision_at(classes: bool) -> int:
 
 
 def repo_revision_at(classes: bool) -> int:
-    """The position of the repository's revision (`_REPO_REVISION`), the last column of the statements of the switch
-    `records_decide`, right after the freeze's revision (`row_statement`)."""
+    """The position of the repository's revision (`_REPO_REVISION`) in the statements of the switch `records_decide`,
+    right after the freeze's revision and before the release (`row_statement`)."""
     return revision_at(classes) + 1
 
 
@@ -341,6 +355,9 @@ class Decision:
     owned: bool = field(default=False, compare=False)
     """The assessment found the pull request to be a merge owner's and lifted that person's exemption (provenance
     `from_owner`); not stored, the merge executor reads it (`engine.judged`, `executor._owner_gone`)."""
+    follows: bool = field(default=False, compare=False)
+    """Review 2 is not there yet and follows the merge (`engine.follows`); not stored, the merge executor reads it
+    (`engine.judged`, `executor._follow_gone`)."""
     shown: dict[str, Any] | None = field(default=None, compare=False)
     """The outcomes of the rules on the newest kept facts of the head whatever their age, for the page alone
     (`shown_of`): `rules` themselves when the decision judged the head, None when the hub keeps no facts of it. Nothing
@@ -378,7 +395,13 @@ def gates(switches: Switches) -> tuple[str, ...]:
 
 
 def shown_of(
-    row: tuple[Any, ...], request: Pinned, now: datetime, *, classes: bool, records: bool
+    row: tuple[Any, ...],
+    request: Pinned,
+    now: datetime,
+    *,
+    classes: bool,
+    records: bool,
+    release: Mapping[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """The outcomes of the rules on the kept facts of exactly the head although they are too old to decide on
     (`hubfacts.of_head`), as `tree.stored` keeps them, for the tree of the merge conditions, which shows them with the
@@ -387,7 +410,7 @@ def shown_of(
     itself."""
     try:
         inputs, _origin = engine.inputs_of(row, request, now, classes=classes, records=records, shown=True)
-        return None if inputs.facts is None else tree.stored(assess(inputs), inputs, request.head_sha)
+        return None if inputs.facts is None else tree.stored(assess(inputs), inputs, request.head_sha, release)
     except Exception as error:  # shown only: the decision stands without it
         LOG.warning(
             "evaluation.decide shown repo=%s number=%s failed: %s", request.repo, request.number, type(error).__name__
@@ -404,6 +427,7 @@ def decision_of(
     *,
     classes: bool = False,
     records: bool = False,
+    release: Mapping[str, Any] | None = None,
 ) -> Decision:
     """The decision on `row` (the row of `row_statement` for the same switches: the columns of `engine._ROW` after its
     origin, then the pull request's own, the merge blockers of the head with `classes`, the review columns with
@@ -415,7 +439,9 @@ def decision_of(
     `records` (the switch `records_decide`) Review 1 and Review 2 are those of the review columns, which only review
     records set then, never those the kept facts carry from the comments (`engine.inputs_of`), and a frozen
     organization (`z.frozen` true at `frozen_at`) is the gate `FROZEN`, first among the blockers, before `hub_gates`;
-    no freeze row (NULL) is no freeze, as `agent_hub.merging.freeze.frozen` defines it."""
+    no freeze row (NULL) is no freeze, as `agent_hub.merging.freeze.frozen` defines it. `release` is the admin's
+    release the row was read with (`mergereleases.shown`), which decides nothing and is kept with the outcomes
+    (`tree.stored`)."""
     head_sha = str(row[2])
     request = Pinned("", repo, int(row[14]), base, head_sha, engine.VERSION, 0, origin=ORIGIN, person=False)
     count = (row[OPEN_BLOCKERS],) if classes else ()
@@ -429,13 +455,13 @@ def decision_of(
     try:
         inputs, _origin = engine.inputs_of(read, request, now, classes=classes, records=records)
         found = assess(inputs)
-        rules = tree.stored(found, inputs, head_sha)
+        rules = tree.stored(found, inputs, head_sha, release)
     except Exception as error:  # an assessment that fails is no decision: it blocks (point 4)
         # one line, no traceback: the same kept facts fail again in every cycle until the reader builds them anew
         LOG.warning("evaluation.decide assessment repo=%s number=%s failed: %s", repo, row[14], type(error).__name__)
         return Decision("unknown", None, _blockers((*hub_gates, FAILED)))
     judged = inputs.facts is not None
-    shown = rules if judged else shown_of(read, request, now, classes=classes, records=records)
+    shown = rules if judged else shown_of(read, request, now, classes=classes, records=records, release=release)
     assessed = found.head_sha if isinstance(found.head_sha, str) and _SHA.fullmatch(found.head_sha) else None
     blockers: tuple[str, ...] = tuple(engine.failing(found))
     verdict = found.verdict if found.verdict in contract.VERDICTS else "unknown"
@@ -454,6 +480,7 @@ def decision_of(
         stage=found.stage,
         rules=rules,
         owned=found.provenance.get("from_owner") is True,
+        follows=engine.follows(found),
         shown=shown,
     )
 
@@ -473,7 +500,16 @@ def decided(connection: Any, repo_id: UUID, number: int, now: datetime, switches
     row = connection.execute(row_statement(classes=classes, records=records), (repo_id, number)).fetchone()
     if row is None or row[18] != "open" or not row[19]:
         return None
-    decision = decision_of(row, str(row[16]), str(row[17]), now, gates(switches), classes=classes, records=records)
+    decision = decision_of(
+        row,
+        str(row[16]),
+        str(row[17]),
+        now,
+        gates(switches),
+        classes=classes,
+        records=records,
+        release=mergereleases.shown(row[-1]),
+    )
     params = (
         repo_id,
         number,
