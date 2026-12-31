@@ -6,7 +6,7 @@ the feature `work_management`: while it is off the route does not exist (`404 no
 | `PUT /v1/tasks/{task}/watch` | `task:read` | the caller watches the task → `{task_id, watching: true}` |
 | `DELETE /v1/tasks/{task}/watch` | `task:read` | the caller's watch ends, the row stays → `{task_id, watching:
   false}` |
-| `GET /v1/tasks/{task}/watchers?before&limit` | `task:read` | → `{watchers, next_before, total}`, a watcher is
+| `GET /v1/tasks/{task}/watchers?before&limit&sort` | `task:read` | → `{watchers, next_before, total}`, a watcher is
   `{user_id, since, source}` |
 | `POST /v1/tasks/{task}/watchers` | `task:write` | `{user_id}`: another person watches the task → `{task_id, user_id,
   watching: true}` |
@@ -21,9 +21,9 @@ an unwatch changes nothing; such a repeat is read and answered before the global
 only a change takes and under which the store decides again (ADR-1191: a repeat holds no lock a writer waits for). The
 201st open watch of a task is `413 quota_exceeded` (`agent_hub.watchers.store`).
 
-The list is newest first with the cursor of the other lists (`next_before`), `limit` 1 to 200 (default 50), and names
-only watchers who read the task; `total` is the hub's count of them. The read log `read.task.watchers` is written by
-the pipeline.
+The list is newest first, with `sort=oldest` the other way round (`agent_hub.events.views`), with the cursor of the
+other lists (`next_before`), which belongs to its order, `limit` 1 to 200 (default 50), and names only watchers who
+read the task; `total` is the hub's count of them. The read log `read.task.watchers` is written by the pipeline.
 """
 
 from __future__ import annotations
@@ -37,6 +37,7 @@ from pydantic import Field
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import Empty, Strict, Uuid7
 from agent_hub.errors import HubError
+from agent_hub.events import views
 from agent_hub.events.routes import parse_count
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -106,10 +107,14 @@ def _other(context: HubContext, user: UUID, task_id: UUID, person: UUID) -> dict
     return {"task_id": str(task_id), "user_id": str(person), "watching": True}
 
 
-def _list(context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int) -> dict[str, Any]:
+def _list(
+    context: HubContext, user: UUID, task_id: UUID, before: str | None, limit: int, *, sort: str | None
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         task = readable_task(connection, user, task_id)
-        return store.list_watchers(connection, task, before=before, limit=limit)
+        asked = views.view(sort)
+        after, oldest = asked.after(before), asked.sort == views.OLDEST
+        return store.list_watchers(connection, task, after=after, limit=limit, oldest=oldest, mark=asked.mark)
 
 
 @router.put("/v1/tasks/{task}/watch", auth="browser", right="task:read", feature=WORK_MANAGEMENT)
@@ -132,11 +137,17 @@ async def delete_watch(context: Context, principal: CurrentPrincipal, task: str)
     feature=WORK_MANAGEMENT,
 )
 async def get_watchers(
-    context: Context, principal: CurrentPrincipal, task: str, *, before: str | None = None, limit: str | None = None
+    context: Context,
+    principal: CurrentPrincipal,
+    task: str,
+    *,
+    before: str | None = None,
+    limit: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_list, context, user, path_id(task), before, count)
+    return await asyncio.to_thread(_list, context, user, path_id(task), before, count, sort=sort)
 
 
 @router.post("/v1/tasks/{task}/watchers", auth="browser", right="task:write", feature=WORK_MANAGEMENT)

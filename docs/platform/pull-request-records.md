@@ -270,10 +270,11 @@ Each kind has its own switch, `pull_records_closing` and `pull_records_notice` (
 
 Who writes which record, each in the transaction that writes what it records, in one statement:
 
-- `closing`, the hub: the coordinator's step that orders the closing job of a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`).
-  Its codes are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
-  It is kept once per pull request and head (`pull_record_closing_once`); a second closing job of the same head writes nothing.
-  Only a task in the working mode `coordinator` has a closing job, so only such a task gets a closing record.
+- `closing`, the hub: the coordinator's step that closes a head whose reviews are clean and whose checks passed (`agent_hub.coordinator.store.step`): with a closing job, or without one while the hub leads the pull request and `records_decide` is on, because that job would hold no work.
+  A draft whose Ready is left to its session still gets that job ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+  The codes of the record are `finished` and, for a review carried over from an older head, `review1_carried` or `review2_carried`.
+  It is kept once per pull request and head (`pull_record_closing_once`); a second closing of the same head writes nothing.
+  Only a task in the working mode `coordinator` has this step, so only such a task gets a closing record.
 - `notice`, the hub: every order of the guard of open pull requests (`agent_hub.openpulls.store`), with the code `told` for a notice to the session, `started` for a new main session, `gave_up` for a started session that ended without a new head, and `review2_model` beside it when the order asks for a new Review 2.
   The guard's count of a person-wait is a notice with the code `waits_for_person` and the login of the wait, when it has a login's form.
   The guard's own once-rules (`core_pull_order_once`) are the records' duplicate rule: one record per order or count.
@@ -428,7 +429,7 @@ This part is built and active without a switch.
   One the hub dropped itself before it sent anything (`stale`) is planned again as long as the head still wants its start.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
   The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
-  In DFXswiss/agent the recovery needs facts built late enough after the start to prove a light workflow without a run (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
+  In DFXswiss/agent the recovery needs facts that prove a light workflow without a run until late enough after the start (`plan.Assessment.proven_at`): it starts only the workflows without one, and nothing that ran is retried.
   The question `ci_lost` after that recovery needs the same proof.
   When every attempt of the start was lost, the question needs no fresh facts of the head either.
   It is a record alone: no code sends it to a person.
@@ -453,7 +454,8 @@ This part is built and active without a switch.
 - Auto-merge's draft hold of a person ends, with `records_decide` on, when the Review 1 record of exactly the head is newer than the hold, as the newer Review 1 comment of the head ended it before (DFXswiss/agent#2425).
   The build reads no comment for the hold and keeps the time of a hold that holds (`draft_held_at`), and the decision reads the time of that record in the statement of the review columns.
   A carried Review 1, a record of another head or no record ends no hold.
-- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide: the one carry is the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md).
+- The coordinator's own carry-over of a clean review to a later head ([ADR-1468](adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md), amended on 2026-12-31) judges nothing and counts for no open head while the records decide.
+  A review stays valid then by the review record of [ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) or by the carry of the visual baselines, whose Review 1 the coordinator counts once the light checks of the head have a run.
   No Review 1 is scoped to an interdiff ([ADR-1476](adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) while the records decide: a later head is offered the reduced review of a conflict resolution or gets the full review ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
 - The devices that wait for Review 1 today read it from the comments: the hold of the full suite, the facts of the label `ci`, the order of the local CI report, the merge pre-check, the approval gate and the CI controller.
   They read the Review 1 record of the head from the hub instead.
@@ -1326,6 +1328,8 @@ A place that reads only what people write by hand stays, and its entry says so.
   With `records` false or absent in an answer it is the comment rule as before (`_by_comments`, `src/agent_runner/ci/controller.py:2985` and `src/agent_runner/ci/controller.py:2997`): this device's record of the Review 1 comment, else GitHub at most once per poll interval, and a comment the comment rule counted stays counted without a new read at GitHub (`src/agent_runner/ci/controller.py:3007`).
   The refusal `unknown_op` of an older runner is the one refusal that means the comment rule (`src/agent_runner/ci/controller.py:2982`).
   A runner that is away, answers `not_ready` or `internal` or refuses otherwise leaves the rule unknown: the head is held, `ci.review_unknown` is logged, each held check's status and `agent/ci` name the runner's wait (`WAIT_RUNNER`) instead of the general hold until the runner answers, and the next poll or tick asks again.
+  A draft that is not followed yet is asked for again on every tick until an answer comes (`Controller.missed`).
+  The runner reads the hub's count beside its main loop and gives a clean record whose answer came too late to the next question, within 30 s (`src/agent_runner/ci/beside.py`); every other late answer is read anew.
   One behaviour differs from before the review records while the switch is off, as the owner decided: a runner that is away or refuses holds a start until it answers again - a delay, never a wrong start.
   With the switch off the runner answers `review` without a hub call: `review_records.read` returns `COMMENTS` before any request (`src/agent_runner/github/review_records.py:215`), and the runner answers from this device's record (`src/agent_runner/ci/area.py:734`).
   Nothing that starts something relies on a remembered Review 1 (`Head.reviewed`) or switch: a queued check asks `_review1` at every tick (`src/agent_runner/ci/controller.py:2885`), and the gate at every poll for every head except a followed head with a held check, which the tick of the same round reads (`src/agent_runner/ci/controller.py:1561`).

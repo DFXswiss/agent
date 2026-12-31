@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import signals
+from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import jobs
 from agent_hub.crypto.encoding import format_time
@@ -822,14 +823,37 @@ def test_a_report_counts_for_its_own_rest_alone(ops: Ops, owner: psycopg.Connect
 # ------------------------------------------------------------------------------------------ a result nobody read
 
 
-def _late_operation(ops: Ops, _task: str, session: str) -> None:
-    """The turn ended to wait for an operation; it finished later, and the wake did not come."""
+def _derived(ops: Ops, task: str) -> None:
+    """The attention record of the task as the hub writes it with a change of a wake."""
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        attention.refresh(connection, UUID(task), ops.hub.clock(), Effects())
+
+
+def _taken(ops: Ops, task: str) -> None:
+    """The device took the hub's wake (ADR-4685), and no turn followed yet: only the device can wake the session now."""
+    ops.desk.execute(
+        "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL"
+        " WHERE session_id IN (SELECT id FROM hub.session WHERE task_id = %s)",
+        *(ops.hub.clock(), task),
+    )
+    _derived(ops, task)
+
+
+def _operation_ended_late(ops: Ops, session: str) -> str:
+    """The turn ended to wait for an operation, which finished a minute later; its ID."""
     ops.desk.transition(session, "working")
     _says(ops, session)
     operation, _answer = ops.decide(session, "github.get_checks")
     ends(ops, session)
     ops.hub.clock.advance(60)
     ops.finish(operation)
+    return operation
+
+
+def _late_operation(ops: Ops, task: str, session: str) -> None:
+    """The turn ended to wait for an operation; it finished later, and its wake began no turn."""
+    _operation_ended_late(ops, session)
+    _taken(ops, task)
 
 
 def _late_subagent(ops: Ops, task: str, session: str) -> None:
@@ -906,20 +930,38 @@ def test_a_lost_wake_leaves_the_next_reason_to_be_shown(ops: Ops, owner: psycopg
     assert _record(ops, task)[:2] == ("blocked", "files_unsaved")
 
 
-def _late(op_type: str, by: Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
+@pytest.mark.parametrize("merged", [False, True])
+def test_the_hubs_own_wake_holds_the_task_and_a_given_up_one_is_shown(ops: Ops, merged: bool) -> None:
+    """ADR-4685: while the hub wakes the agent for the end of a step, no rule closes the task. Once it gave up, a
+    person sees that; a task whose pull requests are merged closes when the device's own hour has passed as well."""
+    task, session = _asked(ops)
+    _operation_ended_late(ops, session)
+    if merged:
+        _merged(ops, task, session)
+    _wait(ops)
+    assert (_pass(ops), _record(ops, task)[:2]) == (0, ("blocked", "wake_pending"))
+    ops.desk.execute(
+        "UPDATE hub.session_ping SET next_at = 'infinity', gave_up_at = %s, gave_up_reason = 'undelivered'"
+        " WHERE session_id = %s",
+        *(ops.hub.clock(), session),
+    )
+    _derived(ops, task)
+    assert (_pass(ops), _record(ops, task)[:2]) == (0, ("blocked", "wake_undelivered"))
+    _wait(ops, pending.WAKE_BOUND.total_seconds())
+    assert _pass(ops) == int(merged)
+    assert _closed(ops, task) is merged
+
+
+def _late(op_type: str, by:Callable[[Ops, str, str], str] | None = None) -> Callable[[Ops, str, str], None]:
     """An operation of the type ends a minute after the turn; `by` names the session that requested it."""
 
     def leave(ops: Ops, task: str, session: str) -> None:
-        ops.desk.transition(session, "working")
-        _says(ops, session)
-        operation, _answer = ops.decide(session, "github.get_checks")
-        ends(ops, session)
-        ops.hub.clock.advance(60)
-        ops.finish(operation)
+        operation = _operation_ended_late(ops, session)
         ops.desk.execute("UPDATE hub.operation SET type = %s WHERE id = %s", op_type, operation)
         if by is not None:
             child = by(ops, task, session)
             ops.desk.execute("UPDATE hub.operation SET session_id = %s WHERE id = %s", child, operation)
+        _taken(ops, task)  # the hub itself wakes nobody for these (`agent_hub.notifications.steps`)
 
     return leave
 

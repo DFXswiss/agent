@@ -87,8 +87,6 @@ CUT_REASONS = frozenset({"device_restart", "vm_lost"})
 the platform cut it off."""
 OPEN_OPERATIONS = ("received", "accepted", "executing")
 """Operation states that are not final (`hub.operation.state`)."""
-_CUT = ", ".join(f"'{reason}'" for reason in sorted(CUT_REASONS))
-_OPEN = ", ".join(f"'{state}'" for state in OPEN_OPERATIONS)
 MODEL_STOPS = {
     "rate_limit": "model_rate_limit",
     "overloaded": "model_overloaded",
@@ -135,29 +133,6 @@ def works_sql(task: str) -> str:
     )
 
 
-def open_below_sql(session: str) -> str:
-    """SQL, a boolean: whether work of the session whose ID is the SQL expression `session`, or of a session below it,
-    was open when its rest began (`agent_hub.sessions.recovery.open_below`): a descendant whose newest turn did not
-    end, and an operation that was not final. Reads the descendants through the index `session_parent`, their
-    transitions through the primary key of `hub.session_transition` and the operations through `operation_session`."""
-    return (
-        f"(WITH RECURSIVE tree (id) AS (SELECT {session} UNION ALL"
-        " SELECT c.id FROM hub.session c JOIN tree ON c.parent_session_id = tree.id),"
-        " rest (at) AS (SELECT COALESCE((SELECT n.received_at FROM hub.session_transition w"
-        " JOIN hub.session_transition n ON n.session_id = w.session_id AND n.seq = w.seq + 1"
-        f" WHERE w.session_id = {session} AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1),"
-        " '-infinity'::timestamptz))"
-        f" SELECT EXISTS (SELECT 1 FROM rest, tree JOIN hub.session c ON c.id = tree.id WHERE c.id <> {session}"
-        " AND (c.ended_at IS NULL OR c.ended_at > rest.at) AND NOT EXISTS (SELECT 1 FROM hub.session_transition w"
-        " JOIN hub.session_transition n ON n.session_id = w.session_id AND n.seq = w.seq + 1 WHERE w.session_id = c.id"
-        " AND w.seq = (SELECT max(x.seq) FROM hub.session_transition x WHERE x.session_id = c.id"
-        f" AND x.state = 'working') AND n.state = 'idle' AND COALESCE(n.reason, '') NOT IN ({_CUT})"
-        " AND n.received_at <= rest.at))"
-        " OR EXISTS (SELECT 1 FROM rest, tree JOIN hub.operation o ON o.session_id = tree.id"
-        f" WHERE o.state IN ({_OPEN}) OR o.finished_at > rest.at))"
-    )
-
-
 def model_stop_sql(task: str) -> str:
     """SQL, a subquery of at most one row `(reason, received_at)`: the newest stop by the model provider that still
     holds a live session of the task whose ID is the SQL expression `task`, with the time the hub received it (module
@@ -172,6 +147,16 @@ def model_stop_sql(task: str) -> str:
         f" OR (n.state = '{IDLE}' AND n.reason IN ({stops}))) ORDER BY n.seq DESC LIMIT 1) x"
         f" WHERE q.task_id = {task} AND q.state IN ('{IDLE}', '{SUSPENDED}') AND x.state = '{IDLE}'"
         " ORDER BY x.received_at DESC, q.id DESC LIMIT 1)"
+    )
+
+
+def moded_sql(task: str) -> str:
+    """SQL, a boolean: a person put the task whose ID is the SQL expression `task` into the working mode whose own
+    driver wakes its main session. The wakes, bounds and repeated instructions of ADR-4685 leave such a task as it was
+    (one lookup by the primary key of `hub.task_mode`); they need neither the mode nor any setting."""
+    return (
+        f"EXISTS (SELECT 1 FROM hub.task_mode moded WHERE moded.task_id = {task} AND moded.mode = 'coordinator'"
+        " AND moded.state = 'on')"
     )
 
 

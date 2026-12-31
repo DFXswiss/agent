@@ -1215,7 +1215,7 @@ class _Inline:
     def __init__(self, context: Any) -> None:
         self.context = context
 
-    def queue(self, work: Callable[[Any], None]) -> None:
+    def queue(self, work: Callable[[Any], None], _lane: str = "") -> None:
         work(self.context)
 
 

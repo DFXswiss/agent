@@ -1,0 +1,6 @@
+{
+  "branch": "feature/x",
+  "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "fork": "example-user/example-repo",
+  "fork_notice": "This branch is in the fork example-user/example-repo, not in example-org/example-repo."
+}

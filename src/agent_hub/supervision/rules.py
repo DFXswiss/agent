@@ -77,6 +77,8 @@ QUIET = frozenset(
         ("blocked", "model_refused"),
         # ADR-4681: each of them was `done/idle` before, and a wake is what such a task needs
         *RESTING,
+        # ADR-4685: the hub could not wake the task for the end of a step; the supervision may still get it going
+        ("blocked", "wake_undelivered"),
     }
 )
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""

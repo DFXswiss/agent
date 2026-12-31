@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources-retire.response.json",
+  "title": "POST /v1/platform/ops-sources/{id}/retire response",
+  "description": "The source that ended (ADR-4755): its token is refused from now on; its row and its last results stay.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "retired": {
+      "const": true
+    }
+  },
+  "required": [
+    "id",
+    "retired"
+  ],
+  "additionalProperties": false
+}

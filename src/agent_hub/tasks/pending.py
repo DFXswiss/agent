@@ -40,7 +40,8 @@ wakes a session (`agent_runner.pings.wake`):
 - the device tries for an hour (`WAKE_WINDOW`). `WAKE_BOUND` after the end the wake is lost, and nothing would ever end
   the wait: the answer is false then, and the other conditions of a close decide.
 
-False for a session that never worked and for one that ended.
+False for a session that never worked and for one that ended. The hub's own wake for the same end
+(`agent_hub.notifications.steps`, ADR-4685) has records of its own, which come before this one.
 
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose

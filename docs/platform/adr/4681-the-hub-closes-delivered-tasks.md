@@ -62,6 +62,9 @@ The job `contexts.pulls_done` closes a task when all of this is true (`agent_hub
      While a person has the task in the mode `coordinator`, what that mode leaves quiet does not count either: `browser.close`, `mac.release`, `subagent.stop`, `workvm.release` and a subagent the session stopped itself.
    - The device tries for one hour. 75 minutes after the operation or the subagent ended, its wake is lost, and this point holds the task no more: it closes when the other points hold, and otherwise its record names the next reason.
      The agent of such a task never read that result; a prompt opens the task again.
+   - The hub's own wake for the same end ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)) comes first: while it runs, the record is `blocked/wake_pending` or `blocked/wake_unknown`, and no rule but the agent's own report closes the task.
+     `blocked/result_unread` remains for an end the hub asks nobody for, or whose wake the device took without a turn that followed.
+     When the hub gave up, the record is `blocked/wake_undelivered`, which tells the people: such a task is not closed as a delivered result, while one whose pull requests all ended closes after the 75 minutes.
 10. The close loses nothing (section 8).
 11. No working mode, orchestrator, process analysis or urgency hold leads it.
    The mode `auto_merge` leads no task: it only decides about pull requests.
@@ -130,7 +133,7 @@ Every rule that closes a task shares one check of it (`agent_hub.tasks.completio
 
 - The reading does not depend on how a waiting task is stored: once it has a state of its own, that state is not `idle`, and the task stays open for this reason as well.
 - An operation of an ended session counts too, since nothing says that its machine stopped.
-  Such a task stays open for a person.
+  Such a task stays open until the operation ends, at the latest by the hub's bound for it (section 9).
 - The agent's own `task.complete` is no wait: it names the end, and no work follows it.
 - A report of a device gets the known answer `agent` for a task that waits, and the job closes the task within a minute after the wait ended.
 - This decision adds no state of a task, a session or an operation.
@@ -200,7 +203,7 @@ For every row a person can close the task at once, and the close by the hub foll
 |---|---|---|
 | The quiet time | the delivered result | time, 15 minutes after the end of the turn |
 | A prompt that is not delivered | every rule | the device, once it hands it over; no limit while the device is away |
-| An operation under way | every rule | the machine that runs it. The hub ends one nobody decided after 10 minutes and one nobody began after 30 minutes; one that is `executing` has no limit here, also one of an ended session |
+| An operation under way | every rule | the machine that runs it. The hub ends one nobody decided after 10 minutes, one nobody began after 30 minutes, and one that is `executing` after 4 hours, a test run after 10 hours, a type that waits for a subagent, a person or an ordered machine after 24 hours (ADR-4685 section 3), also one of an ended session; no limit for `executing` in the mode `coordinator` |
 | A session that runs or starts, subagents included | every rule | the session itself, or the start's own time limits |
 | A refusal of the model provider | every rule | the retry the platform makes, or a prompt of a person once it gave up; no limit |
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
@@ -208,6 +211,8 @@ For every row a person can close the task at once, and the close by the hub foll
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
 | `ended_early`: the turn stopped before its work was finished | delivered result, ended pull requests | the next turn, or the check's decision that the end was legitimate; no limit |
 | `end_unchecked`: nobody checked the end of the turn | the delivered result | the next checked turn; no limit |
+| `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives up after 22 minutes while the device is online and after one hour while it is offline, at most about 90 minutes when it changes; no limit while the session holds its prompts on purpose (credit, budget, model quota) |
+| `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
 | `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
 | `pull_missing` | every later close | a pull request of the task; no limit |
 | `terminal_open` | every later close | the person who closes the terminal; no limit |

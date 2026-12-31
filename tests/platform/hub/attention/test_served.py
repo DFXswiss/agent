@@ -92,6 +92,9 @@ BY_RECORD = {
     "blocked/terminal_open": "unknown",
     "blocked/files_unsaved": "unknown",
     "blocked/files_unknown": "unknown",
+    "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
+    "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
+    "blocked/wake_unknown": "paused",  # the same while its device is away: never working
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",

@@ -264,6 +264,9 @@ DECIDED_AUDIT = (
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
+# ADR-4755: a platform operator registers or ends an operations source
+ADR4755_AUDIT = "ops_source.create ops_source.retire"
+
 ADR544_AUDIT = "terminal.connect terminal.close"
 # ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
 ADR904_S2C_AUDIT = "mailbox.use"
@@ -382,6 +385,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 """ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
+"""ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -453,6 +458,7 @@ SPEC_ATTENTION = {
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
