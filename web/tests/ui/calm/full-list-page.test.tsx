@@ -12,6 +12,7 @@ import {
   type SortDef,
 } from '../../../src/ui/calm/FullListPage';
 import { Info } from '../../../src/ui/calm/Info';
+import { asGiven, byText } from '../../../src/ui/calm/orders';
 import { address, mount } from './harness';
 import { readOn } from '../reach';
 
@@ -578,6 +579,51 @@ describe('FullListPage', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     expect(screen.getByTestId('calm.list.count')).toHaveTextContent(/^3 entries$/);
     expect(screen.getByTestId('calm.list.sort').closest('div')!.className).toContain('justify-between');
+  });
+
+  describe('with an order of the whole list alone', () => {
+    const orders = [
+      { id: 'given', label: 'As given', compare: asGiven },
+      { id: 'name', label: 'By name', compare: byText(text, 'en') },
+    ];
+    const given = ['Büro Zürich', 'Atelier Bern', 'Zentrale'];
+    const reading = () => screen.queryByTestId('calm.list.reading');
+
+    it('keeps the given order and says so until the last page is read, also after a failed one', () => {
+      const props: Partial<FullListPageProps<Sub>> = { sorts: orders, hasMore: true, onLoadMore: vi.fn() };
+      const view = mount(page(props), 'en', '/all');
+      const region = screen.getByTestId('calm.list.changed');
+      expect(reading()).toBeNull();
+      fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'name' } });
+      expect(address()).toBe('/all?sort=name');
+      expect(screen.getByTestId('calm.list.sort')).toHaveValue('name');
+      expect(names()).toEqual(given);
+      expect(reading()).toHaveAttribute('role', 'status');
+      expect(reading()).toHaveTextContent(/^The chosen order applies once the whole list is loaded…$/);
+      // the chosen order is no change of the list before it applies
+      expect(region).toBeEmptyDOMElement();
+      view.update(page({ ...props, failed: true }));
+      expect(names()).toEqual(given);
+      expect(reading()).toBeVisible();
+      view.update(page({ ...props, hasMore: false }));
+      expect(names()).toEqual(['Atelier Bern', 'Büro Zürich', 'Zentrale']);
+      expect(reading()).toBeNull();
+      expect(region).toHaveTextContent(/^The list was updated\.$/);
+    });
+
+    it('says it in German, and not while the first page is read', () => {
+      const props: Partial<FullListPageProps<Sub>> = { sorts: orders, sortStays: true, hasMore: true };
+      const view = mount(page({ ...props, items: [], ready: false }), 'de', '/all?sort=name');
+      expect(reading()).toBeNull();
+      view.update(page(props));
+      expect(reading()).toHaveTextContent(/^Die gewählte Reihenfolge gilt, sobald die ganze Liste geladen ist…$/);
+    });
+
+    it('applies any other order to the rows it has', () => {
+      mount(page({ sorts: SORTS, hasMore: true }), 'en', '/all?sort=used');
+      expect(names()).toEqual(['Zentrale', 'Atelier Bern', 'Büro Zürich']);
+      expect(reading()).toBeNull();
+    });
   });
 
   it('keeps the control of the order while a list is read whose orders come from the hub and from the page', () => {

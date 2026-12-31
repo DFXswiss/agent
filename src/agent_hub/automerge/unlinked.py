@@ -19,17 +19,22 @@ account, or whose task ended, has no link auto-merge would still take and so was
   request holds it (`merging.requests.off_at`), a release base too (`RELEASE`), and so do the conditions of a link
   that outlived its task (`merging.requests.CONDITIONS`: required approvals, a quiet time, named checks;
   `link_conditions`), which this path does not judge. A finished draft gets the hub's Ready
-  (`agent_hub.operations.readying.ordered`, once per head key); a head that misses nothing is handed to the merge
-  executor (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `KEY` of the
-  head), which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head, assessment) and
-  asks again for a link that is open again, the merge account and a link's conditions (`merging.requests.owner_hold`)
-  and for the merge owner's authority right before the write (`merging.executor._owner_gone`).
+  (`agent_hub.operations.readying.ordered`, `paced`: the next one of a head only once the one before ended without the
+  write, after a failure that passes by itself only once its growing wait ended, or once the reader recorded a change
+  back to draft after a written one); a head that misses nothing is handed to the merge executor
+  (`merging.requests.enqueue_automatic`, origin `requests.OWNER`, in the default workgroup, key `key_of` the head),
+  which revalidates and assesses it as every request (the switch, `off`, freeze, facts, head,
+  assessment) and asks again for a link that is open again, the merge account and a link's conditions
+  (`merging.requests.owner_hold`) and for the merge owner's authority right before the write
+  (`merging.executor._owner_gone`).
 - **Once per head** (`head_asked`): while a request of the head waits or runs, after it merged, after a person's cancel
   and after a refusal of exactly the head (`LASTING`, `store.HEAD_REFUSALS`, the distinction a link's decision makes)
   this path asks nothing more for it, and a link's decision orders nothing for it either (`store._HELD`), also when a
   link appears later; such a head is merged by a person or after a new push. A refusal whose reason passes (a new
   policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again,
-  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops.
+  with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops. A
+  request GitHub gave no answer (`PASSING`) says nothing about the head and is none of them: the next one follows at
+  the pace of the executor's growing waits (`merging.executor`).
 - **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
   `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
   place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
@@ -89,15 +94,17 @@ or a person's cancel, this path asks nothing more for the head. Every other end 
 `store.MAX_REFUSALS` times per head, as a link's decision counts its unclear ends."""
 _REFUSALS: LiteralString = "3"
 """`store.MAX_REFUSALS` as SQL (a test keeps them equal)."""
+PASSING: LiteralString = "('unclear', 'read_failed')"
+"""`merging.requests.PASSING_ENDS` as SQL (a test keeps them equal): the ends `failed` that count for no head."""
 
 
 def head_asked(repo: LiteralString) -> LiteralString:
     """The head of the pull request `p` (with `org_id`, `number` and `head_sha`; `repo` its full name) needs no request
     of this path (module docstring, "Once per head"): a request of another origin exists, or one of this path waits,
     runs, merged, was cancelled or refused for a lasting reason (`LASTING`), or `store.MAX_REFUSALS` of this path
-    ended. One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from turning the `EXISTS` into one
-    hashed read of every merge request (it did so in the window of `hubdecide._UNLINKED_PULLS`, 3,000 rows of the
-    measuring run of #3829, growing with all requests)."""
+    ended with an answer (not `PASSING`). One range of `merge_request_newest` each: `OFFSET 0` keeps the planner from
+    turning the `EXISTS` into one hashed read of every merge request (it did so in the window of
+    `hubdecide._UNLINKED_PULLS`, 3,000 rows of the measuring run of #3829, growing with all requests)."""
     of_head: LiteralString = (
         "FROM hub.merge_request m WHERE m.org_id = p.org_id AND m.repo = lower(" + repo + ") AND m.number = p.number"
         " AND m.head_sha = p.head_sha"
@@ -109,7 +116,9 @@ def head_asked(repo: LiteralString) -> LiteralString:
         + LASTING
         + ") OFFSET 0) OR (SELECT count(*) "
         + of_head
-        + " AND m.origin = 'owner') >= "
+        + " AND m.origin = 'owner' AND (m.state = 'failed' AND m.reason IN "
+        + PASSING
+        + ") IS NOT TRUE) >= "
         + _REFUSALS
         + ")"
     )
@@ -317,7 +326,10 @@ def _decide_one(connection: Connection, repo_id: UUID, number: int, now: datetim
     missing = first_missing(decided, conditions, now, enabled=bool(enabled), account=bool(account))
     if missing is not None:
         if ready_wanted(decided, conditions, now, missing):
-            outcome = readying.ordered(connection, repo_id, number, str(head), head_key=decided.head_key, now=now)
+            # no link's state marks the head readied: its newest hub Ready says whether the next one waits (`paced`)
+            outcome = readying.ordered(
+                connection, repo_id, number, str(head), head_key=decided.head_key, now=now, paced=True
+            )
             if outcome == readying.HELD:
                 missing = "draft_hold"
         _told(connection, row, number, missing, now)

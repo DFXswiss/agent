@@ -276,7 +276,7 @@ EXPLAINED: Mapping[str, tuple[str, str]] = {
     ),
     "person_retry": (
         "ADR-1467 section 2",
-        "A repository whose retries are a person's: the planner plans no re-run and no recovery there.",
+        "A repository whose retries are a person's: the planner starts nothing there once a light check has a run.",
     ),
     "person_draft": (
         f"{ADR} section 5",

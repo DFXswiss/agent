@@ -96,6 +96,8 @@ What exists and what this concept builds on:
   The strictest setting wins, the link's answer shows that effective setting, and the merge executor checks it again right before its write and refuses the hub's request with `opt_out` (ADR-1660 section 4, `agent_hub.merging.requests.PULL_OFF`).
   A person's `on` or `inherit` of one link takes back the `off` of every other link of the same pull request in the workgroup, each audited as that link's setting, so `pr auto-merge ... inherit` on the task's newest link frees the pull request again.
   An `off` of a link of another workgroup stays and keeps holding the pull request.
+  Outside the core repositories an `off` of any link holds the pull request in the same way (`agent_hub.merging.requests.OUTSIDE_OFF`, #4723).
+  [Pull request records](../pull-request-records.md#the-hub-acts-outside-the-core-repositories) say how its links are found and which `off` a person's `inherit` takes back there.
   The setting row keeps its link's core pull request (`repo_id`, `number`, migration `20261222193551_pr_link_auto_merge_pull`), kept current by the database at every new task link, so the check is one index probe of the pull request.
 - **Workgroup switch:** a workgroup setting `auto_merge_enabled` stops every auto-merge of the workgroup at once; task
   and pull request settings stay as they are.
@@ -362,6 +364,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
    again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
    owner sees it on the task.
+   Amended by #4697: that end is the head's, so a new head is decided anew (`store.Link.moved`); an `off` a person set stays.
+   Attempts GitHub gave no clear answer to (a server error, a timeout, a rate limit) say nothing about the head and count nothing: the hub orders the same facts again, and its executor waits between its writes ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4).
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
    So is every new head or new first missing condition of a waiting
@@ -406,7 +410,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
-   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped until a person sets it again (section 7).
+   A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped for that head until a person sets it again; a new head is decided anew (point 6).
    Since #4209 finding and order are two things.
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
    The cursor always moves past the window, whatever a pass decides; a short window ends the round and the next one begins at the start.
@@ -639,7 +643,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    Since ADR-1939 (WP-29b of ADR-1932) the hub writes it itself: it records its own `ready` intent of the mode `hub` for exactly the head after its own Ready rule allowed it, its job `prflow.ready` writes `markPullRequestReadyForReview` with the organization's `pull.lifecycle` writer of the coordinator role
    (`prflow.live.OrgWriters`, never the merge executor's `merge` token), and the task is told (`readied`).
    A hub Ready that ends without the write is told as `not_ready` and wanted again, at most three times per head (the
-   third told with the reason `stopped`).
+   third told with the reason `stopped`); one that failed for a reason that passes by itself is none of the three ([ADR-1939](1939-the-hub-decides-and-writes-ready.md) section 2).
    Where the hub has no writer for the organization, a runner of version 7 or later without `ready.hub` still gets the order of before and judges it with its own rule, which takes the hub's Review 2 model.
    A runner with `ready.hub` writes nothing, and a runner below 7 or of an unknown version gets no order (ADR-1932 as amended by #2104, `automerge.store.orders_ready`).
    For both the head stays marked readied and `not_ready` with `ready_writer_unavailable` is audited once per head (told only to a device with `ready.hub`): a person marks it ready, or the hub writes it once it can.
@@ -655,7 +659,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
 - pull requests from a fork (D3);
 - every pull request that changes a protected path of §4, this addendum's own files included;
 - a link a person set `off`, and every link while the workgroup's switch is off or no merge account is named;
-- a pull request whose merge GitHub refused three times on one head (`stopped`), until a person sets its auto-merge again.
+- a head whose merge GitHub refused three times (`stopped`), until a person sets its auto-merge again or a new head comes.
 
 ### Not built
 
@@ -729,6 +733,7 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    The read right after such a call decides only a merge: when it finds none, the attempt's row keeps no outcome (`UNSETTLED`), because GitHub may complete the merge moments later.
    A later round settles it (`outcome_of`): `merged` when GitHub then reports the merge at the ordered head, else `outdated` with the code `upstream_error`, and the hub decides the head again.
    The hub counts such an `outdated` against the head like a refusal, so a GitHub that keeps failing the merge call stops the link after three attempts (`stopped`, the task told) instead of an order every round.
+   That holds for a device's attempt alone; one the hub's executor carries out waits between its writes and is not counted (section 10 point 6).
    A merge settled `merged` on a later round writes its `merged` row, but the device posts no class comment of the addendum on Markdown-only and tests-only pull requests for it, because the facts the merge call was made on are gone by then.
    Its row carries `change_class` only when that round's report still carries facts with the class.
    The later round is the device's next report on the hub's next order, so the hub and the pull request decide, never a timer of the device (ADR-820).
@@ -768,7 +773,8 @@ The statement that decides reads both from the hub's own rows, so a hold ends by
 An earlier pull request that was closed without a merge holds nothing: it may never be merged, and a hold on it would never end.
 Reopened, it holds again.
 A number the hub keeps no pull request of holds nothing.
-Two open pull requests that name each other hold both until one text changes; the hub breaks no such tie.
+Two open pull requests that name each other, or a longer ring, hold all of them until one text changes; no merge passes that hold.
+Amended by #4711: while the hub leads them, one of them gets the job to correct its text ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 5).
 
 **What follows from it.**
 The wait is a row of the hub, so its end counts at once; the numbers are a kept fact of the text (`after_pulls`), so a change counts with the reader's next read of the pull request.
@@ -868,6 +874,7 @@ A pull request of a core repository such a person opened on github.com, or whose
 The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
+A request GitHub gave no answer (`merging.requests.PASSING_ENDS`) is none of the three: the next one follows at the pace of the executor's growing waits.
 A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
@@ -1175,6 +1182,81 @@ It now counts a link only while the hub can act on it (contracts/changes/PULLS-L
 
 The filter `auto=waiting` of the list holds exactly these links.
 No decision about a merge reads the figure, and no condition changes.
+
+## Addendum of 2026-12-31: a draft names what holds it
+
+On 2026-12-31 eight finished pull requests showed only the reason `draft`, and all of them still owed the rows of the heavy runs.
+The hub was right to hold them, but `draft` comes before most conditions, so nobody saw why.
+
+A draft now shows the one thing that keeps the hub from marking it ready (`agent_hub.automerge.conditions.draft_reason`).
+`draft` itself stays only while the hub knows of nothing that holds it, which is also so while it has no facts of a new head; so its next step says that the hub marks it ready once nothing else holds it.
+Of several the first in this order is named, always the same; once it is gone the hub judges the remaining ones and names the next:
+
+1. what no work on the head lifts: `fork`, `release_base`, `base_not_allowed`;
+2. a person's hold: `draft_hold`;
+3. a conflict with the base in the reader's row: `not_mergeable`, since no light check starts during a conflict;
+4. the steps in the order they are done: `review1`, `review2` with a merge blocker, `checks`, `heavy_rows`, `review2` that is still missing;
+5. what the pull request and GitHub's settings owe: `changes_requested`, `pr_text`, `summary_missing`, `protected_path`, `merge_method`.
+
+A finished draft that none of these holds is marked ready by the hub, but not always.
+Then it names why instead of `draft` (`agent_hub.automerge.store._not_marked`):
+
+- `draft_hold`: a person's hold as the Ready rule of [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) reads it;
+- `ready_writer_unavailable`: the hub has no writer for the organization now;
+- `ready_stopped`: the three tries of the hub to mark this head ready ended without the write;
+- `ready_unread`: the hub could not read whether a person holds the draft, or which approval policy applies, so its Ready rule refuses until it has read them.
+  What could not be read names no person and no release base: anything else that holds the draft is shown first.
+
+`heavy_rows`, `summary_missing`, `ready_writer_unavailable`, `ready_stopped` and `ready_unread` are new words for holds that had none; they are no condition of a merge.
+What comes before `draft` in section 3 (`not_admin`, `not_eligible`, `waits_for`, `earlier_open`, `no_change_yet`) is shown as before.
+
+- Only what is stored and shown changes: Ready, the start of the light checks, the notices to the task and the merge are still decided on the first missing condition.
+- The hub names the reason without a device's report: after each decision of its own pass, and after a build of the facts that changed (`agent_hub.automerge.store.name_wait`).
+  It writes nothing while the reason stays, marks no notice as told and orders nothing.
+  An error at one link leaves the others named; that pull request, one whose row is locked and one beyond the links read at once are named by a later sweep.
+- A shown reason never changes a decision.
+  The list of what waits for a person reads the stored reason as well (`agent_hub.attention.pulls`): `refused`, `stopped` and the reasons why the hub cannot hand a merge over (`conditions.HAND_OVER`) say there that a person merges, and `approvals`, `named_checks` and `quiet_time` say what the link waits for.
+  It shows, and decides no merge.
+  The one decision that rests on a stored reason is an order taken back (`outdated`): during a merge freeze such a link is left alone (`agent_hub.automerge.store._rests`), and the hub names nothing there either.
+  Outside a freeze the hub names what is missing now, and `outdated`, or why it cannot hand the merge over, when nothing is; the mark `outdated` in `noted` then keeps what the last decision left (`_taken_back`).
+- After the commit of a changed reason the hub wakes the job `contexts.link_states`, whose rows the lists show (`linkstates.wake_to_tell`).
+  The job sends one frame `pulls` per organization once these rows are stored, so an open page reads the new reason and never the old row again.
+  While the rows of a workgroup cannot be stored, its frame waits for the first pass that stores them; the passes keep their interval, and no frame goes out meanwhile.
+- Each reason has one audit row per head, also when it comes back or the hub restarts: the row of the link keeps the reasons named so far (`noted`), so no decision reads the audit ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) section 6).
+- The page and the agent tool add what comes next and who does it: the hub, the task or a person.
+  A refused attempt says that the hub tries again when the pull request changes, a stopped link that a person sets auto-merge again or a new head comes.
+
+Data: hub migration `20261231064218_auto_merge_draft_holds` adds the five reasons and the column `noted`; no row changes.
+
+## Addendum of 2026-12-31: a creation counts only for the pull request it created
+
+The hub keeps one pull request per repository name and number (`hub.core_pull`), and a device named a created pull request only by name and number.
+After a repository was replaced under the same name, a creation of the old pull request could count for the new pull request of the same number.
+This happened when the creation was registered before the replacement, or registered late after it, for example after an outage.
+The new pull request then counted as created by the old task, and the exemption of the addenda of 2026-12-26 and 2026-12-28 took its branch for created pull requests instead of asking for the real author; `HEAD_OWN` still kept foreign code out.
+
+- The device names GitHub's ID of the pull request with the row of a creation or adoption (`pull.id`, contracts/changes/CREATION-PULL-ID.md), and the hub keeps it with the row (`hub.core_pull_task.pull_id`).
+  Any other role that names it is refused at `/pull/id`.
+- The comparison only ever takes an exemption away, never gives one: a row of anybody else counts against the exemption whatever pull request it names, and a creation counts for it only when it is proven to be the creation of the present pull request.
+  So `admins.CORE` asks that every creation names an admin's task and at least one is proven; `owners` keeps every writing row as a write of its task and asks the proof only of the creation that takes the branch for created pull requests.
+  A pull request whose creation is not proven goes the way of a pull request without a creation (the author's confirmed account), and every task that wrote to it, a creating one too, must still be the merge owner's.
+- Each decision compares the creation again (`agent_hub.automerge.admins.creation_counts`).
+  The mirror's row of the number (`hub.gh_pull` under the repository's present GitHub ID) is the present pull request only when GitHub's creation time in it is the reader's (`hub.core_pull.created_at`).
+  After a replacement a delivery moves the reader's row at once, but `hub.core_repo.github_id` changes only at the next successful read of the repository, so until then the mirror's row under the old GitHub ID is the old pull request and is not compared.
+  If the creation's ID is the ID of that mirror's row, the creation is proven; if the two IDs differ, it never is.
+- **Without an ID to compare** (a row of an older device or from before this addendum, or no matching mirror row yet) the hub decides by what it proves itself.
+  The creation is proven only if the hub received the end of its operation (`hub.core_pull_task.at`, which is `hub.operation.finished_at`, the hub's receive time) no earlier than GitHub created the present pull request of the number (`hub.core_pull.created_at`), allowing 60 seconds for the clocks (`CREATION_SKEW`), since no operation creates a pull request that does not exist yet.
+  It is not proven either when the mirror holds a pull request of the creation's ID that GitHub created at another time.
+  Without the reader's row of the pull request it is not proven: in doubt it is nobody's.
+- Nothing is decided for good: a rightful creation that the hub cannot compare yet counts once the reader's row or the mirror arrives, and the ID stays with the row, so a replacement inherits nothing by it, apart from the gap below.
+- What is left open, no worse than before this addendum, when every such row counted: a creation decided by the times alone - without an ID, or with one the mirror never held - is proven for a replacement whose pull request GitHub created before the hub received the end, plus 60 seconds.
+  `at` is the time the hub received the end of the operation, not the time the operation ended, so the gap lasts as long as the report is delayed.
+  For example, an older device creates r#1 and goes offline before it reports the end; the repository is replaced and somebody else opens the new r#1; the report arrives two hours later, its `at` is later than the new `created_at`, and the creation counts.
+  A creation of somebody else is never part of this gap: it always counts against the exemption.
+
+Data: hub migration `20261231054500_core_pull_task_pull_id` adds the nullable column with its check; no row changes.
+Roll-out: an older hub refuses `pull.id` at `/pull`, and a newer device sends the row once more without it (`agent_runner.contexts.prlinks.send`); a row of an older device carries none and is decided by the times.
+There is no new feature switch; the owner asked for none.
 
 ## Consequences
 

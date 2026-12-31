@@ -89,7 +89,7 @@ Recording a payment with `--add` instead loses the referrer's credit for it.
   The user's own agent reads
   the same through `GET /v1/orgs/{org}/billing` (agent access, ADR-056).
 - The overdraft is limited to what runs between the balance reaching 0 and the pause (settle ≤ 5 s, then the hint to
-  the runner); a balance can therefore end slightly below 0.
+  the runner), and to the runtime the runner has measured and not sent yet (about two minutes, ADR-062 §3); a balance can therefore end slightly below 0.
 
 ## 4. Operations check (after the rollout)
 
@@ -97,7 +97,7 @@ Recording a payment with `--add` instead loses the referrer's credit for it.
 2. `agent-hub billing show --org <test-org>` → account exists, balance = the credit distributed in
    step 4 of section 1, `exhausted: false`.
 3. Run one short task in the test organization on a DFX device.
-   Within a minute:
+   Within about three minutes (the runner sends the runtime of a session that keeps its VM about every two minutes):
    `psql … -c "SELECT kind, amount_micro_usd, price_version, quantity FROM hub.charge ORDER BY at DESC LIMIT 5"`
    shows `runtime` rows (and `tokens` rows with `"access": "platform"` or `"operator"` when DFX model access was used);
    `agent-hub billing show --org <test-org>` shows the balance reduced by their sum.
