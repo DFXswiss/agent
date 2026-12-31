@@ -55,7 +55,11 @@ class Scene:
 
     async def open(self, headers: dict[str, str], path: str = server.PATH) -> ClientConnection:
         return await connect(
-            f"ws://127.0.0.1:{self.port}{path}", additional_headers=headers, compression=None, proxy=None
+            f"ws://127.0.0.1:{self.port}{path}",
+            additional_headers=headers,
+            compression=None,
+            max_queue=64,  # as the runner's end: it reads on while it leaves (`agent_runner.runplace.relay.QUEUE`)
+            proxy=None,
         )
 
     async def pair(self, phase: str = "workspace") -> tuple[ClientConnection, ClientConnection]:
@@ -197,7 +201,12 @@ def test_an_end_waits_for_its_peer_only_so_long(monkeypatch: pytest.MonkeyPatch)
 
     async def body() -> None:
         async with scene() as here:
-            assert await closed(await here.end("source")) == (server.ENDED, "unpaired")
+            waiting = await here.end("source")
+            for _ in range(8):  # nobody takes them, and they do not hold up the closing
+                await waiting.send(b"early")
+            started = time.monotonic()
+            assert await closed(waiting) == (server.ENDED, "unpaired")
+            assert time.monotonic() - started < server.CLOSE_SECONDS / 2
             await empty(here.relay)
 
     run(body)
