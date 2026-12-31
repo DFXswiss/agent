@@ -45,7 +45,7 @@ SPEC_SSE_FRAMES = (
     " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
     " direct_message"  # ADR-1050 C6: a new direct message of a conversation
     " org"  # ADR-2813: the unique name of an organization changed
-    " merge_constraints"  # ADR-1316 D-7: a publication set or disputed the kept merge constraints of a workgroup
+    " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (

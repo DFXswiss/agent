@@ -34,8 +34,9 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   what this means for the workgroup's merges (`agent_hub.mergepolicy.kept`): `current`, `disputed`, `stale` (the newest
   settings event has no kept constraints, only an older one or none at all) or `unpublished` (neither constraints nor
   a settings event).
-- **Live** (`announce`): a publication that sets or disputes the kept constraints reaches the open pages of the
-  workgroup's readers at once as the frame `merge_constraints`; a newer settings event reaches them as its own `event`.
+- **Live** (`announce`): a settings event the hub took (`agent_hub.mergepolicy.signals`) and a publication that sets or
+  disputes the kept constraints reach the open pages of the workgroup's readers at once as the frame
+  `merge_constraints`.
 - **Cause** (`causes`): why the constraints of a workgroup are not `current`, for every merge that waits or is refused
   for it; and **alarm** (`agent_hub.notifications.constraints`): the organization's admins learn of it.
 - **Check** (`KeptCriteria`): the seam of the merge assessment (`agent_hub.mergepolicy.engine.HubAssessor`, the
@@ -435,14 +436,12 @@ def publish(
     return Publication(org, view(done, scope_seq), changed=True)
 
 
-def announce(wg: UUID, published: Publication) -> None:
-    """Tell the open pages of the workgroup's readers after the commit that what the hub keeps changed (live frame
-    `merge_constraints`, content-free: the page reads `GET /v1/workgroups/{wg}/merge-constraints` again); nothing for a
-    publication that changed nothing. That a newer settings event made the constraints `stale` reaches them already as
-    the frame `event` of that event."""
-    if published.changed:
-        data = {"org_id": str(published.org), "wg_id": str(wg)}
-        live.publish(live.Audience("org", published.org), FRAME, data, wg_id=wg)
+def announce(org: UUID, wg: UUID) -> None:
+    """Tell the open pages of the workgroup's readers after the commit that the state of the kept constraints changed
+    (live frame `merge_constraints`, content-free: the page reads `GET /v1/workgroups/{wg}/merge-constraints` again): a
+    settings event was taken (`agent_hub.mergepolicy.signals`), or a publication set or disputed them
+    (`Publication.changed`, the route)."""
+    live.publish(live.Audience("org", org), FRAME, {"org_id": str(org), "wg_id": str(wg)}, wg_id=wg)
 
 
 def answer(published: Publication) -> dict[str, Any]:

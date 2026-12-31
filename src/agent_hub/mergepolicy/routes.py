@@ -65,7 +65,8 @@ def _publish(context: HubContext, principal: Principal, wg: UUID, body: Constrai
                 session=session_agent(connection, principal),
             )
         # after the commit, also of a dispute: the open pages of the workgroup's readers read the state again
-        constraints.announce(wg, published)
+        if published.changed:
+            constraints.announce(published.org, wg)
         # a dispute is committed first and answered as a conflict after (`constraints.answer`)
         answer = constraints.answer(published)
     except HubError as error:

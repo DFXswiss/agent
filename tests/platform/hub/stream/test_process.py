@@ -49,7 +49,7 @@ def test_hub_process_streams_events_and_stops_cleanly_on_sigterm(
         hello = stream.frame(10)
         assert hello is not None
         assert hello.event == "hello"
-        response = scene.post(scene.writer, scene.wg_event(scene.writer))
+        response = scene.post(scene.writer, scene.wg_event(scene.writer, "rules.workgroup"))
         seq = response.json()["results"][0]["scope_seq"]
         frame = stream.frame(10)
         assert frame is not None

@@ -296,8 +296,8 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   A merge a person ordered themselves that is refused within these 60 seconds names the cause to that person and tells no admin by itself.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
 - **Live.**
-  A publication that sets or disputes the kept constraints sends the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after its commit, and an open page reads the constraints again.
-  The settings event itself, which makes them `stale`, reaches the page as the frame `event`, as before.
+  A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.
+  The settings event keeps its own frame `event` beside it.
 - **Resume.**
   A publication the hub accepts makes the merges that waited for it, or were refused only for it, due at once in the hub's own decision (`agent_hub.automerge.hubdecide.again`), as the workgroup's merge switch does.
   A merge a person ordered through the API ends with its refusal and is asked again by that person.
