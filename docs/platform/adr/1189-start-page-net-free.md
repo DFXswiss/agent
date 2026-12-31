@@ -9,6 +9,7 @@ Amended 2026-12-26 (section 11; §1, §2, §3, §7 and §10): the start page als
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md) §13 (§2, §3, §5 and §11): the single subscriptions stand on `/subscriptions/all`, so "My subscriptions" (`/subscriptions`) reads no list and shares only the charts with the start page.
 Amended 2026-12-28 by [ADR-3861](3861-start-page-overview-only.md) (§1 and §11): the start page is an overview only, its first tile counts the deploys that wait for the reader, and one period under the head holds for every chart in place of a range switch of the charts.
 The numbers of the situations (the summary, §5, §7 and §9) no longer stand on the start page either: their one place is the sub-page `/o/:org/situation`, which its link "Situations" opens ([06-web.md](../spec/06-web.md) §4.0).
+Amended 2026-12-31 by [ADR-4707](4707-period-of-the-start-page-in-the-header.md) (§1 and §11): that one period stands in the header after the organization switcher, no longer under the head.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no

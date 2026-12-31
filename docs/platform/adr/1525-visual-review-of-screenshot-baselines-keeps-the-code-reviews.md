@@ -13,7 +13,7 @@ Status: Proposed (2026-12-17; order of the task owner, the central DFX review po
 ## Context
 
 - Visual regression suites (for example the Playwright screenshots of `DFXswiss/app` under `e2e/screenshots/baseline`) produce new baseline PNGs after a reviewed change: a rendering detail, a font, a dependency.
-- The baselines are produced by the repository's own workflow (`github.workflow_dispatch` of the visual baseline workflow), not written by hand, and the commit that brings them changes no code.
+- The baselines are produced by the repository's own render script outside the CI (until 2026-12-31 by a workflow of the repository), not written by hand, and the commit that brings them changes no code.
 - Until now such a head lost both reviews (a review of an older head counts only over `.md` changes), so both full code reviews ran again on a diff whose only change is images, which a code review does not judge.
 - What such a head needs is a person's or a review session's look at the changed images themselves, at exactly that head.
 

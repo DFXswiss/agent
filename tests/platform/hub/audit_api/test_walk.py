@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import functools
 import json
+from collections.abc import Iterable
 from contextlib import AbstractContextManager
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -147,9 +148,11 @@ def walked(
     *,
     totals: list[int | None] | None = None,
     searches: list[int] | None = None,
+    sort: str | None = None,
 ) -> tuple[list[int], list[int]]:
-    """The rows of all pages and the cursors between them; with `totals` the first page is a task's with its `total`,
-    which is added there; `searches` gets the places each cursor of a search of many workgroups names."""
+    """The rows of all pages and the places the cursors between them name (`placed`); with `totals` the first page is a
+    task's with its `total`, which is added there; `searches` gets the places each cursor of a search of many workgroups
+    names."""
     found, cursors, before, last = list[int](), list[int](), None, (SEQ_MAX + 1, 0)
     with scene.watch.hub.pool.connection() as connection:
         while True:
@@ -164,6 +167,7 @@ def walked(
                     limit=limit,
                     window=window,
                     counted_task=counted_task,
+                    sort=sort,
                 )
             if totals is not None and counted_task:
                 totals.append(page.get("total"))
@@ -172,13 +176,24 @@ def walked(
             before = page["next_before"]
             if before is None:
                 return found, cursors
-            reached, searched = decode_place(before)
+            assert len(before) <= paging.CURSOR_MAX
+            reached, searched = decode_place(before, view=query.org_view(sort, asked, window))
             cursors.append(reached)
             place = (reached, 0 if searched is None else searched.searched)
             assert reached < last[0] or (reached == last[0] and place[1] > last[1])  # every page gets further
             last = place
             if searches is not None and searched is not None:
                 searches += [searched.floor, *(newest for _number, newest in searched.best)]
+
+
+def placed(found: Iterable[int], sort: str | None) -> set[int]:
+    """The places of rows as a cursor names them: their `seq`, oldest first their distance to the largest one."""
+    return {SEQ_MAX - seq if sort == "oldest" else seq for seq in found}
+
+
+def ordered(found: list[int], sort: str | None) -> list[int]:
+    """Rows newest first in the order `sort`."""
+    return found[::-1] if sort == "oldest" else found
 
 
 @pytest.fixture
@@ -193,16 +208,19 @@ def narrow(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("narrow")
 @pytest.mark.parametrize("counted", [False, True])
+@pytest.mark.parametrize("sort", [None, "oldest"])
 def test_every_combination_answers_what_the_whole_table_holds(
-    watch: Watch, owner: psycopg.Connection[Any], counted: bool
+    watch: Watch, owner: psycopg.Connection[Any], counted: bool, sort: str | None
 ) -> None:
     """Each filter value alone and in every window, and random combinations: the pages together hold exactly the rows,
     each once and in order, a member's cursor names a row the member may read, and an admin's one of the organization
-    (the row itself or the place directly above it)."""
+    (the row itself or the place directly above it). The same oldest first, which `target` does not combine with."""
     scene = Scene(watch, owner)
     if counted:
         owner.execute(FOLD)
     filters, windows = scene.filters(), scene.windows()
+    if sort is not None:
+        del filters["target"]
     cases: list[tuple[dict[str, Any], Window]] = [({}, window) for window in windows]
     cases += [({name: value}, windows[0]) for name, values in filters.items() for value in values]
     for _ in range(90):
@@ -214,14 +232,14 @@ def test_every_combination_answers_what_the_whole_table_holds(
         for user in (watch.admin.id, watch.member.id):
             reader = None if user == watch.admin.id else user
             limit = scene.random.choice((1, 7, 30))
-            found, cursors = walked(scene, user, asked, window, limit)
-            assert found == scene.expected(table, reader, asked, window), (asked, window, reader)
+            found, cursors = walked(scene, user, asked, window, limit, sort=sort)
+            assert found == ordered(scene.expected(table, reader, asked, window), sort), (asked, window, reader)
             short += len(cursors) > len(found) // limit
             if reader is None:
-                assert _of_the_organization(scene, table, cursors), (asked, window)
+                assert _of_the_organization(scene, table, cursors, sort), (asked, window)
             else:
                 readable = scene.expected(table, reader, {}, Window())
-                assert set(cursors) <= {*readable, *_spread(scene, table)}, (asked, window)
+                assert set(cursors) <= placed({*readable, *_spread(scene, table)}, sort), (asked, window)
     assert short > 50, short  # the bounds took hold
 
 
@@ -260,6 +278,30 @@ def test_a_task_with_its_total_and_another_filter_answers_what_the_whole_table_h
                 assert totals == [total], (asked, reader)
                 full += unsettled
     assert full > 20, full  # the task has more rows than its first page looks at
+
+
+@pytest.mark.usefixtures("narrow")
+@pytest.mark.parametrize("seconds", [0, 60])
+def test_a_task_oldest_first_names_its_total_when_its_first_page_got_to_the_end(
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int
+) -> None:
+    """There is no window of the oldest rows: the first page goes up the rows asked for, and its `total` is named when
+    it found all of them or more than a total says, never a wrong one."""
+    monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
+    scene, named = Scene(watch, owner), 0
+    filters, window = scene.filters(), Window()
+    table = owner.execute(READ).fetchall()
+    for task in filters["task"]:
+        for more in ({}, {"action": "task"}, {"action": "session.skills"}):
+            asked = {"task": task, **more}
+            for user in (watch.admin.id, watch.member.id):
+                reader = None if user == watch.admin.id else user
+                expected, totals = scene.expected(table, reader, asked, window)[::-1], list[int | None]()
+                assert walked(scene, user, asked, window, 7, totals=totals, sort="oldest")[0] == expected, asked
+                assert totals[0] in (None, min(len(expected), query.TASK_MAX + 1)), (asked, reader)
+                assert totals[0] is not None or not seconds, (asked, reader)
+                named += totals[0] is not None
+    assert named
 
 
 @pytest.mark.usefixtures("narrow")
@@ -329,9 +371,11 @@ def _spread(scene: Scene, table: list[tuple[Any, ...]]) -> set[int]:
     return {row[0] for row in spread if row[5] in scene.readable or row[2] == member}
 
 
-def _of_the_organization(scene: Scene, table: list[tuple[Any, ...]], cursors: list[int]) -> bool:
+def _of_the_organization(
+    scene: Scene, table: list[tuple[Any, ...]], cursors: list[int], sort: str | None = None
+) -> bool:
     """Whether each cursor is a row of the organization or the place directly above one."""
-    own = {row[0] for row in table if row[4] == UUID(scene.watch.mine.id)}
+    own = placed((row[0] for row in table if row[4] == UUID(scene.watch.mine.id)), sort)
     return all(cursor in own or cursor - 1 in own for cursor in cursors)
 
 
@@ -765,8 +809,9 @@ def counted_within_its_bound(watch: Watch, history: walk.Asked, mode: str) -> No
     assert query.HISTORY_SCAN < sum(read for _index, read in counted) <= 2 * query.HISTORY_SCAN + 3, (mode, counted)
 
 
+@pytest.mark.parametrize("oldest", [False, True], ids=["newest first", "oldest first"])
 def test_every_statement_reads_its_index_and_no_more_than_its_bound(
-    watch: Watch, owner: psycopg.Connection[Any]
+    watch: Watch, owner: psycopg.Connection[Any], oldest: bool
 ) -> None:
     """Before the table has statistics and after, with a plan for the values and with one for all values; also for an
     organization without rows. Without statistics the cost of two indexes decides which one serves an action of a
@@ -788,7 +833,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
         reader: tuple[UUID, frozenset[UUID]] | None = None,
         where: UUID = org,
     ) -> walk.Asked:
-        return walk.Asked(where, filters, since, until, ["org_id = %s", HIDDEN], [where], reader)
+        return walk.Asked(where, filters, since, until, ["org_id = %s", HIDDEN], [where], reader, oldest)
 
     narrow = {"task": ids["task"], "session": ids["session"], "target": "a target"}
     asked = {
@@ -834,7 +879,7 @@ def test_every_statement_reads_its_index_and_no_more_than_its_bound(
                 index = "audit_org_action" if ask.workgroups is None else "audit_wg_action"
                 assert {used for used, _read in found} == {index}, (context, name, found)
                 assert sum(read for _index, read in found) <= 3, (context, name, found)
-                for at in (SEQ_MAX, BASE + 20_000):
+                for at in (SEQ_MAX, ask.place(BASE + 20_000)):
                     found = explain(watch, walk.PINNED, walk.scan_statement(ask, runs, at, walk.ENTRIES), mode)
                     named |= {used for used, _read in found}
                     assert sum(read for _index, read in found) <= walk.ENTRIES * len(runs), (context, name, found)
@@ -948,12 +993,20 @@ def uneven(monkeypatch: pytest.MonkeyPatch, random: Random) -> None:
 
 @pytest.mark.usefixtures("crowded")
 @pytest.mark.parametrize(("hurried", "folded"), [(True, False), (True, True), (False, True)])
+@pytest.mark.parametrize("sort", [None, "oldest"])
 def test_a_member_of_many_workgroups_gets_what_the_whole_table_holds(
-    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, hurried: bool, folded: bool
+    watch: Watch,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    hurried: bool,
+    folded: bool,
+    sort: str | None,
 ) -> None:
     """The pages of each filter, in every window and in random combinations, together hold exactly the readable rows,
     each once and in order, with cursors that name such rows or the place directly above one alone; also when a page's
-    time ends in the search of the workgroups, whose first page names the place it was asked for."""
+    time ends in the search of the workgroups, whose first page names the place it was asked for. The same oldest
+    first."""
     monkeypatch.setattr(walk, "PAGE_SECONDS", 0.03 if hurried else 60)
     scene, searches = Crowd(watch, owner), list[int]()
     if hurried:
@@ -961,17 +1014,20 @@ def test_a_member_of_many_workgroups_gets_what_the_whole_table_holds(
     if folded:
         owner.execute(FOLD)
     filters, windows, table = scene.filters(), scene.windows(), owner.execute(READ).fetchall()
+    if sort is not None:
+        del filters["target"]
     cases: list[tuple[dict[str, Any], Window]] = [({}, window) for window in windows]
     cases += [({name: value}, windows[0]) for name, values in filters.items() for value in values]
     for _ in range(50):
         names = scene.random.sample(sorted(filters), scene.random.choice((1, 2, 2, 3)))
         cases.append(({name: scene.random.choice(filters[name]) for name in names}, scene.random.choice(windows)))
     member = watch.member.id
-    named = {*scene.expected(table, member, {}, Window()), *_spread(scene, table)}
+    named = placed({*scene.expected(table, member, {}, Window()), *_spread(scene, table)}, sort)
     assert len(named) > ROWS / 2
     for asked, window in cases:
-        found, cursors = walked(scene, member, asked, window, scene.random.choice((3, 7, 30)), searches=searches)
-        assert found == scene.expected(table, member, asked, window), (asked, window)
+        limit = scene.random.choice((3, 7, 30))
+        found, cursors = walked(scene, member, asked, window, limit, searches=searches, sort=sort)
+        assert found == ordered(scene.expected(table, member, asked, window), sort), (asked, window)
         assert all(cursor in named or cursor - 1 in named or cursor == SEQ_MAX for cursor in cursors), (asked, window)
     assert all(place in named or place + 1 in named or place == 0 for place in searches)
     assert (len(searches) > 50) == hurried, len(searches)
@@ -1093,12 +1149,13 @@ def test_each_page_of_1700_workgroups_is_what_the_table_holds_while_rights_chang
 
 @pytest.mark.usefixtures("crowded")
 @pytest.mark.parametrize("seconds", [0, 60])
+@pytest.mark.parametrize("sort", [None, "oldest"])
 def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
-    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int
+    watch: Watch, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, seconds: int, sort: str | None
 ) -> None:
-    """Rows of other workgroups, of none and of another organization, newer than all others, with the same tasks,
-    targets, actions and times: every page and cursor stays the same, also those of a search through several pages
-    (`seconds` 0)."""
+    """Rows of other workgroups, of none and of another organization, on the side the list begins on, with the same
+    tasks, targets, actions and times: every page and cursor stays the same, also those of a search through several
+    pages (`seconds` 0)."""
     monkeypatch.setattr(walk, "PAGE_SECONDS", seconds)
     scene = Crowd(watch, owner)
     owner.execute(FOLD)
@@ -1109,15 +1166,18 @@ def test_rows_a_member_of_many_workgroups_may_not_read_change_no_page(
         {"task": UUID(scene.tasks[0][0])},
         {"target": scene.targets[0]},
     ]
+    if sort is not None:
+        asks.pop()  # it does not combine with `target`
     cases = [(asked, window) for asked in asks for window in (windows[0], windows[2], windows[4])]
 
     def pages() -> list[Any]:
-        return [walked(scene, watch.member.id, asked, window, 7) for asked, window in cases]
+        return [walked(scene, watch.member.id, asked, window, 7, sort=sort) for asked, window in cases]
 
     before = pages()
     place = (scene.tasks[0][0], None, None, scene.targets[0], "{}")
+    first = BASE + 2000 if sort is None else BASE - 2000
     rows = [
-        (BASE + 2000 + n, scene.now - timedelta(hours=n), scene.people[2], "user", ACTIONS[n % 6], org, wg, *place)
+        (first + n, scene.now - timedelta(hours=n), scene.people[2], "user", ACTIONS[n % 6], org, wg, *place)
         for n, (org, wg) in enumerate(
             [(watch.mine.id, watch.hidden), (watch.mine.id, None), (watch.other.id, None)] * (ROWS // 3)
         )
