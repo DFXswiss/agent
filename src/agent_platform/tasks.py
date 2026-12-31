@@ -553,12 +553,14 @@ def main_refused(answer: dict[str, Any]) -> bool:
     reason of that state (`agent_hub.sessions.transitions`), read over the session's whole history, so the answer does
     not depend on the newest 100 transitions the hub serves of a session.
 
-    The served transitions decide in two cases only, in which the row names something else: a main session suspended
-    with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which the hub's
-    readers of that pause need on the row), and a row a hub before the kept reason wrote, which the session's next
-    transition repairs. There the newest of the served transitions that is `working` or an `idle` with a stop decides,
-    as the hub reads it for the task (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones
-    is then not seen, and `task wait` waits the grace of the turn's final message before it returns."""
+    The served transitions decide in three cases only, in which the row names something else: a main session
+    suspended with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which
+    the hub's readers of that pause need on the row); a main session that is `resuming` with a wake reason
+    (`terminal_wake`, `telegram_wake`, `platform_wake`), which its row names until its next `idle`; and a row a hub
+    before the kept reason wrote, which the session's next transition repairs. There the newest of the served
+    transitions that is `working` or an `idle` with a stop decides, as the hub reads it for the task
+    (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones is then not seen, and `task wait`
+    waits the grace of the turn's final message (`ANSWER_GRACE_S`) and answers `timed_out` true."""
     item = _main_item(answer)
     if item is None:
         return False

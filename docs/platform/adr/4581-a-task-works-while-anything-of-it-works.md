@@ -89,10 +89,12 @@ What the platform does after a refusal (unchanged by this decision):
   A record of another category without such a time continues nothing by itself and gives false.
 - `task wait` goes on while such a continuation is due and returns at once for a stop nothing continues.
   It skips the wait for the turn's final message only when the main session's own turn was refused, which it reads from the session row.
-  The served transitions of the session, of which the hub serves the newest 100, decide in exactly two cases, in which the row names something else.
+  The served transitions of the session, of which the hub serves the newest 100, decide in exactly three cases, in which the row names something else.
   The first is a main session suspended with a reason of its own after the refused turn (model quota, credit, the cost bound), for as long as that pause lasts.
-  The second is a row a hub before the kept reason wrote, which the next transition of the session repairs.
-  A stop older than the served transitions is not seen in these two cases, and `task wait` then returns after the grace for the turn's final message instead of at once.
+  The second is a main session that is `resuming` with a wake reason (`terminal_wake`, `telegram_wake`, `platform_wake`): its row names that reason until its next `idle`.
+  The third is a row a hub before the kept reason wrote, which the next transition of the session repairs.
+  A stop older than the served transitions is not seen in these three cases.
+  `task wait` then waits the 300 seconds of the grace for the turn's final message (`ANSWER_GRACE_S`) instead of returning at once, and its answer says `timed_out` true.
 
 ### 3. No automatic continuation is added
 

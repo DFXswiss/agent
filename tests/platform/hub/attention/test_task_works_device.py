@@ -169,6 +169,42 @@ def test_a_heartbeat_says_whether_it_cleared_an_offline_time(situation: Situatio
     assert situation.desk.rows("SELECT offline_since IS NULL FROM hub.device WHERE id = %s", device) == [(False,)]
 
 
+def test_a_heartbeat_of_a_device_that_may_no_longer_be_used_clears_no_offline_time_and_announces_no_return(
+    situation: Situation, hub: HubHarness, bound: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device removed while its socket lives, with an offline time on its row: its heartbeat says `revoked`, never
+    `returned`, leaves the offline time and ends the socket, and no `device.presence` says the device is back."""
+    device = situation.scene.device
+    beats: list[presence.Heartbeat] = []
+    announced: list[tuple[UUID, bool]] = []
+    real_heartbeat, real_announce = presence.heartbeat, presence.announce_presence
+
+    def heartbeat(*args: Any, **named: Any) -> presence.Heartbeat:
+        found = real_heartbeat(*args, **named)
+        beats.append(found)
+        return found
+
+    def announce(device_id: UUID, online: bool) -> None:
+        announced.append((device_id, online))
+        real_announce(device_id, online)
+
+    monkeypatch.setattr(presence, "heartbeat", heartbeat)
+    monkeypatch.setattr(presence, "announce_presence", announce)
+    key = device_key(hub.keys, device, situation.desk.org)
+    with live_hub(hub, free_port(LIVE_PORT_OFFSET)) as live:
+        socket = live.device(key)
+        assert socket.hint()["type"] == "hello"
+        _offline_unseen(situation)
+        situation.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", device.id)
+        socket.heartbeat()
+        # the hub ends the socket after it handled the heartbeat, whatever it announced by then
+        assert socket.close_code() is not None
+        notification_signals.wait()
+    assert [(found.current, found.revoked, found.returned) for found in beats] == [(False, True, False)]
+    assert (UUID(device.id), True) not in announced
+    assert situation.desk.rows("SELECT offline_since IS NULL FROM hub.device WHERE id = %s", device.id) == [(False,)]
+
+
 # --- the retire route (agent_hub.platform.retire) ---
 
 
