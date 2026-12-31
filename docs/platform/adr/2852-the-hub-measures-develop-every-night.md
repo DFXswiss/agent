@@ -251,8 +251,7 @@ Of a repository they missed later it keeps the time of the first pass that did s
   The four repositories of the first table together take about 16.0 hours with 4, estimated for the other three from their sums in that table.
   Devices without room are left out here as well: they make a run longer, and the share does not change that.
 - The share costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, on average 18 cores in this calculation, and never more than the bounds allowed before.
-  A check or a test run that waits can therefore wait for one of these VMs to end, and each of them lasts at most 2 hours.
-  This bounds one VM and not the wait: nothing gives the freed room to the waiting work first, so the next VM of the share may take it before.
+  A check or a test run that waits can therefore wait for one of these VMs to end, at most 2 hours.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
