@@ -1451,7 +1451,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     review, as after its delivered job: a result the hub holds moves it on at once, and only a run that has ended
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
     fact tells. A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited
-    for. Without facts it is the start."""
+    for. So is a head other than the one `value` names while its changed files are not counted: no job was given for it.
+    Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1473,14 +1474,16 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
-    if facts.unchanged:
+    if facts.unchanged or not (same or facts.change_read):
         return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
+    if first is None or first.result != NO_DEFECT:
+        return replace(state, step=REVIEW_1)
     # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
-    # or was awaited then, though one runs again now
-    given = facts.reviewing_since is not None or (same and _second_given(value))
-    second = first is not None and first.result == NO_DEFECT
-    second = second and (given or not _light_open(facts, state, {1: first, 2: None}))
+    # or was awaited then, though one runs again now. A review older than the result of Review 1 is that run itself
+    runs = facts.reviewing_since is not None and facts.reviewing_since >= first.at
+    given = runs or (same and _second_given(value))
+    second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
 
 
