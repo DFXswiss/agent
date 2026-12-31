@@ -82,7 +82,9 @@ describe('the period of the start page in the header', () => {
     // the first tile follows the head of the page directly
     expect(screen.getByTestId('home.head').nextElementSibling).toBe(screen.getByTestId('home.deploys.first'));
     // directly after the switcher and before the other items, for the eye as for the Tab key
-    expect(screen.getByTestId('shell.header.start')).toContainElement(screen.getByTestId('org-switcher.current'));
+    // (the signed-in parts of the header are a chunk of their own)
+    const switcher = await screen.findByTestId('org-switcher.current');
+    expect(screen.getByTestId('shell.header.start')).toContainElement(switcher);
     expect(screen.getByTestId('shell.header.start').nextElementSibling).toBe(place);
     expect(place.nextElementSibling).toBe(screen.getByTestId('shell.header.items'));
     // the bar keeps its height, and the place its width of what is left
@@ -90,15 +92,15 @@ describe('the period of the start page in the header', () => {
     expect(place).toHaveClass('flex-1', '[container-type:inline-size]', 'empty:hidden');
   });
 
-  it.each(FORMS)('sets the address and the charts of $form, and a reload keeps it', async ({ netFree, page }) => {
+  // that the charts follow the period is tested with their figures in `../start-net-free.test.tsx`
+  it.each(FORMS)('sets the address of $form, and a reload keeps it', async ({ netFree, page }) => {
     const { made, org } = await signedIn(netFree);
     const router = open(made, `/o/${org}`);
     await screen.findByTestId(page);
     expect(screen.getByTestId('home.period.24h')).toHaveAttribute('aria-checked', 'true');
-    expect(await screen.findByTestId('subscriptions.hours')).toHaveAttribute('data-range', '24h');
     fireEvent.click(screen.getByTestId('home.period.7d'));
+    await waitFor(() => expect(screen.getByTestId('home.period.7d')).toHaveAttribute('aria-checked', 'true'));
     expect(router.state.location.search).toBe('?range=7d');
-    await waitFor(() => expect(screen.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '7d'));
     const link = window.location.pathname + window.location.search;
     closeAll();
     open(made, link);
