@@ -92,7 +92,8 @@ The orders for open pull requests start from pull requests alone, and the note a
    | the check of their list has no result, and the list was read | is over once none of them fails there |
    | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
-   | they were never read, and a later head shows the rows | goes on, with the origin looked up again from that head |
+   | the check of a list named it, and the hub knows no row of that list | goes on until this check passes, also when the rows of the other list are renewed |
+   | they were never read, and a later head shows the rows | goes on with them; with no older row left the origin is looked up again from that head |
 
    A cause `infrastructure`, and any other `unclear` one, goes on while the head names it by one of the same checks.
    The way back goes over `hub.core_branch_head`, from each head to the one a plain push named before it.

@@ -328,7 +328,7 @@ def test_a_row_that_failed_later_has_a_cause_of_its_own_once_the_first_one_is_re
     world.platform_run("c", runs="failure")
     world.status("c", "response times check", "failure")
     assert world.step(60)
-    both =world.causes()["rows"]
+    both = world.causes()["rows"]
     late = {"list": "response-times", "entry": "late"}
     assert (both.id, both.came) == (first.id, first.came)
     assert both.entries == (*first.entries, {**late, "late": True})
@@ -340,16 +340,50 @@ def test_a_row_that_failed_later_has_a_cause_of_its_own_once_the_first_one_is_re
     second = world.causes()["rows"]
     assert second.id != first.id
     assert (second.entries, second.came) == ((late,), Origin(sha("d"), sha("a"), unjudged=2))
-    world.step(1)
-    assert world.causes()["rows"] == second
     before = world.written()
-    assert not world.step(60)
+    assert not world.step(1)
     assert world.written() == before
     # the list read: every pull request since the last good commit may have brought the row
     world.times()
     assert world.step(1)
     assert world.causes()["rows"].id == second.id
     assert world.causes()["rows"].came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
+
+
+def test_a_list_the_hub_never_read_keeps_the_cause_its_check_named(world: World) -> None:
+    """Both lists fail with one commit, and the hub reads the response times only two commits later."""
+    world.platform_rule()
+    world.push("a")
+    world.platform_run("a")
+    assert world.step(60)
+    world.push("b", "a", pull=12)
+    world.runs(one=None)
+    world.platform_run("b", runs="failure")
+    world.status("b", "response times check", "failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert first.checks == ("heavy results check", "response times check")
+    assert first.came == Origin(sha("b"), sha("a"), pulls=(12,))
+    world.push("c", "b", pull=13)
+    world.runs(one=MINUTE)
+    world.platform_run("c", static="failure")
+    assert world.step(60)
+    rows = world.causes()["rows"]
+    assert (rows.id, rows.entries, rows.checks) == (first.id, (), ("response times check",))
+    assert rows.came == first.came
+    world.push("d", "c", pull=14)
+    world.runs()
+    world.times(slow=None)
+    world.platform_run("d")
+    world.status("d", "response times check", "failure")
+    assert world.step(60)
+    assert set(world.causes()) == {"rows"}
+    rows = world.causes()["rows"]
+    assert (rows.id, rows.entries) == (first.id, ({"list": "response-times", "entry": "slow"},))
+    assert rows.came == Origin(sha("d"), sha("a"), unjudged=2, pulls=(12, 13, 14))
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
 
 
 def test_a_check_that_judges_no_branch_leaves_it_green(world: World) -> None:

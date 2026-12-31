@@ -356,12 +356,14 @@ def _origin(
     without: str | None = None,
 ) -> origin.Origin:
     """Where `cause`, which the head `head` has, came in. Of the rows only those that came with it say when: all that
-    fail now where the stored cause does not name them."""
+    fail now where the stored cause does not name them, and all of a list its check alone named."""
     rows = None
     if cause.kind == rules.ROWS:
         first = {entry.key for entry in cause.entries if not entry.late}
-        every = isinstance(cause, rules.Held) and (cause.more or not first)
-        expired = [entry.expired_at for entry in facts.entries if every or entry.key in first]
+        every = isinstance(cause, rules.Held) and cause.more
+        unread = (facts.rule or rules.Rule()).unread(cause)
+        named = [row for row in facts.entries if every or row.key in first or row.list in unread]
+        expired = [entry.expired_at for entry in named]
         rows = origin.Rows(expired, facts.known >= set(LISTS))
     checks = frozenset(cause.checks)
     sought = origin.Sought(cause.kind, facts.branch, checks, cause.before_lists, facts.rule, rows, without)
@@ -439,7 +441,8 @@ def news(one: Standing, verdict: rules.Verdict | rules.Wait) -> bool:
 def by_time(one: Standing, verdict: rules.Verdict) -> bool:
     """Whether time alone brought what is new in `verdict`, so that no event could have announced it: a row of a list
     expired on a head that had its verdict, or a run stayed open too long. The job's sweep finds these."""
-    if any(held.kind in verdict.kinds and held.kind not in verdict.on for held in one.facts.held):
+    begun = {cause.kind for cause in verdict.causes} - verdict.on
+    if any(held.kind in begun for held in one.facts.held):
         return False  # a new defect in the place of an old one: a check or a list brought it
     held = {(held.kind, held.reason) for held in one.facts.held}
     said = {(cause.kind, cause.reason) for cause in verdict.causes}
@@ -574,19 +577,25 @@ def _open(connection: Any, one: Standing, verdict: rules.Verdict, now: datetime)
     _audit(connection, (one.id, one.org_id), red, "opened", reason, "none", _words(verdict.causes), now=now)
 
 
+def _came(cause: Cause) -> set[tuple[str, str]]:
+    """The rows that came with the cause."""
+    return {(row["list"], row["entry"]) for row in cause.entries if not row.get("late")}
+
+
 def _settled(
     connection: Any, one: Standing, red: Episode, stay: list[tuple[Cause, Cause]]
 ) -> list[tuple[Cause, Cause]]:
     """The causes that stay open with their origin looked up again from this head where the stored one no longer holds:
     the way back from a new head does not reach its first commit - a forced push took it from the branch, or the hub
-    does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows of the cause for
-    the first time, which this head may have brought."""
+    does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows by which the
+    cause goes on for the first time, which this head may have brought."""
     way = None if red.head_sha == one.head else origin.way(connection, one.id, one.head)
     found = []
     for old, new in stay:
         first, settled = new.came.first_red_sha, new
         gone = way is not None and first is not None and first not in way
-        read = old.kind == rules.ROWS and not old.entries and bool(new.entries)
+        came = _came(new)
+        read = bool(came) and not came & _came(old)
         if gone or read or old.before_lists != new.before_lists:
             settled = replace(new, came=_origin(connection, one.id, one.head, one.facts, new.held(here=True)))
         found.append((old, settled))

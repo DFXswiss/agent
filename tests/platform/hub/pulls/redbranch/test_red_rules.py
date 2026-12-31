@@ -3,9 +3,11 @@ red with its causes, and what they leave open. Pure functions, no database."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from itertools import product
+from typing import Any, NamedTuple
 
 import pytest
 
@@ -379,6 +381,9 @@ GREEN_LISTS = (status("heavy results"), status("times"))
         (BESIDE, (STATIC,), ()),
         (BESIDE, (STATIC, WEB), ()),
         (BESIDE, (run("check", "cancelled", 15),), ("check",)),
+        # not there beside a red list
+        (CODE, RED_LIST, ("tests", "types")),
+        (BESIDE, RED_LIST, ("check",)),
         # an older status of a list may stand beside a failure on a green commit, so it tells nothing about it
         (AGAIN._replace(checks=("check",)), (STATIC,), ("check",)),
     ],
@@ -426,12 +431,34 @@ def test_a_read_list_tells_of_its_rows_where_its_check_has_no_result(reason: str
     found = judge(WEB, rule=RULE, held=[held])
     assert found is not None
     assert found.kept == (held,)
-    # the other list tells nothing about them, unless the hub does not know all rows that came with the cause
+    # the check of the other list named the cause too, and nothing says that this list passes
     both = held._replace(checks=("heavy results", "times"))
     for more in (False, True):
         found = judge(WEB, rule=RULE, held=[both._replace(more=more)], known={ROW.list})
         assert found is not None
-        assert len(found.kept) == more
+        assert [(one.entries, one.checks) for one in found.kept] == [((), ("times",))]
+
+
+def test_a_cause_with_more_rows_than_it_keeps_is_over_once_no_row_of_the_read_list_fails() -> None:
+    held = Held("rows", "list_check_failed", ago(20), (Entry(ROW.list, ROW.entry),), ("heavy results",), more=True)
+    found = judge(WEB, rule=RULE, held=[held], known=KNOWN)
+    assert found is not None
+    assert (said(found), found.kept) == ([("code", "failed_check")], ())
+    # any other row of the list may be one of those that came with it
+    other = Entry(ROW.list, "other")
+    found = judge(WEB, rule=RULE, held=[held], known=KNOWN, entries=[other])
+    assert found is not None
+    assert (found.on, found.causes[1].entries) == ({"rows"}, (other,))
+
+
+def test_a_late_row_of_a_read_list_begins_its_own_cause_where_every_check_passed() -> None:
+    late = Entry("response-times", "GET /v1/me", late=True)
+    held = Held("rows", "list_check_failed", ago(40), (Entry(ROW.list, ROW.entry), late), ("heavy results",))
+    found = judge(run("types"), rule=RULE, held=[held], entries=[late._replace(late=False)], known=KNOWN)
+    assert found is not None
+    assert [(cause.reason, cause.entries) for cause in found.causes] == [("row_expired", (late._replace(late=False),))]
+    # no check of the head names it, so the next look at the head says the same
+    assert (found.state, found.kinds, found.on, found.kept) == ("red", [], frozenset(), ())
 
 
 @pytest.mark.parametrize("more", [False, True])
@@ -459,6 +486,139 @@ def test_a_head_that_names_rows_of_an_unread_list_leaves_the_others_open() -> No
     held = Held("rows", "list_check_failed", ago(20), (Entry(ROW.list, ROW.entry),), ("heavy results",))
     assert unsure(*RED_LIST, rule=RULE, held=[held]) == {"rows"}
     assert unsure(*RED_LIST, rule=RULE, held=[held], entries=[ROW], known=KNOWN) == set()
+
+
+class Part(NamedTuple):
+    """One list in the table: how the open cause of the rows holds it - by a row that came with it, by a late row, by
+    its check alone or not at all -, what a new head reads of it, and the result of its check there."""
+
+    holds: str
+    read: str
+    result: str | None
+
+
+class Case(NamedTuple):
+    """One combination; `expired`: no check named the cause of the rows. `early`: the cause of the code is from before
+    the lists."""
+
+    parts: tuple[Part, Part]
+    static: str | None
+    early: bool
+    expired: bool
+
+
+RESULTS: tuple[str | None, ...] = ("success", "failure", None)
+LISTED = (("heavy results", "test-results"), ("times", "response-times"))
+READS = {
+    "row": ("clean", "old", "new", "unread"),
+    "late": ("clean", "old", "new", "unread"),
+    "check": ("clean", "new", "unread"),
+    "nothing": ("clean", "new", "unread"),
+}
+
+
+def table() -> Iterator[Case]:
+    for expired in (False, True):
+        shapes = [holds for holds in READS if not (expired and holds == "check")]
+        parts = [Part(*part) for holds in shapes for part in product((holds,), READS[holds], RESULTS)]
+        for one, two, static, early in product(parts, parts, RESULTS, (False, True)):
+            if {one.holds, two.holds} & {"row", "check"}:
+                yield Case((one, two), static, early, expired)
+
+
+def causes_of(case: Case) -> list[Held]:
+    """The open causes of the case, one of the rows and one of the code."""
+    named = [(check, name, part.holds) for (check, name), part in zip(LISTED, case.parts, strict=True)]
+    entries = [Entry(name, "old", late=holds == "late") for _check, name, holds in named if holds in ("row", "late")]
+    checks = () if case.expired else tuple(check for check, _name, holds in named if holds != "nothing")
+    reason = "row_expired" if case.expired else "list_check_failed"
+    rows = Held("rows", reason, ago(40), tuple(sorted(entries, key=lambda entry: entry.late)), checks)
+    return [EARLY._replace(before_lists=case.early), rows]
+
+
+def head_of(case: Case) -> Facts:
+    """The new head of the case."""
+    parts = list(zip(LISTED, case.parts, strict=True))
+    checks = [status(check, part.result) for (check, _name), part in parts if part.result is not None]
+    if case.static is not None:
+        checks.append(run("check", case.static))
+    entries = [Entry(name, part.read) for (_check, name), part in parts if part.read in ("old", "new")]
+    known = frozenset(name for (_check, name), part in parts if part.read != "unread")
+    rule = replace(RULE, lists_after_checks=True)
+    return Facts("develop", SEEN, checks, entries=entries, known=known, held=causes_of(case), rule=rule)
+
+
+def stored(facts: Facts, verdict: Verdict) -> dict[str, Held]:
+    """The open causes by their kind as the store keeps them after the verdict."""
+    old = {held.kind: held for held in facts.held}
+    found = {held.kind: held._replace(here=True) for held in verdict.kept}
+    for cause in verdict.causes:
+        since = old[cause.kind].since if cause.kind in verdict.on else cause.since
+        entries = tuple(Entry(entry.list, entry.entry, late=entry.late) for entry in cause.entries)
+        named = Held(cause.kind, cause.reason, since, entries, cause.checks, here=True)
+        found[cause.kind] = named._replace(before_lists=cause.before_lists)
+    return found
+
+
+def proven(part: Part) -> bool:
+    """Whether the head proves that what the open cause of the rows was named by in this list passes."""
+    renewed = part.holds == "row" and part.read in ("clean", "new")
+    return part.result == "success" or part.holds in ("late", "nothing") or renewed
+
+
+def code_may_end(case: Case) -> bool:
+    """Whether a row of the ADR's tables ends the open cause of the code, which the check `check` named."""
+    results = [part.result for part in case.parts]
+    if case.static == "success" or (case.early and None not in results):
+        return True
+    if case.static is None:
+        return "failure" not in results
+    return not case.early and None in results
+
+
+def assert_no_row_is_lost(case: Case, after: dict[str, Held], goes_on: bool) -> None:
+    """What the head does not prove stays named, each row as one that came with the cause or as a late one."""
+    rows = after.get("rows")
+    entries = () if rows is None else rows.entries
+    for (check, name), part in zip(LISTED, case.parts, strict=True):
+        found = {entry.entry: entry.late for entry in entries if entry.list == name}
+        if part.holds == "late" and part.read in ("old", "unread") and part.result != "success":
+            assert found.get("old") is goes_on, case
+        if not proven(part):
+            assert rows is not None, case
+            assert found.get("old") is False if part.holds == "row" else found or check in rows.checks, case
+        if goes_on and "new" in found:
+            assert found["new"] is (part.holds != "check"), case
+
+
+def test_every_combination_of_open_causes_and_a_new_head_keeps_the_promises_of_the_rule() -> None:
+    """An open cause of the rows and one of the code, and every head that may follow. The expected values are the
+    invariants of ADR-4679 and none of a single combination."""
+    cases = list(table())
+    assert len(cases) == 11826
+    for case in cases:
+        facts = head_of(case)
+        verdict = rules.judge(facts, NOW)
+        if verdict is None:
+            assert not facts.checks, case
+            continue
+        going = verdict.on | {held.kind for held in verdict.kept}
+        after = stored(facts, verdict)
+        # a cause ends only with a proof, and so nothing it holds begins another one
+        assert "rows" in going or all(proven(part) for part in case.parts), case
+        assert "code" in going or code_may_end(case), case
+        # the branch is green only without an open cause and without a red check
+        failed = any(check.conclusion == "failure" for check in facts.checks)
+        assert (verdict.state == "red") is bool(after), case
+        assert after or not failed, case
+        assert_no_row_is_lost(case, after, "rows" in going)
+        # the same facts judged again change nothing
+        again = replace(facts, held=list(after.values()), was_green=verdict.state == "green")
+        second = rules.judge(again, NOW)
+        assert second is not None, case
+        assert (second.state, second.kinds, second.unsure) == (verdict.state, verdict.kinds, verdict.unsure), case
+        assert second.on | {held.kind for held in second.kept} == set(after), case
+        assert stored(again, second) == after, case
 
 
 @pytest.mark.parametrize(
