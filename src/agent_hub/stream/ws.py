@@ -173,9 +173,9 @@ def parse_heartbeat(text: str) -> dict[str, Any]:
 
 def read_heartbeat(text: str) -> tuple[dict[str, Any], dict[str, str] | None]:
     """The capacity of a heartbeat frame and the state of each session it names, by session ID, or None when the device
-    could not read its sessions (`FrameInvalid` for anything else). The capacity: the three counters, optionally the further
-    counters and settings of ADR-075 section 2 and the load measurement of ADR-819 - `cpu_use_pct` and
-    `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
+    could not read its sessions (`FrameInvalid` for anything else). The capacity: the three counters,
+    optionally the further counters and settings of ADR-075 section 2 and the load measurement of ADR-819 -
+    `cpu_use_pct` and `memory_use_pct`, whole percentages from 0 to `LOAD_FULL_PCT`, both or neither. The counters of
     `DROPPED_CAPACITY_KEYS` are accepted and left out of the result."""
     try:
         data = json.loads(text)

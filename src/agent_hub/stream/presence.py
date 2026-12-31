@@ -163,8 +163,9 @@ _NAMED = (
     " OFFSET 0) r OFFSET 0) n)"
 )
 """What a frame leaves in `reported_states`: the sessions no complete heartbeat left out, of the present connection and
-from before it, and the four times beside them. `known`: the device could read its sessions. `OFFSET 0` keeps the planner from merging the two inner queries into the
-outer one: it would unpack the whole column again for every entry it compares with `whole`."""
+from before it, and the four times beside them. `known`: the device could read its sessions. `OFFSET 0`
+keeps the planner from merging the two inner queries into the outer one: it would unpack the whole
+column again for every entry it compares with `whole`."""
 _MOVED = (
     f"jsonb_build_object('{FRAME}', p.reported_states -> '{FRAME}', '{BACK}', NULL,"
     f" '{WHOLE}', p.reported_states -> '{WHOLE}', '{UNSTEADY}', CASE WHEN p.last_heartbeat_at > %s"
@@ -352,8 +353,9 @@ def heartbeat(
     states: Mapping[str, str] | None = NONE_NAMED,
 ) -> Heartbeat:
     """Record a heartbeat of this connection, the session states it names (`states`, by session ID; None when the
-    device could not read its sessions, which takes no session's word away, `BACK`), the reported capacity and its load measurement, if it carries one
-    (`record_load`; lock order: device row, presence row - the same as `connect`)."""
+    device could not read its sessions, which takes no session's word away, `BACK`), the reported capacity
+    and its load measurement, if it carries one (`record_load`; lock order: device row, presence row - the same as
+    `connect`)."""
     # `NO KEY UPDATE` (`agent_hub.platform.pause.DEVICE_ROW_LOCK`): the heartbeat changes no key of the row, and the
     # weaker lock never holds up the `FOR KEY SHARE` of an insert that names the device under the audit lock
     device = _device(connection, device_id, "NO KEY UPDATE")
