@@ -232,6 +232,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
   - A pull request that never converges runs reviews without an end, and nothing shows it.
 - **G6**: An error in one pull request stops every pull request of its task.
   - They share one transaction, so an exception takes back every decision in every pass, with only a line in the log.
+  - Repaired after this investigation by a savepoint around each part of the decision and a count of the failures that is shown and audited ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "One failing pull request stops no other").
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
 - **G8**: An open pull request of a closed task in the mode is worked on by nobody.

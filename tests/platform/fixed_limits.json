@@ -726,6 +726,10 @@
   "src/agent_hub/coordinator/enrol.py": {
    "LIMIT": "page"
   },
+  "src/agent_hub/coordinator/failing.py": {
+   "LIMIT": "retry",
+   "NAME_MAX": "size"
+  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -3645,7 +3649,8 @@
    "str(text).lower()[:64]": "size"
   },
   "src/agent_hub/records/outside_write.py": {
-   "f'refused:revert_{refused.code}'[:64]": "size"
+   "f'refused:revert_{refused.code}'[:64]": "size",
+   "f'{hold}:{outcome.removeprefix(REFUSED)}'[:59]": "size"
   },
   "src/agent_hub/release/approvals.py": {
    "release.request_id[:48]": "integer"
