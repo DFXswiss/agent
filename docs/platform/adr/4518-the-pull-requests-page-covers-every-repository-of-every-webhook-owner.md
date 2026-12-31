@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-30), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
 It extends what the page of [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) and `agent-platform pr list --org` show.
 [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) stays as it is.
+Extended by [ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md): a pull request the platform created is kept in every repository, also without an owner webhook, and shown whatever the hub can read of it.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-87](../KONZEPT.md#e-87), [E-94](../KONZEPT.md#e-94), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -39,7 +40,7 @@ A new repository and a further owner appear by themselves, without a change of c
 | `archived` | archived at GitHub, not read | named with this reason |
 | `not_installed` | a delivery named it, no installation reaches it | named with this reason |
 | `forbidden` | GitHub refuses the read | named with this reason |
-| `retired` | core, deleted, renamed, or without a webhook | not shown |
+| `retired` | core, deleted, renamed, or with neither a webhook nor an open pull request the platform created | not shown |
 
 - Only a complete answer of GitHub takes a repository away.
   A failed answer, an empty one, and one that may lack an installation change nothing.

@@ -781,6 +781,58 @@ def test_a_call_that_outlasts_the_guests_wait_is_answered_in_time(monkeypatch: p
     assert (calls.running, calls.tasks) == ({SESSION_A: 0}, set())
 
 
+_UNREACHABLE = GuestError("guest_unreachable", "answer_pending")
+
+
+@pytest.mark.usefixtures("sleeps")
+@pytest.mark.parametrize(
+    ("errors", "handed_back"),
+    [
+        ([], 0),
+        ([_UNREACHABLE], 0),
+        ([_UNREACHABLE] * 3, 1),
+        ([GuestRefused("pending", 404, "not_found")], 1),
+        ([GuestRefused("pending", 409, "state_conflict")], 0),
+        ([GuestRefused("pending", 400, "request_invalid")], 0),
+    ],
+    ids=["arrived", "arrived-later", "unreachable", "late", "answered", "refused"],
+)
+def test_a_tool_error_the_session_did_not_get_is_handed_back(errors: list[BaseException], handed_back: int) -> None:
+    """Reviews of #4660: the work VMs judged by their own clock whether the session still heard an error."""
+    kept: list[str] = []
+
+    async def fail(tool: str, arguments: Mapping[str, Any]) -> Json:
+        failed = CallFailed("unavailable", "The volume did not open.")
+        failed.unheard = lambda: kept.append(tool)
+        raise failed
+
+    calls = calls_with(FakeWorkVms(fail))
+
+    async def run() -> None:
+        env = FakeEnv(answer_errors=list(errors))
+        calls.spawn(env, VM, session(), pending_id=PENDING, tool="workvm_status", arguments={})
+        await settle(calls)
+
+    asyncio.run(run())
+    assert kept == ["workvm_status"] * handed_back
+
+
+def test_a_tool_error_after_the_answer_timeout_is_handed_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #4660: also one of the last second, in which the guest still waits but was answered already."""
+    monkeypatch.setattr(journal, "GUEST_MAX", 0.3)
+    monkeypatch.setattr(journal, "DELIVERY_S", 0.25)
+    kept: list[str] = []
+
+    async def fail(tool: str, arguments: Mapping[str, Any]) -> Json:
+        await asyncio.sleep(0.1)
+        failed = CallFailed("unavailable", "The volume did not open.")
+        failed.unheard = lambda: kept.append(tool)
+        raise failed
+
+    assert answer_of(calls_with(FakeWorkVms(fail)), FakeEnv())["error"]["error"] == "timeout"
+    assert kept == ["workvm_status"]
+
+
 def test_an_answer_cancelled_while_it_waits_cancels_the_calls_work() -> None:
     """The daemon ends while a call waits for its work: the work ends with it, nothing is answered."""
     started, ended = asyncio.Event(), list[str]()
@@ -833,7 +885,7 @@ def test_the_end_of_a_slow_call_names_how_it_ended() -> None:
             await cancelled
         for work in (failed, cancelled):
             calls.tasks.add(work)
-            calls._slow_end(env, PENDING, "workvm_exec", time.monotonic(), work)
+            calls._slow_end(env, PENDING, "workvm_exec", work, begun=time.monotonic(), unheard=[])
         assert calls.tasks == set()
         return [line.split()[-1] for line in env.lines]
 

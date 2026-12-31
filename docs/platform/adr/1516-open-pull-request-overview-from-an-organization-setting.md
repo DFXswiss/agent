@@ -602,6 +602,9 @@ The job `pulls.course` counts the lines from these times:
   The answer compares the stored set with the one the total counts.
   While they differ, a repository's past is not read yet, the reader's reach is not counted yet or the job stands still, the answer is `building` without a point.
   The page says then that the past is being counted anew, and shows no line; the next count has the past of the new set, so no step appears.
+- **What the platform created elsewhere** ([ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)).
+  In a repository the page does not count as a whole, these pull requests alone count, at every time from their creation to their end, from the hub's own rows and without a request of `pulls.lives`.
+  One that had ended before the hub kept such rows is unknown to it and in no point.
 - A request reads one stored line by its key and the stored total, and adds up nothing ([KONZEPT E-101](../KONZEPT.md#e-101)).
 
 The page:

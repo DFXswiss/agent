@@ -50,8 +50,10 @@
 
 ## Files only a workflow makes
 
-- Visual baselines and goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after
-  your push.
+- Goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after your push.
   A work VM never makes them.
+- No workflow makes visual baselines: the script the repository names makes them outside the CI.
+  Run it with `test.run`, keep the images with `files`, bring them back with `workvm_sync` and the direction `from_run`,
+  and commit them.
 - The list of workflows you may start is closed; adding one is a reviewed change by a person.
 <!-- for end -->

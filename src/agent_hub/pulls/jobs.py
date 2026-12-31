@@ -32,12 +32,17 @@ the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
 `pulls.lives` reads, within the same budget, when the pull requests of the counted repositories were open, and
 `pulls.course` counts from it the course of the open ones over time for the page Pull Requests; each looks every five
 seconds whether there is something to do (ADR-1516 section 17, `agent_hub.pulls.lives`, `agent_hub.pulls.course`).
+
+`pulls.covered_created` takes every pull request the platform created outside the core repositories into the same state,
+in whatever repository, as soon as its creation is registered, and wakes `pulls.covered_read` for it. It is woken too
+when a link's outcome is stored or a repository can no longer be read (ADR-4675, `agent_hub.pulls.covered.created`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
 from agent_hub.pulls import course, history, linked, lives, page_link, ready, skips
+from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
@@ -72,11 +77,13 @@ JOBS = (
     skips.JOB,
     Job("pulls.covered_repos", covered_repos.PASS_SECONDS, covered_repos.run_job),
     Job(
-        "pulls.covered_read",
+        covered_created.READ_JOB,
         covered_reader.PASS_SECONDS,
         covered_reader.run_job,
         initial_delay_seconds=covered_reader.PASS_SECONDS,
+        wakeable=True,
     ),
+    Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
     Job("pulls.lives", lives.PASS_SECONDS, lives.run_job, initial_delay_seconds=lives.PASS_SECONDS),
     Job("pulls.course", course.PASS_SECONDS, course.run_job, initial_delay_seconds=course.PASS_SECONDS),
 )

@@ -22,6 +22,8 @@ from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
 from tests.platform.hub.pulls.routes.test_pull_overview import count, put
 
 CORE, COVERED, LATER = "example-org/app", "example-org/tool", "example-org/later"
+FREE = "third-org/free"
+"""A repository of which the hub keeps only what the platform created (ADR-4675)."""
 HOURS = {None: 0, "24h": 24, "3d": 72, "7d": 168}
 HEAD = "a" * 40
 
@@ -140,7 +142,8 @@ class Story:
             values |= {"state": "closed", "closed_at": past.closed[-1]}
         if covered:
             if past.kept:
-                self.seed.covered_pull(repo, past.number, responsible_task=task, **values)
+                platform = past.repo == FREE
+                self.seed.covered_pull(repo, past.number, responsible_task=task, platform=platform, **values)
             elif task is not None:
                 self._record(past, task)
             return

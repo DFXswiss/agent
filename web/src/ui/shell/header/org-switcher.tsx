@@ -4,10 +4,11 @@
 // non-private genesis with a new default workgroup (`prepareOrg`, `POST /v1/orgs`); such an org cannot use platform
 // devices until the operator grants platform access (ADR-026), which the dialog says. Private organizations are only
 // created from a platform invitation.
-import { type ComponentType, type ReactNode, Suspense, useState } from 'react';
+import { type ComponentType, type ReactNode, Suspense, useCallback, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { orgEntry } from '../../../core/store/slices/orgs';
+import { useLeave } from '../../hooks/useLeave';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
@@ -123,9 +124,14 @@ export function OrgSwitcher({
   const activeLabel = active === null ? activeName : `${t('orgs.switcher.label')}: ${activeName}`;
   const close = () => setOpenKey((key) => key + 1);
   const items = useOrgItems(orgs, active, close);
+  const root = useRef<HTMLDetailsElement>(null);
+  const leave = useCallback(() => {
+    root.current!.open = false;
+  }, []);
+  useLeave(root, leave);
   return (
     <>
-      <details key={openKey} className="relative min-w-0" data-testid="org-switcher">
+      <details ref={root} key={openKey} className="relative min-w-0" data-testid="org-switcher">
         {/* the design's organization switch: the ghost button with the organization's name at the header's left - the
             surface with a 1 px line, radius 8, 14 px medium, 16 px at the sides; 36 px high from `md`, 44 px below */}
         <summary

@@ -91,9 +91,25 @@ READ: LiteralString = (
 FAILED: LiteralString = "UPDATE hub.pull_life_repo SET due_at = %s, failure = %s WHERE repo_id = %s"
 
 
+CREATED: LiteralString = (
+    "SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.id <> ALL(%(repos)s::uuid[])"
+    " AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = c.id AND p.platform)"
+    " AND (c.state <> 'retired' OR NOT EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = c.id"
+    " AND p.state = 'open')) AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = c.org_id"
+    " AND r.full_name = c.full_name AND r.unlisted_at IS NULL) ORDER BY c.id"
+)
+"""The repositories the page does not count as a whole that hold a pull request the platform created, open or ended:
+these pull requests alone count (`shown`, ADR-4675), at every time."""
+
+
+def whole(found: shown.Counted) -> dict[UUID, Mapping[str, Any]]:
+    """The repositories of which every pull request counts now, by the ID of their row."""
+    return {UUID(repo["id"]): repo for repo in found.repos if repo["current"] and not repo.get("only_created")}
+
+
 def counted(connection: Connection, org_id: UUID) -> dict[UUID, Mapping[str, Any]]:
-    """The repositories the page counts now (`shown.Counted`), by the ID of their row."""
-    return {UUID(repo["id"]): repo for repo in shown.counted(connection, org_id).repos if repo["current"]}
+    """The repositories the page counts as a whole now (`whole`)."""
+    return whole(shown.counted(connection, org_id))
 
 
 def note(connection: Connection, org_id: UUID, repos: Collection[UUID], now: datetime) -> dict[UUID, datetime]:
@@ -232,7 +248,9 @@ def merged(times: Times | None, kept: Kept, read_at: datetime) -> tuple[Times, b
     - One that ended ends with the row's time.
     - A reopened one is open again since the row's last change, until GitHub names the exact time. So is one the hub did
       not know though it is older than that read: it had ended before the window.
-    - One that was reopened and ended again keeps its times until GitHub names the others."""
+    - One that was reopened and ended again keeps its times until GitHub names the others.
+    - One the platform created is first known with the time of its registration (ADR-4675); GitHub's earlier creation
+      replaces it."""
     ended = kept.ended_at
     changed = kept.updated_at > read_at
     if times is None:
@@ -242,6 +260,8 @@ def merged(times: Times | None, kept: Kept, read_at: datetime) -> tuple[Times, b
             start = kept.updated_at if ended is None else min(kept.updated_at, ended)
         closed = () if ended is None else (max(ended, start),)
         return Times(kept.created_at, (start,), closed), unknown
+    if kept.created_at < times.created_at == times.opened[0]:
+        times = Times(kept.created_at, (kept.created_at, *times.opened[1:]), times.closed)
     last = times.ended_at
     if last is None:
         return (times if ended is None else times._replace(closed=(*times.closed, max(ended, times.opened[-1])))), False
@@ -270,23 +290,25 @@ def follow(
     was stored (`merged`). `read` is the time of the newest read of each repository (`note`).
 
     One GitHub answered as open that the hub does not keep as open or ended since is left out: it is in no figure of the
-    page either."""
+    page either. Of any other repository the pull requests the platform created count (`CREATED`), from the hub's own
+    rows alone: its reader asks GitHub for each of them."""
     lives: dict[Key, tuple[Times, Owner]] = {}
     kept: dict[Key, Kept] = {}
-    for repo, entry in repos.items():
+    others = [row[0] for row in connection.execute(CREATED, {"org": org_id, "repos": list(repos)}).fetchall()]
+    sources = {repo: shown.source_of(entry) for repo, entry in repos.items()} | dict.fromkeys(others, shown.CREATED)
+    for repo, source in sources.items():
         for number, created, opened, closed, wg, person in _pages(connection, LIVES, repo, since):
             times = Times(created, tuple(opened), tuple(closed))
             lives[repo, number] = times, None if wg is None else (wg, person)
-        for number, created, updated, ended, wg, person in _pages(
-            connection, _kept(shown.source_of(entry)), repo, since
-        ):
+        for number, created, updated, ended, wg, person in _pages(connection, _kept(source), repo, since):
             kept[repo, number] = Kept(created, updated, ended, None if wg is None else (wg, person))
+    lives = {key: life for key, life in lives.items() if key[0] in repos or key in kept}
     found: list[Open] = []
     changed: list[dict[str, Any]] = []
     again: set[UUID] = set()
     for key, row in kept.items():
         before = lives[key][0] if key in lives else None
-        times, unsure = merged(before, row, read[key[0]])
+        times, unsure = merged(before, row, read.get(key[0], now))
         if times != before:
             changed.append(_row(key, times, None))
         if unsure:

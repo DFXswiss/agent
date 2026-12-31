@@ -15,7 +15,9 @@ person who is responsible for it today: the person of its responsible task. The 
 **A changed set.** `hub.pull_course.repos` names the set of repositories the lines count. When the page counts another
 set, the request finds that they differ and answers `building` without a point, until the job has counted the past for the
 new set; for a repository the hub knows already that is the next pass. The same holds while the past of a repository is
-not read yet, for a reader whose workgroups nobody counted before, and when the job itself stands still.
+not read yet, for a reader whose workgroups nobody counted before, and when the job itself stands still. The pull requests
+the platform created in any other repository count at every time as they do in the total (`lives.CREATED`, ADR-4675), so
+such a repository changes no set.
 
 **The last point** is the page's stored total of the same filter, read in the same state of the database, so the line
 always ends at the number the page shows and follows an event as fast as that number.
@@ -209,9 +211,10 @@ def build(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Count the course of the organization where a pass has to (module docstring), in the caller's transaction of
     REPEATABLE READ; True when a page shows something else now."""
     lock(connection, org_id)
-    repos = lives.counted(connection, org_id)
-    if not repos:
+    page = shown.counted(connection, org_id)
+    if not page.known:
         return False
+    repos = lives.whole(page)
     read = lives.note(connection, org_id, repos.keys(), now)
     if len(read) < len(repos):
         return connection.execute(UNREADY, (org_id,)).fetchone() is not None
@@ -219,7 +222,7 @@ def build(connection: Connection, org_id: UUID, now: datetime) -> bool:
     if before is not None and before.ready and before.repos == counts and before.ends_at == ends:
         reaches = {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)}
         young = now - before.built_at < timedelta(seconds=COUNT_SECONDS)
-        if young and reaches == set(before.reaches) and max(read.values()) <= before.built_at:
+        if young and reaches == set(before.reaches) and all(at <= before.built_at for at in read.values()):
             return False
     begins = ends - (SLOTS - 1) * SLOT
     cells = steps(lives.follow(connection, org_id, repos, read, begins, now), begins)
@@ -284,7 +287,7 @@ def course(
     }
     if not counted.known or stored is None or not stored.ready or counted.counted_at is None:
         return found
-    repos = persons.reach_of(UUID(repo["id"]) for repo in counted.repos if repo["current"])
+    repos = persons.reach_of(lives.whole(counted))
     line = _line(connection, org_id, user, stored, who)
     if stored.repos != repos or line is None or stored.ends_at < slot_of(counted.counted_at) - LATE:
         return found

@@ -21,9 +21,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.http import limits
 from agent_hub.pulls import course, frames, history, lives, persons
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, HOURS, LATER, Story, tell
+from tests.platform.hub.pulls.github_double import FakeRepo
+from tests.platform.hub.pulls.routes.bars_support import bar as ask
+from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, FREE, HOURS, LATER, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
-from tests.platform.hub.pulls.routes.test_person_bars import ask
 from tests.platform.hub.pulls.routes.test_pull_overview import count
 
 Json = dict[str, Any]
@@ -181,6 +182,29 @@ def test_a_repository_that_stops_counting_leaves_the_past_and_is_read_again_when
     assert story.read() == 1
     story.count()
     check_all(story, story.desk.scene.writer)
+
+
+def test_what_the_platform_created_elsewhere_counts_in_the_whole_past(story: Story) -> None:
+    """In a repository the hub does not list (ADR-4675): its own pull requests alone, in the past and in the total, with
+    no request to GitHub and no line that waits for one; also once the last of them ended."""
+    story.complete()
+    story.repos[FREE] = story.seed.covered(
+        FREE, only_created=True, state="not_installed", read_at=None, reconciled_at=None
+    )
+    story.github.repos[FREE] = FakeRepo()
+    whose = (str(story.desk.scene.wg), str(story.desk.scene.writer.id))
+    past = story.add(FREE, (200,), whose=whose)
+    story.add(FREE, (300,), (90,))
+    story.seed.covered_pull(story.repos[FREE], 99, created_at=story.start - timedelta(hours=400))  # not the platform's
+    story.later(course.COUNT_SECONDS)
+    assert story.count() == 1
+    check_all(story, story.desk.scene.writer)
+    story.later(7200)
+    story.change(past, opened=False)
+    story.count()
+    check_all(story, story.desk.scene.writer)
+    assert story.read() == 0
+    assert story.github.queries == []
 
 
 def test_a_changed_access_shows_no_line_of_the_access_before(story: Story) -> None:
