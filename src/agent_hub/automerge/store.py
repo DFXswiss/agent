@@ -1606,9 +1606,7 @@ _HELD = (
     " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
     " UNION ALL SELECT m.repo, m.number, m.wg_id, m.idempotency_key FROM hub.merge_request m WHERE org_id = %(org)s"
     " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
-    " AND NOT "
-    + merge_requests.GAVE_WAY
-    + " AND (repo, number, head_sha) IN"
+    " AND NOT " + merge_requests.GAVE_WAY + " AND (repo, number, head_sha) IN"
     " (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
 """The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
