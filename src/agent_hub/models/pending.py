@@ -98,6 +98,7 @@ from agent_hub.models.pending_claim import claimed
 from agent_hub.models.pending_figures import PROGRESS
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.notifications.signals import DECISIONS
 from agent_hub.scheduler import settings as bound
 from agent_hub.sessions.effects import Effects
 
@@ -608,7 +609,7 @@ def _drained(  # noqa: PLR0917 - the figures of one line
             time.perf_counter() - begun,
         )
     if more:
-        worker.queue(after_answer, worker.DECISIONS)
+        worker.queue(after_answer, DECISIONS)
     return len(listed)
 
 
@@ -657,4 +658,4 @@ def after_answer(context: Any) -> None:
 def on_pending(_name: str, _ids: Mapping[str, Any]) -> None:
     """`access.pending` (`agent_hub.models.signals`): drain the open rows on the worker's thread of these decisions,
     right after the answer."""
-    worker.queue(after_answer, worker.DECISIONS)
+    worker.queue(after_answer, DECISIONS)

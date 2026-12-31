@@ -20,7 +20,7 @@ from agent_hub.http import timing
 from agent_hub.jobs import turns
 from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
-from agent_hub.notifications import signals as worker
+from agent_hub.notifications.signals import DECISIONS
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.pending_support import open_count
@@ -224,16 +224,17 @@ def _crowd(keys: Keys, session: str) -> None:
     with keys.hub.pool.connection() as connection, connection.transaction():
         clone(connection, "task", task, MANY, _TASK)
         clone(connection, "session", session, MANY, _LIVE)
-        columns = ", ".join(
+        columns = [
             str(row[0])
             for row in connection.execute(
                 "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
                 " AND table_name = 'session_access' AND column_name <> 'session_id'"
             ).fetchall()
-        )
+        ]
         connection.execute(
-            f"INSERT INTO hub.session_access (session_id, {columns}) SELECT s.id, {columns} FROM hub.session_access a,"
-            " hub.session s WHERE a.session_id = %s AND NOT s.id = ANY(%s::uuid[])",
+            f"INSERT INTO hub.session_access (session_id, {', '.join(columns)})"
+            f" SELECT s.id, {', '.join('a.' + column for column in columns)} FROM hub.session_access a, hub.session s"
+            " WHERE a.session_id = %s AND NOT s.id = ANY(%s::uuid[])",
             (session, known),
         )
 
@@ -346,7 +347,7 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
     looked: list[UUID] = []
     looked = _looked(monkeypatch, lambda _session: None if looked else _reported(keys, [late]))
     queued: list[Any] = []
-    monkeypatch.setattr(worker, "queue", lambda *work: queued.append(work))
+    monkeypatch.setattr("agent_hub.models.pending.worker.queue", lambda *work: queued.append(work))
     monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
     finds: list[str] = []
     real = pending.asked
@@ -360,7 +361,7 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
         assert pending.drain(keys.hub) == 2
     assert looked == [sessions[0], behind]
     assert " held=0 failed=0 more=1 " in _line(caplog)
-    assert queued == [(pending.after_answer, worker.DECISIONS)]
+    assert queued == [(pending.after_answer, DECISIONS)]
     pending.drain(keys.hub)
     assert looked == [sessions[0], behind, late, sessions[1]]
     while open_count(keys):
