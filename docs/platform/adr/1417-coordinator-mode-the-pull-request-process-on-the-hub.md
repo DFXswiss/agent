@@ -133,6 +133,7 @@ The steps, in the order of today's process:
 A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking the session.
 Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
 With the switch `coordinator_review_carry` on, a run the hub carried over to the head - its own diff proved unchanged against the head of a clean review - needs no review job ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+While the review records decide, only the record of [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) carries a review (ADR-1468, amended on 2026-12-31).
 With the switch `coordinator_review1_scope` on, Review 1 of a later head reviews the interdiff the hub names; Review 2 stays a full review ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
 While the review records decide, [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md) stands in place of ADR-1193 and ADR-1476 here: a head that only merged its base gets both runs as a reduced review of the resolution, every other later head without a carried-over run gets the full review of both, and no job names an interdiff.
 

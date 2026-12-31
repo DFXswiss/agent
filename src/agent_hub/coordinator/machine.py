@@ -178,7 +178,8 @@ older clean review of a run could carry (`Facts.carriable`), a newly observed he
 judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
-repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
+repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655). While
+the review records decide `Facts.carry_on` is false and none of this happens: the next paragraph names the one carry.
 
 **A review that stays valid** (ADR-2930): while the review records decide, the hub carries the clean Review 1 and Review
 2 of an earlier head over to a head that only takes the base branch in or changes only CSV files (ADR-3588,

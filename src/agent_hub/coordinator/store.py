@@ -5,13 +5,14 @@
   `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
   the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
   whose pull request the hub does not keep (a repository its reader does not list), has no facts. While the switch
-  `coordinator_review_carry` is on and the hub's reader reads the public repository (no judgement comes otherwise), the
-  facts name the runs an older clean review could carry over to the head (`carry.candidates`), and always whether the
-  light checks have a run on the head (ADR-1468). While the switch `coordinator_review1_scope` is on and the reader
-  reads the repository, they name whether an earlier head has a clean Review 1, so the hub can scope Review 1 of the
-  head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
-  also has the files both sides changed from its fresh facts (`basemerge.taken`, ADR-1469), or is pending until they
-  are built.
+  `coordinator_review_carry` is on, the review comments decide and the hub's reader reads the public repository (no
+  judgement comes otherwise), the facts name the runs an older clean review could carry over to the head
+  (`carry.candidates`), and always whether the light checks have a run on the head (ADR-1468). While the records decide
+  they name the runs `agent_hub.pulls.review_carry` still compares instead (ADR-2930).
+  While the switch `coordinator_review1_scope` is on and the reader reads the repository, they name whether an earlier
+  head has a clean Review 1, so the hub can scope Review 1 of the head (ADR-1476; also in a private repository). While
+  the switch `coordinator_base_merge` is on, a conflicting head also has the files both sides changed from its fresh
+  facts (`basemerge.taken`, ADR-1469), or is pending until they are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` through the record's own writer
@@ -1177,7 +1178,9 @@ def _facts_of(
     )
     reviews = reviews_of(rows, model, fallback)
     unread = review2_unread(rows, model)
-    carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
+    # while the records decide one carry counts, the record `review_carry` writes: it is a review of the head for the
+    # light checks and the merge too, where a judgement of `coordinator.carry` counted for the machine alone
+    carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY) and not records
     scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
     unreadable = pull[19] != "ok" or pull[20] is not None
     # the reader reads the repository: a judgement can come, only for the newest one (`own`)
