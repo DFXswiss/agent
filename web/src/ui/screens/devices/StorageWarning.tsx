@@ -1,6 +1,6 @@
 // What fills a device's disk (contracts/changes/STORAGE-NOTICE.md), shown by the platform overview: stopped VMs held for
-// longer than the hub's bound with their size, and a disk that takes no further VM start. The hub judges
-// (`storage_notice`). A row of the device list says it in short (`detail` false); the page of the device also names each
+// longer than the hub's bound with their size, and a disk that takes no further VM start or not the next image build. The
+// hub judges (`storage_notice`). A row of the device list says it in short (`detail` false); the page of the device also names each
 // cause with its number of VMs and since when the oldest holds.
 import '../../../core/i18n/lazy/device-card';
 import type { StorageNotice } from '../../../core/org/storage-notice';
@@ -24,7 +24,11 @@ export function StorageWarning(props: {
     <span className="flex min-w-0 flex-col gap-y-1" data-testid={testId}>
       {low !== null && (
         <span className="flex min-w-0 flex-wrap items-center gap-x-2" data-testid={`${testId}.low`}>
-          <StateLabel label={t('device-card.storage.low')} tone="warn" testId={`${testId}.low.state`} />
+          <StateLabel
+            label={low.need === 'build' ? t('device-card.storage.low.build') : t('device-card.storage.low')}
+            tone="warn"
+            testId={`${testId}.low.state`}
+          />
           <span className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]">
             {t('device-card.storage.low.detail', {
               free: units.bytes(low.free_bytes),

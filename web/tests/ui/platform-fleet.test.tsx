@@ -4535,7 +4535,7 @@ describe('platform overview: what fills the disk of a device (STORAGE-NOTICE)', 
         { reason: 'workspace_incomplete', count: 1, since: '2026-11-24T08:00:00.000Z' },
       ],
     },
-    low_disk: { free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
+    low_disk: { need: 'start', free_bytes: 30 * 1024 ** 3, needed_bytes: 36 * 1024 ** 3 },
   };
 
   it('says it in short with the name in the list and names each cause on the page of the device', async () => {

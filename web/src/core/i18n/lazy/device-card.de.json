@@ -17,6 +17,7 @@
   "features-differ.extra": "nur hier: {names}",
   "features-differ.missing": "fehlt hier: {names}",
   "storage.low": "Speicher zu voll für eine weitere VM",
+  "storage.low.build": "Speicher zu voll für den nächsten Image-Bau",
   "storage.low.detail": "{free} frei, {needed} nötig",
   "storage.held": "Gestoppte VMs lange festgehalten",
   "storage.held.detail": "{count} · {size}",

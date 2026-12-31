@@ -238,7 +238,7 @@ def test_a_healthy_device_only_warns_about_the_test_mode(case: Case) -> None:
     assert found["guest_stand"] == [("ok", "supported", "0")]
     assert found["golden_disk"] == [("ok", "measured", "0")]
     assert found["stopped_vms"] == [("ok", "none", None)]
-    assert found["disk_room"] == [("ok", "room", "free_mib=102400,room_mib=81920,needed_mib=16384")]
+    assert found["disk_room"] == [("ok", "room", "free_mib=102400,room_mib=81920,needed_mib=16384,build_mib=15360")]
     assert found["landlock"] == [("ok", "abi", "4")]
     assert found["login_cli"] == [("ok", "version", PIN)]
     assert found["program_login_cli"] == [("ok", "version", PROGRAM_PIN)]
@@ -1665,7 +1665,7 @@ def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: P
     causes = f"subagent=1,subagent_since={since[0]},workspace_incomplete=1,workspace_incomplete_since={since[1]}"
     value = f"vms=2,bytes={sizes[0] + sizes[1]},after_s=86400,{causes},goldens=2,golden_bytes={goldens}"
     assert found["stopped_vms"] == [("warn", "held_too_long", value)]
-    assert found["disk_room"] == [("warn", "low", "free_mib=30720,room_mib=10240,needed_mib=16384")]
+    assert found["disk_room"] == [("warn", "low", "free_mib=30720,room_mib=10240,needed_mib=16384,build_mib=15360")]
 
     # the figure is the hub's: with a longer one the same VMs are only held, without one the doctor says so
     decided.install({"vm_held_warn_s": 30 * 86_400})
@@ -1678,13 +1678,25 @@ def test_doctor_names_the_stopped_vms_that_fill_the_disk(case: Case, tmp_path: P
     assert ",after_s=unknown," in str(shown)
 
 
+def test_the_disk_room_is_low_when_a_start_fits_but_a_golden_build_does_not(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The larger need decides: today a start takes more than the disk a build gets, so the build's disk is set above it
+    here. A room that takes the start alone is low, and one that takes both is not."""
+    assert storage.BUILD_MIB == golden_module.BUILD_DISK_GIB * 1024 == 15_360
+    monkeypatch.setattr(storage, "BUILD_MIB", 30_720)
+    start_only = checks.check_disk_room(diskfit.Figures(40_960, 0, None, 0, 204_800))
+    value = "free_mib=40960,room_mib=20480,needed_mib=16384,build_mib=30720"
+    assert start_only == checks.Check("disk_room", checks.WARN, "low", value)
+    both = checks.check_disk_room(diskfit.Figures(51_200, 0, None, 0, 204_800))
+    assert (both.result, both.detail) == (checks.OK, "room")
+
+
 def test_the_storage_checks_say_what_they_cannot_read(tmp_path: Path) -> None:
     unread = checks.check_stopped_vms(checks.StoreFacts(), 86_400, WALL)
     assert unread == checks.Check("stopped_vms", checks.WARN, "unknown")
     assert checks.check_disk_room(None) == checks.Check("disk_room", checks.WARN, "unreadable")
     # a work volume with a limit of its own binds where it holds less
     work = checks.check_disk_room(diskfit.Figures(102_400, 0, 30_720, 0, 204_800))
-    assert (work.detail, work.value) == ("low", "free_mib=30720,room_mib=10240,needed_mib=16384")
+    assert (work.detail, work.value) == ("low", "free_mib=30720,room_mib=10240,needed_mib=16384,build_mib=15360")
     # a VM without a readable directory still counts
     vm = storage.HeldVm("vm-1", "old", (("subagent", datetime(2026, 1, 1, tzinfo=UTC)),), None)
     assert storage.stopped_vms([vm], [], 3600, datetime(2026, 1, 2, tzinfo=UTC)) == (

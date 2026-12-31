@@ -1,5 +1,5 @@
 """The checks `stopped_vms` and `disk_room` of `agent-runner doctor` (05-runner.md section 1.2): what the disk of the
-device holds for stopped outdated VMs, and whether it still takes a VM start.
+device holds for stopped outdated VMs, and whether it still takes a VM start and the build of a golden.
 
 - `stopped_vms`: the stopped VMs a cause of the golden switch holds (`runner.golden_switch_hold`, ADR-093 section 1). Ok
   `none` without one and ok `held` while no cause is older than the hub's figure (`decisions.vm_held_warn_s`); warn
@@ -9,12 +9,16 @@ device holds for stopped outdated VMs, and whether it still takes a VM start.
   `goldens=<n>,golden_bytes=<n>`, the goldens only these VMs keep. With `held_too_long` the value counts the causes
   older than the figure alone. `bytes` are the allocated blocks of the VMs' instance directories; a clone shares blocks
   with its golden, so a deletion gives back at most that much.
-- `disk_room`: ok `room` while the measured room takes one more VM start, warn `low` when it does not: then neither a
-  new VM nor the one that replaces a VM of an older golden is made (`vm.golden_switch_failed`,
-  `vm.golden_replace_failed`).
-  The rule is the one of the device's last check before a start (`vm.diskfit.Figures.room_mib`, `START_GIB`), which the
-  hub places by as well. Warn `unreadable` when the volume cannot be measured. Value
-  `free_mib=<n>,room_mib=<n>,needed_mib=<n>`.
+- `disk_room`: ok `room` while the measured room (`vm.diskfit.Figures.room_mib`) takes the larger of two needs, warn
+  `low` when it does not. Value `free_mib=<n>,room_mib=<n>,needed_mib=<n>,build_mib=<n>`; the need above `room_mib` is
+  the one that is not met:
+  - `needed_mib`, one more VM start: without it neither a new VM nor the one that replaces a VM of an older golden is
+    made (`vm.golden_switch_failed`, `vm.golden_replace_failed`). It is the figure of the device's last check before a
+    start (`vm.diskfit.START_GIB`), which the hub places by as well.
+  - `build_mib`, the build of a golden on this device: the disk `agent-runner image build` gives its VM
+    (`vm.golden.BUILD_DISK_GIB`), counted whole, because a build fills its disk (as the hub counts its image builds,
+    `agent_hub.capacity.disk.judge_measured`).
+  Neither is a figure of this check. Warn `unreadable` when the volume cannot be measured.
 
 Both only report. A hold ends as ADR-093 says; unsaved work (`workspace_incomplete`) is never deleted for room.
 """
@@ -30,6 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner.vm import diskfit, guest_stand
+from agent_runner.vm import golden as golden_module
 from agent_runner.vm.capacity import allocated_bytes
 
 AFTER_FIELD = "vm_held_warn_s"
@@ -38,6 +43,8 @@ STOPPED_VMS = "stopped_vms"
 DISK_ROOM = "disk_room"
 NEEDED_MIB = diskfit.START_GIB * 1024
 """The room one VM start is charged, on the device and in the hub."""
+BUILD_MIB = golden_module.BUILD_DISK_GIB * 1024
+"""The room the build of a golden takes on this device."""
 _HELD = (
     "SELECT v.id, v.lima_name, v.golden_version, h.reason, min(h.since) FROM runner.vm v"
     " JOIN runner.golden_switch_hold h ON h.vm_id = v.id WHERE v.state = 'stopped'"
@@ -127,8 +134,8 @@ def disk_room(figures: diskfit.Figures | None) -> tuple[bool, str, str | None]:
     free = figures.container_free_mib
     if figures.work_free_mib is not None:
         free = min(free, figures.work_free_mib)
-    value = f"free_mib={free},room_mib={room},needed_mib={NEEDED_MIB}"
-    return (True, "room", value) if room >= NEEDED_MIB else (False, "low", value)
+    value = f"free_mib={free},room_mib={room},needed_mib={NEEDED_MIB},build_mib={BUILD_MIB}"
+    return (True, "room", value) if room >= max(NEEDED_MIB, BUILD_MIB) else (False, "low", value)
 
 
 def measure(lima_home: Path, mounted: Callable[[str], bool] = os.path.ismount) -> diskfit.Figures | None:

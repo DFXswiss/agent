@@ -339,8 +339,8 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     `subagent` - end the child session in its task, `workspace_incomplete` - commit and push the work, or end the session, which discards it; never delete such a VM by hand;
     warn `after_unknown` - the hub sent no bound yet: update the hub first
 - Check: `disk_room`
-  - ok: the free disk takes one more VM start beside its reserve
-  - Typical fail / warn and remedy: warn `low` - no new VM starts here and no VM moves to a new golden: release what `stopped_vms` and `golden_disk` name; warn `unreadable` - the volume cannot be measured
+  - ok: the free disk takes one more VM start and the build of a golden beside its reserve
+  - Typical fail / warn and remedy: warn `low` - `room_mib` is below `needed_mib` (no new VM starts here and no VM moves to a new golden) or below `build_mib` (no golden can be built here): release what `stopped_vms` and `golden_disk` name; warn `unreadable` - the volume cannot be measured
 - Check: `landlock`
   - ok: ABI ≥ 4 in the build record
   - Typical fail / warn and remedy: warn `record_missing`; fail – rebuild the golden

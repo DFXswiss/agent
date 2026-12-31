@@ -25,9 +25,10 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   1), with their bytes, the causes with the oldest `since` of each, and the goldens only they keep. Ok `none` / `held`;
   warn `held_too_long` when a cause is older than the hub's `decisions.vm_held_warn_s`, `after_unknown` while the hub
   sent no such figure, `unknown` when the store cannot be read. It never deletes anything.
-- `disk_room` (`doctor.storage`): ok `room` while the free disk takes one more VM start beside its reserve
-  (`vm.diskfit`, the rule of the device's last check and of the hub); warn `low` when it does not - the switch to a new
-  golden then fails as well - or `unreadable`. Value `free_mib=<n>,room_mib=<n>,needed_mib=<n>`.
+- `disk_room` (`doctor.storage`): ok `room` while the free disk takes beside its reserve the larger of one more VM start
+  (`vm.diskfit`, the rule of the device's last check and of the hub; the switch to a new golden needs it as well) and
+  the build of a golden (`vm.golden.BUILD_DISK_GIB`); warn `low` when it does not, or `unreadable`. Value
+  `free_mib=<n>,room_mib=<n>,needed_mib=<n>,build_mib=<n>`.
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
   11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed

@@ -36,7 +36,6 @@ from pathlib import Path
 from typing import Any
 
 from agent_cli import pg
-from agent_runner import vm_size
 from agent_runner.config import Config
 from agent_runner.errors import RunnerError
 from agent_runner.identity import ensure_private_dir
@@ -159,8 +158,7 @@ def cmd_build(args: argparse.Namespace, ctx: Any) -> int:
             golden.BuildOptions(
                 cpus=cpus,
                 memory_mib=memory_mib,
-                # the disk of one package: a clone grows it to 15 GiB per core of its VM, never shrinks it
-                disk_gib=vm_size.disk_gib(vm_size.MIN_CPUS),
+                disk_gib=golden.BUILD_DISK_GIB,
                 claude_version=args.claude_version,
                 tag=args.tag,
                 test_model_port=args.test_model_port,

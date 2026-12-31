@@ -89,6 +89,7 @@
           ]
         },
         "low_disk": {
+          "need": "start",
           "free_bytes": 32212254720,
           "needed_bytes": 38654705664
         }

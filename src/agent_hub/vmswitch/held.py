@@ -16,6 +16,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub import vm_size
 from agent_hub.crypto.encoding import format_time
 from agent_hub.scheduler import diskroom
 
@@ -63,22 +64,38 @@ def held_vms(vms: Iterable[Held], now: datetime) -> dict[str, Any] | None:
     }
 
 
-def low_disk(figures: Mapping[str, Any]) -> dict[str, int] | None:
-    """The volume of a device's `capacity` whose free space no longer holds one more VM start beside its reserve
-    (`agent_hub.scheduler.diskroom`: the rule every placement and the device's own last check use, so also the VM a new
-    golden needs): its free bytes and the free bytes a start needs. None while one fits, and for a device that reports
-    no measured figures."""
+def build_mib(figures: Mapping[str, Any], vm_class: str | None) -> int:
+    """The disk in MiB the build of an image takes on a device of `vm_class`, by the rule that places one there
+    (`agent_hub.centralbuilds.store.ranked_device` with the default size of an order, `agent_hub.images.store`): the
+    whole disk of a VM of `vm_size.DEFAULT_CPUS` cores and at least the clone base the device reports, never only what a
+    start is charged. 0 for a device without a class or of one that offers no such VM: no build is placed there."""
+    if vm_size.default_cpus(vm_class) is None:
+        return 0
+    return max(vm_size.disk_gib(vm_size.DEFAULT_CPUS, str(vm_class)) * 1024, int(figures.get(diskroom.BASE, 0)))
+
+
+def low_disk(figures: Mapping[str, Any], vm_class: str | None) -> dict[str, Any] | None:
+    """The volume of a device's `capacity` whose free space beside its reserve no longer holds the larger of two needs:
+    one more VM start (`agent_hub.scheduler.diskroom`: the rule every placement and the device's own last check use) and
+    the build of the next image (`build_mib`). Its free bytes, the need that is not met - `start`, or `build` where a
+    start still fits - and the free bytes that need takes. None while both fit, and for a device that reports no
+    measured figures."""
     rooms = diskroom.volume_rooms(figures, work=True)
     if rooms is None:
         return None
     volume = min(rooms, key=lambda name: rooms[name])
-    if rooms[volume] >= diskroom.START_MIB:
+    room = rooms[volume]
+    needs = {"start": diskroom.START_MIB, "build": build_mib(figures, vm_class)}
+    need = next((name for name, size in needs.items() if room < size), None)
+    if need is None:
         return None
     free = int(figures[diskroom.CONTAINER_FREE if volume == "container" else diskroom.WORK_FREE])
-    return {"free_bytes": free * MIB, "needed_bytes": (free - rooms[volume] + diskroom.START_MIB) * MIB}
+    return {"need": need, "free_bytes": free * MIB, "needed_bytes": (free - room + needs[need]) * MIB}
 
 
-def notice(figures: Mapping[str, Any], vms: Iterable[Held], now: datetime) -> dict[str, Any] | None:
-    """`storage_notice` of one device: `held_vms` and `low_disk`, None when neither is there."""
-    held, low = held_vms(vms, now), low_disk(figures)
+def notice(
+    figures: Mapping[str, Any], vm_class: str | None, vms: Iterable[Held], now: datetime
+) -> dict[str, Any] | None:
+    """`storage_notice` of one device of `vm_class`: `held_vms` and `low_disk`, None when neither is there."""
+    held, low = held_vms(vms, now), low_disk(figures, vm_class)
     return None if held is None and low is None else {"held_vms": held, "low_disk": low}

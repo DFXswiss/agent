@@ -61,6 +61,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from agent_guest import contract_version
+from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.vm.lima import SHARED_PREFIX, Lima, LimaError
 
@@ -580,6 +581,11 @@ def unix_http_get(socket_path: str, path: str, headers: Mapping[str, str], timeo
 
 
 # -- build ---------------------------------------------------------------------------------------------------
+
+
+BUILD_DISK_GIB = vm_size.disk_gib(vm_size.MIN_CPUS)
+"""The disk of the VM a golden is built in: that of one package. A clone grows it to the disk of its own size and never
+shrinks it. `agent-runner image build` passes it, and `agent-runner doctor` reads the room a build needs from it."""
 
 
 @dataclass(frozen=True)

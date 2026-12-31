@@ -4848,7 +4848,8 @@ row a reader does not see.
     While any device names a difference, the runner devices are not interchangeable; no placement reads it.
     `storage_notice` of a device (contracts/changes/STORAGE-NOTICE.md, `agent_hub.vmswitch.held`): `{held_vms,low_disk}`, null for a device with neither.
     `held_vms` names the stopped outdated VMs a cause of ADR-093 §1 has held for longer than `after_seconds` (one day): `count`, their `bytes` by their newest samples, and per cause the VMs and the oldest `since`.
-    `low_disk` `{free_bytes,needed_bytes}` names a disk that takes no further VM start beside its reserve, by the rule of every placement (ADR-2928).
+    `low_disk` `{need,free_bytes,needed_bytes}` names a disk whose room beside its reserve is below the larger of two needs, by the rules of the placements (ADR-2928).
+    `need` is the one not met: `start`, one more VM start, or `build`, the build of the next image where a start still fits; a build counts with the whole disk of its VM of the default size, at least the clone base the device reports.
     The notice is computed with the stored answer, is no `status` and no reason of one, and deletes nothing.
     Every read is bounded (ADR-086 §2).
     Assignments (contracts/changes/FLEET-ASSIGNMENT.md): a work, CI or test VM names its session's `task_id` (an ID) and its `assignment`; an agent or pool VM names neither.

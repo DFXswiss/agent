@@ -18,8 +18,13 @@ export interface StorageNotice {
     readonly bytes: number | null;
     readonly reasons: readonly HeldReason[];
   } | null;
-  /** The free space of the volume that binds and what one more VM start needs of it. */
-  readonly low_disk: { readonly free_bytes: number; readonly needed_bytes: number } | null;
+  /** The free space of the volume that binds and what the need that is not met takes of it: one more VM start, or the
+   *  build of the next image. */
+  readonly low_disk: {
+    readonly need: 'start' | 'build';
+    readonly free_bytes: number;
+    readonly needed_bytes: number;
+  } | null;
 }
 
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -33,22 +38,43 @@ const reasonOf = (value: unknown): HeldReason | null =>
       }
     : null;
 
+/** `reasons` with one entry per cause: the causes this client does not know stand together as `unknown`, their numbers
+ *  added and the oldest `since` kept. */
+const onePerCause = (reasons: readonly HeldReason[]): readonly HeldReason[] => {
+  const found = new Map<HoldReason, HeldReason>();
+  for (const item of reasons) {
+    const known = found.get(item.reason);
+    const older = known !== undefined && Date.parse(known.since) <= Date.parse(item.since);
+    found.set(item.reason, {
+      reason: item.reason,
+      count: item.count + (known?.count ?? 0),
+      since: older ? known.since : item.since,
+    });
+  }
+  return [...found.values()];
+};
+
 const heldOf = (value: unknown): StorageNotice['held_vms'] =>
   isRecord(value) && isCount(value.count) && value.count > 0 && Array.isArray(value.reasons)
     ? {
         count: value.count,
         bytes: isCount(value.bytes) ? value.bytes : null,
-        reasons: value.reasons.map(reasonOf).filter((item) => item !== null),
+        reasons: onePerCause(value.reasons.map(reasonOf).filter((item) => item !== null)),
       }
     : null;
 
+/** An answer without `need` (an older hub) names a VM start. */
 const lowOf = (value: unknown): StorageNotice['low_disk'] =>
   isRecord(value) && isCount(value.free_bytes) && isCount(value.needed_bytes)
-    ? { free_bytes: value.free_bytes, needed_bytes: value.needed_bytes }
+    ? {
+        need: value.need === 'build' ? 'build' : 'start',
+        free_bytes: value.free_bytes,
+        needed_bytes: value.needed_bytes,
+      }
     : null;
 
-/** `storage_notice` of a device row; null when absent (an older hub), null or malformed: nothing is shown then. A cause
- *  this client does not know is kept as `unknown`. */
+/** `storage_notice` of a device row; null when absent (an older hub), null or malformed: nothing is shown then. The
+ *  causes this client does not know are kept as one `unknown`. */
 export function storageNoticeOf(value: unknown): StorageNotice | null {
   if (!isRecord(value)) return null;
   const held = heldOf(value.held_vms);

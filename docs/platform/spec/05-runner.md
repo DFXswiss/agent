@@ -206,8 +206,10 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
     Its value names the VMs, their bytes, the hub's figure, per cause the VMs and the oldest `since`, and the goldens only these VMs keep with their bytes.
     It warns `after_unknown` while VMs are held and the hub sent no figure, because the device has none of its own (rule E-76), and `unknown` while the store cannot be read.
     It deletes nothing: a VM with unsaved work (`workspace_incomplete`) stays until the work is pushed or its session ends.
-  - Also the room of the device's disk (`disk_room`): ok `room` while the measured free space less the reserve takes one more VM start, warn `low` when it does not, warn `unreadable` when the volume cannot be measured; value `free_mib=<n>,room_mib=<n>,needed_mib=<n>`.
-    The rule and its figures are those of the last check before a start (`vm/diskfit.py`, §3.4), which also refuses the VM that replaces one of an older golden.
+  - Also the room of the device's disk (`disk_room`): ok `room` while the measured free space less the reserve takes the larger of one more VM start and the build of a golden, warn `low` when it does not, warn `unreadable` when the volume cannot be measured; value `free_mib=<n>,room_mib=<n>,needed_mib=<n>,build_mib=<n>`.
+    The need above `room_mib` is the one that is not met.
+    `needed_mib` is the figure of the last check before a start (`vm/diskfit.py`, §3.4), which also refuses the VM that replaces one of an older golden.
+    `build_mib` is the whole disk `agent-runner image build` gives its VM (`vm/golden.py`, `BUILD_DISK_GIB`): the row of one core of the size table, so the check has no figure of its own.
 - Command: `agent-runner image build [--claude-version V]` / `image list` / `image retire VERSION`
   - Purpose: §3.1
 - Command: `agent-runner pool status`

@@ -46,7 +46,7 @@ out of `devices`, `vms`, `orgs`, `summary` and `hardware_total` alike, so it cou
   agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work), `name_number` (its number
   among the devices of the same name, `name_numbers`), `storage_notice` (`agent_hub.vmswitch.held`: the stopped VMs a
   cause has held for longer than the hub's bound, with their bytes and causes, and a disk that takes no further VM
-  start; null for a device with neither; no state and no reason of one) and `work_starts` (the
+  start or no image build; null for a device with neither; no state and no reason of one) and `work_starts` (the
   central work starts that wait for it now with the age of the oldest and their reasons,
   `agent_hub.capacity.starts.waiting`; null when none waits - they never count in `capacity.vms_queued`, the device's
   own queue, which such a start never joins).
@@ -1644,7 +1644,7 @@ def assemble(
             "active": active_of(mine[device["device_id"]]),
             "work_starts": waits.get(device["device_id"]),
             "vm_queue": queues.get(device["device_id"]),
-            "storage_notice": held.notice(device["capacity"], stopped[device["device_id"]], now),
+            "storage_notice": held.notice(device["capacity"], device["vm_class"], stopped[device["device_id"]], now),
             "name_number": number,
         }
         for device, number in zip(devices, name_numbers(devices), strict=True)

@@ -275,14 +275,23 @@ describe('parseFleet', () => {
       parseFleet({ ...body(), devices: [deviceJson({ storage_notice })] }).devices[0]!;
     const reason = { reason: 'subagent', count: 3, since: '2026-11-27T08:00:00.000Z' };
     const held = { count: 3, bytes: 5, after_seconds: 86400, reasons: [reason] };
-    const low = { free_bytes: 1, needed_bytes: 2 };
+    const low = { need: 'build', free_bytes: 1, needed_bytes: 2 };
     const shown = { count: 3, bytes: 5, reasons: [reason] };
     expect(judged({ held_vms: held, low_disk: low }).storage_notice).toEqual({ held_vms: shown, low_disk: low });
     expect(judged({ held_vms: null, low_disk: low }).storage_notice).toEqual({ held_vms: null, low_disk: low });
-    // a cause this client does not know, a malformed one and no measured size
-    const later = { ...held, bytes: null, reasons: [{ ...reason, reason: 'later' }, { reason: 'subagent' }] };
-    expect(judged({ held_vms: later, low_disk: null }).storage_notice).toEqual({
-      held_vms: { count: 3, bytes: null, reasons: [{ ...reason, reason: 'unknown' }] },
+    // an older hub names no need: a VM start
+    const older = { free_bytes: 1, needed_bytes: 2 };
+    expect(judged({ held_vms: null, low_disk: older }).storage_notice?.low_disk).toEqual({ need: 'start', ...older });
+    // two causes this client does not know are one, a malformed one is dropped, and no measured size
+    const oldest = '2026-11-20T08:00:00.000Z';
+    const reasons = [
+      { ...reason, reason: 'later' },
+      reason,
+      { reason: 'newest', count: 2, since: oldest },
+      { reason: 'subagent' },
+    ];
+    expect(judged({ held_vms: { ...held, bytes: null, reasons }, low_disk: null }).storage_notice).toEqual({
+      held_vms: { count: 3, bytes: null, reasons: [{ reason: 'unknown', count: 5, since: oldest }, reason] },
       low_disk: null,
     });
     for (const bad of [

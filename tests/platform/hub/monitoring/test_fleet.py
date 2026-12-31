@@ -2067,7 +2067,7 @@ def test_the_fleet_names_what_fills_a_disk(watch: Watch) -> None:
                 {"reason": "workspace_incomplete", "count": 1, "since": format_time(now - timedelta(days=7))},
             ],
         },
-        "low_disk": {"free_bytes": 30_720 * 2**20, "needed_bytes": (20_480 + 16_384) * 2**20},
+        "low_disk": {"need": "start", "free_bytes": 30_720 * 2**20, "needed_bytes": (20_480 + 16_384) * 2**20},
     }
     assert devices[watch.shared.id]["storage_notice"] is None
 
@@ -2077,15 +2077,16 @@ def test_the_notice_follows_the_volume_that_binds() -> None:
     where it holds less, and a device without measured figures is never named."""
     figures = {"disk_container_free_mib": 102_400, "disk_container_size_mib": 409_600}
     now = datetime(2026, 12, 31, tzinfo=UTC)
-    assert held.low_disk({}) is None
-    assert held.low_disk(figures) is None
-    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 16_384}) is None
-    assert held.low_disk({**figures, "disk_work_free_mib": 30_720}) == {
+    assert held.low_disk({}, "M6") is None
+    assert held.low_disk(figures, "M6") is None
+    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 16_384}, "M6") is None
+    assert held.low_disk({**figures, "disk_work_free_mib": 30_720}, "M6") == {
+        "need": "start",
         "free_bytes": 30_720 * 2**20,
         "needed_bytes": (20_480 + 16_384) * 2**20,
     }
     hold = {"reason": "subagent", "since": "2026-12-30T00:00:00.000Z"}
-    assert held.notice(figures, [([hold], None)], now) == {
+    assert held.notice(figures, "M6", [([hold], None)], now) == {
         "held_vms": {
             "count": 1,
             "bytes": None,
@@ -2094,6 +2095,25 @@ def test_the_notice_follows_the_volume_that_binds() -> None:
         },
         "low_disk": None,
     }
+
+
+def test_a_disk_that_takes_a_start_but_no_image_build_is_low() -> None:
+    """The larger need decides. A build counts with the whole disk of its VM, at least the clone base the device
+    reports: with a base of 30 GiB a room of 20 GiB takes a start and no build. No build is placed on a device without
+    a class, so there a start alone decides."""
+    figures = {"disk_container_free_mib": 61_440, "disk_container_size_mib": 409_600, "workvm_disk_base_mib": 30_720}
+    assert held.build_mib({}, "M6") == 15_360
+    assert held.build_mib(figures, "M6") == 30_720
+    assert held.low_disk(figures, "M6") == {
+        "need": "build",
+        "free_bytes": 61_440 * 2**20,
+        "needed_bytes": (40_960 + 30_720) * 2**20,
+    }
+    assert held.low_disk({**figures, "disk_container_free_mib": 40_960 + 30_720}, "M6") is None
+    assert held.low_disk(figures, None) is None
+    # a room that takes neither names the start: no VM starts there at all
+    short = held.low_disk({**figures, "disk_container_free_mib": 51_200}, "M6")
+    assert short == {"need": "start", "free_bytes": 51_200 * 2**20, "needed_bytes": (40_960 + 16_384) * 2**20}
 
 
 def test_an_empty_platform(hub: Any) -> None:
