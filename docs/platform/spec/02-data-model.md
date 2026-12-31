@@ -2643,7 +2643,8 @@ The backup exports none of them: a restored hub projects its audit again.
     A run that loses its proof on the webhook route gives back the row it had taken: the newest proven run of its name the mirror holds (`gh_check_run`) is stored there again.
     The reader does not see such a contradiction, so it leaves a run in the row a delivery gave it; of a run stored without its workflow it writes the row with the workflow and deletes the other, and `updated_at` goes with the run (its end, else its start, never older than a delivery named it).
     GitHub's answer decides over every row written before the reader asked; a newer state of a run, or a newer run of the name, that a delivery wrote after that stays, and `read_at` of the run never goes back.
-    Beside a run that stands apart or such a newer run it takes the CI of the head from the rows, as the webhook route does, since GitHub's list holds one run of a name alone.
+    Beside a run that stands apart or such a newer run it takes the CI of the head from the rows, since GitHub's list holds one run of a name and workflow alone.
+    A row the answer leaves out counts there only where a newer run that stands apart took its place in that list.
     A run that proves later to be a display of the hub's App (ADR-3794) loses its row on the webhook route.
     Both take the transaction-level advisory lock of the commit's checks (`core_check_head:<repo_id>:<head_sha>`, `agent_hub.pulls.sync.lock_head`) before any row of its pull requests, branches or checks, since the route writes the check first and the reader the pull request first; the build takes it for GitHub's merge commit.
     The CI rollup of `core_pull` and `core_branch` counts the check runs and commit statuses of the head but the hub's own statuses (`agent_hub.pulls.derive`).

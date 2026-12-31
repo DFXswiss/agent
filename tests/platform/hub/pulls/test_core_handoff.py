@@ -757,15 +757,18 @@ def read_head(
     open_since: datetime | None = None,
     ended_at: datetime | None = None,
     ident: int = 41,
+    conclusion: str = "success",
+    also: tuple[graphql.Check, ...] = (),
 ) -> None:
-    """The reader writes the head as a pull request or as a listed branch: run `ident` of the workflow `CI` passed (at
-    `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it names no other run of the name."""
+    """The reader writes the head as a pull request or as a listed branch: run `ident` of the workflow `CI` ended with
+    `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it names no other run of the
+    name in that workflow; `also` are its other checks."""
     kept = pull_store.Repo(repo, UUID(ORG), "invented-org/core", None, "develop", None, "ok", None, None, ("develop",))
-    run = graphql.Check("check_run", "build", "CI", "completed", "success", ident, None, ended_at)
+    run = graphql.Check("check_run", "build", "CI", "completed", conclusion, ident, None, ended_at)
     if open_since is not None:
         run = graphql.Check("check_run", "build", "CI", "in_progress", None, 41, open_since, None)
     if kind == "branch":
-        branch = graphql.Branch("develop", HEAD, None, (run,))
+        branch = graphql.Branch("develop", HEAD, None, (run, *also))
         with connection.transaction():
             pull_store.lock_branches(connection, kept, (branch,))
             pull_store.write_branch(connection, kept, branch, FIXED_NOW)
@@ -792,7 +795,7 @@ def read_head(
         comment_count=0,
         comments=(),
         comments_cursor=None,
-        checks=(run,),
+        checks=(run, *also),
         checks_cursor=None,
     )
     with connection.transaction():
@@ -893,6 +896,68 @@ def test_a_read_ends_from_the_mirror_what_stands_apart(writer: Connection, kind:
     # the same start once more opens nothing again
     assert deliver(writer, 3, 41, None, TORN, at=1200) == []
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("workflow", ["", "CI"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_an_old_row_github_leaves_out_hides_no_failure_beside_a_run_apart(
+    writer: Connection, kind: str, workflow: str
+) -> None:
+    """Review 2 of #4628: GitHub names the failure of 41; beside an unrelated run that stands apart, the row of 42 from
+    before the read made the CI green."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    stored_check(writer, repo, (workflow, "build", "success", 42))
+    stored_check(writer, repo, (derive.apart(50), "other", "success", 50))
+    read_head(writer, repo, kind, conclusion="failure")
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+@pytest.mark.parametrize("beside", ["Nightly", "apart"])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_newer_run_of_another_workflow_opens_no_row_to_an_older_run(
+    writer: Connection, kind: str, beside: str
+) -> None:
+    """Review 2 of #4628: the failure of 41 in `CI` came after GitHub was asked, which names 40 there and 42 of the same
+    name in another workflow; 40 took the row of 41."""
+    repo = listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_branch SET head_sha = %s WHERE name = 'develop'", (HEAD,))
+    deliver(writer, 2, 41, "failure", VENDOR, at=1200, later=1)
+    writer.execute("UPDATE hub.core_check SET workflow = 'CI'")
+    if beside == "apart":
+        stored_check(writer, repo, (derive.apart(42), "build", "success", 42))
+    other = graphql.Check("check_run", "build", "Nightly", "completed", "success", 42, None, None)
+    read_head(writer, repo, kind, ident=40, also=(other,))
+    assert {item[6]: item[5] for item in checks(writer)} == {41: "failure", 42: "success"}
+    assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
+
+
+def test_a_check_s_delivery_locks_its_head_before_the_repository(writer: Connection, migrated_db: HubDatabase) -> None:
+    """Review 1 of #4628: a delivery that names another repository ID held the repository's row and wanted the lock of
+    the head, the reader the other way round, and PostgreSQL ended the hand-off."""
+    repo = listed(writer)
+    writer.execute("UPDATE hub.core_repo SET github_id = 7 WHERE id = %s", (repo,))
+    opened(writer)
+    payload = gh.check_run(double(), CheckRun(1, "test", HEAD, "completed", "success"), "completed", 1200)
+    payload["repository"] = {**payload["repository"], "id": 8}
+
+    def deliver_it() -> None:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, other.transaction():
+            handoff.hand_off_safely(other, "check_run", payload, 2, FIXED_NOW)
+
+    delivery = threading.Thread(target=deliver_it)
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as watch, writer.transaction():
+        sync.lock_head(writer, repo, HEAD)
+        delivery.start()
+        waits = "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock'"
+        deadline = time.monotonic() + 20
+        while watch.execute(waits).fetchall() == [(0,)] and time.monotonic() < deadline:
+            time.sleep(0.005)
+        writer.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR UPDATE NOWAIT", (repo,))
+    delivery.join(20)
+    assert [item[6] for item in checks(writer)] == [1]
 
 
 def mirrored_end(writer: Connection, conclusion: str, app: dict[str, Any]) -> None:

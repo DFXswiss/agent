@@ -3564,25 +3564,28 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
     `read_at` says since when the check stands so: the tree of the merge conditions asks whether one changed after the
     decision (`agent_hub.merging.conditions`). A row an earlier build left goes where its run proves now what it did not
     before or the other way round. A run with a row of its own that is not listed keeps it, since GitHub lists the
-    latest run of a name alone; where it had not ended, the mirror says whether it has (`end_apart`). GitHub's list
-    changes no row written after this build began (`now`), since it may be older than the row."""
+    latest run of a name alone; where it had not ended, the mirror says whether it has (`end_apart`). GitHub's list says
+    nothing of a run whose row was written after this build began (`now`), whichever row that is, since it may be older
+    than the row; a newer run takes the row of an older one all the same."""
     sha, runs, statuses = merged
     lock_head(connection, pull.repo_id, sha)
     listed = {run["id"] for run in runs if run.get("id") is not None}
     doubted = {run["id"] for run in runs if run.get("id") is not None and run.get(checks.APART)}
     end_apart(connection, pull.repo_id, sha, now, besides=listed)  # the list says all about the runs it names
     held = connection.execute(
-        "SELECT id, workflow, github_id FROM hub.core_check"
-        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' AND read_at <= %s ORDER BY id FOR UPDATE",
-        (pull.repo_id, sha, now),
+        "SELECT id, workflow, github_id, read_at > %s FROM hub.core_check"
+        " WHERE repo_id = %s AND head_sha = %s AND kind = 'check_run' ORDER BY id FOR UPDATE",
+        (now, pull.repo_id, sha),
     ).fetchall()
-    apart = {row_id for row_id, workflow, _ in held if workflow.startswith(derive.APART)}
-    gone = [row_id for row_id, _, ident in held if ident in listed and (row_id in apart) is not (ident in doubted)]
+    apart = {row_id for row_id, workflow, _, _ in held if workflow.startswith(derive.APART)}
+    fresh = {ident for _, _, ident, newer in held if newer}
+    judged = listed - fresh
+    gone = [row_id for row_id, _, ident, _ in held if ident in judged and (row_id in apart) is not (ident in doubted)]
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
     rows: dict[tuple[str, str, str], tuple[str, str | None, int]] = {}
     for run in sorted(runs, key=lambda item: item.get("id") or 0):
-        if run.get("id") is not None:
+        if run.get("id") in judged:
             workflow = derive.apart(run["id"]) if run["id"] in doubted else ""
             rows[("check_run", workflow, run["name"])] = (run["status"], run["conclusion"], run["id"])
     for status in statuses:
@@ -3598,8 +3601,10 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
             " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
-            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, read_at = EXCLUDED.read_at"
-            " WHERE k.read_at <= EXCLUDED.read_at AND (k.status, k.conclusion, k.github_id)"
+            " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
+            " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
+            " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
+            " AND (k.status, k.conclusion, k.github_id)"
             " IS DISTINCT FROM (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id)",
             (new_id(now), org_id, pull.repo_id, sha, kind, workflow, name, state, conclusion, ident, now),
         )

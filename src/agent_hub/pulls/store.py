@@ -43,7 +43,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -226,9 +226,11 @@ def _write_checks(
     before that by the mirror, unless the answer names it unfinished (`end_apart`).
 
     The CI is that of `checks` (`_ci`). Beside a run that stands apart, and where such a newer run stays, it is that of
-    the rows (`rollup`), as the webhook hand-off counts it: GitHub's list holds one run of a name, so it may leave out a
-    failure. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
-    unfinished = [check.github_id for check in checks if check.kind == "check_run" and check.status != "completed"]
+    the rows (`rollup`): GitHub's list holds one run of a name and workflow, so a run that stands apart may take the
+    place of a failure (`_displaced`). A row of an earlier read that the answer leaves out for no such reason counts no
+    more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
+    answered = [check for check in checks if check.kind == "check_run"]
+    unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
@@ -252,14 +254,17 @@ def _write_checks(
     runs = [check for check in checks if check.kind == "check_run"]
     keys = {check.github_id: check.workflow for check in runs}
     gone = [(row[0], row[6]) for row in ran if keys.get(row[6], row[2]) != row[2]]
-    listed: dict[str, int] = {}
-    for check in runs:
-        listed[check.name] = max(check.github_id, listed.get(check.name, 0))
+    # the proven runs with a row that the answer leaves out, each with the runs of the answer in its place
+    unnamed = [
+        (row, [check for check in answered if check.name == row[3] and _compete(check.workflow, row[2])])
+        for row in ran
+        if row[6] not in keys and row[6] not in apart
+    ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row
     later = {
-        (row[2], row[3])
-        for row in ran
-        if row[10] > now and row[6] not in keys and row[6] not in apart and row[6] > listed.get(row[3], 0)
+        row[6]: (row[2], row[3])
+        for row, places in unnamed
+        if row[10] > now and not any(check.github_id > row[6] for check in places if check.github_id not in apart)
     }
     if gone:
         connection.execute(
@@ -267,9 +272,9 @@ def _write_checks(
             " WHERE c.id = g.id AND c.github_id = g.run",
             ([row_id for row_id, _ in gone], [run for _, run in gone]),
         )
-    changed = ended or bool(gone)
+    changed, taken = ended or bool(gone), set(later.values())
     for check in checks:
-        if check.kind == "check_run" and (check.workflow, check.name) in later:
+        if check.kind == "check_run" and (check.workflow, check.name) in taken:
             continue
         updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
         connection.execute(
@@ -298,11 +303,24 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     if apart or later:
-        kept = head_rows(connection, repo.id, head_sha)
+        counted = {*keys, *apart, *later, *(row[6] for row, places in unnamed if _displaced(row[6], places, apart))}
+        found_rows = head_rows(connection, repo.id, head_sha)
+        kept = [row for row in found_rows if row.kind != "check_run" or row.github_id in counted]
         heavy = _heavy(connection, repo, head_sha, number, [(row.kind, row.name) for row in kept])
         return changed, *rollup(kept, heavy)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
     return changed, *_ci(checks, heavy)
+
+
+def _compete(one: str, other: str) -> bool:
+    """Whether two runs of one name may stand in one place of GitHub's list, by their workflows ('': not known)."""
+    return one == other or "" in (one, other)
+
+
+def _displaced(ident: int, places: Sequence[Check], apart: Collection[int]) -> bool:
+    """Whether GitHub's list leaves out the run `ident` for a newer one that stands `apart`: nothing but such runs of
+    the answer is in its `places`. The newer one proves nothing, so the older one counts beside it."""
+    return bool(places) and all(check.github_id in apart and check.github_id > ident for check in places)
 
 
 def _heavy(

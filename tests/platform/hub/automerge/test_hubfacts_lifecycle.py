@@ -236,20 +236,40 @@ def _kept_runs(scene: Scene) -> list[tuple[int, str, str]]:
     ]
 
 
-@pytest.mark.parametrize(("seconds", "stays"), [(0, False), (1, True)])
-def test_a_build_takes_back_no_row_written_after_it_began(scene: Scene, seconds: int, stays: bool) -> None:
-    """Review 1 of #4628: what GitHub listed before a delivery came says nothing of the row the delivery wrote."""
+@pytest.mark.parametrize("apart", [True, False])
+@pytest.mark.parametrize("seconds", [0, 1])
+def test_a_build_says_nothing_of_a_run_written_after_it_began(scene: Scene, seconds: int, apart: bool) -> None:
+    """Reviews of #4628: what GitHub listed before a delivery came says nothing of the row the delivery wrote, and the
+    run gets no second one under the other key."""
     scene.desk.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id, read_at)"
         " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', %s, 'build', 'in_progress', 41, %s"
         " FROM hub.core_repo WHERE id = %s",
         MERGE,
-        derive.apart(41),
+        derive.apart(41) if apart else "",
         FIXED_NOW + timedelta(seconds=seconds),
         str(scene.repo.id),
     )
-    scene.run(built(merge=(MERGE, [_run(41, "success")], [])))
-    assert _kept_runs(scene) == [(41, "", "success"), *([(41, "apart", None)] if stays else [])]
+    scene.run(built(merge=(MERGE, [_run(41, "success", apart=not apart)], [])))
+    of_row, of_list = ("apart", "") if apart else ("", "apart")
+    assert _kept_runs(scene) == [(41, of_row, None) if seconds else (41, of_list, "success")]
+
+
+def test_a_build_keeps_a_failure_an_older_run_took_the_row_of(scene: Scene) -> None:
+    """Review 2 of #4628: run 41 failed apart and proves its App now; while the build ran, the late pass of 40 took the
+    row of the name. The build deleted the row of 41 and wrote it nowhere."""
+    scene.run(built(merge=(MERGE, [_run(41, "failure", apart=True)], [])))
+    scene.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " SELECT gen_random_uuid(), org_id, id, %s, 'check_run', 'build', 'completed', 'success', 40, %s"
+        " FROM hub.core_repo WHERE id = %s",
+        MERGE,
+        FIXED_NOW + timedelta(seconds=1),
+        str(scene.repo.id),
+    )
+    scene.later("UPDATE hub.core_pull SET changed_at = changed_at + interval '1 second' WHERE repo_id = %s")
+    scene.run(built(merge=(MERGE, [_run(41, "failure")], [])))
+    assert _kept_runs(scene) == [(41, "", "failure")]
 
 
 @pytest.mark.parametrize(

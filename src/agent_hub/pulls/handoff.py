@@ -904,7 +904,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
     2026-12-30, `heads.doubted`), for every listed core repository it names, before anything else of the delivery and
     whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
     too), and a push of a branch that is no plain forward push (forced, deleted, created), which counts where the branch
-    is the default branch. A tag push or an event the reader does not take still compares the ID."""
+    is the default branch. A tag push or an event the reader does not take still compares the ID. A check's delivery
+    takes the lock of its head first (`lock_head`), as the reader does before it writes the repository's row."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
     full_name = repo_of(payload)
@@ -916,7 +917,10 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
         branch = _text(ref[11:], BRANCH_MAX)
     after, before = _sha(payload.get("after")), _sha(payload.get("before"))
     forward = event != "push" or (payload.get("forced") is False and before is not None and after is not None)
+    check = check_of(event, payload) if event in ("check_run", "check_suite", "status") else None
     for repo in listed_repos(connection, full_name):
+        if check is not None:
+            lock_head(connection, repo.id, check.head_sha)
         heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now)
 
 
