@@ -1058,10 +1058,11 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
     """A recorded outcome (`merged` or `closed` of `runner.pr_outcome`) of a creation reaches every other pull request
     of its part whose facts it does not exclude (follow-up of #4532): one that names its branch and no other, no other
     ID of a pull request and no other ID of the head's repository than the creation's group names (the creation or a
-    row joined with it), and that was not over before the creation. A creation stored without the ID of its head's
-    repository between reads that name one makes
-    two groups of one pull request (`_joined`), and only the creation's group knew its merge, so the other one took the
-    pushes after it; no link is better than a wrong one. The outcome reaches it as a copy of the creation that names
+    row joined with it), that was not over before the creation and that began before the outcome was recorded (a group
+    that begins only after it is a newer pull request of the number, also where the creation's group names no ID of
+    the head's repository to tell them apart). A creation stored without the ID of its head's repository between reads
+    that name one makes two groups of one pull request (`_joined`), and only the creation's group knew its merge, so the
+    other one took the pushes after it; no link is better than a wrong one. The outcome reaches it as a copy of the creation that names
     no fact and opens nothing (`existing`), so it proves no branch, no name and no ID there."""
     for span in spans:
         group = [_facts(row) for row in span[3] or []]
@@ -1075,7 +1076,7 @@ def _reached(spans: list[_Span], ends: list[datetime | None]) -> None:
                 pull = other[3]
                 if other is span or pull is None or other[4] != span[4]:
                     continue
-                if (over := ends[place]) is not None and over <= made.at:
+                if ((over := ends[place]) is not None and over <= made.at) or made.outcome_at <= other[0]:
                     continue
                 named = [_facts(row) for row in pull]
                 if {fact[1] for fact in named} - {None} != {branch} or {fact[0] for fact in named} - {None} - pull_ids:

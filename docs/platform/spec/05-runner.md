@@ -2958,7 +2958,8 @@ A hub that went back to a version from before them gets none: what waits is writ
   whichever pull requests of the number lie between (follow-up of #4532), a newer one not known opened takes no push
   before the last proof of the ones before it, a row without an ID that names no branch (or one both name) belongs to
   the one whose time it lies in and gives every other one only its state, a recorded merge or closing of a
-  creation reaches every other group of its part the facts of its own group do not exclude, and a closing without an ID or a branch
+  creation reaches every other group of its part that began before it was recorded and that the facts of its own group
+  do not exclude, and a closing without an ID or a branch
   counts against every one of its number that may be open then (begun by then and not ended by a newer one before it,
   or a newer one not known opened; Review 2 of #4461), and a reopening or a read that says open without them counts
   for the same ones (Review 1 of #4532); a number with more than `store.ENOUGH` closings, reads and merge preparations
