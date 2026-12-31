@@ -5,7 +5,7 @@ It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decisio
 It amends the rule of the [pull request records](../pull-request-records.md) that a record counts only for exactly its head.
 It amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md) for every pull request whose reviews are records: such a head needs no review of its own.
 Amended on 2026-12-27: a conflict in any CSV file keeps the reviews, not only one in the two lists (section "Amendment of 2026-12-27: every CSV file"); points 2 to 4 are to be read with it.
-[ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) stood beside it for the working mode `coordinator`; since 2026-12-31 the record of this decision is the only carry there too while the records decide.
+[ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) stood beside it for the working mode `coordinator`; since 2026-12-31 the record of this decision takes its place there while the records decide, beside the visual baseline carry of [ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md).
 Amended by [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): a CSV file is no change, whatever its rows say and also in a commit of the branch's own, and a conflict in a Markdown file keeps the reviews.
 It replaces point 4 and points 19 to 21 and ends the judgement by rows; points 1, 3, 5 and 23 are to be read with it.
 Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (2026-12-27): an entry of a list that the pull request and the base branch both removed is no change of the pull request.
