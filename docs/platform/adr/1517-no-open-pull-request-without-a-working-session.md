@@ -212,8 +212,15 @@ Nobody saw that these wakes changed nothing.
   So the responsible task is neither told that it leads nor opened again beside the hub's jobs; once the other task leaves the mode or is closed too, the rules here hold again.
 - When the mode goes off, the first order of each pull request the machine drove for the task waits neither for the ten minutes of section 2 nor for the hour of section 6 (`openpulls.store._left_by_hub`).
   A person's wait, a running session, a running operation, the session's own wait and a person's stop still leave it alone.
-- For an own pull request of section 10 that order is given like one of a refused row: whoever has the next step and beyond the limit, once, and it counts as a wake.
+- For an own pull request of section 10 the notice to a session whose turn has ended is given like one of a refused row: whoever has the next step and beyond the limit, once, and it counts as a wake.
   It does not wait for an outdated next step either, since the switch-off itself changes that step; its notice then names none.
+- The start of a new session, of a closed task or one whose session ended, only comes without the hour of section 6.
+  A new session never believed that the hub leads, so section 10 holds for it as for every start: none while only a person has the next step, while something runs, while the stored step is outdated for a moment, or beyond the limit.
+  Once a session has the next step, the start follows without the hour.
+- **No silence while the hub leads**: an order that waits while the hub leads the pull request is not listed, so no device can take it.
+  The silence of section 10 therefore begins at the earliest at the end of that lead: when the mode of the task, or of another task the hub drove the pull request for, went off, or that task was closed (`openpulls.store._lead_ended`).
+  It is read by keys, and only where the order `unheard` would be recorded.
+  Limit: no row keeps when a hand-back or a head without a change ended a lead, nor the end of a lead before the mode went on again.
 - The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.
 - The job `coordinator.step` decides such a pull request within a second (`openpulls.jobs.owed`): after the switch-off, after the end of the turn or operation it waited for, and after another task that drove it left the mode or was closed.
   An order that waited while the hub drove the pull request for another task is told to its device again then.

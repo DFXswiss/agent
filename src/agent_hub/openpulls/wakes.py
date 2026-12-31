@@ -53,8 +53,9 @@ no `limit`: the guard records the order `unheard` once per silence, with the tim
 and the attention record is `blocked/pulls_unheard` since that time: whether the agent still works is unknown. The
 silence begins with the latest of the first notice it did not take since it last took one (`untaken_since`, over every
 head: a head somebody else moves does not make the device less silent), the end of the session's own wait and the end of
-its last turn (`turn_ended`). It ends once the session works again or the notice was handed; a device that is silent
-again after such a turn is recorded again. The record shows only an order of the present head.
+its last turn (`turn_ended`), and never before the hub stopped leading the pull request (`store._lead_ended`). It ends
+once the session works again or the notice was handed; a device that is silent again after such a turn is recorded
+again. The record shows only an order of the present head.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
 """

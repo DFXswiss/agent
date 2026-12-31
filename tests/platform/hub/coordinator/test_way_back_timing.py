@@ -203,7 +203,8 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
     """Whether the hub drives a pull request for another task (`store.driven_by_other`) in each statement that asks it:
     the guard's `_BUSY` (`openpulls.store._held`), what the guard owes `JOBS` tasks that left the mode (`owed`), the
     notices of a device (`notices.pull._OPEN`) and the supervision's pull requests of a task (`facts.pulls_of`); and
-    whether the hub stopped leading an older pull request of the task (`openpulls.store._left_by_hub`)."""
+    whether and when the hub stopped leading an older pull request of the task (`openpulls.store._left_by_hub`,
+    `_lead_ended`)."""
     task, repo_id, now = _beside(ops, migrated_db)
     pool, task_id = ops.hub.pool, UUID(task)
     left = [row[0] for row in ops.desk.rows("SELECT task_id FROM hub.task_mode WHERE reason = 'hub_leads_off'")]
@@ -221,6 +222,10 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
         with transaction(pool) as connection:
             assert guard._left_by_hub(connection, pulled)
 
+    def lead_ended() -> None:
+        with transaction(pool) as connection:
+            assert guard._lead_ended(connection, pulled) is not None
+
     def owed() -> None:
         with transaction(pool) as connection:
             found, devices = guard.owed(connection, left)
@@ -235,6 +240,7 @@ def test_the_readers_of_the_other_driving_task_stay_below_100_ms(ops: Ops, migra
         (
             ("openpulls._held (an older pull request)", held, _unchanged),
             ("openpulls._left_by_hub (an older pull request)", left_by_hub, _unchanged),
+            ("openpulls._lead_ended (an older pull request)", lead_ended, _unchanged),
             (f"openpulls.owed ({JOBS} tasks)", owed, _unchanged),
             ("notices.pull._OPEN", listed, _unchanged),
             ("supervision.facts.pulls_of", supervised, _unchanged),
