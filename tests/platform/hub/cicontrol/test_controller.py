@@ -511,6 +511,32 @@ def test_a_device_that_refuses_a_check_changes_its_words_no_faster_than_a_judgem
     assert said(scene, first) == "running"
 
 
+def test_a_check_behind_a_refused_one_keeps_its_judgement_for_a_while(scene: Scene) -> None:
+    """The check behind is judged while the earlier one is placed and stands behind it again after each refusal: its
+    words change at most every `TOLD_EVERY`."""
+    device = scene.checkpoints.outbox.device
+    one_check = {**ROOM, "memory_free_mib": 3000}  # the RAM of one check of one core (2048 MiB), not of two
+    scene.review()
+    jobs.plan(scene.context)
+    first, second = in_line(scene)
+    scene.hub.clock.advance(61)
+    scene.desk.online(device, one_check)
+    assert rounds.run(scene.context) == 1
+    text = said(scene, second)
+    assert text.startswith("no room for a 1-core CI VM")
+    jobs.links(scene.context)
+    [order] = scene.orders()
+    assert order["check"]["name"] == first
+    scene.report(order, "refused")
+    rounds.run(scene.context)  # the earlier one has no other device and holds the queue
+    assert said(scene, second) == text
+    scene.hub.clock.advance(int(places.TOLD_EVERY.total_seconds()))
+    scene.desk.online(device, FULL)
+    rounds.run(scene.context)
+    assert said(scene, second).startswith("behind an earlier check of the queue")
+
+
+@pytest.mark.timing
 def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scene, migrated_db: HubDatabase) -> None:
     """ADR-1191, each call on a real PostgreSQL: a full round of checks not judged, and one without room, beside the
     ended placements the hub keeps."""
@@ -529,6 +555,8 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
     quiet(migrated_db, "hub.ci_placement")
     rows = scene.desk.rows("SELECT id::text, wg_id::text FROM hub.ci_placement WHERE cpus = 64 ORDER BY id")
     idents, wg, now = [row[0] for row in rows], rows[0][1], scene.hub.clock()
+    [small] = scene.desk.rows("SELECT id::text FROM hub.ci_placement WHERE cpus = 1 AND check_id IS NOT NULL LIMIT 1")
+    scene.desk.online(scene.checkpoints.outbox.device, FULL)  # offers the size, so its room is judged to the end
     whys = itertools.cycle((places.QUEUE, places.BUSY))
     online = scene.context.config.device_online_seconds
 
@@ -543,10 +571,10 @@ def test_the_statements_that_keep_why_checks_wait_stay_within_100_ms(scene: Scen
     def judged() -> None:
         """The whole decision, with a new reason kept each time."""
         with scene.hub.pool.connection() as connection:
-            connection.execute("UPDATE hub.ci_placement SET waits = NULL WHERE id = %s", (idents[0],))
+            connection.execute("UPDATE hub.ci_placement SET waits = NULL WHERE id = %s", (small[0],))
             with without_audit_lock(connection):
                 occupancy.lock_alone(connection)
-                assert places.decide(connection, idents[0], now, online) == places.NoRoom(told=True)
+                assert places.decide(connection, small[0], now, online) == places.NoRoom(told=True)
 
     _each_call("why the checks of a round were not judged", unjudged)
     _each_call("the devices of a workgroup", named)

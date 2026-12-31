@@ -109,9 +109,7 @@ def _unplaced(context: Any, item: store.Due, until: float) -> list[str] | None:
     """The end of a request whose step got no lock, once it waited `store.UNPLACED_AFTER` (E-76: the hub's own bound);
     None within the bound: it stays as it is and counts as not decided."""
     online = context.config.device_online_seconds
-    told = step(
-        context.pool, item.id, context.clock, online, until, place=False, unplaced_after=store.UNPLACED_AFTER
-    )
+    told = step(context.pool, item.id, context.clock, online, until, place=False, unplaced_after=store.UNPLACED_AFTER)
     return told if isinstance(told, list) and told else None
 
 

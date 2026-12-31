@@ -590,21 +590,24 @@ def _no_room(before: Mapping[str, Any] | None, short: Mapping[str, str], now: da
 
 def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> int:
     """Keep that the `requested` checks `idents` of the hub's own queue were not judged in this round: `QUEUE` behind an
-    earlier one, or `BUSY`, which leaves a judgement of the last `KNOWN_FOR` as it is. The number of rows that say
-    something new. A row another transaction holds is left to the next round."""
+    earlier one, or `BUSY`. A judgement without room stands before `BUSY` while it was renewed within `KNOWN_FOR`, and
+    before `QUEUE` for `TOLD_EVERY`: its words name their time, and a check behind one that a device refuses again and
+    again would else change them with every turn. The number of rows that say something new. A row another transaction
+    holds is left to the next round."""
     if not idents:
         return 0
+    mark, stands = ("judged", KNOWN_FOR) if why == BUSY else ("since", TOLD_EVERY)
     return db.execute(
         "UPDATE hub.ci_placement SET waits = %(waits)s WHERE id IN (SELECT p.id FROM hub.ci_placement p"
         " WHERE p.id = ANY(%(ids)s::uuid[]) AND p.state = 'requested' AND p.check_id IS NOT NULL"
-        " AND p.waits->>'why' IS DISTINCT FROM %(why)s"
-        " AND NOT (%(why)s = 'busy' AND COALESCE((p.waits->>'judged')::timestamptz > %(known)s, false))"
-        " FOR UPDATE SKIP LOCKED)",
+        " AND p.waits->>'why' IS DISTINCT FROM %(why)s AND NOT COALESCE(p.waits->>'why' = 'room'"
+        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED)",
         {
             "waits": Jsonb({"why": why, "since": now.isoformat()}),
             "ids": list(idents),
             "why": why,
-            "known": now - KNOWN_FOR,
+            "mark": mark,
+            "after": now - stands,
         },
     ).rowcount
 
