@@ -530,6 +530,8 @@ class Stored:
     or `pending`: the highest GitHub ID among the runs that supersede every check behind it (`derive.superseded_by`),
     None when one of them is superseded by none. GitHub's rollup stays red by that status, so it does not show that the
     stored `ci` is out of date; the reader reads the pull request for it once per run (`reader.Reader.superseding`)."""
+    judged: frozenset[derive.CheckState] = frozenset()
+    """The states of the counted checks `superseded_by` was judged from; none for every other pull request."""
 
     def facts(self) -> derive.Facts:
         """The stored facts the derived fields were computed from (`derive.Facts`)."""
@@ -629,8 +631,9 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False) -> dict[
         values[-2] = tuple(values[-2])  # own
         stored = Stored(*values)
         if checks is not None:
-            newest = derive.superseded_by(stored.ci, (derive.CheckRow(*check) for check in checks))
-            stored = replace(stored, superseded_by=newest)
+            counted = [derive.CheckRow(*check) for check in checks]
+            newest = derive.superseded_by(stored.ci, counted)
+            stored = replace(stored, superseded_by=newest, judged=derive.states(counted))
         found[number] = stored
     return found
 

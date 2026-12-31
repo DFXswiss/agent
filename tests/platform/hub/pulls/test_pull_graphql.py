@@ -460,9 +460,12 @@ class Model:
         wanted = False
         if self.ci in ("failure", "pending"):
             wanted = not any(derive.rollup([check.conclusion])[0] == self.ci for check in self.rows.values())
-            if found is not None and not wanted:
-                newest = derive.superseded_by(self.ci, map(row_of, self.rows.values()))
-                wanted = found._superseded(KEY, stored(ci=self.ci, superseded_by=newest))
+            if found is not None:
+                rows = [row_of(check) for check in self.rows.values()]
+                newest = derive.superseded_by(self.ci, rows)
+                pull = stored(ci=self.ci, miscounted=wanted, superseded_by=newest, judged=derive.states(rows))
+                settled = found._settled(KEY, pull)
+                wanted = (settled is not None and settled.miscounted) or found._superseded(KEY, pull)
         self.write(self.listed)
         if wanted:
             self.read()
@@ -566,11 +569,37 @@ def test_a_reader_orders_one_read_per_superseding_run_and_head() -> None:
         # what a read got counts as read, at the remembered head and for a remembered pull request alone
         runs = [run_of(24, "", "failure"), run_of(30, "CI", "success")]
         found._read_runs(KEY, SHA, runs)
-        assert found.superseding == {KEY: ("d" * 40, 22)}
+        assert found.superseding == {KEY: reader.Seen("d" * 40, 22, frozenset())}
         found._read_runs(KEY, "d" * 40, runs)
-        assert found.superseding == {KEY: ("d" * 40, 30)}
+        states = {("check_run", 24, "failure"), ("check_run", 30, "success")}
+        assert found.superseding == {KEY: reader.Seen("d" * 40, 30, frozenset(states), "failure")}
         found._read_runs(Key.pull(UUID(int=7), 6), SHA, runs)
         assert list(found.superseding) == [KEY]
+    finally:
+        found.loop.close()
+
+
+def test_a_row_the_reader_has_seen_orders_no_read_by_develop_s_rule() -> None:
+    """The read for run 30 stored it over the failed run 24 of the same read, which shares its row."""
+    found = reader.Reader(None)
+
+    def ordered(ci: str = "failure", head_sha: str = SHA, *states: derive.CheckState) -> bool:
+        judged = frozenset({("check_run", 30, "success"), *states})
+        settled = found._settled(KEY, stored(ci=ci, head_sha=head_sha, miscounted=True, judged=judged))
+        return settled is not None and settled.miscounted
+
+    try:
+        assert ordered(), "never read for a superseding run: develop's rule alone"
+        assert found._superseded(KEY, stored(ci="failure", superseded_by=30))
+        assert ordered(), "no read has answered yet"
+        found._read_runs(KEY, SHA, [run_of(24, "CI", "failure"), run_of(30, "CI", "success")])
+        assert not ordered()
+        assert ordered(ci="pending"), "another CI than that read gave"
+        assert ordered(head_sha="d" * 40)
+        new: derive.CheckState = ("check_run", 31, None)
+        assert [ordered("failure", SHA, new) for _ in range(2)] == [True, False], "a new state orders one read"
+        assert found._settled(KEY, stored(miscounted=True)) == stored(miscounted=True), "no head of a heavy check"
+        assert found._settled(KEY, None) is None
     finally:
         found.loop.close()
 

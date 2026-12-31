@@ -1274,6 +1274,31 @@ def test_a_superseded_run_beside_what_a_heavy_check_left(  # noqa: PLR0917 - the
         assert scene.operations()[count:].count("pull") == reads
 
 
+def test_a_read_that_leaves_no_row_of_the_failed_run_orders_no_other(scene: Scene) -> None:
+    """GitHub lists the failed run 21 and, on its second page, the passed run 22 of the same workflow, so the read for
+    the delivered 22 stores it over 21. No row gives the red CI then, and the reader knows both runs: it reads no more
+    until the re-run 23 is delivered, which orders one read and turns the CI green."""
+    pull = scene.github.repos[NAME].pulls[11]
+    pull.contexts, pull.rollup = [FAIL_21, LEFT], "FAILURE"
+    scene.run()
+    delivered(scene, pull.head_sha, 22, "success")
+    heavy_facts(scene, pull.head_sha)
+    scene.github.page = 2
+    pull.contexts = [FAIL_21, LEFT, ran(22, "SUCCESS")]
+    count = len(scene.github.queries)
+    for _ in range(8):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("failure",)
+        assert reads_of_11(scene, count) == 1
+        assert row_of_test(scene, "CI") == (22, "success")
+    delivered(scene, pull.head_sha, 23, "success")
+    pull.contexts = [ran(23, "SUCCESS"), LEFT]
+    for _ in range(8):
+        scene.run(60)
+        assert scene.pull(11, "ci") == ("success",)
+        assert reads_of_11(scene, count) == 2
+
+
 def test_a_superseding_run_orders_one_read_until_a_new_one_or_a_restart(scene: Scene) -> None:
     """Two Apps' runs of one name, one failed: the CI stays red, as at GitHub, with one read per superseding run. The
     reader keeps it in memory, so a restarted hub reads such a pull request once more; it forgets a closed one."""
@@ -1292,7 +1317,7 @@ def test_a_superseding_run_orders_one_read_until_a_new_one_or_a_restart(scene: S
     settle(2)
     scene.reader.superseding.clear()
     settle(3)
-    assert list(scene.reader.superseding.values()) == [(pull.head_sha, 23)]
+    assert [(seen.head, seen.newest) for seen in scene.reader.superseding.values()] == [(pull.head_sha, 23)]
     del scene.github.repos[NAME].pulls[11]
     scene.run(60)
     assert scene.reader.superseding == {}

@@ -145,6 +145,18 @@ class Reconciling:
 
 
 @dataclass(frozen=True)
+class Seen:
+    """What a reader knows of the checks of a pull request it read for a superseding run (`Reader.superseding`): the
+    head, the highest superseding run, every state of a check its rows and reads showed, and the CI the check runs of
+    the last read give (None before that read)."""
+
+    head: str
+    newest: int
+    states: frozenset[derive.CheckState]
+    ci: str | None = None
+
+
+@dataclass(frozen=True)
 class Paged:
     """What one page of a reconciliation asked (`Reader._parsed`): whether it is the first, whether it read the guard
     file, the list files it read, the commits it compared with the default branch and the values of production beside
@@ -216,8 +228,8 @@ class Reader:
     the same change is read there meanwhile, which answers this one (`_answered`)."""
     asked: dict[Key, datetime] = field(default_factory=dict)
     """When this reader last asked for each pull request whose merge state it asks again (`_retry_mergeable`)."""
-    superseding: dict[Key, tuple[str, int]] = field(default_factory=dict)
-    """The head and the highest superseding run this reader has read each pull request for (`_superseded`)."""
+    superseding: dict[Key, Seen] = field(default_factory=dict)
+    """What this reader knows of each pull request it read for a superseding run (`_superseded`, `_settled`)."""
 
     def run(self, context: Any) -> set[UUID]:
         """One pass (module docstring); the organizations it sent the frame to."""
@@ -497,12 +509,15 @@ class Reader:
             for listed in page.pulls:
                 seen.add(listed.number)
                 # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
+                key = Key.pull(repo.id, listed.number)
                 if (
                     listed.number in outdated
-                    or _differs(stored.get(listed.number), listed, counting_base, models, records=records)
-                    or self._superseded(Key.pull(repo.id, listed.number), stored.get(listed.number))
+                    or _differs(
+                        self._settled(key, stored.get(listed.number)), listed, counting_base, models, records=records
+                    )
+                    or self._superseded(key, stored.get(listed.number))
                 ):
-                    self._order(Key.pull(repo.id, listed.number), queued)
+                    self._order(key, queued)
             if page.cursor is None:
                 break
             cursor = page.cursor
@@ -534,19 +549,37 @@ class Reader:
         orders one read per superseding run, whatever GitHub's pages and the shared rows hold."""
         if stored is None or stored.superseded_by is None:
             return False
-        head, newest = self.superseding.get(key, ("", 0))
-        if head == stored.head_sha and stored.superseded_by <= newest:
+        seen = self.superseding.get(key)
+        if seen is None or seen.head != stored.head_sha:
+            self.superseding[key] = Seen(stored.head_sha, stored.superseded_by, stored.judged)
+        elif stored.superseded_by > seen.newest:
+            self.superseding[key] = replace(seen, newest=stored.superseded_by, states=seen.states | stored.judged)
+        else:
             return False
-        self.superseding[key] = (stored.head_sha, stored.superseded_by)
         return True
+
+    def _settled(self, key: Key, stored: store.Stored | None) -> store.Stored | None:
+        """The stored pull request as `_differs` judges it. Two runs GitHub lists may share a row, so the read for a
+        superseding run may itself leave no row that gives the red CI (`Stored.miscounted`). While the runs of that read
+        gave this CI and no row shows a state the reader has not seen, another read would learn nothing: it orders
+        none. A new state orders one and is seen then."""
+        seen = self.superseding.get(key)
+        if stored is None or seen is None or seen.head != stored.head_sha or not (stored.miscounted and stored.judged):
+            return stored
+        if seen.ci == stored.ci and stored.judged <= seen.states:
+            return replace(stored, miscounted=False)
+        self.superseding[key] = replace(seen, states=seen.states | stored.judged)
+        return stored
 
     def _read_runs(self, key: Key, head_sha: str, checks: Sequence[Check]) -> None:
         """A full read got `checks`: of a pull request this reader remembers at that head (`_superseded`) every
         superseding run among them is read as well, also one a stored row shows only later."""
-        head, newest = self.superseding.get(key, ("", 0))
-        if head == head_sha:
+        seen = self.superseding.get(key)
+        if seen is not None and seen.head == head_sha:
             rows = [derive.CheckRow(one.kind, one.workflow, one.name, one.github_id, one.conclusion) for one in checks]
-            self.superseding[key] = (head, max(newest, derive.newest_superseding(rows)))
+            newest = max(seen.newest, derive.newest_superseding(rows))
+            ci, _ = derive.rollup(row.conclusion for row in rows if row.kind == "check_run")
+            self.superseding[key] = Seen(seen.head, newest, seen.states | derive.states(rows), ci)
 
     def _parsed(self, context: Any, repo: store.Repo, answer: Any, now: datetime, *, ask: Any, page: Paged) -> Page:
         """`parse_page` of one page of the reconciliation (`page`: what it asked); a first page that does not parse

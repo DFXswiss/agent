@@ -79,6 +79,14 @@ class CheckRow(NamedTuple):
     conclusion: str | None
 
 
+CheckState = tuple[str, int, str | None]
+"""The kind, GitHub ID and conclusion of a check: what a read of it says, whatever row holds it."""
+
+
+def states(rows: Iterable[CheckRow]) -> frozenset[CheckState]:
+    return frozenset((row.kind, row.github_id, row.conclusion) for row in rows)
+
+
 def _superseded(row: CheckRow, other: CheckRow) -> bool:
     return (
         row.kind == other.kind == "check_run"
