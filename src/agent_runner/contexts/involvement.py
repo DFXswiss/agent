@@ -188,9 +188,10 @@ async def _branched(env: ContextEnv, touch: Touch) -> tuple[str, int | None, str
         # that names no repository of its head (`store.pull_of_branch`)
         "head_repo_kept": result.get("head_repo_id_kept") is True,
     }
-    # the task's own pull request first; another task's only once the wait is over
+    # the task's own pull request first; another task's only once the wait is over; both read one snapshot of the store
     others = env.now() - touch.created_at > RESOLVE_WINDOW
     async with env.sessions.transaction() as conn:
+        await store.snapshot(conn)
         at = touch.created_at
         number = await store.pull_of_branch(conn, touch.task_id, repo, branch, at=at, others=False, **head)
         if number is None and others:

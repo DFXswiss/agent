@@ -801,6 +801,7 @@ class Reader:
                 default_read=page.default_read,
             )
             outdated: frozenset[int] = frozenset()
+            store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
                 wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
                 changed, outdated = wrote or changed, outdated | moved
@@ -975,10 +976,13 @@ class Reader:
         self, context: Any, repo: store.Repo, number: int, by_reconcile: bool, began: datetime | None = None
     ) -> bool:
         """Read one pull request in full and write it; True when an answer changed. `began` is when the read began
-        (default now)."""
+        (default now). What the hub knew of the bases is read before GitHub is asked: a base that moves while the
+        answers are under way leaves the merge state not current, and it is read again (`store.Seen`)."""
         assert self.app is not None
         owner, name = _owner_name(repo)
         now = began or context.clock()
+        with transaction(context.pool) as connection:
+            seen = store.seen(connection, repo, number)
         pull: Pull | None = None
         comments: list[Comment] = []
         checks: list[Check] = []
@@ -1022,6 +1026,7 @@ class Reader:
             records_decide=entry is not None and context.config.features.enabled(RECORDS_DECIDE),
             # the count of open to-dos a release contains (switch `task_todos`, `agent_hub.records.contained`)
             count_contained=contained.on(context.config.features),
+            seen=seen,
         )
         with transaction(context.pool) as connection:
             written = store.write_pull(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
@@ -57,6 +58,17 @@ class VirtualClock:
     def monotonic(self) -> float:
         """What `time.monotonic` answers inside the trial."""
         return MONOTONIC_START + self.elapsed()
+
+    def due(self, seconds: float) -> float:
+        """The first whole microsecond, in seconds since the start, at which `monotonic` has reached what it answers now
+        plus `seconds`: the sum by which a timer's owner judges whether its time has come. The clock counts whole
+        microseconds and a float is rounded, so the plain sum can lie a step before that."""
+        target = self.monotonic() + seconds
+        now = (self() - self._start) // timedelta(microseconds=1)
+        found = now + max(0, math.floor(seconds * 1_000_000))
+        while MONOTONIC_START + found / 1_000_000 < target:
+            found += 1
+        return found / 1_000_000
 
     def epoch(self) -> float:
         """The time as seconds of the epoch (the GitHub App provider's clock)."""

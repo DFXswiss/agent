@@ -494,6 +494,20 @@ def test_the_first_page_locks_the_heads_of_the_branches_before_the_repository(
     assert scene.one("SELECT read_at FROM hub.core_repo WHERE id = %s", repo.id) == (scene.clock(),)
 
 
+def test_the_lock_of_the_repository_lets_the_foreign_keys_of_other_writers_pass(
+    two: Two, migrated_db: HubDatabase
+) -> None:
+    """The read of a pull request holds the heads of the repository and writes rows that name it, while the first page
+    holds its row and waits for the heads (`agent_hub.pulls.locks`)."""
+    scene, repo = two.scene, two.scene.repo()
+    row = "SELECT 1 FROM hub.core_repo WHERE id = %s"
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other, scene.writer.transaction():
+        assert store.superseded(scene.writer, repo, scene.clock()) is False
+        assert other.execute(f"{row} FOR KEY SHARE NOWAIT", (repo.id,)).fetchone() == (1,)
+        with pytest.raises(psycopg.errors.LockNotAvailable):
+            other.execute(f"{row} FOR NO KEY UPDATE NOWAIT", (repo.id,))
+
+
 class Ticking:
     """The clock of the running hub: two looks at it never give the same time."""
 

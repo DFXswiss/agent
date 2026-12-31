@@ -22,7 +22,7 @@ describe('the pages of the market prices', () => {
     const last = await loadMarketPrices(further.context, 'org-1', first.nextBefore, 1);
     expect(last.nextBefore).toBeNull();
     expect(further.request.mock.calls).toEqual([
-      ['GET', `/v1/orgs/org-1/market-prices?limit=1&before=${firstPage.next_before}`],
+      ['GET', `/v1/orgs/org-1/market-prices?before=${firstPage.next_before}&limit=1`],
     ]);
   });
 
