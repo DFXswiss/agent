@@ -104,7 +104,6 @@
 # sessions change their subscription late. On 2026-12-31 it stood still for
 # about 20 minutes with 636 open rows.
 #
-#
 # agent-hub-device-operations-waiting (warning, 5m). A device has operations the
 # hub accepted more than 2 minutes ago whose start it has not reported
 # (agent_hub_device_operations_waiting of agent_hub.prom, read by the hub from
@@ -3334,9 +3333,6 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [180] }
-                  operator: { type: and }
-                  query: { params: [C] }
-
                   operator: { type: and }
                   query: { params: [C] }
 

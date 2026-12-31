@@ -754,7 +754,6 @@ tests:
         alertname: agent-hub-access-queue-still
         exp_alerts: []
 
-
   # The backlog of a device: operations over 2 minutes without a reported start fire once they last 5 minutes; a backlog
   # that ends before does not.
   - interval: 15s

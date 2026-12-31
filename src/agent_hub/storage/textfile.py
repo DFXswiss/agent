@@ -169,7 +169,6 @@ hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured
 worst of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for
 more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
-
 The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
 minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
 or it does not run them. The rows of the device lists show the same count and age (`operations_waiting`).
