@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-30), under rule [E-93](../KONZEPT.md#e-93): only the hub's synchronizer reads GitHub, and everything else reads what it stored.
 It extends what the page of [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) and `agent-platform pr list --org` show.
 [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) stays as it is.
+Extended by [ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md): a pull request the platform created is kept in every repository, also without an owner webhook, and shown whatever the hub can read of it.
 
 - [KONZEPT](../KONZEPT.md): [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-87](../KONZEPT.md#e-87), [E-94](../KONZEPT.md#e-94), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no

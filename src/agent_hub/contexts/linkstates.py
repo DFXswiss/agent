@@ -36,6 +36,10 @@ beside one that goes on, whatever the hub read since: it has ended for its own t
 while the pull request stays open by the other link. The counted link therefore always has the state of the pull
 request.
 
+Outside the core repositories the row the hub keeps of the pull request (`hub.covered_pull`, ADR-4518 and ADR-4675) is a
+further source: the own read is made only for the links of closed tasks, so without it an open task's link of such a
+repository would be `unknown` and in no list of open ones.
+
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
 A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
@@ -264,6 +268,10 @@ class Fact:
     """Whether the hub's reader holds the pull request current (`pulls.held.READER_HOLDS`)."""
     outdated: bool = False
     """Whether GitHub changed the pull request after the state of the own read: the reader's row has a newer one."""
+    covered: str | None = None
+    """The state of the row the hub keeps of a pull request outside the core repositories (`hub.covered_pull`)."""
+    covered_at: datetime | None = None
+    """The hub's time of that state, null for one it never read."""
     foreign: bool = False
     """Whether the link's own name says another pull request than its group is (`_as_of`)."""
 
@@ -277,7 +285,7 @@ class Fact:
         the outcome alone and an outcome `closed` leaves a kept `merged` of the watch as it is. The watch of a link
         whose name says another pull request may have its end from that name (`pulls.linked.settle`)."""
         kept = self.watch == "merged" and not self.foreign
-        return "merged" in (self.core, self.read, self.outcome) or kept
+        return "merged" in (self.core, self.read, self.covered, self.outcome) or kept
 
     @property
     def reported(self) -> str | None:
@@ -303,6 +311,8 @@ class Fact:
         # a failed read takes nothing from an end read before, while an open pull request may have ended since
         if self.read is not None and not self.outdated and (self.read != OPEN or self.read_error is None):
             found.append((self.read, self.read_at))
+        if self.covered is not None:
+            found.append((self.covered, self.covered_at))
         return found
 
 
@@ -386,7 +396,7 @@ def _facts_sql() -> str:
         " || '#' || x.number ELSE p.org_id || '/' || p.repo || '#' || p.number END,"
         # `pulls.held.READER_HOLDS` of the joined rows, for a tied link without a name as well
         " c.id IS NOT NULL AND r.unlisted_at IS NULL AND r.read_error IS NULL AND r.read_failure IS NULL"
-        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false)"
+        " AND r.reader = 'ok', coalesce(d.github_at < c.updated_at, false), o.state, o.at"
         f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
@@ -404,6 +414,12 @@ def _facts_sql() -> str:
         " OR (p.org_id = r.org_id AND p.repo = r.full_name AND p.number = x.number)) d ON true"
         " LEFT JOIN LATERAL (SELECT z.id, z.state, z.read_at, z.created_at, z.updated_at FROM hub.core_pull z"
         " WHERE z.repo_id = r.id AND z.number = coalesce(x.number, p.number) LIMIT 1) c ON true"
+        # outside the core repositories: an end counts from its write, an open state only from a read of GitHub
+        " LEFT JOIN LATERAL (SELECT z.state, CASE WHEN z.state = 'open' THEN z.read_at"
+        " ELSE greatest(z.read_at, z.changed_at) END AS at FROM hub.covered_repo y JOIN hub.covered_pull z"
+        " ON z.repo_id = y.id AND z.number = p.number WHERE d.repo IS NOT NULL"
+        " AND (r.id IS NULL OR r.unlisted_at IS NOT NULL) AND y.org_id = p.org_id AND y.full_name = p.repo"
+        " AND (y.state <> 'retired' OR z.state <> 'open') LIMIT 1) o ON true"
     ).format(link="l", alias="n", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
 
 
@@ -451,6 +467,8 @@ def _as_of(link: Fact, pull: str | None) -> Fact:
         read=None,
         read_at=None,
         read_error=None,
+        covered=None,
+        covered_at=None,
     )
 
 

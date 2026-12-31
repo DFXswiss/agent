@@ -17,6 +17,9 @@ Only a complete answer of this process takes a repository away (`Reach.complete`
 an installation and an empty one take nothing. No row is ever deleted. A row that is `retired` or `not_installed` is
 covered again only by an answer of GitHub newer than what took it out (`_state`).
 
+A repository of any other owner is kept while an open pull request in it is one the platform created
+(`Cover.created`, `agent_hub.pulls.covered.created`, ADR-4675): `only_created` where no owner webhook covers it.
+
 4. **Outside the figures** (`shown.keep_outside`): for every organization with a pull requests page the pass stores how
    many repositories the hub cannot read and how many covered ones it has not read completely yet, and the first of each
    by name with the reason, on the organization's row of `hub.covered_cursor`. A request reads that one row and counts
@@ -37,7 +40,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import github_access
 from agent_hub.db.pool import transaction
 from agent_hub.pulls import shown
-from agent_hub.pulls.covered import store
+from agent_hub.pulls.covered import created, store
 from agent_hub.pulls.sync import new_id
 from agent_hub.webhooks.deliveries import MAX_BIGINT
 
@@ -65,7 +68,7 @@ COUNTABLE: LiteralString = (
     "SELECT c.full_name, c.id, c.reconciled_at IS NOT NULL AND c.incomplete_since IS NULL AND c.read_error IS NULL"
     " AND c.read_failure IS NULL"
     " AND c.reconciled_at >= %(now)s - make_interval(secs => GREATEST(%(stale)s, 2 * c.interval_seconds))"
-    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND "
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND NOT c.only_created AND "
     + UNLISTED
     + " ORDER BY c.full_name"
 )
@@ -85,13 +88,15 @@ PENDING_MAX = 1000
 PENDING: LiteralString = (
     "SELECT c.full_name, CASE WHEN c.read_failure IS NULL THEN 'not_read_yet'"
     " WHEN c.read_failure = 'rate_limited' THEN 'budget_pause' ELSE 'read_failing' END"
-    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL AND "
+    " FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered' AND c.reconciled_at IS NULL"
+    " AND NOT c.only_created AND "
     + UNLISTED
     + " ORDER BY c.full_name LIMIT %(limit)s"
 )
 TOTALS: LiteralString = (
     "SELECT count(*) FILTER (WHERE c.state = ANY(%(states)s)),"
-    " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL) FROM hub.covered_repo c"
+    " count(*) FILTER (WHERE c.state = 'covered' AND c.reconciled_at IS NULL AND NOT c.only_created)"
+    " FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND c.state <> 'retired' AND " + UNLISTED
 )
 """How many repositories `NOT_READ` and `PENDING` would name without their bounds."""
@@ -173,6 +178,9 @@ class Cover:
     """Its listed core repositories."""
     listed_ids: frozenset[int] = frozenset()
     """GitHub's IDs of them, as far as the hub knows them."""
+    created: frozenset[str] = frozenset()
+    """The repositories with an open pull request the platform created (`created.names`): kept without a webhook and
+    without an installation as well (ADR-4675)."""
 
 
 # ------------------------------------------------------------------------------------------- the names of deliveries
@@ -344,17 +352,34 @@ def _state(row: Row, cover: Cover, ids: Collection[int]) -> str:
     """The state of a known repository from now on (module docstring). `ids` are those of `_reached_ids`: a repository
     that is reached or listed under another name was renamed, and its old name is retired."""
     name, reach = row.full_name, cover.reach
-    if name in cover.listed or owner_of(name) not in cover.active:
+    created = name in cover.created
+    if name in cover.listed or (owner_of(name) not in cover.active and not created):
         return RETIRED
     if name in reach.repos:
         if row.state in (RETIRED, NOT_INSTALLED) and row.read_at is not None and row.read_at >= reach.read_at:
-            return row.state
+            return NOT_INSTALLED if created else row.state
         if row.archived:
             return ARCHIVED
         return FORBIDDEN if row.state == FORBIDDEN else COVERED
-    if row.state == RETIRED or not reach.complete:
+    if (row.state == RETIRED and not created) or not reach.complete:
         return row.state
-    return RETIRED if row.github_id in ids or owner_of(name) not in cover.owners else NOT_INSTALLED
+    if row.github_id in ids:
+        return RETIRED
+    return NOT_INSTALLED if created or owner_of(name) in cover.owners else RETIRED
+
+
+def _moved(stored: Mapping[str, Row], cover: Cover, facts: Mapping[str, Any]) -> dict[str, str]:
+    """The present name of each repository with a pull request the platform created that GitHub reaches under another
+    name now, by the old one; a listed core repository keeps its own rows."""
+    if not cover.reach.complete:
+        return {}
+    present = {fact.github_id: name for name, fact in facts.items() if name in cover.reach.repos}
+    found: dict[str, str] = {}
+    for name in cover.created - cover.reach.repos:
+        ident = stored[name].github_id if name in stored else None
+        if ident is not None and ident in present and present[ident] not in cover.listed:
+            found[name] = present[ident]
+    return found
 
 
 def _with(row: Row, fact: Any) -> Row:
@@ -388,7 +413,10 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     if not connection.execute(LOCK, (reach.org_id,)).fetchone()[0]:
         return 0
     stored = _rows(connection, reach.org_id)
+    moved = _moved(stored, cover, facts)
+    cover = replace(cover, created=cover.created | frozenset(moved.values()))
     wanted = {name for name in reach.repos if owner_of(name) in cover.owners and name not in cover.listed}
+    wanted |= {*moved.values()}
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
@@ -396,6 +424,7 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
         connection.execute(KEEP, {"org": reach.org_id, "now": now, "rows": rows})
+    created.settle(connection, reach.org_id, cover.active, moved, now)
     return len(changed)
 
 
@@ -443,7 +472,9 @@ def run_job(context: Any) -> int:
             core = connection.execute(LISTED, (reach.org_id,)).fetchall()
             listed = frozenset(str(name) for name, _ident in core)
             core_ids = frozenset(int(ident) for _name, ident in core if ident is not None)
-            cover = Cover(reach, frozenset(active), owners, listed, core_ids)
+            cover = Cover(
+                reach, frozenset(active), owners, listed, core_ids, created.names(connection, reach.org_id)
+            )
             changed += settle(connection, cover, facts, now)
         for _batch in range(BATCHES):
             with transaction(context.pool) as connection:

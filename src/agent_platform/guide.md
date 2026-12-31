@@ -1572,7 +1572,7 @@ For a pull request such a person opened on github.com from an own confirmed acco
 The reviews as the merge rule asks them, green checks, no conflict, no requested change, the text, the merge method, the workgroup's switch and criteria, a fork, `off` on any link, a draft hold, `waits_for`, an open earlier pull request, the merge freeze, `staging`, `main` and a base outside `auto_merge.bases` still do.
 A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub is not seen.
 Such a pull request of a core repository without a task that links it is merged in the organization's default workgroup, asked once per head and again only after a refusal whose reason passes, at most three times.
-Outside the core repositories only a pull request a platform task created counts; the hub has no row of any other there.
+Outside the core repositories only a pull request a platform task created counts here; what the hub shows of any other one there merges nothing.
 A session never changes the setting; an org admin does:
 
 ```sh
@@ -1686,19 +1686,21 @@ was never read).
 `watch` and `untold` are shown as the hub serves them; they decide no state.
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137) and of its covered repositories, read from GitHub by the hub's own reader.
 A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
-Its state is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
+Of every other repository the hub keeps the open pull requests the platform created, whether or not its owner has a webhook (ADR-4675).
+Where the hub cannot read such a repository, the pull request stays in every list with the state the hub last knew and the reason, and never as ready.
+The state of a covered repository or of such a pull request is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
 It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
 Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
 A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).
-The hub names a covered repository it cannot read, or not yet, to an admin of the organization only; for anybody else its pull requests are `not_kept`.
+The hub names a covered repository it cannot read, or not yet, to an admin of the organization only, unless it holds an open pull request the platform created; for anybody else its other pull requests are `not_kept`.
 Everybody gets the numbers: `unreadable_total` counts the repositories the hub cannot read and `pending_total` those it has not read completely yet.
 Every answer says `state_source: hub`, carries the hub's reader as `hub` (`reader` `ok`, `throttled` with `reset_at`, `not_configured`, or `failing` for a covered repository whose newest read failed; the repository's `read_error`) and one `state_line` that names it, for example `state_source: hub, reader: throttled until 2026-12-15T11:00:00.000Z, read at ...`.
 `status_error` names what the hub could not read: `throttled`, `not_configured` or `failing` (the row is shown as the hub last read it), a reason of `unread`, `not_installed`, `forbidden` or `alias_unmapped` (GitHub's error of the repository), `no_row` or `not_kept`.
 `no_row` means that the hub keeps the repository, but no row of that number yet; of a covered repository it shows only the open ones.
-`not_kept` means that the repository is neither a core nor a covered one, so the hub keeps no state row of it.
+`not_kept` means that the repository is neither a core nor a covered one and holds no open pull request the platform created, so the hub keeps no state row of it.
 No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.

@@ -15,7 +15,7 @@ from agent_hub import github_access
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.pulls import jobs, shown
-from agent_hub.pulls.covered import reader, repos, store
+from agent_hub.pulls.covered import created, reader, repos, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
@@ -533,3 +533,5 @@ def test_the_jobs_run_beside_the_core_reader() -> None:
     named = {job.name: job for job in jobs.JOBS}
     assert named["pulls.covered_repos"].interval_seconds == repos.PASS_SECONDS
     assert named["pulls.covered_read"].interval_seconds == reader.PASS_SECONDS
+    assert named[created.JOB].interval_seconds == created.PASS_SECONDS
+    assert named[created.JOB].wakeable

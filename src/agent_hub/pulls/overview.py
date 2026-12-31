@@ -261,7 +261,8 @@ def _open_list(scope: shown.Scope, source: shown.Source) -> LiteralString:
     """One page of the counted rows of a repository of `source`, newest number first, with GitHub's facts of each. Only
     a pull request of a core repository can be ignored (`agent_hub.pulls.ignores`)."""
     return (
-        "SELECT s.number, p.title, p.author, s.state, p.base, s.release, s.created_at, p.updated_at, "
+        "SELECT s.number, p.title, p.author, s.state, p.base, s.release, s.created_at,"
+        " GREATEST(p.updated_at, p.created_at), "
         + (IGNORED if source is shown.CORE else "false")
         + " FROM (SELECT s.pull_id, s.number, s.state, s.release, s.created_at FROM "
         + source.shown
@@ -293,8 +294,8 @@ def open_list(
         raise HubError("not_found")
     found: dict[str, Any] = {"repo": repo["name"], "open": None, "pulls": [], "more": False, "next": None}
     found["counted_at"] = time_of(counted.counted_at)
-    if not repo["current"]:
-        return found
+    if not repo["current"] and not repo.get("covered"):
+        return found  # a covered one may hold pull requests the platform created, which count by themselves
     connection.execute(NO_JIT)
     rows = connection.execute(
         _open_list(scope, shown.source_of(repo)),
@@ -327,7 +328,7 @@ def open_list(
     figures = shown.read_figures(connection, org_id, scope, older or shown.ALL)
     return {
         **found,
-        "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0),
+        "open": figures.get((shown.ALL, shown.REPO, repo["id"]), 0) if repo["current"] else None,
         "pulls": page,
         "more": more,
         "next": page[-1]["number"] if more else None,

@@ -28,12 +28,16 @@ code skips, and reads one (ADR-3234, `agent_hub.pulls.skips`).
 `pulls.covered_repos` keeps every minute which repositories of the owners of active webhooks are covered beside the core
 repositories, and `pulls.covered_read` reads their open pull requests, one pass every five seconds, in lanes and within
 the budget of each installation (ADR-4518, `agent_hub.pulls.covered`).
+
+`pulls.covered_created` takes every pull request the platform created outside the core repositories into the same state,
+in whatever repository, as soon as its creation is registered (ADR-4675, `agent_hub.pulls.covered.created`).
 """
 
 from __future__ import annotations
 
 from agent_hub.jobs import Job
 from agent_hub.pulls import history, linked, page_link, ready, skips
+from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.covered import repos as covered_repos
 from agent_hub.pulls.reader import PASS_SECONDS, read_pulls
@@ -73,4 +77,5 @@ JOBS = (
         covered_reader.run_job,
         initial_delay_seconds=covered_reader.PASS_SECONDS,
     ),
+    Job(covered_created.JOB, covered_created.PASS_SECONDS, covered_created.run_job, wakeable=True),
 )
