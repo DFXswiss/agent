@@ -640,7 +640,8 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
         read, judgment = evidence
         if (found.device_id, found.state, found.since) != read:
             return False  # it moved on since the evidence was read: the next pass judges it anew
-        # the newest operation as the locked row shows it: one registered since the evidence was read counts too
+        # the newest operation as the locked row shows it: one registered since the evidence was read counts too,
+        # here without the delay of the device's reports, which the next pass adds (`judged`)
         worked = proved_at(found.state, found.since, found.worked, now)
         counted = max(judgment.since, worked)
         found = replace(found, since=counted, behind=judgment.behind, began=found.since)
