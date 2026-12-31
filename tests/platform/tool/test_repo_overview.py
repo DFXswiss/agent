@@ -236,6 +236,7 @@ def test_the_overview_reads_the_hubs_core_pull_requests_without_a_switch(
         "ci": "success",
         "review": "approved",
         "merge_ready": True,
+        "merge_hold": None,  # a hub from before it answers the pull request without it
         "ignored": False,
         "updated_at": NOW,
         "url": "https://github.com/dfxswiss/backend/pull/1",
@@ -249,6 +250,27 @@ def test_the_overview_reads_the_hubs_core_pull_requests_without_a_switch(
         "pulls",
     ]
     assert not [request for request in hub.requests[asked:] if request.path == "/v1/config"]
+
+
+def test_a_pull_request_the_hub_holds_names_the_condition_and_is_not_merge_ready(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The overview prints the hub's own word: a held pull request is no merge ready one and names its condition."""
+    org, _wg, _keys = place(hub, account)
+    core(hub, org)
+    hold = {"kind": "all_checks", "found": {"code": "aggregate_earlier", "values": {}}}
+    held = {"class": "waiting", "merge_ready": False, "merge_hold": hold}
+    repos(hub).pulls = [core_pull(1, merge_hold=None), core_pull(2, **held)]
+    fields = ("--fields", "number,class,merge_ready,merge_hold")
+    code, shown = tool.run("repo", "overview", "--org", org, "--repo", "api", *fields)
+    assert code == 0, shown
+    assert shown["repos"][0]["pulls"] == [
+        {"number": 1, "class": "merge_ready", "merge_ready": True, "merge_hold": None},
+        {"number": 2, **held},
+    ]
+    code, shown = tool.run("repo", "overview", "--org", org, "--class", "merge_ready", "--fields", "number")
+    assert code == 0, shown
+    assert shown["repos"][0]["pulls"] == [{"number": 1}]
 
 
 def test_the_overview_filters_as_the_hub_and_pages_on(

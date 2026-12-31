@@ -156,6 +156,23 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
   };
 }
 
+/** The one condition of the tree that holds a pull request whose reviews, checks and merge state are clean
+ *  (`agent_hub.pulls.review_source.held_by`), as the lists of pull requests carry it (`merge_hold`). */
+export type MergeHold = Pick<Entry, 'kind' | 'found'>;
+
+/** The `merge_hold` of an answer: null while nothing holds the pull request and for a hub from before the field,
+ *  undefined for one out of form. */
+export function holdOf(value: unknown): MergeHold | null | undefined {
+  if (value === null || value === undefined) return null;
+  if (!isRecord(value) || !isRecord(value.found)) return undefined;
+  const { kind } = value;
+  const { code } = value.found;
+  const values = valuesOf(value.found.values);
+  if (typeof kind !== 'string' || !CODE.test(kind) || typeof code !== 'string' || !CODE.test(code) || values === null)
+    return undefined;
+  return { kind, found: { code, values } };
+}
+
 /** Whether the entry counts as fulfilled: met, or without a meaning for this pull request. */
 export const isDone = (entry: Pick<Entry, 'state'>): boolean => entry.state === 'met' || entry.state === 'not_needed';
 

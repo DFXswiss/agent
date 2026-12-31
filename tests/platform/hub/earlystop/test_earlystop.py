@@ -1094,6 +1094,7 @@ def _handed(
         ({"at": -30}, "ordered"),
         ({"at": -90, "kind": "hub"}, "ordered"),
         ({"at": -90}, store.UNANSWERED),
+        ({"at": -90, "begun": True}, "ordered"),
     ],
     ids=[
         "no-job",
@@ -1104,6 +1105,7 @@ def _handed(
         "since",
         "only-the-hubs-step-after-the-turn",
         "after-the-turn",
+        "reported-after-its-own-turn",
     ],
 )
 def test_a_changed_draft_is_left_to_the_hub_only_when_a_job_came_after_the_turn(
@@ -1152,6 +1154,33 @@ def test_the_rest_of_an_instruction_is_continued_after_a_job_of_the_hub(ops: Ops
     assert _decide(ops, ended + timedelta(minutes=3)) == {"ordered": 1}
     [notice] = _notices(ops)
     assert notice["text"] == texts.text("open")
+
+
+@pytest.mark.parametrize("began", [True, False], ids=["after-the-jobs-turn", "before-the-jobs-turn"])
+def test_a_late_delivery_report_belongs_to_the_turn_of_its_job(ops: Ops, began: bool) -> None:
+    """The session takes the job from its rest, and the delivery report reaches the hub only after the job's own turn
+    ended early: that job continues nothing, so the rest of the person's instruction is continued. Reported before its
+    turn began, the job is the session's next turn. Red on the old state: both ended the case `unanswered`."""
+    lead(ops.desk)
+    now = _now(ops)
+    task, session = ops.session()
+    repo = coordinated._pull(ops, task)
+    _mode(ops, task, "coordinator")
+    _turn(ops, session, now - timedelta(minutes=30))  # the person's prompt
+    _wrote(ops, task, session, repo, number=coordinated.NUMBER, at=now - timedelta(minutes=29))
+    assert coordinated._sweep(ops, now - timedelta(minutes=28)) == 1
+    [job] = coordinated._jobs(ops)
+    ended = now - timedelta(minutes=29)
+    if began:
+        _session(ops, session, "working", now - timedelta(minutes=27), "platform_prompt")
+        ended = now - timedelta(minutes=1)
+        _session(ops, session, "idle", ended)
+    assert coordinated._post(ops, job["id"], session).json() == {"state": "delivered"}
+    [row] = [detail for actor, *_, detail in audit_rows(ops.desk, "task.mode_driver") if actor == "device"]
+    assert (row.get("begun"), row.get("mid")) == (True if began else None, None)
+    _report(ops, session, ended, "open")
+    assert _decide(ops, _now(ops)) == {"ordered" if began else store.UNANSWERED: 1}
+    assert len(_notices(ops)) == (1 if began else 0)
 
 
 def test_a_changed_draft_without_an_instruction_of_a_person_is_left_to_the_hub(ops: Ops) -> None:
