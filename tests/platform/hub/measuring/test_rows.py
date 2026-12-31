@@ -54,7 +54,7 @@ def test_a_new_line_brings_no_reason_for_a_maximum() -> None:
 @pytest.mark.parametrize("was", ["GET /a,9,x,", "GET /b,0,0,"])
 def test_a_line_with_more_columns_than_the_header_stays_out(was: str) -> None:
     text = "endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n"
-    entry = was.split(",")[0]
+    entry = was.partition(",")[0]
     carried = carry(text, [Change("response-times", entry, was, f"{entry},7,y,,,")], entries=True)
     assert (carried.text, carried.newer) == (text, (entry,))
 
