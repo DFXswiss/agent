@@ -1285,6 +1285,13 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Notes: one run of a check in the hub's queue.
     `command` is the text of the definition on the base branch, never of the head; the output of the check stays with the device and the task and never reaches this table (E-67).
     Never deleted (E-66); an overwritten row is kept in `row_history` without its link
+- Table: `ci_report` (migration `20261230184500_hub_ci_report`, [ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md))
+  - Columns: `id` PK, `head_id` → `ci_head`, `org_id`, `name` (`agent/<check>` or `agent/ci`), `n` (the check run of this name on the head, the newest counts), `check_run_id` NULL (GitHub's ID), `phase` (`queued`, `in_progress`, `completed`),
+    `said` (state and text GitHub shows), `asked_at`, `ended_at` NULL, `failure` NULL (a code: why a creation gave no ID, or awaits its answer)
+  - Keys: UNIQUE (`head_id`, `name`, `n`); index (`check_run_id`) WHERE it is not null
+  - Notes: one check run of the App the hub's CI controller created for a head (`agent_hub.cicontrol.checkruns`).
+    The row is stored before the request goes out, so a hub that stops in between makes none twice.
+    Never deleted (E-66); an overwritten row is kept in `row_history`, but for a creation that is only sent again
 - Table: `ci_wait` (migration `20261230110000_measuring_capacity_bound`)
   - Columns: (`source_id` → `device` on delete cascade, `wg_id`, `cpus` 1-64) PK, `asked_at`
   - Notes: the CI checks the hub had room for on no device (`POST /v1/device/ci-placements/room`): the controller's device, the workgroup, the size of the VM and when the hub last answered no.
@@ -1834,6 +1841,8 @@ The backup exports none of them: a restored hub projects its audit again.
     `head` is the head of develop at the start as `core_branch.lists_sha` holds it, and `lists` the blob IDs of its two lists there: the VMs are planned from exactly these.
     `beside` uuid[] are the core repositories its VMs need next to the measured one, `beside_heads` text[] the head of develop of each at the start, as many (since `20261227073000_measuring_sources`).
     `follows_sha` NULL and `text_base` NULL (since `20261230155500_measuring_refresh`) belong to a commit the hub wrote anew for an open pull request: the head of the branch it follows, which is the hub's own as well, and the head of develop it was written on, only until the text of the pull request says what it holds.
+    `text_sha` NULL and `open_text` NULL (both or none, since `20261230232000_measuring_pull_text`) are that text and the commit it belongs to, for the same time: a pass that broke off is finished with them and without a read of GitHub ([E-93](../KONZEPT.md#e-93)).
+    A text of another commit than `commit_sha` is never written: an earlier version of the hub wrote a newer commit and kept no text.
     Never deleted (E-66); every overwrite of the six tables is kept by `hub.keep_row()`, that of `measuring_source` without its links.
 - Table: `measuring_job` (same migration; `kind` since `20261226132000_measuring_job_kinds`, the placement since `20261226190000_measuring_placements`)
   - Columns: `id` PK, `org_id`, `run_id` → `measuring_run`, `kind` (`test`, `time`, `enter`), `state` (`waiting`, `placed`, `done`, `unfinished`), `attempts`, `losses` (0-2), `cores`, `seconds`, `device_id` NULL, `reason` NULL, `placed_at` NULL, `claim` uuid and `started_at` (both or none), `session_id` uuid NULL, `refused` uuid[], `refused_at` NULL, `waits_since`, `ended_at` NULL
@@ -2346,6 +2355,7 @@ The backup exports none of them: a restored hub projects its audit again.
     What would read as the hub's own App is kept so only when neither names another ID or slug: else they are the slug of the one that does, with its ID only where the two contradict each other, both NULL where it cannot be read, so the run counts as a check (ADR-3794) that no other run of its name replaces and that replaces none.
     Since S3b (hub migration `20261223224127_github_mirror_owner`) each row is bound to the owner whose hook spoke for its delivery, the owner part of the key and of the index after the commit's columns.
     Since ADR-3794 (hub migration `20261228095911_core_run_check`) the partial index `gh_check_run_app_open` (`app_id`, `as_of`) holds the rows not `completed`.
+    Since ADR-4550 (hub migration `20261230184500_hub_ci_report`) the partial index `gh_check_run_ci_open` (`app_id`, `as_of`, `id`) holds those of them named `agent/…` but for `agent/light-checks`.
 - Table: `gh_status` **(new, ADR-2032 S4)**
   - Columns: (`id` bigint (GitHub's status ID), `owner`) PK, `repository_id`, `sha`, `context`, `state` (`pending`, `success`, `failure`, `error`), `creator_login` NULL (the account that posted it), `seq` NULL, `as_of` (its `updated_at`), `written_at`, `source`; index `gh_status_sha` (`repository_id`, `sha`, `owner`, `id`)
   - Notes: a commit status (S4), from `status` deliveries, written once: GitHub never changes a status, a new one has a new ID, and the newest of a context is the one with the highest ID; its description and target URL are no columns; writer `SELECT, INSERT, DELETE` (no UPDATE: a status is written once; DELETE only for the projector's rebuild); class `projection`, not exported

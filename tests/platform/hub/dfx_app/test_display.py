@@ -60,6 +60,59 @@ def test_a_display_is_a_check_run_of_the_app_without_a_verdict_s_name(app: Run |
 
 
 @pytest.mark.parametrize(
+    ("app", "name", "verdict"),
+    [
+        (APP, "agent/ci", True),
+        (APP, "agent/migrations", True),
+        ({"slug": "dfx-agent"}, "agent/ci", True),
+        (APP, "test", False),
+        (APP, "agent/light-checks", False),
+        ({"id": 1, "slug": "dfx-agent"}, "agent/ci", False),
+        (ACTIONS, "agent/ci", False),
+        ({}, "agent/ci", False),
+        (None, "agent/ci", False),
+    ],
+)
+def test_a_verdict_is_a_check_run_of_the_app_that_is_no_display(app: Run | None, name: str, verdict: bool) -> None:
+    run = {"name": name, "app": app}
+    assert display.is_verdict(run) is verdict
+    assert (checks.marked(run) == {checks.OWN: True}) is verdict
+
+
+def _named(conclusion: str | None, ident: int, app: Run = APP) -> Run:
+    found = {**run_("agent/migrations", conclusion, app), "id": ident}
+    return {**found, **checks.marked(found)}
+
+
+@pytest.mark.parametrize(
+    ("runs", "states", "found"),
+    [
+        ([], [], []),
+        ([], ["success"], ["success"]),
+        ([_named("success", 1)], [], ["success"]),
+        ([_named(None, 1)], [], ["pending"]),
+        ([_named("cancelled", 1)], [], ["failure"]),
+        ([_named(None, 1), _named("success", 2)], [], ["success"]),
+        ([_named(None, 2), _named("success", 1)], [], ["pending"]),
+        ([_named("failure", 1, ACTIONS)], ["success"], ["success"]),
+        ([_named("success", 1)], ["success"], ["success"]),
+        ([_named("success", 1)], ["pending"], ["pending"]),
+        ([_named(None, 1)], ["success"], ["pending"]),
+        ([_named("failure", 1)], ["success"], ["failure"]),
+        ([_named("success", 1)], ["error"], ["failure"]),
+    ],
+)
+def test_the_app_s_newest_own_run_reads_as_a_status_and_the_worse_of_both_counts(
+    runs: list[Run], states: list[str], found: list[str]
+) -> None:
+    other = {"context": "agent/format", "state": "pending"}
+    statuses = [other, *({"context": "agent/migrations", "state": state} for state in states)]
+    merged = checks.with_own_run("agent/migrations", runs, statuses)
+    assert [status["state"] for status in merged if status["context"] == "agent/migrations"] == found
+    assert other in merged
+
+
+@pytest.mark.parametrize(
     ("app", "suite", "shown"),
     [
         ({"id": 6080269}, None, True),
@@ -77,10 +130,13 @@ def test_a_display_is_a_check_run_of_the_app_without_a_verdict_s_name(app: Run |
     ],
 )
 def test_a_check_run_that_names_another_app_anywhere_is_a_check(app: Run, suite: Run | None, shown: bool) -> None:
-    """The ID or the slug alone names the hub's App; what contradicts it, on the run or on its suite, makes a check."""
+    """The ID or the slug alone names the hub's App; what contradicts it, on the run or on its suite, makes a check, and
+    no verdict of the App."""
     run = {"name": "test", "app": app, "check_suite": {"id": 5, "app": suite}}
     assert display.is_display(run) is shown
     assert merge.is_display(run) is shown
+    assert not display.is_verdict(run)
+    assert display.is_verdict({**run, "name": "agent/ci"}) is shown
 
 
 @pytest.mark.parametrize(

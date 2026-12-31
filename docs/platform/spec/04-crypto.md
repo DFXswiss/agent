@@ -2386,7 +2386,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The tests a core repository skips in its code, also a private one (ADR-3234, `hub.core_skip_read`, `hub.core_skip`): the branch and commit read, the number of markers, the times and the code of a failed read;
   per marker the path of the test file, the line and its kind; never the name of a test or a line of code, which only passes through the hub's memory
   - Purpose: the number of ignored tests per repository on the overview page of a GitHub owner
-- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6), and the pull request it opened; never a file or a test's output
+- Data: Of a measuring run of a core repository's develop (ADR-2852, `hub.measuring_run`, `hub.measuring_job`, `hub.measuring_row`): the commit, the blob IDs of its two lists, its test runs and endpoints with the lines the repository's own script printed and changed in the lists (the exception to E-67, ADR-2784 point 6);
+  the pull request it opened and, until GitHub took it, the text the hub wrote for it from these rows; never a file or a test's output
   - Purpose: keeping finished results across a restart, entering them in the repository's lists, the page of the runs
 - Data: Of a night of a measured core repository (ADR-2852, `hub.measuring_night`): the repository, the date, the reason code when it passed without a measuring run, and since when the repository was not measured any more when it left before
   - Purpose: naming the nights without a run on the page of the runs and in `measure list`
@@ -2526,10 +2527,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
     acceptance figure of ML-20
 - Data: CI checks the hub had no room for (ADR-2852; `hub.ci_wait`): the controller's device, the workgroup, the cores and the time of the last such answer
   - Purpose: no measuring VM takes the room such a check waits for
-- Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
-  their states, times, counts and exit codes, the texts of the commit statuses, and GitHub's short-lived download link of the head until a device claimed the check.
+- Data: The CI checks of the hub's own queue (ADR-1316 P11; `hub.ci_controller`, `hub.ci_head`, `hub.ci_check`, `hub.ci_report`, and the rows of `hub.ci_placement` with `check_id`): the head of the pull request, who bears it, the checks with their commands as `.agent/ci.json` of the base branch names them,
+  their states, times, counts and exit codes, the texts of the check runs and commit statuses with GitHub's IDs of the check runs, and GitHub's short-lived download link of the head until a device claimed the check.
   The code of the head and the output of a check never reach the hub
-  - Purpose: running the checks of a pull request on any device and writing their commit statuses
+  - Purpose: running the checks of a pull request on any device and reporting them on GitHub
 - Data: Milestones (ADR-1049; `hub.milestone`, `hub.milestone_pr`, `hub.milestone_task`, `hub.milestone_item`, `hub.milestone_transition`): IDs, organization, workgroup, responsible person, target day, time and zone, the computed due time, the IDs of linked tasks and of linked pull-request link rows, checklist positions, who ticked an item and when, every state and its reason codes.
   Title, goal and item texts stay sealed (`milestone.profile`, `milestone.item`)
   - Purpose: the state of a milestone (open, at risk, overdue, reached) computed once by the hub, its figures and its notifications to the responsible person

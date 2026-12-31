@@ -682,6 +682,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the blockers of one row, at most the twelve of the closed enum BLOCKERS (ADR-1516 section 10)',
   },
+  'src/ui/screens/open-pulls/FormerLists.tsx': {
+    count: 1,
+    reason: 'the links to the other lists an older address named (at most the two of the closed set TITLES)',
+  },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',

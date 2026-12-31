@@ -33,7 +33,8 @@ export interface PullView {
 
 const MISSING: Title = { status: 'missing' };
 
-/** The status, display and fix of a pull request linked to `target.task` (module comment); null: nothing is read.
+/** The status, display and fix of a pull request linked to `target.task` (module comment); `pull` null, a link whose
+ *  address does not open: nothing is read, and what the hub stored of the link shows.
  *  `ended`: the hub's outcome of the link - such a pull request is shown with it and not read by itself. `kept`: the
  *  merge state the platform keeps (`watch`) - shown at once, and read by itself only when `readsByItself` says so,
  *  in the background (PR-LIST-OPEN). `stored`: what the hub holds of the link (`storedOf`). */
@@ -51,7 +52,7 @@ export function usePull(
   // one object per pull request, whatever object the caller passes
   const ref = useMemo(() => (repo === null ? null : { repo, number }), [repo, number]);
   const status = useStore((state) => (ref === null ? null : pullStatus(state.pulls, wg, pullKey(ref))), app.store);
-  const display = ref === null ? ({ kind: 'unchecked' } as const) : displayOf(ref, status, ended, kept, stored);
+  const display = displayOf(ref, status, ended, kept, stored);
   const known = !readsByItself(ended, kept, stored);
   // the head branch of the newest checked state: the fix feedback stays while the state is read again
   const last = lastState(status);
