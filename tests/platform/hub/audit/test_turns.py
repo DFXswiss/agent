@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import Any
@@ -118,31 +118,50 @@ def test_the_turns_leave_half_of_the_device_pool() -> None:
 
 
 def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_calls(
-    outbox: Outbox, fleet: Fleet
+    outbox: Outbox, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another writer holds the audit lock and more registrations arrive than the pool has connections: only their turns
-    wait in the database, another call gets a connection at once, and all of them are answered once the lock is
-    free."""
+    begin and wait in the database, another device call is answered meanwhile, and all of them are answered once the
+    lock is free.
+
+    No step of it is judged by a clock: the test goes on when every registration asked for its turn and the turns wait
+    for the lock, however long the machine takes for that, and fails at once when one ends early or one more than the
+    turns begins. Only the hard limit of every test (`tests/platform/conftest.py`) ends a scene that never comes, with
+    the stacks of all threads."""
     ops = Ops(outbox, fleet)
     session = ops.session()[1]
     bodies = [ops.request(session) for _ in range(DEVICE_POOL_MAX + 2)]
-    pool, most = ops.hub.pool, turns.REGISTRATIONS.most
+    pool, most, run = ops.hub.pool, turns.REGISTRATIONS.most, turns.REGISTRATIONS.run
+    asked: list[None] = []
+    begun: list[None] = []
+
+    async def counted(work: Callable[[], Any]) -> Any:
+        def begins() -> Any:
+            begun.append(None)
+            return work()
+
+        asked.append(None)
+        return await run(begins)
+
+    monkeypatch.setattr(turns.REGISTRATIONS, "run", counted)
     with ThreadPoolExecutor(len(bodies)) as callers:
         with pool.connection() as other, other.transaction():
             other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
             answers = [callers.submit(ops.register, body) for body in bodies]
-            # asked on the holder's own connection: the wait for the scene needs none of the pool it judges
-            until = time.monotonic() + LIMIT
-            while _waiting(other) < most:
+
+            def held() -> None:
                 early = [answer.result().text for answer in answers if answer.done()]
                 assert not early, f"registrations ended before the audit lock: {early}"
-                assert time.monotonic() < until, f"{_waiting(other)} of {most} registrations wait for the audit lock"
+                assert len(begun) <= most, f"{len(begun)} registrations began, {most} turns"
+
+            # asked on the holder's own connection: the look at the scene needs none of the pool it judges
+            while len(asked) < len(bodies) or _waiting(other) < most:
+                held()
                 time.sleep(STEP)
-            time.sleep(0.5)
+            assert fleet.client(ops.device).get("/v1/device/state").status_code == 200
+            held()
             assert _waiting(other) == most
-            with pool.connection(timeout=5) as beside:
-                assert beside.execute("SELECT 1").fetchone() == (1,)
-        assert [answer.result(30).json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
+        assert [answer.result().json() for answer in answers] == [{"state": "accepted"}] * len(bodies)
 
 
 def _waiting(connection: Any) -> int:
