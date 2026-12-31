@@ -310,6 +310,9 @@ Size limits from `04-crypto.md` E8.
   - Columns: `open_todos` integer NOT NULL default 0, CHECK `task_open_todos` 0 to 200 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)): the open rows of `task_todo_item` of the task, changed only by `agent_hub.records.store` in the transaction of the to-do, so no read counts
   - Column `opener_id` uuid NULL (ADR-1010 section 3, hub migration `20261226141110_task_opener`): the author of the task's first `task.meta` by a user or an agent in its workgroup, written with the task and never changed; no foreign key, as `owner_id`.
     NULL for a task captured by `person.request` or `task.capture`, for one without such an event and for an older one until the job `costs.openers` has entered it (`agent_hub.costs.openers`, 200 tasks per step); the reads of the costs then look the event up.
+  - Column `agent_program` text NOT NULL (hub migration `20261231053644_task_agent_program`, KONZEPT E-101): the agent program the task runs, which every task row of the API names (contracts/changes/TASK-AGENT-PROGRAM.md).
+    It is the program of the task's combination (`hub.task_combination`, ADR-1027), else the first program, the column's default, which a task without a combination runs.
+    The trigger `task_combination_program` writes it after the insert of a combination and after an update of its program, for every writer, so no read derives it; the migration entered it for every task stored before.
     Exported with the task.
 - Table: `org_task_handling`
   - Columns: `org_id` PK (no FK), `orchestrator_model`, `executor_model`, `session_model` (model IDs, 1-128 characters), `default_handling` CHECK in (`todo`,`session`,`orchestrator`), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_task_handling_history` (hub migration `20261212092241_task_handling`, ADR-1012 §4)
