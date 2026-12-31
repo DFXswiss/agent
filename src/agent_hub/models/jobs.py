@@ -12,8 +12,10 @@ any event, and the decision after a reported observation or refusal may have fai
 
 `models.access_pending` runs every 30 s: the open rows of `hub.access_pending` older than ten seconds, whose decision
 the notification worker did not make right after the answer (a hub process that stopped after the commit), are decided
-now (`agent_hub.models.pending.left_over`). Both jobs wait for a lock only for a moment and come back soon for what
-they left over (`agent_hub.jobs.turns`, ADR-4716 section 7).
+now (`agent_hub.models.pending.left_over`). `models.access_children` does the same every 10 s for the first decisions of
+subagents (`agent_hub.models.pending.children_left_over`), apart from the others, which can take long. These three jobs
+wait for a lock only for a moment and come back soon for what they left over (`agent_hub.jobs.turns`, ADR-4716
+section 7).
 
 `access.candidate_rows` runs at start, before the hub serves its first request (`at_start`), and every minute (ADR-1963
 section 2): the prepared candidate lists of the access decision whose rows do not hold any more - versions moved, a log
@@ -82,4 +84,11 @@ JOBS = (
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0, wakeable=True),
     Job("models.access_pending", pending.JOB_SECONDS, pending.left_over, initial_delay_seconds=15.0, wakeable=True),
+    Job(
+        "models.access_children",
+        pending.CHILD_JOB_SECONDS,
+        pending.children_left_over,
+        initial_delay_seconds=5.0,
+        wakeable=True,
+    ),
 )
