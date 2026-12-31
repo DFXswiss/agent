@@ -163,7 +163,7 @@ final class PresentationTests: XCTestCase {
         XCTAssertEqual(page.histogram.message, "The distribution is not known right now.")
         XCTAssertTrue(page.tokens.hours.isEmpty)
         XCTAssertEqual(page.tokens.line, "The use of today and the average are not known right now.")
-        XCTAssertNil(page.tokens.note)
+        XCTAssertEqual(page.tokens.note, "The token use per hour is not known right now.")
     }
 
     func testTheDemoListsFilterPageAndSearch() async {

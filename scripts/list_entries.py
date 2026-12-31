@@ -96,6 +96,8 @@ class Form(NamedTuple):
     """How bad a run is: of two with the same time the higher one stays."""
     good: Callable[[Values], bool]
     """Whether a run takes the `ignored_until` of its row back."""
+    fixed: tuple[str, ...] = ()
+    """The columns only the CSV file has, after those of `header`: what a person sets and no run or entry changes."""
     production: str | None = None
     """The file beside the list with the values of production, in the form of the list."""
 
@@ -124,7 +126,8 @@ TIMES = Form(
     (NEVER, NEVER, ""),
     _milliseconds,
     lambda values: _milliseconds(values) <= 100,
-    "production-values.csv",
+    ("max_ms", "max_reason"),
+    production="production-values.csv",
 )
 
 
@@ -350,44 +353,59 @@ def merged(
     return Merged(rows, frozenset(used))
 
 
-def _table(form: Form, text: str) -> tuple[list[str], Rows, dict[str, list[list[str]]]]:
-    """The header and the rows of a CSV text, and apart from them by name the lines with another number of columns or a
-    name that stands twice."""
+class Table(NamedTuple):
+    """The CSV text of a list, read."""
+
+    header: list[str]
+    rows: Rows
+    fixed: dict[str, list[str]]
+    """The columns `Form.fixed` of each row, none for a text without them."""
+    odd: dict[str, list[list[str]]]
+    """By name the lines with another number of columns or a name that stands twice."""
+
+
+def _table(form: Form, text: str) -> Table:
     lines = [line for line in csv.reader(io.StringIO(text, newline=""), strict=True) if line] or [list(form.header)]
     width = len(form.header)
+    extra = len(form.fixed) if tuple(lines[0]) == (*form.header, *form.fixed) else 0
+    widths = (width + extra,) if extra else (width, width - 1)
     names = Counter(line[0] for line in lines[1:])
     base: Rows = {}
+    fixed: dict[str, list[str]] = {}
     odd: dict[str, list[list[str]]] = {}
     for line in lines[1:]:
-        if len(line) not in (width, width - 1) or names[line[0]] > 1:
+        if len(line) not in widths or names[line[0]] > 1:
             odd.setdefault(line[0], []).append(line)
         else:
-            base[line[0]] = (*line[1:], *[""] * (width - len(line)))
-    return lines[0], base, odd
+            base[line[0]] = (*line[1:width], *[""] * (width - len(line)))
+            fixed[line[0]] = line[width:]
+    return Table(lines[0], base, fixed, odd)
 
 
 def rows_in(form: Form, text: str) -> Rows:
     """The rows of a CSV text in the form of a list, such as its values of production; a line of another form and a name
     that stands twice are left out. ValueError for a text that is no CSV."""
     try:
-        return _table(form, text)[1]
+        return _table(form, text).rows
     except csv.Error as error:
         raise ValueError(f"no readable CSV of {form.header[0]} rows: {error}") from error
 
 
 def merged_text(form: Form, text: str, files: Mapping[str, str], production: str = "") -> str:
     """The CSV text of a list with its entries, for a reader that judges its form itself: a row of the file with
-    another number of columns, or a name that stands twice, stays as it is unless an entry names it. `production` is
-    the text of the file with the values of production (`Form.production`)."""
+    another number of columns, or a name that stands twice, stays as it is unless an entry names it. A row keeps the
+    columns `Form.fixed` of its line in the file; one only an entry has gets them empty. `production` is the text of
+    the file with the values of production (`Form.production`)."""
     if not files:
         return text
-    header, base, odd = _table(form, text)
+    header, base, fixed, odd = _table(form, text)
     rows = merged(form, base, files, rows_in(form, production)).rows
+    none = [""] * (len(form.fixed) if tuple(header) == (*form.header, *form.fixed) else 0)
     entered = {name for file, content in files.items() for name in read(form, file, content)}
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(header)
-    writer.writerows((name, *values) for name, values in rows.items())
+    writer.writerows((name, *values, *fixed.get(name, none)) for name, values in rows.items())
     writer.writerows(line for name, found in odd.items() if name not in entered for line in found)
     return out.getvalue()
 

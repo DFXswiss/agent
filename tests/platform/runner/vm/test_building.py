@@ -79,8 +79,33 @@ def test_a_build_begins_only_once_the_next_daemon_has_the_store(
         assert began == [True]
     assert capfd.readouterr().err == "image build waits: the daemon restarts itself\n"
     with building.building(tmp_path):
-        assert building.claim(tmp_path) == (True, None)
+        pass
     assert capfd.readouterr().err == ""  # nothing to wait for
+
+
+def test_no_second_build_begins_when_the_restart_comes_while_one_still_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The time of the running build is over, so the restart comes all the same: it closes the gate for the next one."""
+    monkeypatch.setattr(building, "NEXT_DAEMON_S", 0.0)
+    began: list[bool] = []
+
+    def build() -> None:
+        with building.building(tmp_path):
+            began.append(True)
+
+    with building.building(tmp_path):
+        runs, gate = building.claim(tmp_path)
+        assert runs is True
+        assert gate is not None
+        assert building.claim(tmp_path) == (True, None)
+        waiting = threading.Thread(target=build)
+        waiting.start()
+        waiting.join(0.3)
+        assert (waiting.is_alive(), began) == (True, [])
+        os.close(gate)
+        waiting.join(10)
+        assert began == [True]
 
 
 def test_a_build_goes_on_when_no_next_daemon_comes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -98,7 +123,8 @@ def test_a_build_goes_on_when_no_next_daemon_comes(tmp_path: Path, monkeypatch: 
 def test_a_lock_that_cannot_be_opened_is_no_build(tmp_path: Path) -> None:
     elsewhere = tmp_path / "elsewhere"
     elsewhere.touch()
-    (tmp_path / building.LOCK_NAME).symlink_to(elsewhere)  # never followed
+    for name in (building.LOCK_NAME, building.GATE_NAME):
+        (tmp_path / name).symlink_to(elsewhere)  # never followed
     with elsewhere.open() as held:
         fcntl.flock(held, fcntl.LOCK_SH)
         assert building.claim(tmp_path) == (False, None)

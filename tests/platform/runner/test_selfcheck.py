@@ -630,6 +630,29 @@ def test_the_daemon_asks_what_a_planned_restart_waits_for(tmp_path: Path) -> Non
     assert ends == [False, False, True, True]
 
 
+def test_a_restart_that_comes_while_a_build_still_runs_lets_no_other_begin(tmp_path: Path) -> None:
+    """The two hours of the running build are over; the gate stays closed until the process ends."""
+
+    async def body() -> None:
+        context = Context()
+        context.restart = lambda _reason: None
+        cast(Any, context).config = SimpleNamespace(home=tmp_path)
+        found = await tasks.check_for(context)
+        clock = Clock()
+        found.clock = clock
+        with building.building(tmp_path):
+            assert await tasks.ask(context, "decisions", 0.0) is False
+            for _ in range(int(check.PLANNED_WAIT_S[check.IMAGE_BUILD] / 15)):
+                clock.now += 15
+                decided = await tasks.ask(context, "decisions", 0.0)
+            assert decided is True
+        assert building.running(tmp_path) is True  # the build ended, the gate is still closed
+        os.close(getattr(context, tasks.BUILD_LOCK))
+        assert building.running(tmp_path) is False
+
+    asyncio.run(body())
+
+
 def test_a_restart_nobody_carries_out_holds_no_build_back(tmp_path: Path) -> None:
     context = Context()  # no supervisor
     cast(Any, context).config = SimpleNamespace(home=tmp_path)

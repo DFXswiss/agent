@@ -126,8 +126,8 @@ async def ask(context: Any, reason: str, failed: float) -> bool:
     restarts; False when the bound holds the restart back (`runner.alert self_restart_held`) or a planned one waits
     for the work that runs now (`check.PLANNED_WAIT_S`, `runner.selfcheck restart_waits`): the asking task asks again.
     What runs is read and the restart decided in one step of the event loop, so no start is scheduled in between, and a
-    planned restart keeps the lock of the image builds from its decision to the end of the process (`BUILD_LOCK`,
-    `vm.building.claim`), so no build begins in between."""
+    planned restart keeps the gate of the image builds closed from its decision to the end of the process (`BUILD_LOCK`,
+    `vm.building.claim`), so no build begins in between, also when one still runs whose time is over."""
     check = await check_for(context)
     if check.due is not None:
         return True  # a restart decided before is already on its way
