@@ -228,6 +228,20 @@ Of a repository they missed later it keeps the time of the first pass that did s
   | 3 | 3.6 h | 8.5 h | 5.7 h | 13.4 h |
 
   With one such device the four alone would reach the last limit and leave no time for the fifth repository, so there are two; a third one would save little and take one more device.
+- On a day on which something always waits, a run has its guaranteed share alone (point 12).
+  The figures come from this repository's lists on 2026-12-31, 1,171 rows in 275 VMs with 92.6 core hours, by the same calculation and with the same 5 minutes of set-up:
+
+  | VMs at a time | Hours | with set-up |
+  |---|---|---|
+  | 2 | 10.5 | 22.0 |
+  | 3 | 7.0 | 14.7 |
+  | 4, the share of the default | 5.3 | 11.0 |
+  | 8, all of the default | 4.4 | 9.3 |
+
+  So with 4 the run ends within its limit of 20 hours also when it never gets more, and with 2 it would not.
+  Devices without room are left out here as well: they make a run longer, and the share does not change that.
+- The share costs the CI at most the room of 4 VMs with 24 cores at a time, two of 8 cores and two of 4, and never more than the bounds allowed before.
+  A check or a test run that waits can therefore wait for one of these VMs to end, at most 2 hours.
 - The last limit of 20 hours leaves about 5 hours beside the 15.0 hours of the four for the fifth repository, whose list these figures do not hold, and for waiting.
   The VMs of a run of 02:00 that still wait at 22:00 end then; one placed just before starts within 15 minutes and lasts at most 2 hours, so the last results are entered from 00:15 on, and the VMs that enter them have ended by 04:15, before the start of the next night closes at 05:00.
 - With a single online device for the CI, or while many checks wait, a night may not finish: its open rows stay as they were, are named with their reason and are due again in the next night.
@@ -239,5 +253,8 @@ Of a repository they missed later it keeps the time of the first pass that did s
 - **A schedule of GitHub Actions**: a second clock beside the hub's, on runners that are not ours.
 - **A device closed to other work while it measures endpoints**: people would wait for the measuring run, against the owner's order.
 - **Larger bounds at night**: a run that ends late or a morning with many checks would meet a full fleet, and a bound that holds at every hour needs no clock.
+- **A bound on the time a waiting check goes first**: with many checks a day another one is always new, so a run would still wait without an end.
+- **A share of its own in the setting**: one more number to keep right, while half of the bound in all follows it.
+- **A share of cores instead of VMs**: the small VMs would fill it again and again, and a VM of 8 cores would wait until none of them is left.
 - **Ending a running measuring VM for a waiting check**: its work would be lost and repeated, and the bounds already leave most of every device to others.
 - **One row per run with its results as one document**: every finished result would rewrite it, and two results at the same moment would wait for each other.

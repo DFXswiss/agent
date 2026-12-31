@@ -85,8 +85,8 @@ def _could_take(wait: Sequence[Any], device: Sequence[Any]) -> bool:
 
 
 def held(connection: Connection, hosting: str, now: datetime) -> frozenset[str]:
-    """The devices that get no measuring VM beyond the guaranteed share now, because a CI check or a test run waits that they could run (module
-    docstring). `hosting` is the feature of the devices that host measuring VMs."""
+    """The devices that get no measuring VM beyond the guaranteed share now, because a CI check or a test run waits that
+    they could run (module docstring). `hosting` is the feature of the devices that host measuring VMs."""
     waits = connection.execute(
         WAITS,
         {
