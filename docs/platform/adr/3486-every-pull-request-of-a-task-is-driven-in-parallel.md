@@ -90,9 +90,10 @@ All of it holds while the hub leads (`Facts.leads`); without that every decision
     The hub ties a job to the first review that starts after it, so it counts this one as asked for by that job, for the pull request of that job: it withdraws none and never holds a job of another pull request.
     In both cases the job stays and reaches the session, and its text says what the running review means for it, as for a job the session got in that moment (below).
     A subagent that a review starts for itself is a part of that review and no review of its own (`store.Subagent.lane`).
-    The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._own_review`).
-    A job the session got in that moment says that the review that runs already is its answer when it began at most 15 minutes before the job, and that the job replaces an older one (`texts.OWN_REVIEW`).
+    The hub knows no run of a review, but Review 2 starts only after the result of Review 1, so an older review holds and withdraws no Review 2 (`machine._of_run`), also when it read the pull request and its subagent still runs.
+    A review job says that a review of the same run and head that still works is its answer, and that the job replaces only one that failed, stalled or began more than three and a half hours before the job (`texts.OWN_REVIEW`, `texts.REVIEW_HANGS`).
     Until such a review read a pull request it may be of any head of the task, so it holds each of them, for at most 15 minutes after its creation.
+    A review that works from a bundle and records no read of the pull request is not replaced for that: the job that comes after the 15 minutes is answered by it.
     One without a result holds the head for `REVIEW_WAIT` at most, then the hub orders its own, whose text says that it replaces the review that hangs.
 
 ## Amendment of 2026-12-31: three waits instead of three useless jobs
