@@ -714,11 +714,12 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=24 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0`
+  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=28 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0 start_threads_busy=0 start_threads_queued=0`
   `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The connections have two lanes and the worker threads three: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads four: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
   The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
+  The work starts (`POST /v1/device/work-start`) have worker threads of their own as well, `start_threads_*`, and borrow from `pool_*`: a long queue there means that many starts wait for a VM.
   So a hub process opens at most 20 pooled connections, the live bus's own, and for the lanes of the mirror's jobs at most 6 more with one for their duty (§3.1); a mirror process opens at most 7, two of them during a release 14.
   With the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
