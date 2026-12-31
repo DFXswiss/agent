@@ -527,8 +527,13 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
     `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
-    `model_retry`; null when nothing continues it or another wait stands in front of it) and `continues` (whether
-    something of the task still goes on by itself, the continuation or such a wait)."""
+    `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
+    continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
+    of the category `working`).
+
+    A record that outranks `working/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
+    operation that waits for a person) carries no time of the continuation, so the record alone said `continues` false
+    while the runner still continued the turn: the answer's `retry_at` is that time, apart from the record."""
     row = answer["task"]
     state, reason = row.get("state"), row.get("state_reason")
     refused = state == "idle" and reason in MODEL_STOPS
@@ -536,23 +541,36 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
         return None
     record = answer.get("attention")
     retry, continues = None, False
+    if refused:
+        due = answer.get("retry_at")  # absent from a hub before the field: then the record alone decides, as before
+        retry = due if isinstance(due, str) else None
+        continues = retry is not None
     if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
-        # the hub's record of a stopped task is in the category `working` exactly while something goes on by itself:
-        # the continuation of the turn (`model_retry`, with its time) or a wait that comes before it in the hub's
-        # rules, such as a GitHub quota wait of an operation, under which the continuation is still due
-        continues = record.get("category") == "working"
+        # the hub's record of a stopped task is in the category `working` while something goes on by itself: the
+        # continuation of the turn (`model_retry`, with its time) or another wait of that category
         if record_field(row, record, "reason") == MODEL_RETRY:
             until = record.get("wait_until")
-            retry = until if isinstance(until, str) else None
+            retry = until if isinstance(until, str) else retry
             continues = retry is not None
+        elif record.get("category") == "working":
+            continues = True
     return {"reason": reason, "at": row.get("state_at"), "retry_at": retry, "continues": continues}
 
 
 def main_refused(answer: dict[str, Any]) -> bool:
     """Whether the last turn of the task's main session ended because the model provider refused the request: its row
-    carries the stop, or - after a pause and a resume without a turn, which clear the row's reason - the newest of its
-    transitions that is `working` or an `idle` with a stop is such an `idle`, as the hub reads it for the task
-    (`agent_hub.sessions.derive.model_stop_sql`)."""
+    carries the stop. The hub keeps the reason on the row while the session rests, is suspended or resumes without a
+    reason of that state (`agent_hub.sessions.transitions`), read over the session's whole history, so the answer does
+    not depend on the newest 100 transitions the hub serves of a session.
+
+    The served transitions decide in three cases only, in which the row names something else: a main session
+    suspended with a reason of its own after the refused turn (a pause for model quota, credit or the cost bound, which
+    the hub's readers of that pause need on the row); a main session that is `resuming` with a wake reason
+    (`terminal_wake`, `telegram_wake`, `platform_wake`), which its row names until its next `idle`; and a row a hub
+    before the kept reason wrote, which the session's next transition repairs. There the newest of the served
+    transitions that is `working` or an `idle` with a stop decides, as the hub reads it for the task
+    (`agent_hub.sessions.derive.model_stop_sql`); a stop older than the served ones is then not seen, and `task wait`
+    waits the grace of the turn's final message (`ANSWER_GRACE_S`) and answers `timed_out` true."""
     item = _main_item(answer)
     if item is None:
         return False
