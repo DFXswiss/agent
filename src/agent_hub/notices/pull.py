@@ -110,8 +110,8 @@ NEXT = {
     "no_change": "its head adds nothing to its base, so push the work of this task to it",
     "superseded": "it is marked as superseded, so close it",
     "conflict": "it is in conflict with its base, so take the base in, resolve the conflict and push",
-    "checks_red": "a check of this head failed, so read it (`github.get_checks`, `github.get_job_logs`), repair its cause"
-    " and push",
+    "checks_red": "a check of this head failed, so read it (`github.get_checks`, `github.get_job_logs`), repair its"
+    " cause and push",
     "review1_defects": "Review 1 found defects at this head, so repair them and have the new head reviewed",
     "review2_defects": "Review 2 found defects at this head, so repair them and have the new head reviewed",
     "review1_missing": "Review 1 of exactly this head is missing, so run it",
@@ -119,7 +119,7 @@ NEXT = {
     "checks_none": "no check ran for this head, so start its light checks",
     "checks_running": "a check of this head has not ended for more than an hour, so read it (`github.get_checks`) and"
     " start again what stands still",
-    "merge_state": "GitHub named no merge state for this head, so read it (`github.get_pull_request`) and go on from it",
+    "merge_state": "GitHub named no merge state for this head, so read it (`github.get_pull_request`) and go on",
     "draft": "nothing but its draft state is open, so set it Ready",
     "release": "only its merge is open, so read which condition of it is not met yet and meet it",
     "merge": "it is Ready and not merged, so read which condition of the merge is not met yet and meet it",

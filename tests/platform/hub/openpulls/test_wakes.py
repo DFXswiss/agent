@@ -2,8 +2,8 @@
 section 10; `agent_hub.openpulls.wakes`, `agent_hub.openpulls.store`), against a real PostgreSQL.
 
 The cases follow four pull requests of 2026-12-30 and 2026-12-31 (names, numbers and heads are invented): a finished
-release that only a person may merge was told five times, an unchanged head was told again and again although its task had
-answered, a head other people moved was told once per head, and nobody ever saw that the wakes changed nothing."""
+release that only a person may merge was told five times, an unchanged head was told again and again although its task
+had answered, a head other people moved was told once per head, and nobody ever saw that the wakes changed nothing."""
 
 from __future__ import annotations
 

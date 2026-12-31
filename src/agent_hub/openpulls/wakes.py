@@ -14,11 +14,11 @@ not disturbed for the second; the guard counts a run that has not ended for `sto
 **Its name** (`step`): one word of `STEPS`, the first open fact in the order the work has. The order keeps it
 (`hub.core_pull_order.next_step`), the notice says it in words (`agent_hub.notices.pull.NEXT`).
 
-**How often** (`given`). A state is the open step of a pull request since the task last did something about it: since the
-newest input of a person to the task, or since the task last moved the head, whichever is later. A head somebody else
-moved starts no new state while the same step is open. The guard gives `MAX_WAKES` wakes per state and then records the
-order `limit` once, with the step nobody took. While that is the newest order of the pull request, the attention record
-of the idle task is `blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
+**How often** (`given`). A state is the open step of a pull request since the task last did something about it: since
+the newest input of a person to the task, or since the task last moved the head, whichever is later. A head somebody
+else moved starts no new state while the same step is open. The guard gives `MAX_WAKES` wakes per state and then records
+the order `limit` once, with the step nobody took. While that is the newest order of the pull request, the attention
+record of the idle task is `blocked/pulls_unfinished` (`limited`, `agent_hub.attention.store`), so a person sees it.
 
 This module imports nothing of the guard, since the attention record reads `limited`.
 """
@@ -36,7 +36,7 @@ from agent_hub.pulls.unchanged import unchanged
 
 Connection = psycopg.Connection[Any]
 MAX_WAKES = 2
-"""The wakes of one state (module docstring), as the supervision gives them (`agent_hub.supervision.rules.MAX_WAKES`)."""
+"""The wakes of one state (module docstring), as many as the supervision's (`agent_hub.supervision.rules.MAX_WAKES`)."""
 LIMIT = "limit"
 """The kind of the order that records that the wakes of a state are used up."""
 MOVES = ("created", "pushed", "resolved_conflicts", "rebased")
