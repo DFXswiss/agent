@@ -48,7 +48,8 @@ def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
     [
         ("500,", True),
         ("50,", True),
-        (",", True),  # a script that knows no default
+        (",", False),  # the checks of the lists are red for a row without a maximum
+        (",It waits.", False),
         ("501,", False),
         ("9000,", False),
         ("9000,It waits.", False),
@@ -62,10 +63,19 @@ def test_a_line_with_the_maximum_is_carried_as_it_is() -> None:
         ("\u0665\u0660,", False),  # digits, but not the ones a script reads
     ],
 )
-def test_a_new_line_brings_no_maximum_above_the_default_and_no_reason(fixed: str, taken: bool) -> None:
+def test_a_new_line_brings_a_maximum_up_to_the_default_and_no_reason(fixed: str, taken: bool) -> None:
     """The VM says itself what a row without a line in the file was, so what is there no person gave."""
     text = "endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,9,x,,500,\n"
     new = Change("response-times", "GET /b", f"GET /b,0,0,,{fixed}", f"GET /b,7,y,,{fixed}")
+    carried = carry(text, [new], entries=True)
+    assert carried.text == (f"{text}{new.becomes}\n" if taken else text)
+    assert (carried.newer, carried.refused) == ((), () if taken else (new,))
+
+
+@pytest.mark.parametrize(("columns", "taken"), [("", True), (",max_ms,max_reason", False)])
+def test_a_new_line_without_a_maximum_enters_only_a_list_without_that_column(columns: str, taken: bool) -> None:
+    text = f"endpoint,duration_ms,measured_at,ignored_until{columns}\nGET /a,9,x,\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
     carried = carry(text, [new], entries=True)
     assert carried.text == (f"{text}{new.becomes}\n" if taken else text)
     assert (carried.newer, carried.refused) == ((), () if taken else (new,))
@@ -96,7 +106,35 @@ def test_a_line_that_is_not_one_readable_record_stays_out(becomes: str, columns:
         assert (carried.text, carried.newer, carried.refused) == (text, (), (odd,))
 
 
-def test_a_line_that_is_no_csv_names_no_row() -> None:
+@pytest.mark.parametrize(
+    "line",
+    [
+        "GET /b,9,x,\r",
+        "\rGET /b,9,x,",
+        "GET /b,9,x,\x0b",
+        "GET\x0b/b,9,x,",
+        "GET\u2028/b,9,x,",
+        '"GET /b,9,x,',
+        '"GET /b",9,"x,',
+        '"GET  /b" ,9,x,',
+    ],
+)
+def test_a_line_nobody_can_read_names_the_row_whose_name_is_in_it(line: str) -> None:
+    """Else the list would get a second line for the row."""
+    text = f"endpoint,duration_ms,measured_at,ignored_until\nGET /a,9,x,\n{line}\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer, carried.refused) == (text, ("GET /b",), ())
+
+
+def test_a_readable_line_names_only_the_row_of_its_first_field() -> None:
+    text = "endpoint,duration_ms,measured_at,ignored_until\nGET /bc,9,x,\n"
+    new = Change("response-times", "GET /b", "GET /b,0,0,", "GET /b,7,y,")
+    carried = carry(text, [new], entries=True)
+    assert (carried.text, carried.newer) == (text.replace("GET /bc", f"{new.becomes}\nGET /bc"), ())
+
+
+def test_a_line_nobody_can_read_leaves_the_rows_it_does_not_name_alone() -> None:
     odd = "x\ry,1\n"
     new = Change("test-results", "d", "d,0,0,", "d,1,2,pass")
     with_odd = LIST + odd

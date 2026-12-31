@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added with the production trial of the working mode coordinator (ADR-1417, docs/platform/coordinator-figures.md): the figures of the pull request process of named tasks, for everybody who may read the workgroup; 03-api.md section 4.5.",
+  "rights": [
+    "wg:read"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/coordinator-figures",
+      "rights": [
+        "wg:read"
+      ],
+      "section": "4.5"
+    }
+  ]
+}

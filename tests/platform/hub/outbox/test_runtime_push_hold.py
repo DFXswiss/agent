@@ -10,8 +10,9 @@ the push it copies runs. That is a cause of its own, still open, with its figure
 
 Read on each push's own thread, for every single push: whether it takes the workgroup's scope head and the audit lock,
 and how many statements run under the scope head up to the commit. The time of a statement only orders it before or
-after the lock; no test here judges a duration (ADR-3753). A push runs in two parts here (`agent_hub.outbox.process`,
-rule 2): its `audit` item alone takes the audit lock, the part with its events the scope head.
+after the lock; no test here judges a duration (ADR-3753). A push runs in one part here (`agent_hub.outbox.process`,
+rule 2a): for its `audit` item it takes the audit lock before its items and the scope head last, so it never waits for
+the audit lock while it holds the head, and what runs behind either lock does not grow with the running VMs.
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ VMS = (4, 16)
 """The running VMs of a device, one `runtime` item each: two sizes, so a count that grows with them shows."""
 ROUNDS = 2
 AUDIT = "pg_advisory_xact_lock"
+HEAD = "INSERT INTO hub.scope_head"
 
 
 @dataclass
@@ -47,9 +49,9 @@ class Push:
     statements: list[tuple[float, str]] = field(default_factory=list)
     head: float | None = None
 
-    def ran(self, text: str) -> bool:
-        """Whether a statement with `text` ran."""
-        return any(text in shape for _begun, shape in self.statements)
+    def places(self, text: str) -> list[int]:
+        """The places of the statements with `text`, in the order they ran."""
+        return [at for at, (_begun, shape) in enumerate(self.statements) if text in shape]
 
     def under_head(self) -> int | None:
         """The statements run under the scope head, up to the commit; None for a push that locks no head."""
@@ -186,20 +188,23 @@ def _round(outbox: Outbox, runners: list[Runner], vms: int) -> None:
 
 
 def test_the_locks_of_concurrent_pushes_with_the_runtime_items_of_a_meter_pass(outbox: Outbox, watch: Watch) -> None:
-    """Every push runs in two transactions, one with its events under the scope head and one with its audit item, and
-    none holds the scope head and the audit lock together; as many statements run under the scope head for sixteen VMs
-    as for four."""
+    """Every push runs in one transaction that waits for the audit lock before it takes the scope head, never behind it;
+    as many statements run behind the audit lock and under the scope head for sixteen VMs as for four."""
     runners = [Runner(outbox, outbox.device, "a0"), Runner(outbox, outbox.scene.other_device, "b0")]
     _round(outbox, runners, 1)  # first: the devices' stream rows, the hub's caches
     under: set[int] = set()
+    behind: set[int] = set()
     for vms in VMS:
         watch.clear()
         for _ in range(ROUNDS):
             _round(outbox, runners, vms)
         assert len(watch.requests) == ROUNDS * len(runners)
-        assert len(watch.pushes) == 2 * len(watch.requests)
-        heads = [push for push in watch.pushes if push.head is not None]
-        assert len(heads) == len(watch.requests)
-        assert not any(push.ran(AUDIT) for push in heads), "a push held its scope head and the audit lock"
+        assert len(watch.pushes) == len(watch.requests)
+        for push in watch.pushes:
+            audits, [head] = push.places(AUDIT), push.places(HEAD)
+            assert audits, "a push with an audit item took no audit lock"
+            assert max(audits) < head, "a push asked for the audit lock while it held its scope head"
+            behind.add(len(push.statements) - audits[0])
         under.update(count for push in watch.pushes if (count := push.under_head()) is not None)
     assert len(under) == 1, "the statements under the scope head grow with the runtime items of a push"
+    assert len(behind) == 1, "the statements behind the audit lock grow with the runtime items of a push"
