@@ -313,6 +313,22 @@ def test_a_hub_that_does_not_know_the_relay_any_more_closes_two_sockets_only(mon
     run(body)
 
 
+def test_a_report_that_waited_is_dropped_when_its_phase_opened_again() -> None:
+    async def body(hub: Hub) -> None:
+        channel = hub.channels["source"]
+        async with hub.pair("workspace"), hub.pair("result"):
+            channel._older_hub = True  # a rollback of the hub: the end of both streams waits
+        hub.frames.clear()
+        async with hub.pair("workspace"):  # the hub is back, and only its `run.relay` says so
+            pass
+        ended = [frame["phase"] for frame in hub.frames if frame["type"] == "run.ended"]
+        assert sorted(ended) == ["result", "workspace"]  # the second one is that of the stream just opened
+        began = [frame["phase"] for frame in hub.frames if frame["type"] == "run.began"]
+        assert began == ["workspace"]
+
+    run(body)
+
+
 def test_a_frame_that_was_not_sent_counts_as_none_the_hub_could_refuse() -> None:
     async def body(hub: Hub) -> None:
         channel = hub.channels["source"]

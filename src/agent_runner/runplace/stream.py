@@ -372,6 +372,12 @@ class Channel:
         """A `run.*` frame of the hub (`agent_runner.sync.ws`); a frame for no open end is dropped."""
         if frame.get("type") == "run.relay" and self._older_hub:
             self._older_hub = False
+            # Its end sent `run.open` before the reports that waited. One of an earlier stream of the same phase would
+            # now be taken for the new one, so it is dropped.
+            opened = (frame.get("placement"), frame.get("phase"))
+            kept = [item for item in self._unsent if (item["placement"], item["phase"]) != opened]
+            self._unsent.clear()
+            self._unsent.extend(kept)
             self._report_waiting()
         end = self.ends.get((str(frame.get("placement")), str(frame.get("phase")), str(frame.get("role"))))
         # a hub from before the relay closes streams on the device sockets too: only a word about a relayed one counts

@@ -12,8 +12,11 @@ forgets the choices, and the open streams run on, because the relay asks nobody.
 (`run.renew`) needs no choice: it is admitted again and gets its ticket, whatever the hub remembers.
 
 The tickets alone make no stream: an end may never reach the relay. So the source reports the pairing (`run.began`) and
-the end (`run.ended`), and the hub records only what it reported. All frames of the source come in the order it sent
-them, so its report always means the stream it opened last, also when the target opened the phase again meanwhile.
+the end (`run.ended`), and the hub records only what it reported. It reports a pairing only after the relay's own word
+and an end only of a paired stream, so the hub does not ask whether it saw both ends open: a target that waits at the
+relay stays there while the source opens again, or while the hub restarts, and opens nothing anew. All frames of the
+source come in the order of its streams (`agent_runner.runplace.stream.Channel.deliver`), so its report always means the
+stream it opened last, also when the target opened the phase again meanwhile.
 
 A device that is revoked can renew no more. The hub also tells the other end of each of its streams at once (`peers`),
 which then leaves; a stream whose other end cannot be told ends with the ticket (`agent_hub.relay.ticket.RUN_SECONDS`).
@@ -47,8 +50,6 @@ class Choice:
     source: str | None = None
     """What the hub heard of the source's own stream: `open`, then `paired`; None when it did not open here (the hub
     restarted, and a renewal named it)."""
-    met: bool = False
-    """The target opened the source's stream as well, so the relay may have paired it."""
 
 
 @dataclass(frozen=True)
@@ -94,8 +95,7 @@ class Paths:
                 choice.opened.clear()
             choice.opened.add(role)
             if role == "source":
-                choice.source, choice.met = "open", False
-            choice.met = choice.met or len(choice.opened) == len(ticket.ROLES)
+                choice.source = "open"
         choice.devices[role] = device
         signed = ticket.issue(
             self.sign, relay=self.origin, device=device, placement=placement, phase=phase, role=role, now=now
@@ -106,7 +106,7 @@ class Paths:
         """Its source says that the relay paired the stream; False when the hub knows no such stream of this device or
         heard it before."""
         choice = self.choices.get((placement, phase))
-        if choice is None or choice.devices.get("source") != device or choice.source != "open" or not choice.met:
+        if choice is None or choice.devices.get("source") != device or choice.source != "open":
             return False
         choice.source = "paired"
         return True
@@ -117,11 +117,9 @@ class Paths:
         choice = self.choices.get((placement, phase))
         if choice is None or choice.devices.get("source") != device:
             return None
-        if choice.source == "open" and not choice.met:
-            return None  # only one end came: no stream began
         found = Ended(unrecorded=choice.source == "open")
         if choice.opened == {"target"}:
-            choice.source, choice.met = None, False
+            choice.source = None
             del choice.devices["source"]
         else:
             del self.choices[placement, phase]

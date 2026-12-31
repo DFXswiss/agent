@@ -94,6 +94,8 @@ The figures compare the two ways on that machine; they say nothing about the har
 - The relay may run an older or newer commit than the hub, so a change to the ticket or to the messages between the ends must be understood by both.
 - A restart of the relay ends every stream on it; the callers open them again, as after a restart of the hub before.
 - A restart of the main process ends no stream on the relay, but it forgets which ones were open: the `run_stream.close` of a stream that ends before its next renewal is then missing from the audit log, as is that of a stream whose source was revoked, while the relay's own log line has its reason, duration and size.
+  When it restarts after it gave out the tickets and before it heard `run.began`, the `run_stream.connect` of that stream is missing.
 - The reason `broken` of `run_stream.close` says that the end of the source failed, not why; the logs of the runner and of the relay do.
 - After a rollback of the hub to a release without the relay, a runner with an open stream has its device socket closed twice; it then renews no more, and the stream ends with its ticket.
+  Once the relay is back, its reports are sent, except those of a phase that has opened again meanwhile.
 - The seconds and bytes of `run_stream.close` are the source device's own count.
