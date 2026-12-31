@@ -21,9 +21,10 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   it names replace `reported_states` (session ID to state; a connect clears it): they do not pass the outbox, so the
   watchdog sees by them that a session moved on whose report is late (`agent_hub.failover.watchdog`), and nothing else
   reads them. Of a heartbeat split into several frames the last frame's share stays. `worked_at` keeps for each
-  session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`; every frame adds its
-  share and a connect keeps it), so the watchdog also sees a turn that ended again and a session at work the last
-  frame does not name (`agent_hub.failover.watchdog.Heard`). A heartbeat that carries a
+  session the hub's time of the last heartbeat that named it `working` (`WORKED_KEPT_SECONDS`, at most
+  `WORKED_KEPT_SESSIONS`; every frame adds its share and a connect keeps it), so the watchdog also sees a turn that
+  ended again and a session at work the last frame does not name (`agent_hub.failover.watchdog.Heard`). A heartbeat
+  that carries a
   load measurement (`cpu_use_pct` and `memory_use_pct`, ADR-819) adds one row to the append-only history
   `hub.device_load` in the same transaction, stamped with the hub's clock, with the score the hub computes
   (`agent_hub.scheduler.core.score`) and the free figure (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_share`:
@@ -87,6 +88,10 @@ WORKED_KEPT_SECONDS = 7200
 """How long `worked_at` keeps the time a heartbeat last named a session `working`: longer than the watchdog holds an
 undelivered prompt back (`agent_hub.failover.watchdog.HELD_SECONDS` after `PROMPT_SECONDS`), and no longer, so
 the column stays small."""
+WORKED_KEPT_SESSIONS = 2_000
+"""How many sessions `worked_at` holds at most, the ones named last: two full frames (03-api.md section 6.2). A device
+names its sessions itself and the hub does not check them here, so without a bound a faulty one could make every
+heartbeat and every read of the watchdog slow."""
 
 
 @dataclass(frozen=True)
@@ -256,14 +261,16 @@ def heartbeat(
     worked = {session: at for session, state in (states or {}).items() if state == WORKING}
     owned = connection.execute(
         "UPDATE hub.device_presence SET last_heartbeat_at = %s, reported_states = %s, worked_at ="
-        " (SELECT jsonb_object_agg(e.key, e.value) FROM jsonb_each(COALESCE(worked_at, '{}'::jsonb) || %s) e"
-        " WHERE e.value::float8 > %s)"
+        " (SELECT jsonb_object_agg(k.key, k.value) FROM (SELECT e.key, e.value"
+        " FROM jsonb_each(COALESCE(worked_at, '{}'::jsonb) || %s) e WHERE e.value::float8 > %s"
+        " ORDER BY e.value::float8 DESC LIMIT %s) k)"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
         (
             now,
             None if states is None else Jsonb(dict(states)),
             Jsonb(worked),
             at - WORKED_KEPT_SECONDS,
+            WORKED_KEPT_SESSIONS,
             device_id,
             instance,
             connected_at,
