@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime, timedelta
@@ -22,6 +24,7 @@ from agent_hub.pulls import reader, reconciler, store, told
 from agent_hub.pulls.graphql import PULL_QUERY
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.reconciler import REACH_SECONDS, Reconciler
+from agent_hub.pulls.sync import lock_head
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.pulls.github_double import FakeBranch
 from tests.platform.hub.pulls.test_pull_reader import DOCS_NAME, NAME, ORG, Scene, entries, frames, key, pool, scene
@@ -460,6 +463,35 @@ def test_a_dropped_page_an_event_asked_for_is_not_repeated(two: Two, monkeypatch
     scene.run(1)
     assert scene.operations()[count:] == ["reconcile", "reconcile"]
     assert (scene.reader.due, scene.reader.repeated) == ({}, set())
+
+
+def test_the_first_page_locks_the_heads_of_the_branches_before_the_repository(
+    two: Two, migrated_db: HubDatabase
+) -> None:
+    """A check's delivery takes the two locks in this order (`handoff.signs`); the other way round the two could wait
+    for each other."""
+    scene, repo = two.scene, two.scene.repo()
+    for _ in range(4):
+        two.both()
+    scene.clock.advance(60)
+    [head] = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+    waits = (
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
+        " AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"
+    )
+    reads = threading.Thread(target=reconciler.reconcile, args=(scene.context,))
+    try:
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as watch, scene.writer.transaction():
+            lock_head(scene.writer, repo.id, head)
+            reads.start()
+            deadline = time.monotonic() + 20
+            while watch.execute(waits).fetchone() == (0,) and time.monotonic() < deadline:
+                time.sleep(0.005)
+            assert watch.execute(waits).fetchone() == (1,)
+            scene.writer.execute("SELECT 1 FROM hub.core_repo WHERE id = %s FOR UPDATE NOWAIT", (repo.id,))
+    finally:
+        reads.join(20)
+    assert scene.one("SELECT read_at FROM hub.core_repo WHERE id = %s", repo.id) == (scene.clock(),)
 
 
 class Ticking:

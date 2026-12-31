@@ -784,6 +784,7 @@ class Reader:
 
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
+            store.lock_branches(connection, repo, page.branches)  # before the repository's row, as a delivery does
             if store.superseded(connection, repo, now):
                 LOG.info("pulls.read repo=%s a later reconciliation has written: this page is dropped", repo.id)
                 self._repeat(context, repo)

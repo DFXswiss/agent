@@ -118,8 +118,9 @@ every hub process) ends a session that stays longer:
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
   holds until a later frame names it again or a complete heartbeat left it out, because a heartbeat may be split into
-  several frames and break off with its connection: only a later heartbeat over the same connection proves it complete
-  (`agent_hub.stream.presence.WHOLE`). A session no frame names is judged as of the newest complete heartbeat, so its
+  several frames and break off with its connection: only the next one with a load measurement over the same connection
+  proves it complete (`agent_hub.stream.presence.WHOLE`), and one of a device that could not read its sessions never
+  is. A session no frame names is judged as of the newest complete heartbeat, so its
   limits stand still until the next one (`Heard.late`), and what that heartbeat said counts however the device connects
   meanwhile. Without any for `HELD_SECONDS` (`agent_hub.stream.presence.UNSTEADY`) the newest frame counts instead, so
   a device whose connections end too soon hides no lost session for good. One last named over an earlier connection is
