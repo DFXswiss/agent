@@ -12,7 +12,11 @@ The volume is that of the monitor notices' timing test (`_seed`: 202,000 ended m
 tasks of other users) and beside it `PAUSED` main sessions on the measured device suspended for model quota, one per
 such task, every second one with a waiting access order. The measured task's main session is suspended for model quota
 with its wait lifted and holds a prompt older than the queue's `UNDELIVERED_AFTER`, so every measured call reads the
-credit of its organization as well."""
+credit of its organization as well.
+
+The watchdog also reads what a session requested (`WORKED_SQL`, and `NEWEST_SQL` with the locked row) and how far the
+reports of its device run behind (`LAG_SQL`, over every open session of the device). For these its test adds
+`OWN_OPERATIONS` operations of the measured session and `EACH_OPERATIONS` of each paused session of the device."""
 
 from __future__ import annotations
 
@@ -54,6 +58,15 @@ ORDERS_SQL = (
     " AND s.state_reason = 'model_quota_exhausted' ON CONFLICT (session_id) DO NOTHING"
 )
 """The current access order of each of them, every second one without an access and still waiting."""
+OWN_OPERATIONS, EACH_OPERATIONS = 20_000, 100
+OPERATIONS_SQL = (
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at)"
+    " SELECT gen_random_uuid(), s.org_id, s.wg_id, s.task_id, s.id, s.device_id, s.owner_id, 'github.comment',"
+    " 'succeeded', %(now)s - make_interval(secs => g) FROM hub.session s,"
+    " generate_series(1, CASE WHEN s.id = %(session)s THEN %(own)s ELSE %(each)s END) g"
+    " WHERE s.device_id = %(device)s AND (s.id = %(session)s OR s.state_reason = 'model_quota_exhausted')"
+)
+"""The operations of the measured session, one a second back from now, and of every paused session of its device."""
 
 
 class _Decided(Exception):
@@ -99,6 +112,26 @@ def _volume(ops: Ops, owner: psycopg.Connection[Any], seeded: str, session: str)
     assert count >= PAUSED
 
 
+def _operations(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
+    """The operations of the measured session and of the paused sessions of its device (module docstring)."""
+    device = str(ops.desk.session(session)["device_id"])
+    values = {
+        "now": ops.desk.hub.app.state.hub.clock(),
+        "session": session,
+        "device": device,
+        "own": OWN_OPERATIONS,
+        "each": EACH_OPERATIONS,
+    }
+    owner.execute(OPERATIONS_SQL, values)
+    owner.execute("ANALYZE hub.operation")
+    [(own,)] = ops.desk.rows("SELECT count(*) FROM hub.operation WHERE session_id = %s", session)
+    [(others,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.operation WHERE device_id = %s AND session_id <> %s", device, session
+    )
+    assert own >= OWN_OPERATIONS
+    assert others >= PAUSED * EACH_OPERATIONS
+
+
 @pytest.mark.timing
 def test_the_queue_and_the_attention_of_a_held_task_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
@@ -134,13 +167,18 @@ def test_the_statements_of_the_watchdog_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The watchdog is a job, no request, but its statements hold rows a request may wait for: its candidates
-    (`_WATCHED`) and the locked read and decision of one held session (`_locked`, `_due`, rolled back)."""
+    (`_WATCHED`) and the locked read and decision of one held session (`_locked`, `_due`, rolled back). What it reads
+    of a session's operations and of the reports of its device before any lock is measured with them: the newest
+    operation since a moment (`worked_since`) and the delay of the device's reports (`report_lag`)."""
     seeded, _listed = _seed(ops, owner, monkeypatch)
     task, session = _held_task(ops)
     _volume(ops, owner, seeded, session)
-    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "session_access")))
+    _operations(ops, owner, session)
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "session_access", "operation")))
     context = ops.desk.hub.app.state.hub
     now = context.clock()
+    device = UUID(str(ops.desk.session(session)["device_id"]))
+    since = now - timedelta(hours=1)
     params = (
         list(watchdog.MAX_SECONDS),
         list(watchdog.WAITING),
@@ -162,9 +200,20 @@ def test_the_statements_of_the_watchdog_stay_below_100_ms(
         except _Decided as decision:
             return decision.due
 
+    def worked(connection: Any) -> None:
+        """The newest operation of the session since `since`: it has one a second for longer than that."""
+        found = watchdog.worked_since(connection, UUID(session), "vm_ready", since, now)
+        assert since < found <= now
+
+    def lag(connection: Any) -> timedelta:
+        """The delay of the reports of a device with `PAUSED` open sessions."""
+        return watchdog.report_lag(connection, device, now)
+
     statements: dict[str, Callable[[Any], Any]] = {
         "watchdog _WATCHED (candidates)": watched,
         "watchdog _locked and _due (held session)": decided,
+        "watchdog worked_since (session with operations)": worked,
+        "watchdog report_lag (device with open sessions)": lag,
     }
     measured: dict[str, list[float]] = {}
     with ops.hub.pool.connection() as connection:
