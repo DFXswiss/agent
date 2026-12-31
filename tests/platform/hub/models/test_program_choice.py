@@ -752,9 +752,10 @@ def test_simultaneous_creations_share_equal_accesses(keys: Keys, access: str) ->
 def test_a_waiting_task_is_the_next_try_of_a_subscription_on_probation(keys: Keys, kind: str, unproven: bool) -> None:
     """A subscription a reading just unblocked takes one session until a request on it is answered
     (`limits.PROBATION_SPACING`): the task that waits for it is that one, so the next one takes the other program,
-    although the first subscription is the freer one. A subscription that was never blocked takes both."""
+    although the first subscription is the freer one. A subscription that was never blocked takes all three: a third of
+    its 90 is more than the other one's 20."""
     record = _shared(keys, kind, 10)
-    _shared(keys, OTHER[kind], 60)
+    _shared(keys, OTHER[kind], 80)
     if unproven:
         _unblocked(keys, record)
     with keys.hub.pool.connection() as connection:
@@ -3222,7 +3223,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_role_model_of_its_tas
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=MODEL[kind] if refused else "another-model")
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if refused else None)
 
@@ -3237,7 +3238,7 @@ def test_a_subagent_leaves_a_subscription_that_refuses_the_model_it_runs_unnamed
     _task, session = _new(keys)
     _working(keys, session)
     _mark(keys, mine, limits.REFUSED_MODEL, model=default or MODEL[kind])
-    _shared(keys, OTHER[kind], 50)
+    _shared(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if default else None)
 
@@ -3255,7 +3256,7 @@ def test_a_subagent_leaves_a_subscription_whose_week_of_its_parents_model_is_use
     _task, session = _new(keys)
     _working(keys, session)
     _week_used(keys, kind, mine, access)
-    held(keys, OTHER[kind], 50)
+    held(keys, OTHER[kind], 60)  # less than half of 90: the parent runs on the first one
     chosen = _runs(keys, _subagent(keys, session)["child_session_id"])[0]
     assert chosen == (PROGRAM[OTHER[kind]] if kind == FIRST else None)
 

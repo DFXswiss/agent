@@ -838,7 +838,7 @@ def test_a_further_subscription_that_changes_is_an_occasion(keys: Keys) -> None:
     assert _current(keys, waiting)[1:5] == ("subscription", SHARED, first, None)
     # the release of the record ends (its use is sealed in the record and mirrored with it): the sessions on it are
     # moved at once - also the session of another owner
-    second = _further(keys, writer, 25)
+    second = _further(keys, writer, 80)  # less than a third of the first one's 80, on which two sessions run
     other = _session(keys, model_id=OPUS)
     keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", keys.bill.scene.reader.id, other)
     assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)

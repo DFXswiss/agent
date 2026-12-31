@@ -1,8 +1,7 @@
 """U-HUB-models (timing, rule E-87, ADR-1191 sections 1 and 6; P1 of 2026-12-22): the read of the subscriptions that
 refused a session itself with a `429` (`limits.rate_limited`, one statement per decision) and the device's outbox
-(`POST /v1/device/outbox`, V2 of `docs/platform/hub-call-inventory.md`) with such a `429`, whose code path this change
-leaves as it was (the refused session moves at the periodic review), answer within 100 ms each, every single call,
-at a volume like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted,
+(`POST /v1/device/outbox`, V2 of `docs/platform/hub-call-inventory.md`) with such a `429`, which leaves the decision
+for the refused session to the worker right after the answer, answer within 100 ms each, every single call, at a volume like production's: many observations of many sessions under many keys (`OBSERVATIONS`, never deleted,
 E-66), a thousand candidate keys and a session with a long history of its own.
 The read starts from the index `access_observation_session` (`session_id`, `at`) and never scans the table.
 
@@ -46,7 +45,7 @@ TRIES = 20
 OBSERVATIONS = 500_000
 """Observations of other sessions (`hub.access_observation`): `429` and successes over the last weeks."""
 OWN = 2_000
-"""Observations of the measured session itself, most of them older than `limits.DEFER`."""
+"""Observations of the measured session itself, all within `limits.LONGEST_WAIT`, so the read meets every one."""
 CANDIDATES = 1_000
 HUB_LINE = re.compile(r"hub\.request method=POST route=/v1/device/outbox kind=\w+ status=\d+ ms=([0-9.]+)")
 """The hub's own line of one push (`agent_hub.http.timing.RequestClock`: from the hand-over of the request to the last
@@ -107,9 +106,12 @@ def _starts_from_the_session(keys: Keys, session: str, candidates: list[str]) ->
     """The plan of the read starts from the session's index and never scans the table."""
     arguments = {
         "session": session,
-        "since": _now(keys) - limits.DEFER,
+        "since": _now(keys) - limits.LONGEST_WAIT,
         "keys": candidates,
         "effects": list(limits.COUNTS_FOR_SESSION),
+        "defer": limits.DEFER,
+        "shortest": limits.SHORTEST_WAIT,
+        "longest": limits.LONGEST_WAIT,
     }
     with keys.hub.pool.connection() as connection:
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + limits._RATE_LIMITED, arguments))
@@ -128,7 +130,8 @@ def test_the_read_of_a_sessions_own_429_starts_from_the_sessions_index(keys: Key
         found = limits.rate_limited(connection, UUID(session), candidates, _now(keys))
     # one own refusal every ten seconds back, each of the next candidate: those within `limits.DEFER` count
     refused = range(1, int(limits.DEFER.total_seconds() / 10))
-    assert found == {candidates[i]: _now(keys) - timedelta(seconds=10 * i) + limits.DEFER for i in refused}
+    turned = {i: _now(keys) - timedelta(seconds=10 * i) for i in refused}
+    assert found == {candidates[i]: limits.Turned(at, at + limits.DEFER) for i, at in turned.items()}
 
 
 @pytest.mark.timing

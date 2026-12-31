@@ -401,8 +401,8 @@ def test_a_session_its_runner_moved_from_a_record_to_a_token_file_is_not_adopted
     later request went by without a record. A token file is no access any more, so the session gets a new choice."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
-    record = _measured(keys, writer, 20)  # 80 free
-    freest = _measured(keys, writer, 10)  # 90 free: what a new choice takes
+    record = _measured(keys, writer, 60)  # 40 free
+    freest = _measured(keys, writer, 10)  # 90 free: what a new choice takes, also the second one (45)
     later = _now(keys) + timedelta(minutes=10)  # after the five-minute slot of the record's use
 
     def session(tokens: int, received: datetime, guess: str | None = None) -> str:
@@ -482,9 +482,8 @@ def test_the_wait_of_an_adopted_session_reaches_the_browsers(keys: Keys) -> None
 
 
 def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -> None:
-    """ADR-818 section 4: the count of the sessions placed on a subscription since its reading (a tie breaker since the
-    amendment of 2026-12-16). A session that
-    gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
+    """ADR-818 section 4: the count of the sessions placed on a subscription since its reading, live or ended, which
+    divides its figure (amendment of 2026-12-31). A session that gets a new order for the subscription it is on (a wait that ended, a change of the wait) was placed there before:
     its place in the count stays its first placement."""
     writer = keys.bill.scene.writer.id
     first, second = _measured(keys, writer, 20), _measured(keys, writer, 25)  # 80 and 75 free
@@ -499,9 +498,13 @@ def test_a_new_order_for_the_same_subscription_is_no_new_placement(keys: Keys) -
     _wait(keys, 60)
     assert _decide(keys, session, _now(keys), applied=True) == order
     assert (_current(keys, session)[0], _placed_at(keys, session)) == (2, placed)
-    # so the next start does not count it again: `first` keeps its 80 against 75
+    # so the next start does not count it as placed since that reading: once it has ended (a live one counts anyway),
+    # `first` keeps its 80 against 75
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
     other = _session(keys)
     assert _decide(keys, other, _now(keys), applied=True) == Order("subscription", SHARED, first)
+    assert _candidates(keys, other)[first]["placements"] == 0
+    keys.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", session)
     # a session that moves to another subscription is placed there now
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", first)
     assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
