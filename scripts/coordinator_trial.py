@@ -12,7 +12,7 @@ target or list of test runs starts it.
 once, and one seed gives the same plans and durations. `--shards N` splits the tasks over N processes, each with a hub
 and a database of its own: that shows more pull requests in less time, not the load of all of them on one hub.
 `--without` lets the sessions lead themselves (`tests/platform/trial/selfled.py`), for the comparison only. `--beside`
-says that other trials run on the same machine: the times are shown and not judged.
+says that other trials run on the same machine: the times are shown and not judged, as those of shards never are.
 
 The result is one JSON file and a table, with `--report` also a text of at most `REPORT_BYTES`.
 """
@@ -39,6 +39,11 @@ from tests.platform.trial.driver import Driver  # noqa: E402
 from tests.platform.trial.github import OUTSIDE, GitHub, base_tree  # noqa: E402
 from tests.platform.trial.process import HubProcess  # noqa: E402
 
+OBSERVED = 25 * 60.0
+"""The virtual seconds a trial goes on after its last pull request ended, so that a write the hub does once more is
+still judged: many passes of the jobs that write to GitHub (at most 60 s apart), one of the slowest job that looks at
+pull requests (`prflow.parity`, 900 s), and a delivery that comes late (at most 20 minutes,
+`disturbances.LATE_WEBHOOK`)."""
 HISTORIES = 6
 """How many histories of pull requests the table shows: first those that broke a limit."""
 REPORT_BYTES, REPORT_BYTES_ALL, FEW = 1_950, 3_800, 10
@@ -72,16 +77,19 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         driver.every(crew.times.sample, "sample", crew.sample, crew.times.sample)
         limit = ready + options.minutes * 60
 
-        def done() -> bool:
-            if time.perf_counter() > limit:
-                return True
+        def cut() -> bool:
+            return time.perf_counter() > limit
+
+        def ended() -> bool:
             return all(work.ended is not None for work in crew.planned)
 
-        driver.run(options.hours * 3600, done)
+        driver.run(options.hours * 3600, lambda: cut() or ended())
+        unobserved = driver.observe(OBSERVED, cut) if ended() else OBSERVED
         real = time.perf_counter() - ready
         disturbances.end(crew)
         found = figures.result(driver, process, crew)
-        found["cut_by_real_time"] = time.perf_counter() > limit
+        found["unobserved_minutes"] = round(unobserved / 60, 1)
+        found["cut_by_real_time"] = cut()
         broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
         criteria = invariants.criteria(found, crew.planned, crew.repo, beside=options.beside)
         if options.without:
@@ -128,15 +136,21 @@ def _open(crew: Crew, process: HubProcess) -> dict[str, Any]:
     return found
 
 
+def split(options: argparse.Namespace) -> list[argparse.Namespace]:
+    """The options of each shard. Shards that run at once share the cores and the database server, so none of their
+    times is judged (`--beside`), whatever the machine has: a slow call would say nothing about the hub."""
+    size, more = divmod(options.tasks, options.shards)
+    sizes = [found for place in range(options.shards) if (found := size + (place < more))]
+    beside = options.beside or len(sizes) > 1
+    return [
+        argparse.Namespace(**{**vars(options), "tasks": tasks, "seed": options.seed + 1000 * place, "beside": beside})
+        for place, tasks in enumerate(sizes)
+    ]
+
+
 def shards(options: argparse.Namespace) -> dict[str, Any]:
     """The tasks split over processes; the times and the waits of all pull requests together, the rest per shard."""
-    size, more = divmod(options.tasks, options.shards)
-    sizes = [size + (place < more) for place in range(options.shards)]
-    each = [
-        argparse.Namespace(**{**vars(options), "tasks": tasks, "seed": options.seed + 1000 * place})
-        for place, tasks in enumerate(sizes)
-        if tasks
-    ]
+    each = split(options)
     with ProcessPoolExecutor(len(each), mp_context=multiprocessing.get_context("spawn")) as pool:
         results = list(pool.map(trial, each))
     works = [work for _found, own in results for work in own]

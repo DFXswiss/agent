@@ -224,6 +224,8 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     idle = max((work.longest_idle for work in works), default=0) / 60
     unnamed_lines = tuple(line for line in own if line.startswith("waits without "))
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
+    unseen = result["unobserved_minutes"]
+    unseen_lines = (f"not observed: {unseen:.1f} minutes after the last pull request ended",) if unseen > 0 else ()
     missing = unproven(result["expected"], result["effects"])
     failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
     return [
@@ -239,6 +241,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("failed jobs and actors", failures),
         Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
         _none("unexplained errors", result["unexplained"]),
+        Criterion("not observed after the last end", f"{unseen:.1f} min", "0 min", unseen_lines),
         *_times(result["load"], judged=not beside),
     ]
 

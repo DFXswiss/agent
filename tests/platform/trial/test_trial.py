@@ -3,6 +3,7 @@ GitHub, the order of its driver, its figures and its limits (`scripts/coordinato
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import json
 import subprocess
@@ -193,6 +194,54 @@ def test_passes_due_together_run_at_once_and_never_two_of_one_job() -> None:
     assert (driver.most_at_once, set(seen), dict(driver.failures)) == (2, {1}, {})
 
 
+def test_many_wakes_of_one_job_are_no_passes_at_once() -> None:
+    """Red before: every pass handed to a thread counted, also those a later wake had made obsolete."""
+    driver = Driver(VirtualClock(), workers=4)
+    ran: list[float] = []
+
+    def wakes() -> None:
+        for _ in range(10):
+            runner.wake("trial.job")
+
+    job = Job("trial.job", 100.0, lambda _context: None, wakeable=True)
+    driver.start_jobs([job], lambda _job: ran.append(driver.clock.elapsed()), {"trial.job": 90.0})
+    driver.after(50, "wakes", wakes)
+    driver.run(60, lambda: False)
+    driver.close()
+    assert (ran, driver.most_at_once) == ([50.0], 1)
+
+
+def test_a_delayed_wake_ends_with_the_hub_that_asked_for_it() -> None:
+    """Red before: it woke the job of the hub after the restart, which hid a recovery that failed."""
+    driver = Driver(VirtualClock())
+    ran: list[float] = []
+    job = Job("trial.job", 1000.0, lambda _context: None, initial_delay_seconds=1000.0, wakeable=True)
+
+    def start() -> None:
+        driver.start_jobs([job], lambda _job: ran.append(driver.clock.elapsed()), {})
+
+    start()
+    runner.wake("trial.job", 100)
+    driver.after(60, "restart", start)
+    driver.run(300, lambda: False)
+    assert (ran, driver.passes["trial.job"].woken) == ([], 0)
+    runner.wake("trial.job", 100)
+    driver.run(500, lambda: False)
+    driver.stop_jobs()
+    assert ran == [200.0]  # the clock stands at the last event, the old wake at 100
+
+
+def test_a_write_after_the_last_end_is_still_seen_and_a_cut_says_what_was_not() -> None:
+    """Red before: the trial ended with its last pull request, so a write of the next pass was never judged."""
+    driver = Driver(VirtualClock())
+    seen: list[float] = []
+    driver.every(60, "sweep", lambda: seen.append(driver.clock.elapsed()), 60)
+    driver.run(600, lambda: len(seen) == 1)
+    assert driver.observe(300, lambda: False) == 0
+    assert seen[-1] == 360
+    assert driver.observe(300, lambda: seen[-1] >= 480) == 180
+
+
 def test_the_hub_dies_only_inside_a_pass_and_starts_again() -> None:
     driver = Driver(VirtualClock())
     seen: list[str] = []
@@ -303,6 +352,7 @@ def _result(**changed: Any) -> dict[str, Any]:
         "failures": {},
         "step_failed": [],
         "first_breaches": [],
+        "unobserved_minutes": 0.0,
         "expected": {},
         "effects": {},
         "unexplained": [],
@@ -671,6 +721,7 @@ def test_a_review_recorded_twice_fails() -> None:
         ),
         ({"unexplained": ["refused: x"]}, "refused: x"),
         ({"step_failed": ["x: ValueError"]}, "decision fails: x: ValueError"),
+        ({"unobserved_minutes": 5.0}, "not observed: 5.0 minutes after the last pull request ended"),
     ],
 )
 def test_each_criterion_of_the_whole_trial_fails(changed: dict[str, Any], line: str) -> None:
@@ -774,7 +825,7 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     assert "longest unnamed wait: 11 min (max 10 min) BROKEN" in found
     assert "longest wait for work nobody does: 0 min (max 20 min)" in found
     assert "slowest call: 0 ms, no call (max 100 ms) NOT JUDGED" in found
-    assert (len(found), len({line.partition(":")[0] for line in found})) == (18, 18)
+    assert (len(found), len({line.partition(":")[0] for line in found})) == (19, 19)
 
 
 def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:
@@ -788,13 +839,28 @@ def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:
     assert invariants.first_cause(_result(first_breaches=[(300.0, "refused: x")]), [work], ["x"]) == "5.0m refused: x"
 
 
-def test_the_short_report_has_every_criterion_and_the_first_cause_within_its_size() -> None:
+def _script() -> Any:
     source = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial.py"
     spec = importlib.util.spec_from_file_location("coordinator_trial_script", source)
     assert spec is not None
     assert spec.loader is not None
     script = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(script)
+    return script
+
+
+def test_the_times_of_shards_that_run_at_once_are_not_judged() -> None:
+    """Red before: eight hubs shared the machine, and each was judged as if it had it for itself."""
+    script = _script()
+    several = script.split(argparse.Namespace(tasks=10, shards=8, seed=1, beside=False))
+    assert [(one.tasks, one.seed) for one in several[:3]] == [(2, 1), (2, 1001), (1, 2001)]
+    assert (len(several), {one.beside for one in several}) == (8, {True})
+    [alone] = script.split(argparse.Namespace(tasks=1, shards=8, seed=1, beside=False))
+    assert not alone.beside
+
+
+def test_the_short_report_has_every_criterion_and_the_first_cause_within_its_size() -> None:
+    script = _script()
     work, repo = _merged(CLEAN)
     named = [str(one) for one in invariants.criteria(_result(), [work], repo)]
     broken = [f"never ends: t1p1 #{work.number} {'x' * 400}" for _ in range(50)]

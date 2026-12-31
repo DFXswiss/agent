@@ -8,7 +8,9 @@
 #          without the coordinator, and at last the full width for 8 minutes to measure the seconds per pull request
 #   proof  the checks and trials of small that have a verdict, without its two figures. Its end needs no file: the short
 #          report of each trial, the verdicts and the judgement, together less than 60 KiB
-#   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs (16 cores)
+#   full   100 tasks with 10 pull requests each, every disturbance together, split over 8 hubs that run at once: name 16
+#          cores for the test VM, it refuses fewer. Its times are shown, not judged: the hubs share cores and database
+#   timed  the first hub of full (13 tasks) alone on the machine, so its times are judged; in a test VM of its own
 #   wide   100 tasks with 10 pull requests each on one hub and one database, with the profile fast
 #   judge  <verdicts> <name>...: only judges a file of verdicts, as the end of each set does: every name has exactly one
 #          line, with exit 0 and the verdict pass, and no other line is there
@@ -91,14 +93,19 @@ case "$set" in
     [ "$set" = proof ] || run figures calibration --profile fast --tasks 100 --pulls 10 --minutes 8
     ;;
   full)
+    [ "$(nproc)" -ge 16 ] || { echo "full needs 16 cores, this machine has $(nproc)" >&2 && exit 2; }
     expected=(full)
     run verdicts full --profile all --tasks 100 --pulls 10 --shards 8 --minutes 70
+    ;;
+  timed)
+    expected=(timed)
+    run verdicts timed --profile all --tasks 13 --pulls 10 --minutes 70
     ;;
   wide)
     expected=(wide)
     run verdicts wide --profile fast --tasks 100 --pulls 10 --minutes 70
     ;;
-  *) echo "small, proof, full, wide or judge" >&2 && exit 2 ;;
+  *) echo "small, proof, full, timed, wide or judge" >&2 && exit 2 ;;
 esac
 
 if [ "$set" = proof ]; then
@@ -109,6 +116,7 @@ if [ "$set" = proof ]; then
   done
   echo "== verdicts"
   cat "$out/verdicts"
+  echo "== wall time without the setup: $((SECONDS / 60)) min $((SECONDS % 60)) s on $(nproc) cores"
   echo "== judgement"
   judge "$out/verdicts" "${expected[@]}" && echo "every expected trial and check passed"
   exit
@@ -120,7 +128,7 @@ cat "$out/figures"
 for text in "$out"/*.txt; do
   grep -q '^  scale:' "$text" || continue
   echo "== $text"
-  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|route over|a pass|[0-9]+ statements)' \
+  grep -E '^(verdict|broken limits|error)|^  (scale|published|last_fix|longest|never|merged without|waits without|nobody does|doubled|disturbance|write outside|mixed|network|refused|logged|unknown|failed|not observed|decision fails|route over|a pass|[0-9]+ statements)' \
     "$text" | cut -c1-260 | head -24
 done
 echo "== judgement"
