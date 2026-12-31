@@ -8,6 +8,7 @@ import logging
 import threading
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -334,7 +335,9 @@ def test_a_late_delivery_of_a_pull_request_of_the_repository_that_had_the_name_w
     assert covered.pull(12, "state, due_at") == ("open", None)
 
 
-def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_it(covered: World) -> None:
+def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_it(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Review 2 of #4657 at `470f8037`: the pull requests of a repository stayed under its name when another one took
     the name, and an ended one with a later `updated_at` kept the new repository's open pull request of the same
     number out for good. When GitHub's ID of a name changes, by the list of the installations or by the reader's own
@@ -356,10 +359,25 @@ def test_the_pull_requests_held_under_a_name_end_when_another_repository_takes_i
     assert covered.one(held) == (["open", "open"], False, covered.pull(13, "generation")[0])
     # the reader learns of another ID with GitHub's answer of the list
     with covered.writer.transaction():
-        listed = {"github_id": 73, "private": True, "default_branch": "main", "now": covered.clock()}
-        store.write_listed(covered.writer, covered.repo(NAME), **listed)
+        at, kept = covered.clock(), covered.repo(NAME)
+        store.write_listed(covered.writer, kept, github_id=73, private=True, default_branch="main", now=at)
     assert covered.one(held) == (["closed", "closed"], True, 0)
     assert covered.one("SELECT github_id FROM hub.covered_repo") == (73,)
+    # Review 1 at `02071215`: a pass of the job that read the row before the reader wrote the new ID ends nothing a
+    # second time; what the new repository's deliveries wrote since stays
+    other = Repo("Invented-Org", "Tool", 73, 70, "Organization", True, "main", None, 0)
+    other.refs |= {"refs/heads/feature": HEAD, "refs/heads/main": "d" * 40}
+    hand(covered, "pull_request", gh.pull_request(other, pull(), "opened", 2000))
+    covered.facts = {NAME: fact(github_id=73)}
+    covered.reach(HOME, NAME)
+    read = repos._rows
+
+    def before(connection: Any, org: UUID) -> Any:
+        return {name: replace(row, github_id=72) for name, row in read(connection, org).items()}
+
+    monkeypatch.setattr(repos, "_rows", before)
+    covered.pass_(60)
+    assert covered.pull(12, "state, updated_at > 'epoch'") == ("open", True)
 
 
 def test_a_writer_that_counted_before_a_delivery_never_stores_its_older_answer_after_it(

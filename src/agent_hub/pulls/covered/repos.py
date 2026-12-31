@@ -462,17 +462,35 @@ def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
     return logged
 
 
-def _others(stored: Mapping[str, Row], found: Collection[Row]) -> list[str]:
-    """The names, of the rows `found` this pass wrote, that another repository took: GitHub's ID of the name is no
-    longer the one the row kept. The pull requests held under such a name are those of the repository before
-    (`store.OTHER`)."""
-    names: list[str] = []
+def _others_read(stored: Mapping[str, Row], found: Collection[Row]) -> dict[str, int]:
+    """The names another repository took, as the pass read the rows, each with GitHub's ID of it now: the ID of the
+    name is no longer the one the row kept."""
+    names: dict[str, int] = {}
     for row in found:
         before = stored.get(row.full_name)
         ids = (None if before is None else before.github_id, row.github_id)
         if ids[0] is not None and ids[1] is not None and ids[0] != ids[1]:
-            names.append(row.full_name)
+            names[row.full_name] = ids[1]
     return names
+
+
+KEPT_IDS: LiteralString = (
+    "SELECT c.full_name, c.github_id FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
+    " ORDER BY c.full_name FOR UPDATE"
+)
+"""GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends."""
+
+
+def _others(connection: Any, org_id: UUID, read: Mapping[str, int]) -> set[str]:
+    """The names of `read` (`_others_read`) whose row still keeps another ID than the new one, looked at again under
+    the rows' lock before the pass writes. The reader may have written the new ID since the pass read the rows
+    (`store.write_listed`) and ended the pull requests of the repository before with it; what the new repository's
+    deliveries wrote since is not ended a second time. The pull requests held under a name that is left are those of
+    the repository before (`store.OTHER`). No statement where no ID changed."""
+    if not read:
+        return set()
+    rows = connection.execute(KEPT_IDS, (org_id, sorted(read))).fetchall()
+    return {str(name) for name, ident in rows if ident is not None and int(ident) != read[str(name)]}
 
 
 def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetime) -> int:
@@ -489,6 +507,7 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
     changed = [_written(row, now) for row in found if stored.get(row.full_name) != row]
+    others = _others(connection, reach.org_id, _others_read(stored, found))
     kept: set[str] = set()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
@@ -496,7 +515,7 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
         kept.update(str(row[0]) for row in wrote)
     # after the write: a row a delivery wrote meanwhile was left to it, so its event was not lost
     _corrected(stored, [row for row in found if row.full_name in kept])
-    store.write_other(connection, reach.org_id, _others(stored, [row for row in found if row.full_name in kept]), now)
+    store.write_other(connection, reach.org_id, sorted(others & kept), now)
     created.settle(connection, reach.org_id, cover.active, moved, now)
     return len(changed)
 

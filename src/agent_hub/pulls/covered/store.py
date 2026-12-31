@@ -594,7 +594,8 @@ OTHER: LiteralString = (
     "UPDATE hub.covered_pull p SET state = CASE WHEN p.state = 'open' THEN 'closed' ELSE p.state END,"
     " closed_at = coalesce(p.closed_at, %(now)s), updated_at = 'epoch'::timestamptz, generation = 0, due_at = NULL,"
     " merge_ready = false, changed_at = %(now)s FROM hub.covered_repo c WHERE c.id = p.repo_id"
-    " AND c.org_id = %(org)s AND c.full_name = ANY(%(names)s) AND p.updated_at > 'epoch'::timestamptz"
+    " AND c.org_id = %(org)s AND c.full_name = ANY(%(names)s)"
+    " AND (p.state = 'open' OR p.updated_at > 'epoch'::timestamptz)"
 )
 """Another repository took the name of each of `names`, by GitHub's ID: the pull requests the hub holds under the name
 are those of the repository that had it before. Each is ended and steps behind every answer GitHub gives of the new
@@ -606,6 +607,8 @@ def write_other(connection: Any, org_id: UUID, names: Collection[str], now: date
     """The repositories `names` of the organization are others than before, by GitHub's ID (`OTHER`)."""
     if names:
         connection.execute(OTHER, {"org": org_id, "names": sorted(names), "now": now})
+
+
 INCOMPLETE: LiteralString = (
     "UPDATE hub.covered_repo SET incomplete_since = coalesce(incomplete_since, %(started)s) WHERE id = %(id)s"
     " AND state = 'covered'"
