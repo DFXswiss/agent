@@ -1574,21 +1574,39 @@ A row that says the same as before and would hold less than ten seconds longer s
 
 A change the hub learns of wakes the collection after its own commit, so it reaches an open page in under a second (KONZEPT E-105):
 
-- a device that comes or goes or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device that connects, closes its connection or reports another capacity (the signals `device.presence` and `device.capacity`)
+- a device whose newest sample says for the first time that it is not reachable, or that it is again (the signal `device.reachable`)
 - an operator's change of a device and an enrolment
-- a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction (`agent_hub.stream.bus.wake_job`)
-- a new state of the backup or of the waiting subscriptions
+- a device that a production release closes or opens again: the command runs outside the hub's process and tells every hub process by a notification of its own transaction on the channel `hub_job_wake` (`agent_hub.stream.bus.wake_job`)
+- another number of waiting subscriptions: a stored report of what the organization's subscription needs or of its reading, a written record or use, an entry of a log and a decision about the access of sessions each wake the count `health.subscription_state` (`agent_hub.health.signals`), and a new number wakes the collection
 
-The interval of 15 seconds only renews the measurements.
-Three sources cannot announce a change, so their state is as old as their last sample:
+Wakes that follow each other closely are one pass: two passes of the count, and two of the collection, begin at least 0.4 seconds apart.
+So many devices that report at once start at most 2.5 passes a second, and a change that takes both jobs still arrives in under a second.
+
+How many frames a person gets follows from that:
+
+- while nothing changes, about four a minute: the pass every 15 seconds renews the measurements
+- with wakes in between, renewals add up to six a minute for the collection, four for the read of the backup's status file and six for the count of the subscriptions, since each source renews its rows at most every ten seconds: at most sixteen a minute
+- one more for every pass that found a change, and one for every query at the log store (every 300 seconds)
+
+The interval of 15 seconds only renews the measurements and samples the data volume.
+Four things reach the page no faster than the hub can notice them:
+
+- Silence of a device: a device that stops without closing its connection, such as one without power or network.
+  - Delay: up to 35 seconds: a device counts as online for 30 seconds after its last heartbeat (`AGENT_HUB_DEVICE_ONLINE_SECONDS`), and the job `stream.presence_expire` looks every 5 seconds; what it finds is an event and arrives in under a second
+  - Why no event: nothing happens at the hub; only its own clock says that a heartbeat is missing
+  - Fastest way that remains: a shorter window or a shorter interval of that job; a shorter window would show a device as offline after one late heartbeat
 
 - Log access: the log store outside the hub.
   - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
   - Why no event: a store that is down, or refuses the login, sends nothing, and its interface answers queries only; the hub learns of the failure by asking
+  - Fastest way that remains: a shorter interval, at the price of more queries at the store
   - Kept: each change is the audit row `ops.log_access` with the new and the replaced state
 - Data volume: the file system of the hub's host.
   - Delay: up to 15 seconds
   - Why no event: a file system reports its fill level only when it is asked
+  - Fastest way that remains: a shorter interval; the fill level moves slowly, so 15 seconds lose nothing
 - Backup: the status file that the backup script writes on the host.
   - Delay: up to 15 seconds, the interval of `health.backup_state`; a new state then wakes the collection
   - Why no event: the script runs outside the hub without a connection to it, and the directory is a read-only mount, across which a change of a file is not reliably announced
+  - Fastest way that remains: a shorter interval of that read, or a script that reports its end to the hub itself, which would need a way in and a credential on the host of the backup

@@ -31,22 +31,31 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
    An expired row takes the rank of grey when it is read, so it stands where it is shown.
 5. **A change and a renewed measurement are events; the page never asks at an interval.**
    A change wakes the collection after its commit, and every pass that wrote anything sends the frame `platform_operations` once to each person with a live platform role.
-   A pass that would only move an end by less than ten seconds writes and sends nothing, so the interval of 15 seconds bounds what renewals cost: four frames a minute and person.
-   A production release closes and opens devices by a command outside the hub's process; its transaction carries a notification on the bus the hub processes share already, which wakes the job in each of them.
-6. **The probe of the log access is a sample, because its source cannot announce a failure.**
+   The number of waiting subscriptions is counted by a job of its own; what it depends on wakes that job, and a new number wakes the collection.
+   Two passes of either job begin at least 0.4 seconds apart (`Job.spacing_seconds`), so a burst of heartbeats is one pass and a change that takes both jobs still arrives in under a second.
+   A pass that would only move an end by less than ten seconds writes and sends nothing.
+   So a person gets about four frames a minute while nothing changes, at most sixteen from renewals when wakes fall in between, one more for every pass that found a change, and one for every query at the log store.
+   A production release closes and opens devices by a command outside the hub's process; its transaction carries a notification that wakes the job in every hub process.
+   It uses a channel of its own, which a hub process of the release before does not listen to: on the shared channel that process would log an error for a frame it does not know.
+6. **What cannot announce itself is a sample or a passing of time, and is named as such.**
+   The probe of the log access has the longest delay:
+
    - Source: the log store outside the hub, asked with one query that reads no log line
    - Delay: up to 300 seconds, plus at most 20 seconds of the query itself
    - Why no event: a store that is down or refuses the login sends nothing, and its interface only answers queries
    - Fastest way that remains: a shorter interval; 300 seconds is the bound the order of this page sets for the load on the store
 
    Its result stands only in its overwritten row, so each change is kept as the audit row `ops.log_access` with the new and the replaced state (E-66).
-   The data volume and the status file of the backup announce nothing either and are read every 15 seconds ([08-monitoring.md](../spec/08-monitoring.md) §8.4).
+   The data volume and the status file of the backup announce nothing either and are read every 15 seconds.
+   A device that falls silent without closing its connection is noticed by the hub's clock alone, at most 35 seconds after its last heartbeat.
+   [08-monitoring.md](../spec/08-monitoring.md) §8.4 names the source, the delay, the reason and the fastest way that remains for each of the four.
 7. **Two pages.**
    The landing page shows the numbers and the ten worst items, the list page every item by kind, as the rules of the calm pages want it.
    The list holds at most 500 items and says how many of how many it shows; paging is not built for a number of items the platform is far from.
 8. **The state of a device stands in two places, an exception to [E-61](../KONZEPT.md#e-61).**
    The operations page shows one line of state per item, and a device missing there would make it no overview of the operation.
-   The line links to the page of the device on the platform overview, the one place of its values.
+   The line shows the state and the age of its value, for an offline device its last contact, and no other value of the device.
+   It links to the page of the device on the platform overview, the one place of its other values.
 9. **No feature switch.**
    The page is on wherever the hub runs this version.
 
@@ -56,8 +65,9 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 - A stopped hub or database stores nothing, and what it stored turns grey within a minute.
 - The rows are derived: a writer overwrites its item and removes the row of an item that is gone, no export carries the table, and the next passes fill it.
   What the states are derived from keeps its history where it is; only the log access had none, and the audit keeps its changes.
-- A log store that fails is shown up to 300 seconds later.
-- An open page reads the route about four times a minute, each time because the hub said so.
+- A log store that fails is shown up to 320 seconds later, a silent device up to 35 seconds after its last heartbeat.
+- An open page reads the route once per frame, about four times a minute while nothing changes and more often while devices or subscriptions change, each time because the hub said so.
+- The health route of the waiting subscriptions gains from the wakes too: its count is no longer up to 60 seconds old after a stored change.
 
 ## Alternatives considered
 

@@ -1076,7 +1076,8 @@ const SUB_PAGES: Readonly<
   },
   // every item of the operations page (06-web.md section 7.7). The state of a runner device stands on that page and on
   // the platform overview, the exception to E-61 of ADR-4753: the operations page shows one line of state per item of
-  // every kind, and the line of a device links to its page `/platform/fleet/:device`, the one place of its values
+  // every kind with the age of its value (an offline device: its last contact), and the line of a device links to its
+  // page `/platform/fleet/:device`, the one place of its other values
   '/platform/operations/all': {
     landing: '/platform/operations',
     module: 'src/ui/screens/platform-operations/PlatformOperationsAllScreen.tsx',

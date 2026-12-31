@@ -2523,7 +2523,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
 - **Exception of 2026-12-31 – the state of a runner device on the operations page:**
   - **Scope:** The operations page `/platform/operations` and its list page show one line of state per item of every kind, runner devices included; the state of a device therefore stands there and on the platform overview `/platform/fleet`.
-    The line shows the name, the state in words with its colour and its age, and nothing else of the device; it links to the page of the device, the one place of its values.
+    The line shows the name, the state in words with its colour and the age of its value, for an offline device its last contact, and no other value of the device; it links to the page of the device, the one place of its other values.
     Both states come from the same rule of the hub (`agent_hub.platform.fleet_state`).
   - **Reason:** The page answers at a glance what works and what does not, as its order asks; without the devices it would not.
   - **Implementation:** [ADR-4753](adr/4753-an-operations-page-of-stored-items.md) decision 8; the check `web/tests/ui/one-place.test.tsx` names this exception at the page.
