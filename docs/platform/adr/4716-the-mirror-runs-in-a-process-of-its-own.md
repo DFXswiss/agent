@@ -171,7 +171,32 @@ Fewer threads and jobs in the hub's process shorten it too, which the metrics of
 
 ## 8. Measured
 
-The figures of the load test (`tests/platform/hub/monitoring/test_mirror_load.py`) stand here once it ran.
+The load test (`tests/platform/hub/monitoring/test_mirror_load.py`) on 2026-12-31, on a test VM with 2 cores and 4 GiB and a real PostgreSQL.
+It measures the harder case: the hub runs the lanes itself, beside every other registered job.
+
+**The load.**
+For 30 seconds deliveries arrived at 5,000 an hour with a burst of 66 every 7 seconds, 372 in all.
+Another transaction held the audit lock for 1.0 of every 1.01 seconds, every job outside the lanes and the five of section 7 waited for it without a bound, and 1.2 reports arrived a second.
+The hub's clock ran eight times as fast as the wall, so the ages of the reconciliations and the reports are those of 4 minutes; the wait for the projector is in real seconds.
+
+| What | Measured | Bound |
+|---|---|---|
+| The longest wait of a delivery for the projector (median) | 1.08 s (0.59 s) | 2 s |
+| The oldest reconciliation of the 8 repositories | 84 s | 120 s |
+| The longest wait of a report for its fold, 36 reports, none left | 22 s | 60 s |
+| The fold of reports of production's shape, 400 reports | 103 a second | more than 12.3 a second |
+| The fold of reports at the contract's maximum, 60 reports | 8.1 a second | more than 2.4 a second |
+
+- **The other jobs' waits delay no lane.**
+  In the same 30 seconds 278 passes of the other jobs waited for the lock, up to 1.0 second each, and the first three figures held beside them.
+- **The backlog.**
+  The fold's rates are measured beside a writer that holds the audit lock half of the time, with the pause between the passes counted.
+  At the first rate 40,000 reports and those that arrive meanwhile take about 7 minutes, calculated and not run in full; the bound is one hour.
+- **The takeover.**
+  After an orderly stop of the mirror process the hub had projected the next 20 deliveries 0.5 seconds after they were stored.
+- An earlier run on another test VM gave 0.95 s, 82 s and 23 s, and 180 and 14.7 reports a second: the fold's rate depends on the machine, the ages hardly.
+
+Production's effect is read after the release from `hub.core_pull_build_hour`: the shares of the reasons `projecting` and `not_reconciled` among the counted requests of builds.
 
 ## 9. The rollout
 
