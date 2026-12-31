@@ -16,7 +16,8 @@ The charge of the minimum period is booked once, when the booking starts (`agent
 items of the Mac (`vm_kind` `mac`, the runner's meter) inside the minimum period are covered by it: `uncovered_ms`
 gives the part of an item after the minimum period, which `charged_as_booking` charges at the Mac hour on the booking's
 organization - for the runtime handler (`agent_hub.billing.outbox.book_runtime`), before its own pricing, so a Mac of a
-booking is priced here and every other VM there. The part inside is still recorded for the USD equivalent
+booking is priced here and every other VM there, both by the list in force while it ran, also when one comes into force
+within an item (`agent_hub.billing.prices.priced`). The part inside is still recorded for the USD equivalent
 (`agent_hub.consumption.outbox`), so the consumption shows the time the Mac was held.
 
 Which booking an item belongs to (`booking_of`), decided per item: an item the runner metered towards a hub of
@@ -156,25 +157,36 @@ def charged_as_booking(item: ItemContext, ids: tuple[UUID, UUID, UUID, UUID], bo
         return False
     if runtime_ms == 0 or not billing.platform_device(item):
         return True
-    at = min(end, item.now)
-    version = prices.in_force(item.connection, at)
-    if version is None:
-        return True
-    billing.book(
-        item,
-        ids,
-        kind="runtime",
-        at=at,
-        amount=mac_charge(version.prices, runtime_ms),
-        version=version.version,
-        quantity={
-            "runtime_ms": runtime_ms,
-            "vm_kind": MAC,
-            "size": MAC,
-            "vm_id": body.vm_id,
-            "booking_id": str(booking),
-        },
-        count=runtime_ms,
-        triggered_by=body.triggered_by,
-    )
+    parts = prices.priced_alone(item.connection, start, end, item.now, body.runtime_ms)
+    for number, priced in enumerate(parts):
+        if (priced.begin, priced.end) != (start, end):  # a price list came into force within the item
+            runtime_ms, _booking = uncovered_ms(
+                item.connection,
+                ids[1],
+                item.device,
+                start=priced.begin,
+                end=priced.end,
+                runtime_ms=priced.runtime_ms,
+                named=(True, booking),
+            )
+            if runtime_ms == 0:
+                continue
+        billing.book(
+            item,
+            ids,
+            kind="runtime",
+            at=min(priced.end, item.now),
+            amount=mac_charge(priced.version.prices, runtime_ms),
+            version=priced.version.version,
+            quantity={
+                "runtime_ms": runtime_ms,
+                "vm_kind": MAC,
+                "size": MAC,
+                "vm_id": body.vm_id,
+                "booking_id": str(booking),
+            },
+            count=runtime_ms,
+            part=2 * number,  # part 1: the minimum of a booking the item starts (`agent_hub.macbooking.outbox`)
+            triggered_by=body.triggered_by,
+        )
     return True

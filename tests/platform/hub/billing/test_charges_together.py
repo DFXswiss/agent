@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -35,7 +36,7 @@ STORED = {
     " kind, at, amount_micro_usd, price_version, quantity::text, fx_n, fx_day, chf_per_usd_e8, amount_micro_chf,"
     " triggered_by::text FROM hub.charge ORDER BY origin_seq, part",
     "pending": "SELECT c.origin_seq, p.org_id::text, p.amount_micro_usd FROM hub.charge_pending p"
-    " JOIN hub.charge c ON c.id = p.charge_id ORDER BY 1",
+    " JOIN hub.charge c ON c.id = p.charge_id ORDER BY 1, c.part",
     "daily": "SELECT t::text FROM hub.charge_daily t ORDER BY 1",
     "person": "SELECT t::text FROM hub.charge_person_daily t ORDER BY 1",
     "figures": "SELECT session_id::text, sum(charged_micro_usd) FROM hub.session_figure_delta GROUP BY 1 ORDER BY 1",
@@ -84,11 +85,12 @@ def test_a_push_stores_the_charges_its_items_booked_one_by_one(bill: Bill, monke
         _held(bill, 3, first, triggered_by=stranger),  # wrote no prompt
         _held(bill, 4, second, triggered_by=writer),  # wrote none of this task
         _held(bill, 5, first, timedelta(minutes=5), triggered_by=writer),  # the first price
-        _held(bill, 6, first, timedelta(minutes=2)),  # ends as the second one begins
+        _held(bill, 6, first, timedelta(minutes=2)),  # ends as the second one begins: the first
         _held(bill, 7, second, timedelta(days=1), vm_kind="work", vm_id="wvm-0000c002"),  # the first exchange rate
         _held(bill, 8, second, timedelta(days=3)),  # before the first price: free
         _held(bill, 9, first, triggered_by=writer, runtime_ms=1),
         item(10, "runtime", {**_held(bill, 10, first)["body"], "runtime_ms": 5001}),  # longer than its interval
+        _held(bill, 11, first, timedelta(minutes=2, seconds=-2), triggered_by=writer),  # 2 s at the new price
     ]
     root = bill.hub.config.platform_root_key
     with (
@@ -102,14 +104,18 @@ def test_a_push_stores_the_charges_its_items_booked_one_by_one(bill: Bill, monke
             process.process(connection, UUID(bill.device.id), raw, now=now, root_key=root)
         wanted = _stored(connection)
     answers = outbox.push(*items, pace=False).json()["results"]
-    assert [answer["status"] for answer in answers] == ["ok"] * 9 + ["rejected"]
+    assert [answer["status"] for answer in answers] == ["ok"] * 9 + ["rejected", "ok"]
     with bill.hub.pool.connection() as connection:
         stored = _stored(connection)
     assert stored == wanted
-    assert [row[5] for row in stored["charge"]] == [1, 2, 3, 4, 5, 6, 7, 9]
-    assert {row[5]: row[10] for row in stored["charge"]} == {1: 3, 2: 3, 3: 3, 4: 3, 5: 1, 6: 3, 7: 1, 9: 3}
-    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 9]
-    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates
+    versions = {(row[5], row[6]): row[10] for row in stored["charge"]}
+    whole = {(1, 0): 3, (2, 0): 3, (3, 0): 3, (4, 0): 3, (5, 0): 1, (6, 0): 1, (7, 0): 1, (9, 0): 3}
+    assert versions == {**whole, (11, 0): 1, (11, 2): 3}
+    parts = [(row[8], json.loads(row[11])["runtime_ms"]) for row in stored["charge"] if row[5] == 11]
+    assert parts == [(change, 3000), (change + timedelta(seconds=2), 2000)]
+    assert [row[5] for row in stored["charge"] if row[16] is not None] == [2, 5, 9, 11, 11]
+    assert len({row[12] for row in stored["charge"]}) == 2  # two exchange rates, and none is missing
+    assert all(row[15] is not None for row in stored["charge"])
 
 
 def test_the_statements_of_a_push_do_not_grow_with_its_charged_items(bill: Bill, sent: Sent) -> None:

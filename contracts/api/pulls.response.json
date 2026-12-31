@@ -356,7 +356,11 @@
             "type": "boolean"
           },
           "merge_ready": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "the stored merge_ready while the hub's merge decision of this head holds nothing (contracts/changes/PULL-MERGE-HOLD.md)"
+          },
+          "merge_hold": {
+            "$ref": "../common.json#/$defs/merge_hold"
           },
           "release": {
             "type": "boolean"

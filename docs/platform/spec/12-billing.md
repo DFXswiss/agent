@@ -85,6 +85,7 @@ field says USD.
   An item that names no capacity still records one: the capacity of its former size, the largest for an unknown size, and for a workgroup VM 4 cores, 8 GiB and 20 GiB; a part it leaves out follows from its cores and the class of the device.
   At the market prices of 2026-12-02 one M6 package hour computes to about 0.0311 USD (vCPU 0.0229 + 2 GiB RAM 0.0061 + 15 GiB disk 0.0021) against its price 0.072; an M5 VM computes by the RAM and disk of its row of the M5 table (16 cores and 48 GiB about 0.514 USD per hour before disk), never charged; a Mac hour to 0.65 USD against 0.864.
 - Version in force at time t: the row of `hub.price_list` with the greatest `valid_from` ≤ t (ties: highest version).
+  A runtime interval that spans a `valid_from` is split there in proportion to time, and each part is charged by the version in force while it ran; a part before the first version is free (`agent_hub.billing.prices.priced`).
 - `price-list add` refuses a list without an entry for a model the hub's model catalog offers through DFX access
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.
 
@@ -143,8 +144,8 @@ has no account).
   starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7).
   Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
-- Items: the meter measures every 5 s and sends one `runtime` item per bearer and VM for about 120 s (`ITEM_S`), earlier when the person, capacity, booking or holder changes or the VM stops (ADR-062 §3).
-  No combined item spans a full UTC hour, the first interval of a dedicated Mac is sent at once, and one tick sends at most 10 items.
+- Items: the meter measures every 5 s and sends one `runtime` item per bearer and VM for about 120 s (`ITEM_S`), earlier when the person, capacity, booking, holder or number of holders changes or the VM stops (ADR-062 §3).
+  No combined item spans a full UTC hour, the first interval of a dedicated Mac is always sent at once, and one tick sends at most 10 other items.
   Until it is sent, the runtime is kept in `runner.billing_item`.
 - Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac

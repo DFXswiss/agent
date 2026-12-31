@@ -22,6 +22,7 @@
   "line.next": "After a new commit the hub checks every condition anew.",
   "conditions": "Conditions of the merge",
   "condition.approval": "Release approved by a person",
+  "hold": "Not ready to merge – {condition}: {found}",
   "tree.head.all": "All {total} points met",
   "tree.head.missing": "{done} of {total} met – missing: {names}",
   "tree.head.more": "{names} and {count} more",
