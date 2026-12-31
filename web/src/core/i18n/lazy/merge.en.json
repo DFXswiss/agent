@@ -344,7 +344,7 @@
   "tree.found.driver_waits_person_wait": "Waits for a person",
   "tree.found.driver_waits_ready_pending": "Finished, waits for Ready",
   "tree.found.driver_waits_merge_pending": "Finished, waits for the merge",
-  "tree.found.driver_waits_person_merge": "Finished, only a person can go on with the merge",
+  "tree.found.driver_waits_person_merge": "Only a person can go on with it",
   "tree.found.driver_waits_earlier_open": "Finished, waits for an earlier pull request",
   "tree.found.driver_waits_heavy_queue": "Waits for its turn for the task's long tests",
   "tree.found.driver_waits_base_red": "Waits: its check is red on the base too",

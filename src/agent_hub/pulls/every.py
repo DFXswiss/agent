@@ -204,7 +204,8 @@ def _statement(found: Filter, scope: shown.Scope) -> LiteralString:
     if found.after is not None:
         conditions += " AND " + keyset
     parts: LiteralString = " UNION ALL ".join(
-        "(SELECT s.*, p.title, p.author, p.base, p.updated_at FROM (SELECT "
+        # GREATEST: a row the hub never read has no time of GitHub yet (`agent_hub.pulls.covered.created`)
+        "(SELECT s.*, p.title, p.author, p.base, GREATEST(p.updated_at, p.created_at) AS updated_at FROM (SELECT "
         + _SHOWN
         + " FROM "
         + source.shown

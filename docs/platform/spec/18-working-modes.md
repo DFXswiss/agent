@@ -119,7 +119,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
   While the hub leads, a pull request waits with `heavy_queue` while another one of its task has the job for the rows of its heavy runs, and with `base_red` while every red check of its head is red at the tip of its base too (ADR-3486, amendment of 2026-12-31).
   A head waits with `base_red` at most six hours in all, however often that wait ends and begins again, and its Review 1 and a job somebody works on go on meanwhile.
-  It waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
+  The head of a fork waits in `checks` with `fork_head` for at most 15 minutes while the hub leads, then with `person_merge`: only a person may start its light checks (ADR-1417, addendum "A branch in a fork gets no light checks from the hub").
+  A finished pull request waits with `no_change_yet` when its head adds nothing to its base: the hub neither makes it Ready nor merges it.
   What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
   The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).

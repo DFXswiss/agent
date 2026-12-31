@@ -344,7 +344,7 @@
   "tree.found.driver_waits_person_wait": "Wartet auf eine Person",
   "tree.found.driver_waits_ready_pending": "Fertig, wartet auf Ready",
   "tree.found.driver_waits_merge_pending": "Fertig, wartet auf den Merge",
-  "tree.found.driver_waits_person_merge": "Fertig, nur eine Person kann mit dem Merge weitermachen",
+  "tree.found.driver_waits_person_merge": "Nur eine Person kann hier weitermachen",
   "tree.found.driver_waits_earlier_open": "Fertig, wartet auf einen früheren Pull Request",
   "tree.found.driver_waits_heavy_queue": "Wartet auf die Reihe bei den langen Tests",
   "tree.found.driver_waits_base_red": "Wartet: derselbe Check ist auf dem Basis-Branch rot",

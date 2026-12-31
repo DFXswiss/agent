@@ -105,8 +105,10 @@ One job has a reason beside it: the one stale facts hide (`State.hidden_since`).
 **A branch in a fork** (#2927 of DFXswiss/agent, 2026-12-27): the hub starts no light checks for a fork's head
 (`agent_hub.prflow.plan`: its workflow files would run with this repository's secrets), so waiting `CHECKS_WAIT` for
 them and then giving the job `ask` ends nothing: every commit of the session stays in the fork. While a light workflow
-of such a head has no run, `checks` names `fork_head`, without a limit and without a job; the page of the pull request
-says so. The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
+of such a head has no run, `checks` names `fork_head`, without a job; the page of the pull request says so. While the
+hub leads, that lasts at most `LIGHT_WAIT`; then the reason is `person_merge`, because only a person may start these
+checks or move the change into the repository (`_fork_ends`). Neither reason counts a check as passed.
+The state keeps that wait (`State.fork_wait`), so a pass whose facts cannot be read neither ends it nor asks.
 Once every light workflow has a run, the wait for the checks and its `CHECKS_WAIT` begin then, not with the step.
 The job for the rows of the heavy runs proves such runs, so its order ends the fork's wait too (`_order`).
 
@@ -443,7 +445,8 @@ that waits for a person (`Facts.held`); `ready_pending`, `merge_pending` - a fin
 merged yet; `change_unread` - the reader has not counted the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
-merges (`PERSON_HOLDS`); `earlier_open` - a finished head whose line `Merge order` names an open pull request;
+merges (`PERSON_HOLDS`), or in `checks` a fork's head whose light checks nobody started within `LIGHT_WAIT`
+(`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an open pull request;
 `heavy_queue` - another pull request of the task has the job for the rows of its heavy runs; `base_red` - every red
 check of the head is red at the tip of its base as well; `rounds_pause` - the growing time before the next Review 1 of a
 pull request with many rounds (`_paused`)."""
@@ -2977,7 +2980,9 @@ def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
             state = _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
     if state.step != CHECKS:
         return state
-    return _waiting(state, facts.wait, _checked_until(facts, state, now))
+    ends = _fork_ends(facts, state)
+    why: Why = facts.wait if ends is None or now <= ends else (PERSON_MERGE, None, ())
+    return _waiting(state, why, _checked_until(facts, state, now))
 
 
 def _base_until(facts: Facts, state: State) -> datetime | None:
@@ -2997,6 +3002,14 @@ def _checks_begin(state: State, now: datetime, until: datetime | None) -> State:
     elif state.step == CHECKS and state.base_since is not None:
         state = replace(_base_over(state, now), since=now)  # the checks run again
     return state if state.queue_place is None else replace(state, since=now, queue_place=None)
+
+
+def _fork_ends(facts: Facts, state: State) -> datetime | None:
+    """Until when a hub that leads waits in `checks` for the first run of a fork's light checks before it names the
+    person who has to go on (module docstring, "A branch in a fork"); None for every other wait."""
+    if not facts.leads or state.step != CHECKS or facts.wait[0] != FORK_HEAD:
+        return None
+    return _began(state) + LIGHT_WAIT
 
 
 def _stuck(facts: Facts) -> bool:
@@ -3042,14 +3055,18 @@ def _checks_end(facts: Facts, state: State) -> datetime:
 
 
 def _checked_until(facts: Facts, state: State, now: datetime) -> datetime | None:
-    """`State.wait_until` of the wait for the checks (`_checking`): only for one the reader could not read, whose reason
-    alone names no end, and where the wait ends earlier than `CHECKS_WAIT` after the step began (`_checks_end`, or a
-    carried Review 1, `_expired`). A fork's head waits without one."""
-    fork = state.fork_wait or facts.wait[0] == FORK_HEAD
-    limit = None if fork else _checks_end(facts, state)
+    """`State.wait_until` of the wait for the checks (`_checking`): for one the reader could not read, whose reason
+    alone names no end, for a fork's head until the person is named (`_fork_ends`), and where the wait ends earlier than
+    `CHECKS_WAIT` after the step began (`_checks_end`, or a carried Review 1, `_expired`). Any other wait of a fork's
+    head has none."""
+    if state.fork_wait or facts.wait[0] == FORK_HEAD:
+        ends = _fork_ends(facts, state)
+        limit = usual = ends if ends is not None and now <= ends else None
+    else:
+        limit, usual = _checks_end(facts, state), _began(state) + CHECKS_WAIT
     until = _expired(facts, state, _carried(facts, state, 1), limit, now)
-    told = fork or facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
-    return None if told and until == (None if fork else _began(state) + CHECKS_WAIT) else until
+    told = facts.wait[0] in (None, CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING)
+    return None if told and until == usual else until
 
 
 def _finished(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
