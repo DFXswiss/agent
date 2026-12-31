@@ -1079,7 +1079,9 @@ def given(rules: JudgedRules, monkeypatch: pytest.MonkeyPatch) -> Given:
     """The statuses `agent/migrations` each build hands to `rules.migrations.state`."""
     given: Given = []
 
-    async def state(_read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any) -> str:
+    async def state(
+        _read: Any, _repo: str, _base: str, statuses: list[dict[str, Any]], _files: Any, *, proven: Any
+    ) -> str:
         given.append([status for status in statuses if status["context"] == hubfacts.MIGRATIONS])
         return "success"
 
@@ -1111,8 +1113,13 @@ def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None
         (migration_run(None), "success", None, LOGIN, None, "pending"),
         (migration_run(None), "success", LONG_AFTER, "someone-else", None, "pending"),
         (migration_run(None), "success", LONG_AFTER, None, None, "pending"),
-        (migration_run("failure"), "success", LONG_AFTER, LOGIN, None, "failure"),
-        (migration_run("cancelled"), "success", LONG_AFTER, LOGIN, None, "failure"),
+        (migration_run("failure"), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run("failure"), "success", SOON, LOGIN, None, "failure"),
+        (migration_run("failure", at=LONG_AFTER), "success", AT, LOGIN, None, "failure"),
+        (migration_run("failure"), "success", LONG_AFTER, "someone-else", None, "failure"),
+        (migration_run("cancelled"), "success", LONG_AFTER, LOGIN, None, "success"),
+        (migration_run("cancelled"), "success", SOON, LOGIN, None, "failure"),
+        (migration_run("neutral"), "success", SOON, LOGIN, None, "success"),
         (migration_run(None), "failure", LONG_AFTER, LOGIN, None, "failure"),
         (migration_run(None), "pending", LONG_AFTER, LOGIN, None, "pending"),
         (migration_run(None), "success", LONG_AFTER, LOGIN, [migration_run("failure")], "pending"),
@@ -1123,23 +1130,80 @@ def test_the_migration_check_counts_as_a_check_run_as_well(given: Given) -> None
     ids=[
         "a leftover running one", "a leftover queued one", "within a minute", "an older status",
         "a run without a time", "a status without a time", "another account's status", "a status of nobody",
-        "a failed run is never lifted", "nor one without a result", "a newer failed status", "a newer waiting status",
+        "an older failed run", "failed within a minute", "a newer failed run", "failed beside another account's status",
+        "an older cancelled run", "cancelled within a minute", "a run left without a verdict",
+        "a newer failed status", "a newer waiting status",
         "the run failed meanwhile", "a newer run", "the list names no run", "a run of no App",
     ],
 )  # fmt: skip
-def test_a_green_status_of_the_migrations_outlives_only_an_unfinished_older_run(
+def test_a_green_status_of_the_migrations_outlives_only_an_older_run_in_every_judgement(
     given: Given, *, run: dict[str, Any], state: str, at: str | None, login: Any, full: Any, counted: str
 ) -> None:
     """ADR-4550: a device's controller that stopped may leave its check run unfinished, and the hub then writes the
-    status. Whatever is not proven keeps the worse of the two, so no head passes that did not before."""
+    status. Whatever is not proven keeps the worse of the two. Red on the old state: the judgement of the migrations
+    passed, but the run still held the head in the state of all its checks."""
     status = posted_at(state, at, login=login, context=hubfacts.MIGRATIONS, ident=90)
     read = Reported([reported("success"), run], [])
     read.answers[f"/repos/{JUDGED}/commits/{HEAD}/statuses"] = [status]
     combined = read.answers[f"/repos/{JUDGED}/commits/{HEAD}/status"]
     combined["statuses"].append({"context": hubfacts.MIGRATIONS, "state": state, "id": 90})
     read.migrations = full
-    build(read)
+    facts = build(read, triage=True)
     assert [[status["state"] for status in found] for found in given] == [[counted]]
+    assert (facts["checks"], facts["triage"]["checks"]) == (counted, counted)
+    # the migrations are the hub's own judgement, so they are never named as a check that still runs
+    assert (facts["red_checks"], checks.RUNNING in facts) == (counted == "failure", False)
+
+
+def beside(run: dict[str, Any], state: str, at: str, *, login: str = LOGIN) -> Reported:
+    """A finished head with the check run and a status of its name; GitHub's word is `unstable`, as beside a check run
+    that did not pass."""
+    read = Reported([reported("success"), run], [])
+    path = f"/repos/{JUDGED}/commits/{HEAD}"
+    read.answers[f"{path}/statuses"] = [posted_at(state, at, login=login, context=run["name"], ident=91)]
+    read.answers[f"{path}/status"]["statuses"].append({"context": run["name"], "state": state, "id": 91})
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = "unstable"
+    return read
+
+
+@pytest.mark.parametrize(
+    ("run", "state", "at", "login", "counted"),
+    [
+        (check_run("cancelled"), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run(None), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run("failure"), "success", LONG_AFTER, LOGIN, "success"),
+        (check_run("cancelled"), "failure", LONG_AFTER, LOGIN, "failure"),
+        (check_run("cancelled"), "pending", LONG_AFTER, LOGIN, "failure"),
+        (check_run("cancelled"), "success", LONG_AFTER, "someone-else", "failure"),
+        (check_run("cancelled", at=LONG_AFTER), "success", AT, LOGIN, "failure"),
+        (check_run("failure"), "success", SOON, LOGIN, "failure"),
+        (check_run("cancelled", app=OTHER_APP), "success", LONG_AFTER, LOGIN, "failure"),
+    ],
+    ids=[
+        "cancelled", "unfinished", "failed", "a failed status", "no result yet", "another account's status",
+        "an older status", "within a minute", "a run of another App",
+    ],
+)  # fmt: skip
+def test_after_a_change_to_statuses_the_newer_result_of_the_app_decides_the_merge(
+    rules: JudgedRules, *, run: dict[str, Any], state: str, at: str, login: str, counted: str
+) -> None:
+    """A check run the change left behind held the head beside the green status for good. The final facts name the
+    newer verified result, for the merge state GitHub calls `unstable` as well, and nothing else lifts a red run."""
+    facts = build(beside(run, state, at, login=login), triage=True)
+    assert (facts["checks"], facts["triage"]["checks"], facts["red_checks"]) == (counted, counted, counted != "success")
+
+
+@pytest.mark.parametrize("word", ["clean", "unstable"])
+def test_a_check_the_definition_no_longer_names_holds_no_head(rules: JudgedRules, word: str) -> None:
+    """The controller ends its newest check run `neutral`. One of another App with that end stays a check."""
+    read = Reported([reported("success"), check_run("neutral")], [])
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}"]["mergeable_state"] = word
+    facts = build(read)
+    assert (facts["checks"], facts["red_checks"], read.asked_checks) == ("success", False, [])
+    foreign = build(Reported([reported("success"), check_run("neutral", app=OTHER_APP)], []))
+    assert foreign["checks"] == "failure"
+    # nor does it replace the aggregate, which has to pass under the current definition
+    assert build(Reported([check_run("neutral")], []))["checks"] == "pending"
 
 
 def test_only_an_unfinished_run_beside_a_green_status_costs_the_two_lists(given: Given) -> None:
@@ -1147,6 +1211,48 @@ def test_only_an_unfinished_run_beside_a_green_status_costs_the_two_lists(given:
         read = Reported([reported("success"), *runs], [])
         build(read)
         assert read.asked_migrations == 0
+
+
+@pytest.mark.parametrize(
+    ("runs", "statuses", "own"),
+    [
+        ([migration_run("success")], [], True),
+        ([migration_run("failure")], [("success", LOGIN)], False),
+        ([migration_run("failure"), migration_run("success", ident=601)], [], True),
+        ([migration_run("success", app=OTHER_APP)], [], False),
+        ([], [("success", LOGIN)], True),
+        ([], [("failure", LOGIN)], False),
+        ([], [("success", "someone-else")], False),
+        ([], [("success", "someone-else"), ("failure", LOGIN)], False),
+        ([], [("success", None)], False),
+        ([], None, False),
+    ],
+    ids=[
+        "the App's run", "its failed run beside a green status", "its newer run", "a run of another App",
+        "its status", "its failed status", "another account's status", "another account's above its failed one",
+        "a status of nobody", "a list that does not read",
+    ],
+)  # fmt: skip
+def test_only_the_app_itself_proves_a_green_check_of_the_migrations(
+    rules: JudgedRules, *, runs: list[dict[str, Any]], statuses: list[tuple[str, str | None]] | None, own: bool
+) -> None:
+    """Where the hub cannot judge a migration the word of the check decides, and anybody who may write to the
+    repository can post one of that name (`rules.migrations`, `proven`)."""
+    read = Reported(runs, [])
+    path = f"/repos/{JUDGED}/commits/{HEAD}/statuses"
+    read.answers[path] = [
+        posted_at(state, AT, login=login, context=hubfacts.MIGRATIONS, ident=90 - number)
+        for number, (state, login) in enumerate(statuses or [])
+    ]
+    if statuses is None:
+        read.answers[path] = GitHubAppError("unavailable", 502)
+
+    async def proven() -> bool:
+        listed = await hubfacts.check_lists(read, JUDGED, HEAD)
+        assert listed is not None
+        return await hubfacts._own_success(read, JUDGED, HEAD, hubfacts.MIGRATIONS, listed[0])
+
+    assert asyncio.run(proven()) is own
 
 
 # -- the definition at the tip of the base branch (finding 2 of Review 2 of #3884, #4579) ----------------------------

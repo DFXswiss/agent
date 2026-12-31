@@ -776,8 +776,16 @@ What to expect and to look for:
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
+  That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
+  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
+- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
+- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
+- **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
+  It holds no merge.
 - **Back to statuses:** set `"reports": "statuses"` and restart.
-  The controller ends its unfinished check runs as `cancelled` and posts statuses again.
+  The controller posts statuses again.
+  On a commit that has a check run already it keeps that run up to date beside the status, so nothing cancelled is left behind; the next push has statuses alone.
 - **Before a repository is taken out of the configuration, or the controller is uninstalled**, set it back to `statuses`, restart and wait for one poll.
   Otherwise its unfinished check runs stay until the hub leads and ends them (section 8.1), and in a repository the hub does not check until GitHub ends them after 14 days.
 

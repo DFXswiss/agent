@@ -74,7 +74,7 @@ def marked(run: Run) -> dict[str, Any]:
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`statuses` with the App's newest own check run `name` (`OWN`, by GitHub's ID) read as a status of that context;
     where a status of it stands as well, the worse of the two, so neither hides a red or unfinished other one. The
-    caller leaves out an unfinished run a newer status outlived (`hubfacts._migration_statuses`)."""
+    lists hold no run a newer green status outlived (`hubfacts._counting`)."""
     own = [run for run in runs if run["name"] == name and run.get(OWN)]
     if not own:
         return statuses
