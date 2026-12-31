@@ -76,7 +76,7 @@ class Figures:
             (item.method, item.route): item.count for item in snapshot.routes if (item.method, item.route) in routes
         }
         assert measured == routes, (title, measured, routes)
-        sampled = {owner: 0 for owner in owners}
+        sampled = dict.fromkeys(owners, 0)
         for statement in snapshot.statements:
             if statement.owner in owners:
                 sampled[statement.owner] += statement.count
