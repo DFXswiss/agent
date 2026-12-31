@@ -153,6 +153,8 @@ def test_many_registrations_behind_the_audit_lock_leave_connections_to_other_cal
                 early = [answer.result().text for answer in answers if answer.done()]
                 assert not early, f"registrations ended before the audit lock: {early}"
                 assert len(begun) <= most, f"{len(begun)} registrations began, {most} turns"
+                waits = _waiting(other)  # read first: a registration asks for its turn before it waits for the lock
+                assert asked or not waits, f"{waits} registrations wait for the audit lock without a turn"
 
             # asked on the holder's own connection: the look at the scene needs none of the pool it judges
             while len(asked) < len(bodies) or _waiting(other) < most:
