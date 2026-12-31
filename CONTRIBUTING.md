@@ -724,7 +724,8 @@ Every rules pull request needs the explicit release of an admin of the repositor
 - A release counts only while the person who gave it is an admin of the repository.
 - Until the head is released, the hub refuses the merge with the reason `rules_release`.
 - An admin may give the release through their own AI agent, which passes it on to the hub in the admin's name.
-  A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> --head <sha>`, and the hosted orchestrator also with the operation `github.release_rules`.
+  A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> [--head <sha>]`, and the hosted orchestrator also with the operation `github.release_rules`.
+  Without `--head` the command releases the head the hub keeps at that moment, and its answer names that head.
 - An agent passes on only a release the admin gave for that one pull request; it never infers one from another order.
 - With the release the hub merges the pull request as soon as every other condition of **Merge** above holds; it needs no auto-merge class for that and declares none.
   The release lifts `not_admin` and `not_eligible` for that pull request and head, as a merge order does, and nothing else.
