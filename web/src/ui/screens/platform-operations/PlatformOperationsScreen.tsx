@@ -37,14 +37,12 @@ function Items({ answer, now }: { readonly answer: Operations; readonly now: num
   const columns = useOperationsColumns();
   // numbers whose time has ended speak of old data: a dash, never a number the page counts itself (E-101)
   const summary = answer.summary !== null && !isOld(answer.summary, now) ? answer.summary : null;
-  const figures = COLOURS.map(
-    (colour): Figure => ({
-      id: colour,
-      label: t(`platform-operations.colour.${colour}`),
-      value: summary === null ? '–' : formatNumber(summary[colour], locale),
-      ring: COLOUR_TONE[colour],
-    }),
-  );
+  const figures = COLOURS.map((colour): Figure => ({
+    id: colour,
+    label: t(`platform-operations.colour.${colour}`),
+    value: summary === null ? '–' : formatNumber(summary[colour], locale),
+    ring: COLOUR_TONE[colour],
+  }));
   return (
     <Overview
       figures={figures}

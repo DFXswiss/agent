@@ -117,14 +117,15 @@ describe('the items of the operations page', () => {
     expect([stateWord('critical'), stateWord('odd')]).toEqual(['critical', 'other']);
   });
 
-  it.each([
+  type Case = [name: string, body: unknown];
+  it.each<Case>([
     ['nothing', null],
     ['no items', { ...ANSWER, items: {} }],
     ['no word on a cut', { ...ANSWER, truncated: 'no' }],
     ['no clock', { ...ANSWER, as_of: null }],
     ['an odd clock', { ...ANSWER, as_of: 'now' }],
     ['an odd summary', { ...ANSWER, summary: 5 }],
-    ...['total', 'red', 'yellow', 'green', 'grey'].map((name) => [
+    ...['total', 'red', 'yellow', 'green', 'grey'].map((name): Case => [
       `no number ${name}`,
       { ...ANSWER, summary: { ...SUMMARY, [name]: -1 } },
     ]),
@@ -140,7 +141,7 @@ describe('the items of the operations page', () => {
       value: null,
       measured_at: 'x',
       stale_at: 7,
-    }).map(([name, value]) => [`an odd ${name}`, { ...ANSWER, items: [{ ...ITEM, [name]: value }] }]),
+    }).map(([name, value]): Case => [`an odd ${name}`, { ...ANSWER, items: [{ ...ITEM, [name]: value }] }]),
   ])('takes no answer with %s', (_name, body) => {
     expect(() => parseOperations(body, ASKED)).toThrow(HubError);
   });

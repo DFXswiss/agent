@@ -21,8 +21,8 @@ it does.
 **Audit.** Each change writes `device.pause` or `device.resume` with the actor `hub` (the platform, never a person) and
 the release request and commit in its detail.
 
-**The operations page.** Each change wakes the job that collects its items in every hub process, by a notification of the
-same transaction (`agent_hub.stream.bus.wake_job`, ADR-4753): these commands run outside the hub's process.
+**The operations page.** Each change wakes the job that collects its items in every hub process, by a notification of
+the same transaction (`agent_hub.stream.bus.wake_job`, ADR-4753): these commands run outside the hub's process.
 
 **The release a device runs.** The runner names the commit of its release directory on every connection
 (`agent_hub.device.runner_version`); `runs` proves it only for a device that is online now, whose stored commit is

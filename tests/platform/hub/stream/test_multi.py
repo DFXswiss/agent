@@ -95,9 +95,8 @@ def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
     woken: list[str] = []
     monkeypatch.setattr(service_module, "wake", woken.append)
     with hub.pool.connection() as connection:
-        with connection.transaction():
+        with connection.transaction(force_rollback=True):
             wake_job(connection, "ops.lost")
-            raise psycopg.Rollback
         with connection.transaction():
             wake_job(connection, "ops.collect")
             assert woken == []
