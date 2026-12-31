@@ -213,6 +213,24 @@ def test_a_run_ends_with_its_pull_request(scene: Scene) -> None:
     assert scene.publish() == 0  # it has ended
 
 
+def test_a_line_of_a_list_with_the_maxima_is_carried_with_them(scene: Scene) -> None:
+    """The maximum and its reason stay as the repository's script wrote them, and judge nothing here."""
+    header = ENDPOINTS.replace("\n", ",max_ms,max_reason\n")
+    fast, slow = '900,"It waits, long."', "500,"
+    was = [f"{took('GET /a', OLD, '10.0')},{fast}", f"{took('GET /b', OLD, '20.0')},{slow}"]
+    becomes = [f"{took('GET /a', AT, '11.0')},{fast}", f"{took('GET /b', AT, '130.0')},{slow}"]
+    other = f"{took('GET /p', OLD, '164.0')},{slow}"
+    scene.github.develop({**files(), TIMES: header + "\n".join([*was, other, ""])})
+    run = scene.run(
+        (store.Report(TIME, "GET /a", "a line", "pass", 11.0), was[0], becomes[0]),
+        (store.Report(TIME, "GET /b", "a line", "pass", 130.0), was[1], becomes[1]),
+    )
+    assert scene.publish() == 1
+    assert scene.state(run)[0] == "done"
+    assert scene.github.branch().files[TIMES] == header + "\n".join([*becomes, other, ""])
+    assert "- Not finished: 0" in scene.body()
+
+
 def test_a_value_over_the_bound_that_is_faster_than_production_is_named_as_kept(scene: Scene) -> None:
     scene.run(result("red", "fail", "pass"), SLOW)
     assert scene.publish() == 1
