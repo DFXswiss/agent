@@ -12,7 +12,6 @@
 <!-- switch: hub_self_merge -->
   Whether the hub waits for Review 2 (waiting reason `review2`) says `docs/a38.md` of DFXswiss/agent, "Which reviews
   Ready and a merge need".
-  It reads a setting of the organization per repository and target branch, which only an admin changes and
-  `agent-platform repo merge-rule list` shows.
-  An admin may release one pull request or task; no session does.
+  It reads a setting of the organization per repository and base: `agent-platform repo merge-rule list`.
+  Only an admin sets it or releases a pull request or task.
 <!-- switch end -->
