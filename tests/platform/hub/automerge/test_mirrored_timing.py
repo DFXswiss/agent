@@ -11,7 +11,7 @@ module of its own: its seeding is heavy. Marked `timing`: it runs only in a meas
 from __future__ import annotations
 
 import gc
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -125,6 +125,14 @@ def _keep(connection: Any, scene: Scene) -> bool:
     return hubfacts.keep(connection, org, due, at, built=built, failure=None, proven_at=at)
 
 
+def _write(scene: Scene, seen: unchanged.Seen, now: datetime) -> None:
+    """The two writes of the kept facts, a renewal without a build and a build (`_keep`), in one transaction."""
+    with scene.stored.desk.hub.pool.connection() as connection:
+        key = (scene.stored.repo, 1000 + FACTS)
+        assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now
+        assert _keep(connection, scene)
+
+
 def _named(admin: Any, scene: Scene) -> dict[str, Any]:
     """The values `HEAD_ROWS` and `FLOW_ROWS` are written with for the repository and the head of the scene."""
     [[github]] = admin.execute(b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)).fetchall()
@@ -203,10 +211,7 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_100_ms(
                 is None
             )
         assert proof.reason == buildhours.NOT_RECONCILED
-        with scene.stored.desk.hub.pool.connection() as connection:
-            key = (scene.stored.repo, 1000 + FACTS)
-            assert unchanged.renew(connection, key, seen, now, now, proven_at=now, aged_s=1) == now
-            assert _keep(connection, scene)
+        _write(scene, seen, now)
 
     for _ in range(WARM):
         read()
