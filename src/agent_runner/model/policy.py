@@ -10,6 +10,9 @@ KOR-50, ADR-081 sections 5 and 6).
 task, ADR-775 section 3) - read by the runner's check of an order outside the permitted provider families
 (`model.ordered.outside`: DFX access), never for a choice.
 
+`continuations(desired)`: the hub's schedule of the continuations after a refusal of the model provider
+(`model_fallback.retry`, ADR-4686), carried out by `model.retry`.
+
 Nothing else is read here any more (KONZEPT E-73, ADR-818 section 10): the owner's access preference, the fallback
 settings and the task's consent of a session's entry, and the stand-ins for a session the hub does not list yet,
 decided the access on this device. The hub decides it now and sends the result as the session's access order
@@ -19,13 +22,50 @@ decided the access on this device. The hub decides it now and sends the result a
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import Any
+
+CONTINUATIONS_API = 6
+"""`model_fallback.api` of a hub that sends the schedule `retry` (`continuations`)."""
 
 
 def api(desired: Mapping[str, Any] | None, version: int = 1) -> bool:
     found = None if desired is None else desired.get("model_fallback")
     value = found.get("api") if isinstance(found, Mapping) else None
     return isinstance(value, int) and not isinstance(value, bool) and value >= version
+
+
+@dataclass(frozen=True)
+class Continuations:
+    """The hub's schedule of the continuations after a refusal of the model provider (`continuations`)."""
+
+    waits: tuple[tuple[float, float], ...]
+    """Per attempt the seconds after the refusal and the seconds the sessions are spread over; the last one repeats."""
+    attempts: Mapping[str, int]
+    """The error class of the refused turn -> how many continuations it gets."""
+    worked: float
+    """A continuation whose turn ran at least this many seconds starts the count anew."""
+
+
+def _seconds(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, int | float) or value < 0:
+        raise ValueError("seconds")
+    return float(value)
+
+
+def continuations(desired: Mapping[str, Any] | None) -> Continuations | None:
+    """`model_fallback.retry` of the desired state (ADR-4686); None from a hub before it and for a malformed one, the
+    schedule this device had before then holds."""
+    if not api(desired, CONTINUATIONS_API):
+        return None
+    try:
+        found = (desired or {})["model_fallback"]["retry"]
+        waits = tuple((_seconds(step["after_s"]), _seconds(step["spread_s"])) for step in found["waits"])
+        attempts = {str(name): int(_seconds(count)) for name, count in found["attempts"].items()}
+        worked = _seconds(found["worked_s"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
+    return Continuations(waits, attempts, worked) if waits else None
 
 
 def logs_read(desired: Mapping[str, Any] | None, task_id: str) -> bool:

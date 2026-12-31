@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner continues a turn the model provider refused by a schedule of its own, without a spread, and gives an overload up after three attempts"}

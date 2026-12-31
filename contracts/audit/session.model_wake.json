@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.model_wake.json",
+  "title": "audit detail session.model_wake",
+  "description": "detail of audit rows with action session.model_wake (ADR-4686, contracts/changes/ADR-4686.md): the hub's own continuation of a main session the model provider refused and no runner continues - planned: it continues at due_at, as the attempt number attempt of its chain of refusals; exhausted: the chain lasted as long as the platform goes on, a person has to look at it; delivered: the device handed the continuation to the session (the device as actor). reason is the reason of the stop. Metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "wake_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "planned",
+        "delivered",
+        "exhausted"
+      ]
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "model_rate_limit",
+        "model_overloaded",
+        "model_server_error",
+        "model_authentication_failed"
+      ]
+    },
+    "attempt": {
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "due_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "wake_id",
+    "step",
+    "reason",
+    "attempt",
+    "due_at"
+  ],
+  "additionalProperties": false
+}

@@ -38,7 +38,20 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
     # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
-    "model_fallback": {"api": 5},
+    # 6: the schedule of the continuations after a refusal of the model provider (ADR-4686)
+    "model_fallback": {
+        "api": 6,
+        "retry": {
+            "waits": [
+                {"after_s": 10, "spread_s": 60},
+                {"after_s": 180, "spread_s": 180},
+                {"after_s": 600, "spread_s": 600},
+                {"after_s": 900, "spread_s": 900},
+            ],
+            "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67},
+            "worked_s": 900,
+        },
+    },
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087

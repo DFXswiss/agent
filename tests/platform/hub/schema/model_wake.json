@@ -1,0 +1,61 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["wake_id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["task_id", "uuid"],
+    ["session_id", "uuid"],
+    ["stop_seq", "integer"],
+    ["event", "text"],
+    ["reason", "text"],
+    ["attempt", "integer"],
+    ["first_at", "timestamp with time zone"],
+    ["due_at", "timestamp with time zone"],
+    ["device_id", "uuid"],
+    ["at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT"],
+  "append_only": true,
+  "append_only_sample": {
+    "id": "01930005-0000-7000-8000-0000000046f6",
+    "wake_id": "01930005-0000-7000-8000-0000000046f6",
+    "org_id": {"uuid": "new"},
+    "wg_id": {"uuid": "new"},
+    "task_id": {"uuid": "new"},
+    "session_id": {"uuid": "new"},
+    "stop_seq": 4,
+    "event": "planned",
+    "reason": "model_rate_limit",
+    "attempt": 1,
+    "first_at": {"time": "now"},
+    "due_at": {"time": "now"},
+    "at": {"time": "now"}
+  },
+  "indexes": [
+    "(session_id, stop_seq) WHERE (event = ANY (ARRAY['planned'::text, 'exhausted'::text]))",
+    "(wake_id) WHERE (event = 'delivered'::text)",
+    "(due_at) WHERE (event = 'planned'::text)"
+  ],
+  "closed": [
+    ["event", ["planned", "delivered", "exhausted"]]
+  ],
+  "notes": {
+    "columns": [
+      "the hub's continuations after a refusal of the model provider, append-only (ADR-4686, migration 20261231081500_model_wake)"
+    ],
+    "append_only": [
+      "every step of a continuation (ADR-4686, migration 20261231081500_model_wake)"
+    ],
+    "append_only_sample": [
+      "a planned row, its own wake (wake_id = id) (ADR-4686)"
+    ],
+    "indexes": [
+      "one decision per stop of a session, one delivery per continuation, and the continuations that are due",
+      "(migration 20261231081500_model_wake)"
+    ],
+    "closed": [
+      "the steps of a continuation (migration 20261231081500_model_wake)"
+    ]
+  }
+}

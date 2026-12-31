@@ -1291,7 +1291,72 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation)"
+              "description": "model fallback interface version; KOR-50 sends 1, HOT-26 sends 2 (the hub also accepts the cause renewed of session.model_switched), HOT-52 sends 3 (the hub also accepts cause github_quota in the item session_wait), the FIX-02 amendment of 2026-12-11 sends 4 (the hub also accepts cause model_retry in the item session_wait and retry_after of a 429 in the item access_observation), the amendment of 2026-12-14 of ADR-818 section 6 sends 5 (the hub also accepts record_version of a 401, 403 or 402 in the item access_observation), ADR-4686 sends 6 (the hub sends retry)"
+            },
+            "retry": {
+              "type": "object",
+              "description": "ADR-4686: the hub's schedule of the continuations of a turn the model provider refused, sent since api 6; a runner that does not know it keeps its own, one that knows it keeps its own towards a hub that sends none",
+              "properties": {
+                "waits": {
+                  "type": "array",
+                  "description": "per attempt the seconds after the refusal and the seconds the sessions are spread over; the last one repeats",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "after_s": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "spread_s": {
+                        "type": "integer",
+                        "minimum": 0
+                      }
+                    },
+                    "required": [
+                      "after_s",
+                      "spread_s"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "minItems": 1,
+                  "maxItems": 16
+                },
+                "attempts": {
+                  "type": "object",
+                  "description": "how many continuations a turn of each error class gets",
+                  "properties": {
+                    "rate_limit": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "overloaded": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "server_error": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": [
+                    "rate_limit",
+                    "overloaded",
+                    "server_error"
+                  ],
+                  "additionalProperties": false
+                },
+                "worked_s": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "a continued turn that ran at least this long starts the count anew"
+                }
+              },
+              "required": [
+                "waits",
+                "attempts",
+                "worked_s"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

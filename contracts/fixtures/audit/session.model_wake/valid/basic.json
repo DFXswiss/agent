@@ -1,0 +1,7 @@
+{
+  "wake_id": "01a2a23f-5d02-7713-bcb5-86bf044d989f",
+  "step": "planned",
+  "reason": "model_rate_limit",
+  "attempt": 3,
+  "due_at": "2026-12-31T04:44:34.000Z"
+}

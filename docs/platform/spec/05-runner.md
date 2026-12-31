@@ -4742,6 +4742,9 @@ what the runner does: it carries the order out and reports facts.
   turn ended early.
   Continue the interrupted work where you stopped." and the platform's sender line
   (`runner.turn_retry`).
+  Towards a hub with `model_fallback.api` ≥ 6 the hub's schedule `model_fallback.retry` holds instead of these waits and counts (ADR-4686).
+  Each attempt waits `after_s` and the session's own part of `spread_s`, added after the provider's `Retry-After` and the end the order names; the last wait repeats until `attempts` of the error class.
+  A continued turn that ran `worked_s` starts the count anew.
   It continues on the same access and ranks nothing (ADR-818 §6).
   A person's waiting prompt or
   an ended session drops it; while a credit or model pause holds the session it stays due.
