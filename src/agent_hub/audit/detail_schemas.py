@@ -3726,6 +3726,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identities": {"properties": {}, "required": []},
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.github_mirror_checks": {"properties": {}, "required": []},
+    "read.device.github_mirror_ci_reports": {"properties": {}, "required": []},
     "read.device.github_mirror_comments": {"properties": {}, "required": []},
     "read.device.github_mirror_pull": {"properties": {}, "required": []},
     "read.device.github_mirror_pulls": {"properties": {}, "required": []},
@@ -4344,7 +4345,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "run_stream.close": {
         "properties": {
             "phase": [{"type": "string", "enum": ["workspace", "result", "calls"]}],
-            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired"]}],
+            "reason": [{"type": "string", "enum": ["source_left", "target_left", "flow", "expired", "broken"]}],
             "seconds": [{"type": "integer", "minimum": 0}],
             "bytes": [{"type": "integer", "minimum": 0}],
         },

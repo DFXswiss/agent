@@ -389,6 +389,16 @@ def test_checks_runs_suites_and_statuses() -> None:
     assert all(len(check.name.encode()) <= 1024 for check in long)
 
 
+@pytest.mark.parametrize("parse", [graphql.parse_checks, graphql.branch_checks])
+def test_of_two_runs_of_one_name_the_one_with_the_higher_id_is_kept(parse: Any) -> None:
+    """The CI controller may start a check of a head anew. Red on the old state: the run GitHub listed last was kept."""
+    older = check_run("agent/ci", 5, workflow=None)
+    newer = check_run("agent/ci", 9, workflow=None, status="IN_PROGRESS", conclusion=None)
+    for nodes in ([older, newer], [newer, older]):
+        found = [check for check in parse(nodes) if check.kind == "check_run"]
+        assert [(check.github_id, check.status) for check in found] == [(9, "in_progress")]
+
+
 def page_answer(**change: Any) -> GraphQLAnswer:
     repository: dict[str, Any] = {
         "databaseId": 4242,
@@ -503,6 +513,34 @@ def test_github_s_rest_compare_reads_as_the_comparison_of_the_first_page() -> No
     assert graphql.compared_rest(rest("diverged", 0), SHA, commit) is None
     assert graphql.compared_rest({"status": "behind", "ahead_by": 0}, SHA, commit) is None
     assert graphql.compared_rest(None, SHA, commit) is None
+
+
+def test_the_chain_of_a_partial_first_page_reads_github_s_id_on_its_own() -> None:
+    """Follow-up of #4558: `parse_chain` answered nothing where GitHub named an error of the default branch, of one of
+    its comparisons or of no part, so another GitHub ID on the same page was dropped. Now the ID is read on its own: the
+    chain then carries it alone (`default_read` false) and every comparison is no answer; only an error of the ID or an
+    ID that does not parse gives nothing. Red on develop at f52d8254: None for each failed part."""
+    base = "a" * 40
+    default = {"name": "main", "target": {"oid": SHA}, "base0": compared("BEHIND", base)}
+    node = GraphQLIssue("FORBIDDEN", ("repository", "pullRequests", "nodes", 0))
+
+    def chain(*issues: GraphQLIssue, **change: Any) -> graphql.Chain | None:
+        answer = page_answer(**({"defaultBranchRef": default} | change))
+        return graphql.parse_chain(GraphQLAnswer(answer.data, (node, *issues)), (base,))
+
+    assert chain() == graphql.Chain(4242, "main", SHA, {base: True})
+    read = chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef")))
+    assert read is not None, "GitHub's ID is read on its own"
+    assert (read.github_id, read.default_branch, read.default_tip, read.compared) == (4242, None, None, {base: None})
+    unread = graphql.Chain(4242, None, None, {base: None}, default_read=False)
+    assert read == unread
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef"))) == unread
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "defaultBranchRef", "base0"))) == unread
+    assert chain(GraphQLIssue("INTERNAL", ())) == unread
+    assert chain(defaultBranchRef={"name": 7, "target": {"oid": SHA}}) == unread, "a default branch out of form"
+    assert chain(GraphQLIssue("INTERNAL", ("repository", "databaseId"))) is None
+    assert chain(databaseId=None) is None
+    assert graphql.parse_chain(GraphQLAnswer({"repository": None}, (node,)), (base,)) is None
 
 
 @pytest.mark.parametrize(

@@ -13,10 +13,9 @@
 <!-- switch: !records_decide -->
   The Review 1 comment starts them (topic `reviews-by-comment`).
 <!-- switch end -->
-- Heavy suites start only by hand, on a person's order and after green light checks of the head (topic `run-order`).
-  No label starts one, and that one did not run is no defect.
-  One exception: where the platform's entry of a repository says so, the platform starts them itself on the head of
-  the release `staging` -> `main`; start one again there only when a person asks for it.
+- No heavy check runs in the CI, on no head, no release and no order.
+  The CI only checks the rows of the heavy runs, which run outside it (topics `tests` and `run-order`).
+  That a heavy check did not run is no defect; one that does run is a defect you name.
 <!-- switch: pull_records pull_records_all_repositories !pull_records_outside_hub -->
 - In a repository the organization does not list, the checks run on their own triggers.
 <!-- switch end -->
@@ -51,8 +50,10 @@
 
 ## Files only a workflow makes
 
-- Visual baselines and goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after
-  your push.
+- Goldens come from the repository's workflow: `github.workflow_dispatch` on your branch, after your push.
   A work VM never makes them.
+- No workflow makes visual baselines: the script the repository names makes them outside the CI.
+  Run it with `test.run`, keep the images with `files`, bring them back with `workvm_sync` and the direction `from_run`,
+  and commit them.
 - The list of workflows you may start is closed; adding one is a reviewed change by a person.
 <!-- for end -->

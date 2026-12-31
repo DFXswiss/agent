@@ -186,17 +186,11 @@ def test_the_gate_refuses_alike(raw: bytes | None) -> None:
             assert hub_refusal(client, login, raw) == device_refusal(client, login), (raw, client)
 
 
-@pytest.mark.parametrize("state", ["pending", "failure", "error"])
-def test_the_hub_s_explaining_status_never_holds_the_gate(state: str) -> None:
-    """ADR-1661 step 5: the status `agent/hub` explains the head; neither gate counts it as a check."""
-    assert checks.HUB_STATUS == device_merge.HUB_STATUS == "agent/hub"
-    raw = definition(check("lint", kind="light"))
-    version = device_definition.version_of(raw)
-    green = {"context": "agent/lint", "state": "success", "description": f"[{version}] ok", "creator": {"login": LOGIN}}
-    own = {"context": "agent/hub", "state": state, "description": "merge_refused", "creator": {"login": LOGIN}}
-    statuses = [green, own]
+def head_with(raw: bytes, statuses: list[dict[str, Any]], runs: list[dict[str, Any]]) -> FakeGitHub:
+    """An open pull request whose head carries exactly these statuses and check runs, with the definition `raw` on its
+    base."""
     combined = [{"context": item["context"], "state": item["state"]} for item in statuses]
-    client = FakeGitHub(
+    return FakeGitHub(
         answers={
             f"/repos/{REPO}/pulls/{NUMBER}": {
                 "state": "open",
@@ -206,17 +200,83 @@ def test_the_hub_s_explaining_status_never_holds_the_gate(state: str) -> None:
                 "head": {"sha": HEAD, "ref": "feat", "repo": {"full_name": REPO}},
                 "base": {"ref": "develop"},
             },
-            f"/repos/{REPO}/commits/{HEAD}/status": {"sha": HEAD, "statuses": combined, "total_count": 2},
+            f"/repos/{REPO}/commits/{HEAD}/status": {"sha": HEAD, "statuses": combined, "total_count": len(combined)},
             f"/repos/{REPO}/contents/.agent/ci.json": contents(raw),
         },
         lists={
-            f"/repos/{REPO}/commits/{HEAD}/check-runs": [],
-            f"/repos/{REPO}/commits/{HEAD}/check-runs?all": [],
+            f"/repos/{REPO}/commits/{HEAD}/check-runs": runs,
+            f"/repos/{REPO}/commits/{HEAD}/check-runs?all": runs,
             f"/repos/{REPO}/commits/{HEAD}/statuses": statuses,
         },
     )
+
+
+@pytest.mark.parametrize("state", ["pending", "failure", "error"])
+def test_the_hub_s_explaining_status_never_holds_the_gate(state: str) -> None:
+    """ADR-1661 step 5: the status `agent/hub` explains the head; neither gate counts it as a check."""
+    assert checks.HUB_STATUS == device_merge.HUB_STATUS == "agent/hub"
+    raw = definition(check("lint", kind="light"))
+    version = device_definition.version_of(raw)
+    green = {"context": "agent/lint", "state": "success", "description": f"[{version}] ok", "creator": {"login": LOGIN}}
+    own = {"context": "agent/hub", "state": state, "description": "merge_refused", "creator": {"login": LOGIN}}
+    client = head_with(raw, [green, own], [])
     assert hub_refusal(client, LOGIN, raw) is None
     assert device_refusal(client, LOGIN) is None
+
+
+RUN_OF = {
+    "success": ("completed", "success"),
+    "failure": ("completed", "failure"),
+    "pending": ("in_progress", None),
+    "error": ("completed", "cancelled"),
+}
+"""The form of a check run that reads as each state of a status."""
+
+
+@pytest.mark.parametrize("light", [None, *STATES], ids=lambda state: f"light-{state}")
+@pytest.mark.parametrize("heavy", [None, *STATES], ids=lambda state: f"heavy-{state}")
+@pytest.mark.parametrize("digest", ["current", "earlier"])
+@pytest.mark.parametrize("mode", ["statuses", "check-runs"])
+def test_neither_gate_counts_a_heavy_check(mode: str, digest: str, heavy: str | None, light: str | None) -> None:
+    """ADR-4552: whatever a heavy check left on the head, as a status or a check run, under the base's definition or an
+    earlier one, both gates say what the light check alone says: green merges, a missing, running, red or cancelled one
+    refuses. Red on the old state: a heavy check that was red, or running under the base's definition, refused too."""
+    raw = definition(check("lint", kind="light"), check("e2e", kind="heavy"))
+    version = device_definition.version_of(raw)
+    left = [("agent/e2e", heavy, version if digest == "current" else "0123456789ab"), ("agent/lint", light, version)]
+    statuses: list[dict[str, Any]] = []
+    runs: list[dict[str, Any]] = []
+    for ident, (context, state, stamp) in enumerate(left, start=1):
+        if state is None:
+            continue
+        if mode == "statuses":
+            described = {"description": f"[{stamp}] result", "creator": {"login": LOGIN}}
+            statuses.append({"context": context, "state": state, **described})
+            continue
+        status, conclusion = RUN_OF[state]
+        form = {"id": ident, "name": context, "status": status, "conclusion": conclusion}
+        runs.append({**form, "app": {"slug": LOGIN.removesuffix("[bot]")}, "external_id": stamp})
+    told = {None: "none", "pending": "pending", "failure": "failure", "error": "failure"}
+    expected = None if light == "success" else gate.GATE.format(state=told[light])
+    client = head_with(raw, statuses, runs)
+    assert hub_refusal(client, LOGIN, raw) == expected
+    assert device_refusal(client, LOGIN) == expected
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("kinds", [("heavy",), ("light", "heavy")], ids=["heavy-alone", "with-a-light-one"])
+def test_an_aggregate_left_where_every_check_is_heavy_holds_no_head(kinds: tuple[str, ...], state: str) -> None:
+    """ADR-4552: where the base defines heavy checks alone, `agent/ci` stands for no check that runs and nothing posts
+    it anew, so one an earlier controller left there under the same definition counts for nothing. Beside a light check
+    it counts as before: the controller posts it anew from the light checks. Red on the old state: a red or pending one
+    held a head of heavy checks alone for good."""
+    raw = definition(*(check(kind, kind=kind) for kind in kinds))
+    described = {"description": f"[{device_definition.version_of(raw)}] result", "creator": {"login": LOGIN}}
+    client = head_with(raw, [{"context": "agent/ci", "state": state, **described}], [])
+    told = {"success": None, "pending": "pending", "failure": "failure", "error": "failure"}[state]
+    expected = None if told is None or "light" not in kinds else gate.GATE.format(state=told)
+    assert hub_refusal(client, LOGIN, raw) == expected
+    assert device_refusal(client, LOGIN) == expected
 
 
 @pytest.mark.parametrize("raw", DEFINITIONS)
@@ -251,7 +311,7 @@ def test_the_statuses_of_a_head_agree() -> None:
             version = gate.version_of(raw)
             ported = tuple(device_merge.Status(*vars(item).values()) for item in found)
             for login in (LOGIN, "someone"):
-                for name in ("ran_of", "green_of", "earlier_of", "failed_earlier"):
+                for name in ("green_of", "earlier_of"):
                     assert getattr(gate, name)(found, login, version) == getattr(device_merge, name)(
                         ported, login, version
                     ), name

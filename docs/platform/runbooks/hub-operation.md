@@ -62,6 +62,7 @@ ADR-074 §7), `COMMIT` (the full SHA of the commit the hub image was built from;
 argument, never in the host's environment file; unset or malformed is reported as `unknown` by `GET /v1/health` and
 never stops the start; a hub from before this setting refuses it, so an environment's image build sets it only once
 the environment's branch contains it, [platform-release.md §0.1](platform-release.md#01-which-commit-runs)).
+`RELAY_ORIGIN` (optional; `wss://<host>` of the hub's relay process, §2.6; without it the data between two devices passes the device sockets of this process).
 `OWNER_DATABASE` is for `migrate` and `restore` only and refused in the hub process.
 Any other `AGENT_HUB_*` name is refused; the
 error names the variable and the rule, never the value.
@@ -487,6 +488,21 @@ At that bound it stops like below the floor (`throttled`) and goes on by itself 
 - `agent-hub-github-deliveries-lost`: a delivery is gone for good (`expired`: it did not arrive within GitHub's three days) or an import was asked for (`import`: more than 2 000 missing (failed or unstored) in one walk, more than 2 000 refused for a wrong secret once the secret works again, or no complete walk for three days).
   Until the import of package S3 exists, the reader's reconciliation of the core repositories (§2.1) brings their state back; name the hook and the time in the incident.
 
+### 2.6 The relay process (ADR-4674)
+
+The relay carries the data between two devices, so that it takes no time of the hub's main process ([ADR-4674](../adr/4674-data-between-two-devices-passes-a-process-of-its-own.md)).
+It is a process of the hub from the same image, started as `python -m agent_hub.relay.server`, with a processor limit of its own.
+Its settings are `AGENT_RELAY_ORIGIN` (`wss://<host>`, the same value as the hub's `AGENT_HUB_RELAY_ORIGIN`), `AGENT_RELAY_HUB_KEY` (the public key of the hub's `SIGNING_KEY`, 64 hex digits), `AGENT_RELAY_HOST` (default `0.0.0.0`) and `AGENT_RELAY_PORT` (default 8790).
+None of them is a secret; a missing or malformed one ends the start with exit code 2 and the name of the setting.
+
+- Order: start the relay and see `GET /health` answer at its origin, from where the devices connect, then set `AGENT_HUB_RELAY_ORIGIN` at the hub.
+- A new `SIGNING_KEY` of the hub needs the new `AGENT_RELAY_HUB_KEY` at the relay in the same step; until then the relay refuses every ticket (`relay.refused`).
+- `GET /health` answers `{"status","ends","pairs"}`; the log has `relay.started`, one `relay.closed` with reason, seconds and bytes for each stream, `relay.refused` and `relay.renewal_refused`.
+- Release: leave the relay running while the hub is released, so that its streams go on; give it a new image only when `src/agent_hub/relay/` changed or the image needs a security fix.
+- A restart ends the open streams, and the devices open them again.
+- The hub may be away for about four minutes: the ends renew their tickets every minute, and a stream whose ticket runs out after five minutes ends (`expired`).
+- Back to the device sockets: take `AGENT_HUB_RELAY_ORIGIN` from the hub and restart it.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
@@ -647,10 +663,11 @@ None of them holds a request's content, a path ID, a token, a client address or 
 - `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
   While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
 - `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
-  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=16 device_threads_busy=8 device_threads_queued=23`
+  Example, in one line: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=24 device_threads_busy=8 device_threads_queued=23 report_threads_busy=0 report_threads_queued=0`
   `pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 general_pool_size=3 general_pool_available=2 general_pool_waiting=0 general_pool_max=10 http_connections=63`
   `loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
-  The worker threads and the connections have two lanes: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The connections have two lanes and the worker threads three: the device calls (`/v1/device/...`) use `device_threads_*` and `pool_*` (10 connections), every other call and job the general threads and `general_pool_*` (at most 10 connections).
+  The outbox push (`POST /v1/device/outbox`), which reports the states of the sessions, has worker threads of its own, `report_threads_*`, and borrows its connections from `pool_*`: it waits for no thread behind the other device calls.
   So a hub process opens at most 20 pooled connections plus the live bus's own; with the database's `max_connections` of 100 (3 reserved) that leaves room for the operator's tools.
 - `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
   A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.

@@ -1,5 +1,7 @@
 # CI-START – The start of heavy checks as a platform action
 
+Since the last addendum below ([ADR-4552](../../docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)) a start names light checks only, whatever an earlier section says.
+
 Additive contract changes (ADR-027 section 3) of the start of heavy checks ([pull-request-records.md](../../docs/platform/pull-request-records.md), "The comments end").
 A member with write rights starts the checks of `.agent/ci.json` of the current head of an open pull request through the Agent API, as the comment `/agent-ci run <head sha> [<check> ...]` starts them (ADR-889).
 It works the same in the web, a local agent and the hosted orchestrator.
@@ -111,6 +113,11 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
   An older runner or controller does not read them, so such a start waits for a newer one or expires after an hour.
   `outside` (required, since the follow-up #4503) is true for a pull request outside the core repositories, and `by_admin` is false for each of those, whoever gave the start.
   The controller compares the workgroup of every start of the list but one with `outside` false and `by_admin` true; without the field, from an older hub or runner, it compares that one too.
+- `api/device-ci-starts.response.json`: each start of `past_review` has the new required field `age_ms` (integer or null, since #4562): how long before the answer the hub took it, by the hub's clock alone.
+  The controller tells by it whether the pull request left the head after the start was given, and reads no clock of its device for that.
+  An older runner does not relay the field and an older hub does not say it; the controller then ends every start past the review rule `pull_request_left`.
+  An older controller does not read it and keeps judging by `created_at`.
+  Rollout order of this field: the hub, then the runner with or before its CI controller.
 - `POST /v1/workgroups/{wg}/ci-starts`: `duplicate` counts no open start this change admits (past the review rule, or by the admin role alone) against a start or rerun with write rights in the workgroup.
 - `api/device-ci-start-post.request.json`, `audit/pr.ci_start.json`: the new reasons `other_workgroup`, `not_from_session` and `repository_not_served`; the last one ends nothing.
   `pull_request_left` ends an admin's start past the review rule whose pull request the controller saw closed or with another head, or which it cannot prove to stand, as after its restart.
@@ -122,3 +129,16 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
 - `hub.ci_start.past_review` (boolean, default false), `by_admin` (boolean, default false), `unserved_by` (uuid, null) and `waiting` (text, null); migration `20261230054312_ci_start_past_review`.
 - Rollout order: the hub before the runners and the CI controllers.
+
+## Addendum 2026-12-30: a start names light checks only (ADR-4552)
+
+This addendum replaces every sentence above that starts a heavy check: no heavy check runs in the CI, on no order either.
+
+- `api/workgroup-ci-starts-post.request.json`: `checks` is required and holds 1 to 20 names; a request without a name is `400 request_invalid`.
+  This narrows the request on purpose: the start it asked for no longer exists, and a client from before this change that sends no name gets the refusal instead of a start.
+- A start that names a heavy check, or a stored one that names none, ends `refused` with the reason `unknown_check` of the controller.
+- Where the hub's kept facts of the head name the check heavy, the hub stores no such start: `409 conflict` with the reason `unknown_check`, new in `common.json` for an error, audited `refused` like every other refusal.
+  For a session's `ci.rerun` the reason is `not_ended`, because what an earlier controller left for a heavy check is no result.
+  Without such facts the start goes to the controller, and one from before this change still runs the check.
+- The answers keep their form: an empty `checks` still stands on the starts of before this change and meant every heavy check of the base's definition.
+- The hub's own starts (`automatic`) are unchanged: they always ordered light checks only.

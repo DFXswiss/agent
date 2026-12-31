@@ -30,9 +30,9 @@ SPEC_HINTS = (
     " work.call"  # ML-18: join the calls stream of a work VM placed on the device now
 )
 # 03-api.md section 6.2 (ADR-1776): the frames of a placed run's stream from the hub - no hints, sealed fragments only
-SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed"
+SPEC_RUN_FRAMES = "run.paired run.data run.credit run.closed run.relay"
 # 03-api.md section 6.2: the frames from the device (the heartbeat; ADR-1776: the frames of a placed run's stream)
-SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close"
+SPEC_DEVICE_FRAMES = "heartbeat run.open run.data run.credit run.close run.renew run.ended"
 # 03-api.md section 5 (frames of GET /v1/stream).
 # 03-api.md section 5 plus `community` of 14-community.md section 5 (KOR-26) and `attention` of section 4.6.0
 # (KOR-39).
@@ -177,13 +177,14 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-2020",  # ML-20: a device asks the hub to place a CI check on another device, polls, cancels and reports
         "ADR-2194",  # a device fetches the hub's early-stop text rule (contracts/changes/EARLY-STOP.md)
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
-        "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
+        "CI-START",  # a device fetches the open starts of checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
         "ADR-3726",  # a central executor asks whether it may write an act of a person on GitHub
         "ADR-3819",  # a central executor hands in the account GitHub named for a person's token
         "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
         "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
+        "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
@@ -252,12 +253,16 @@ def test_hints_carry_no_content(contracts: Contracts, hint: str) -> None:
         assert set(variant["properties"]) <= allowed, hint
 
 
-@pytest.mark.parametrize("frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close"}))
+@pytest.mark.parametrize(
+    "frame", sorted(set(SPEC_RUN_FRAMES.split()) | {"run.open", "run.close", "run.renew", "run.ended"})
+)
 def test_run_frames_carry_only_ids_and_sealed_fragments(contracts: Contracts, frame: str) -> None:
     """03-api.md section 6.2, ADR-1776: a frame of a placed run's stream carries the attempt, its phase and role, and
-    at most a fragment of a record sealed between the two devices, a count of credit or a closing reason - nothing
-    the hub could read, and it is no hint (`SPEC_HINTS` stays content-free)."""
+    at most a fragment of a record sealed between the two devices, a count of credit, a closing reason, the
+    address and ticket of the relay or the totals of an ended stream (ADR-4674) - nothing of the content the hub could
+    read, and it is no hint (`SPEC_HINTS` stays content-free)."""
     allowed = {"type", "placement", "phase", "role", "data", "more", "n", "reason"}
+    allowed |= {"url", "ticket", "seconds", "bytes"}
     definition = defs(contracts, "ws/device/objects.json")[frame.replace(".", "_")]
     assert set(definition["properties"]) <= allowed, frame
     assert definition["additionalProperties"] is False

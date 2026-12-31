@@ -6,11 +6,11 @@ device failure's, a local session is never watched."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -23,6 +23,7 @@ from agent_hub.scheduler import health
 from agent_hub.scheduler.reschedule import reschedule
 from agent_hub.sessions import prompts, recovery, rows
 from agent_hub.sessions.effects import Effects
+from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
@@ -71,15 +72,16 @@ def placed_on(desk: Desk, session: str) -> Any:
     return desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
 
 
-def waiting_with_a_prompt(desk: Desk, state: str) -> tuple[str, str, str]:
+def waiting_with_a_prompt(desk: Desk, state: str, *, waited: float = 1) -> tuple[str, str, str]:
     """A task whose main session waits (`idle`, or `suspended` by the idle timer) and holds a follow-up prompt the
-    device never delivered; `(task, session, prompt)`."""
+    device never delivered, which came after `waited` seconds; `(task, session, prompt)`."""
     task, first = desk.started()
     device = placed_on(desk, first)
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
     if state == "suspended":
         desk.transition(first, "suspended", device=device)
-    desk.hub.clock.advance(1)
+    desk.hub.clock.advance(waited)
+    keep_online(desk)
     follow = desk.prompt_event(desk.scene.writer, task)
     assert desk.prompt(desk.scene.writer, task, follow).json()["session_id"] == first
     return task, first, str(follow["header"]["id"])
@@ -142,7 +144,7 @@ def test_a_session_that_moved_on_since_the_evidence_was_read_is_left_to_the_next
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`handle` reads its evidence before the locks: when the locked row shows another state by then, it ends
-    nothing; a session without a device has no evidence at all."""
+    nothing; an unknown session has no evidence at all."""
     started, first = desk.started()
     device = placed_on(desk, first)
     task = UUID(started)
@@ -255,10 +257,8 @@ def test_a_quota_paused_session_held_by_its_order_or_by_credit_is_left(
     assert desk.session(by_order)["state"] == "suspended"
 
 
-def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
-    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
-    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
-    a stalled delivery like any other."""
+def at_its_terminal(desk: Desk) -> tuple[str, str]:
+    """A task whose main session started without a first prompt and waits at its terminal; `(task, session)`."""
     writer = desk.scene.writer
     task = new_id()
     meta = desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)
@@ -270,6 +270,15 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     desk.walk(
         session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
     )
+    return str(task), str(session)
+
+
+def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Desk) -> None:
+    """KONZEPT E-56: a main session started without a first prompt (`start`, the window) waits in `prompt_delivering`
+    for the person as long as it takes; once a prompt of the queue is routed to it and is not delivered in time, it is
+    a stalled delivery like any other."""
+    writer = desk.scene.writer
+    task, session = at_its_terminal(desk)
     desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + 1)
     keep_online(desk)
     assert run(desk) == 0
@@ -501,9 +510,11 @@ def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> 
 def heartbeat_names(desk: Desk, session: str, state: str) -> None:
     """The newest heartbeat of the session's device names it in `state`; it does not pass the device's outbox."""
     desk.execute(
-        "UPDATE hub.device_presence SET reported_states = jsonb_build_object(%s::text, %s::text) WHERE device_id = %s",
+        "UPDATE hub.device_presence SET reported_states ="
+        " jsonb_build_object(%s::text, jsonb_build_array(%s::text, %s::float8)) WHERE device_id = %s",
         session,
         state,
+        desk.hub.clock().timestamp(),
         desk.session(session)["device_id"],
     )
 
@@ -540,7 +551,7 @@ def test_a_start_that_moved_on_is_held_back_up_to_the_bound(desk: Desk) -> None:
     them, but not without a limit - an outbox that never empties again keeps no start that does not work."""
     task, first = desk.started()
     desk.transition(first, "vm_assigning")
-    desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_assigning"] + watchdog.LAG_CAP_SECONDS - 1)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["vm_assigning"] + watchdog.HELD_SECONDS - 1)
     keep_online(desk)
     heartbeat_names(desk, first, "agent_starting")
     assert run(desk) == 0
@@ -589,6 +600,257 @@ def test_an_undelivered_prompt_is_judged_only_as_far_as_the_reports_reach(desk: 
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
+def named_at_work(desk: Desk, session: str, seconds_ago: float) -> None:
+    """A heartbeat named the session `working` so long ago, by the hub's clock."""
+    desk.execute(
+        "UPDATE hub.device_presence SET worked_at = jsonb_build_object(%s::text, %s::float8) WHERE device_id = %s",
+        session,
+        desk.hub.clock().timestamp() - seconds_ago,
+        desk.session(session)["device_id"],
+    )
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended"])
+def test_a_short_turn_behind_late_reports_does_not_end_the_session(desk: Desk, state: str) -> None:
+    """The session took the prompt, worked and waits again, and no report of it arrived; the last one the hub holds was
+    on time, so no delay is measured. A heartbeat named it `working` meanwhile: its prompt is not carried out twice."""
+    task, first, _follow = waiting_with_a_prompt(desk, state)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, state)
+    named_at_work(desk, first, 100)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert [row[0] for row in mains(desk, task)] == [first]
+    desk.hub.clock.advance(watchdog.HELD_SECONDS)  # the reports never came: not without a limit
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_the_heartbeat_of_an_earlier_turn_does_not_hold_a_lost_prompt_back(desk: Desk) -> None:
+    """The session worked before the prompt came; the prompt was lost and goes to a new session at the limit."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    named_at_work(desk, first, watchdog.PROMPT_SECONDS + 60)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_prompt_behind() -> None:
+    since = datetime(2026, 12, 31, tzinfo=UTC)
+    margin, second = timedelta(seconds=watchdog.ON_TIME_SECONDS), timedelta(seconds=1)
+    lag, held = timedelta(seconds=200), timedelta(seconds=watchdog.HELD_SECONDS)
+    waited = since + timedelta(seconds=30)
+
+    def behind(worked: datetime | None, prompt: datetime | None) -> timedelta:
+        return watchdog.Judged(since, behind=lag, worked=worked).prompt_behind(prompt)
+
+    assert behind(None, waited) == lag  # no heartbeat named it at work
+    assert behind(waited + second, None) == lag  # it holds no prompt
+    assert behind(waited, waited) == lag
+    assert behind(waited + second, waited) == held  # long after the last turn: no margin (Review 2 of #4613)
+    # the prompt came right after the last turn ended: a heartbeat may still cross the report of that end
+    assert behind(since + margin, since + second) == lag
+    assert behind(since + margin + second, since + second) == held
+    # the prompt came during the last turn the hub knows, and a heartbeat crossed the report of its end
+    assert behind(since + margin, since - margin) == lag
+    assert behind(since + margin + second, since - margin) == held
+    # the report of that end was late itself: its device's time counts, at the hub's time at the latest
+    prompt, worked = since - timedelta(minutes=13), since - timedelta(minutes=11)
+    late = watchdog.Judged(since, behind=lag, worked=worked, ended=since - timedelta(minutes=38))
+    assert late.prompt_behind(prompt) == held
+    assert replace(late, ended=worked).prompt_behind(prompt) == lag
+    assert replace(late, ended=since + held, worked=since + margin + second).prompt_behind(prompt) == held
+
+
+def test_a_turn_before_the_late_report_of_the_last_one_does_not_end_the_session(desk: Desk) -> None:
+    """Review 1 of #4613: the last turn ended, the next one took the prompt and ended too, and only then the report of
+    the first end arrived. By the hub's time of that report the second turn lay before the wait, and its prompt was
+    carried out twice."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    ended = desk.hub.clock() - timedelta(minutes=25)
+    desk.hub.clock.advance(780)
+    desk.transition(first, "suspended", device=placed_on(desk, first), at=ended)
+    heartbeat_names(desk, first, "suspended")
+    named_at_work(desk, first, 660)  # two minutes after the prompt came
+    # past the limit and the measured delay of its report (`LAG_CAP_SECONDS` at most)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS + watchdog.LAG_CAP_SECONDS + 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert [row[0] for row in mains(desk, task)] == [first]
+    desk.hub.clock.advance(watchdog.HELD_SECONDS)  # not without a limit
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_start_its_device_names_further_on_is_not_placed_again_for_reports_38_minutes_late(desk: Desk) -> None:
+    """The delay measured on 2026-12-30: the hub still reads `requested`, the device names the session past its first
+    turn. Not even the short limit of a start without a VM ends it while the reports may still come."""
+    task, first = desk.started()
+    desk.hub.clock.advance(2280)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    with desk.hub.pool.connection() as connection:
+        now, device = desk.hub.clock(), UUID(str(desk.session(first)["device_id"]))
+        judgment = watchdog.judged(connection, UUID(first), device, "requested", now - timedelta(seconds=2280), now=now)
+    assert not watchdog.unplaced("requested", judgment.since, now)
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+
+
+def beats(desk: Desk, session: str, states: dict[str, str]) -> None:
+    """One frame of a heartbeat of the session's device, as its live channel stores it."""
+    device = UUID(str(desk.session(session)["device_id"]))
+    # a heartbeat counts only for a device bound to its organization, as an enrollment stores it
+    desk.execute("UPDATE hub.device SET owner_org = %s WHERE id = %s", desk.org, device)
+    [(instance, connected_at, capacity)] = desk.rows(
+        "SELECT p.hub_instance, p.connected_at, d.capacity FROM hub.device_presence p"
+        " JOIN hub.device d ON d.id = p.device_id WHERE p.device_id = %s",
+        device,
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        beat = presence.heartbeat(
+            connection,
+            device,
+            instance=instance,
+            connected_at=connected_at,
+            now=desk.hub.clock(),
+            capacity=capacity,
+            states=states,
+        )
+    assert beat.current
+
+
+def test_a_split_heartbeat_does_not_hide_that_a_start_moved_on(desk: Desk) -> None:
+    """Review 2 of #4613: the frame with the sessions names a start past its first turn, the last frame names VMs only,
+    and the reports are 38 minutes late. The start is not placed again, and its prompt is not carried out twice."""
+    task, first = desk.started()
+    desk.hub.clock.advance(2280)
+    keep_online(desk)
+    beats(desk, first, {first: "idle"})
+    beats(desk, first, {})
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    assert [row[0] for row in mains(desk, task)] == [first]
+    # its device names it no more: judged by the other rules again
+    desk.hub.clock.advance(presence.NAMED_KEPT_SECONDS)
+    keep_online(desk)
+    beats(desk, first, {})
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_pass_between_the_first_frames_of_a_connection_ends_no_session(desk: Desk) -> None:
+    """Review 2 of #4613: a device came back after a gap, and its first frame named only a part of its sessions. A pass
+    before the next frame ended a session at work that this one would have named."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
+    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    beats(desk, first, {new_id(): "working"})
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    beats(desk, first, {first: "working"})
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+    # no frame ever names it: the connection holds it back `HEARD_SECONDS` only
+    desk.execute("UPDATE hub.device_presence SET reported_states = NULL, worked_at = NULL")
+    desk.hub.clock.advance(watchdog.HEARD_SECONDS)
+    keep_online(desk)
+    beats(desk, first, {})
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_turn_right_after_its_prompt_is_seen(desk: Desk) -> None:
+    """Review 2 of #4613: a session idle for long took a prompt, a heartbeat named it at work 5 s later, and the turn
+    ended before the next heartbeat. The margin for the end of the last turn hid it, and the prompt ran again."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle", waited=3600)
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    named_at_work(desk, first, watchdog.PROMPT_SECONDS - 5)
+    assert run(desk) == 0
+    assert [row[0] for row in mains(desk, task)] == [first]
+
+
+def test_a_device_that_reconnected_is_not_judged_before_its_first_heartbeat(desk: Desk) -> None:
+    """Review 2 of #4603: a connect clears what the last heartbeat named, so a session that worked on its prompt looked
+    idle until the first heartbeat of the new connection."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    connected = "UPDATE hub.device_presence SET connected_at = %s, reported_states = NULL WHERE device_id = %s"
+    desk.execute(connected, desk.hub.clock(), desk.session(first)["device_id"])
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    heartbeat_names(desk, first, "idle")  # it waits, and its prompt was lost
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+@pytest.mark.parametrize("named", ["working", "prompt_delivering"])
+def test_a_heartbeat_that_comes_while_the_end_is_prepared_still_counts(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, named: str
+) -> None:
+    """Review 2 of #4603: `handle` reads its evidence before the locks, and a heartbeat changes neither the session's
+    row nor its transitions. What it names is read again with the locked row: the session is left to the next pass."""
+    task, first, _follow = waiting_with_a_prompt(desk, "idle")
+    desk.hub.clock.advance(watchdog.PROMPT_SECONDS)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    read = watchdog._evidence
+
+    def beats(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        heartbeat_names(desk, first, named)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", beats)
+    assert run(desk) == 0
+    assert mains(desk, task) == [(first, "idle", None, None)]
+    monkeypatch.setattr(watchdog, "_evidence", read)
+    heartbeat_names(desk, first, "idle")
+    assert run(desk) == 1
+
+
+def test_a_prompt_at_a_terminal_gets_the_whole_later_limit_from_its_arrival(desk: Desk) -> None:
+    """Review 2 of #4603: a session waited 40 min at its terminal, then a prompt came and the runner finished it behind
+    late reports. The later limit counted from the start of the wait and was over before the delivery began."""
+    since = datetime(2026, 12, 31, tzinfo=UTC)
+    held, waited = timedelta(seconds=watchdog.HELD_SECONDS), since + timedelta(minutes=70)
+    late = watchdog.Judged(since + held, held=held)
+    assert late.delivering(late.since, waited) == waited + held
+    assert late.delivering(late.since, None) == since + held
+    assert late.delivering(late.since, since - timedelta(minutes=1)) == since + held  # its own first prompt
+    assert watchdog.Judged(since).delivering(since, waited) == waited
+
+    task, first = at_its_terminal(desk)
+    desk.hub.clock.advance(2400)
+    assert desk.prompt(desk.scene.writer, task).json()["session_id"] == first
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["prompt_delivering"] + watchdog.HELD_SECONDS - 1)
+    keep_online(desk)
+    heartbeat_names(desk, first, "idle")
+    assert run(desk) == 0
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(task), UUID(first), desk.hub.clock(), Effects())
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
 def test_what_the_heartbeat_names_does_not_hold_a_stop_back(desk: Desk) -> None:
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "stopping")
@@ -625,24 +887,46 @@ def test_the_watchdog_does_not_wait_for_a_held_audit_lock(desk: Desk) -> None:
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")
 
 
-def test_a_session_whose_lock_is_held_does_not_hold_the_others_up(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A later lock of the transaction is bounded as well: the session is passed over and the pass goes on."""
+BUSY_LOCK = 4_613_000_001
+"""A lock no code of the hub takes: another transaction of the test holds it."""
+
+
+def test_a_session_whose_lock_is_held_does_not_hold_the_others_up(
+    desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later lock of the transaction is bounded as well (`brief_audit_lock`). The end of the first session is written
+    already when the lock it needs next is really held by another transaction: the wait ends by itself, everything
+    written is rolled back, no hint goes out for it, and the pass goes on with the next session. Once the lock is free
+    the next pass ends the first one too."""
     started = [desk.started() for _ in range(2)]
     for _task, session in started:
         desk.transition(session, "agent_starting", device=placed_on(desk, session))
     desk.hub.clock.advance(watchdog.MAX_SECONDS["agent_starting"])
     keep_online(desk)
-    held, locked = started[0][1], watchdog._locked
+    published.clear()
+    (held_task, held), (other_task, other) = started
+    start = recovery.start
+    written: list[Any] = []
 
-    def busy(connection: Any, task_id: UUID, session_id: UUID) -> Any:
+    def busy(connection: Any, task: Any, session_id: UUID, *args: Any, **options: Any) -> Any:
+        found = start(connection, task, session_id, *args, **options)
         if str(session_id) == held:
-            raise psycopg.errors.LockNotAvailable
-        return locked(connection, task_id, session_id)
+            written.append(connection.execute("SELECT state FROM hub.session WHERE id = %s", (session_id,)).fetchone())
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (BUSY_LOCK,))
+        return found
 
-    monkeypatch.setattr(watchdog, "_locked", busy)
+    monkeypatch.setattr(recovery, "start", busy)
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (BUSY_LOCK,))
+        assert run(desk) == 1
+    assert written == [("failed",)]  # the wait began after the write
+    assert mains(desk, held_task) == [(held, "agent_starting", None, None)]
+    assert len(audit_rows(desk, "session.failed")) == 1  # the other session's alone
+    assert mains(desk, other_task)[0][1:3] == ("failed", "stalled")
+    assert reconciled(published) == [desk.session(other)["device_id"]]
+    keep_online(desk)
     assert run(desk) == 1
-    assert desk.session(held)["state"] == "agent_starting"
-    assert mains(desk, started[1][0])[0][1:3] == ("failed", "stalled")
+    assert mains(desk, held_task)[0][1:3] == ("failed", "stalled")
 
 
 def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_nothing(desk: Desk) -> None:
@@ -657,6 +941,39 @@ def test_an_operation_before_the_state_began_or_of_a_stopping_session_proves_not
         since = now - timedelta(seconds=30)
         assert watchdog.worked_since(connection, UUID(first), "stopping", since, now) == since
         assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
+    requests_an_operation(desk, first)  # a recent one: it would move a state of the start chain or a resume
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.worked_since(connection, UUID(first), "resuming", since, now) == now
+        assert watchdog.worked_since(connection, UUID(first), "stopping", since, now) == since
+        assert watchdog.worked_since(connection, UUID(first), "idle", since, now) == since
+    assert watchdog.proved_at("resuming", since, now, now) == now
+    assert watchdog.proved_at("stopping", since, now, now) == watchdog.proved_at("idle", since, now, now) == since
+    assert watchdog.proved_at("resuming", since, None, now) == since
+    assert watchdog.proved_at("resuming", since, since, now) == since
+
+
+def test_an_operation_registered_while_the_end_is_prepared_still_counts(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`handle` reads its evidence before the locks. An operation the session registers after that and before the
+    locks is seen with the locked row: the session works and is not ended."""
+    started, first = desk.started()
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    read = watchdog._evidence
+
+    def works(connection: Any, session_id: UUID, now: Any) -> Any:
+        found = read(connection, session_id, now)
+        requests_an_operation(desk, first)
+        return found
+
+    monkeypatch.setattr(watchdog, "_evidence", works)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert not watchdog.handle(connection, UUID(started), UUID(first), desk.hub.clock(), Effects())
+    assert desk.session(first)["state"] == "requested"
+    monkeypatch.setattr(watchdog, "_evidence", read)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["requested"])
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        assert watchdog.handle(connection, UUID(started), UUID(first), desk.hub.clock(), Effects())
 
 
 def test_an_operation_of_a_clock_ahead_counts_at_the_hubs_time_at_the_latest(desk: Desk) -> None:
@@ -943,6 +1260,26 @@ def test_the_guard_of_an_older_runner_ends_after_3600_s(desk: Desk) -> None:
     assert mains(desk, task)[0][1] == "resuming"
     _runs_until(desk, task, first, 300)  # 3600 s after the resume began, the runs still `ok`
     assert desk.hub.clock() >= since + timedelta(seconds=watchdog.GUARD_FACTOR * limit)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_an_operation_moves_the_limit_of_a_resume_but_never_the_bound_of_the_guard(desk: Desk) -> None:
+    """Review 2 of #4583: an operation of the session moved the moment its resume is judged from, and the guard of an
+    older runner counted its 3600 s from that moment too, so every operation renewed it. The guard counts from the
+    real beginning of the resume: once the limit after the last operation is over, the session is ended although its
+    runs still report `ok`."""
+    limit = watchdog.MAX_SECONDS["resuming"]
+    task, first, since = _resuming_monitor(desk, None)
+    _runs_until(desk, task, first, watchdog.GUARD_FACTOR * limit - 300)
+    requests_an_operation(desk, first)  # 3300 s after the resume began
+    _runs_until(desk, task, first, limit - 300)
+    keep_online(desk)
+    assert run(desk) == 0  # the guard is over, but the session worked 900 s ago
+    assert mains(desk, task)[0][1] == "resuming"
+    _runs_until(desk, task, first, 300)  # the limit after its last operation, the runs still `ok`
+    assert desk.hub.clock() < since + timedelta(seconds=2 * watchdog.GUARD_FACTOR * limit - 300)
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")

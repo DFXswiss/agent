@@ -254,9 +254,9 @@ def test_a_heartbeat_stores_the_states_it_names(hub: HubHarness, live: LiveHub) 
         return row and row[0]
 
     client.heartbeat(sessions=[{"session_id": session, "state": "working"}])
-    assert wait_for(lambda: named() == {session: "working"})
-    client.heartbeat()
-    assert wait_for(lambda: named() == {})
+    assert wait_for(lambda: {key: value[0] for key, value in (named() or {}).items()} == {session: "working"})
+    client.heartbeat(sessions=[{"session_id": session, "state": "idle"}])
+    assert wait_for(lambda: {key: value[0] for key, value in named().items()} == {session: "idle"})
 
 
 def test_hint_overflow_leaves_one_reconcile(hub: HubHarness, live: LiveHub) -> None:

@@ -7,12 +7,14 @@ from __future__ import annotations
 
 import base64
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 
 from agent_hub.dfx_app import results
+from agent_hub.dfx_app.pending import Pending
+from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import writer
 from agent_hub.pulls import lists
 
@@ -55,10 +57,15 @@ class GitHub:
     refused: dict[str, int] = field(default_factory=dict)
     writes: list[str] = field(default_factory=list)
     asked: list[str] = field(default_factory=list)
-    kept: str | None = None
+    own: str | None = None
+    text: str = ""
     seen: results.Seen = field(default_factory=lambda: results.Seen(CORE))
+    org: str = ""
+    pending: Pending = field(init=False)
+    """The hub's record of open refreshes: what `keep` took, or that of a test's database."""
 
     def __post_init__(self) -> None:
+        self.pending = lambda _org, _repo, commit, _number: commit == self.own
         self.develop(self.files)
 
     def develop(self, files: Files) -> str:
@@ -67,13 +74,29 @@ class GitHub:
         self.refs["develop"] = self._commit(files, (head,) if head else (), "develop")
         return self.refs["develop"]
 
-    def repository(self, _org: str, name: str) -> writer.Repository:
+    def repository(self, org: str, name: str) -> writer.Repository:
+        self.org = org
         self.seen = results.Seen(CORE)  # each has a client of its own
         return writer.Repository(self, name)
 
-    def keep(self, commit: str) -> None:
+    def keep(self, commit: str, text: str) -> None:
         """What the hub keeps of a pass, for the tests without its database."""
-        self.kept = commit
+        self.own, self.text = commit, text
+
+    def record(self, commit: str, keep: Callable[[str], None]) -> None:
+        assert self.seen.made(commit), commit
+        keep(commit)
+
+    def recover(self, commit: str, number: int) -> None:
+        """As `provider.ScopedClient.recover`, with the record of the test (`pending`)."""
+        self.seen.begins()
+        recovery = results.Recovery(commit, number)
+        self._check_pending(recovery)
+        self.seen.recovers(recovery)
+
+    def _check_pending(self, recovery: results.Recovery) -> None:
+        if not self.pending(self.org, CORE, recovery.commit, recovery.number):
+            raise DfxAppError("recovery_refused")
 
     def branch(self) -> Commit:
         return self.commits[self.refs[results.BRANCH]]
@@ -97,18 +120,24 @@ class GitHub:
     ) -> Any:
         rest = path.removeprefix(f"/repos/{CORE}/")
         step = f"{method} {rest}"
+        recovery = None if method == "GET" else self.seen.taken()
+        if recovery is not None:  # as `provider.ScopedClient.request`, before anything is sent
+            assert recovery.fits(method, rest, json), (step, json)
+            self._check_pending(recovery)
         self.asked.append(step)
         if step in self.refused:
             return SimpleNamespace(status=self.refused.pop(step), data={"message": "refused"})
+        assert method == "GET" or recovery is not None or self.seen.allowed(method, rest, json), (step, json)
         answer = self._answer(method, rest, step, json, dict(params or {}))
         self.seen.took(method, rest, answer.status, answer.data)
+        if recovery is not None:
+            self.seen.recovers(recovery.after(answer.status, answer.data))
         return answer
 
     def _answer(self, method: str, rest: str, step: str, json: Any, params: dict[str, Any]) -> Any:
         if method == "GET":
             return self._read(rest, params)
         assert any(verb == method and pattern.fullmatch(rest) for verb, pattern in results.WRITES), step
-        assert self.seen.allowed(method, rest, json), (step, json)
         self.writes.append(step)
         return self._write(method, rest, json)
 

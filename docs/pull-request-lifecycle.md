@@ -94,11 +94,8 @@ A heavy test run of a pull request starts only when every light check of its cur
 Where the reviews are comments, the gate `ci after review 1` requires the label `ci` on a draft, reuses matching dispatches for the exact branch and current head, and dispatches only the missing light checks.
 A new feature branch commit cancels older runs subject to the exceptions in ADR-902.
 A new head of `develop` cancels the light runs of its older heads in the same way.
-The heavy suites run only on an explicit manual start (`workflow_dispatch` or the platform command `/agent-ci run <head sha> [<check> ...]`).
-The one exception is the platform CI controller on the head of the release pull request `staging` -> `main` of a repository whose controller entry names `release=staging>main` ([ADR-1929](platform/adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)).
-While that pull request is no draft or carries the label `ci`, the controller starts every heavy check of `.agent/ci.json` there by itself, once per head.
-No heavy check runs again by itself, also not one that a restart of the runner cut.
-The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there, and the entry of this repository never names `release=staging>main` ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
+No heavy check runs in the platform's CI, on no head and on no order ([ADR-4552](platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs, which run outside it.
+The newest head of `staging` is no exception: no push and no release gate starts a heavy suite there ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
 What the releases need instead says ["What a pull request tests and measures"](https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures); how this repository starts and checks it stands in [CONTRIBUTING.md](../CONTRIBUTING.md).
 Where the reviews are comments, the label `ci` is set only once Review 1 of the head ended without a defect, right before its comment, and never earlier ([the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md)).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -306,7 +303,8 @@ Leaving draft is **Ready for review**, not pull-request completion.
 The workflow for a head that only refreshes screenshot baselines after both reviews passed ([ADR-1525](platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md), [a38.md](a38.md#visual-review-of-screenshot-baselines)):
 
 1. Both code reviews of the reviewed head are clean: a Review 1 and a Review 2 comment with `defects` 0 that name it; without both nothing is carried.
-2. The new baselines come from the repository's own baseline workflow on the pull request's branch, in a commit that changes nothing else (in `DFXswiss/app` `visual-update.yml`, started with `github.workflow_dispatch` where its contract lists it, else by a person).
+2. The new baselines come from the repository's own render script, run outside the CI (in `DFXswiss/app` `node scripts/visual/render.mjs`).
+   A session runs it with `test.run`, brings the images back with `workvm_sync` and the direction `from_run`, and commits them on the pull request's branch in a commit that changes nothing else.
 3. A review session that did not author the change fetches the branch (`github.bundle`) and runs `agent a38 visual-record --repo <clone> --repository <owner/name> --reviewed <reviewed head> --head <new head> --images <dir>`.
    The command reads git alone, refuses a range the gates would not carry (exit 2 with the reason: code, Markdown or configuration beside the baselines, a mode, symlink or executable bit, a file that is no whole PNG, a head that does not contain the reviewed head), and writes the image of each changed baseline at both heads into `<dir>`.
 4. The reviewer looks at every image pair; no build and no test suite runs for it.

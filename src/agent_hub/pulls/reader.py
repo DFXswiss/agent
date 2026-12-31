@@ -169,6 +169,15 @@ def _listed(repo: store.Repo, files: Any) -> dict[str, str]:
     return branches
 
 
+def _default_branch(repo: store.Repo, page: Page) -> str | None:
+    """The default branch a first page names, also where GitHub failed on its tip, or the stored one where GitHub
+    failed on the branch and gave no name (`Page.default_read` false; Review 2 of #4558, point 3; Review 1 of #4589):
+    an error never writes NULL over the branch the hub knows."""
+    if page.default_read or page.default_branch is not None:
+        return page.default_branch
+    return repo.default_branch
+
+
 def _production(files: Any) -> dict[int, str]:
     """The values of production beside the list files that can have them, by the place of the file."""
     return {index: spec.production for index, spec in enumerate(files) if spec.production is not None}
@@ -432,6 +441,7 @@ class Reader:
         cursor: str | None = None
         counting_base: str | None = None
         changed = False
+        outdated: frozenset[int] = frozenset()
         known: dict[str, str | None] = {}
 
         def models(base: str) -> str | None:
@@ -468,11 +478,14 @@ class Reader:
             page = self._parsed(context, repo, answer, now, ask=ask, page=asked)
             if first:
                 answers = await self._answers(context, repo, page, now, ask=ask, compared=bool(bases))
-                changed = self._write_first(context, repo, page, now, ask=ask, answers=answers) or changed
-                counting_base = derive.counting_base(repo.branches, page.default_branch)
+                changed, outdated = self._write_first(context, repo, page, now, ask=ask, answers=answers)
+                counting_base = derive.counting_base(repo.branches, _default_branch(repo, page))
             for listed in page.pulls:
                 seen.add(listed.number)
-                if _differs(stored.get(listed.number), listed, counting_base, models, records=records):
+                # `stored` was read before the first page moved a base (`outdated`), so it does not show that by itself
+                if listed.number in outdated or _differs(
+                    stored.get(listed.number), listed, counting_base, models, records=records
+                ):
                     queued.add(Key.pull(repo.id, listed.number))
                     self.queue.enqueue(Key.pull(repo.id, listed.number), "reconcile")
             if page.cursor is None:
@@ -578,12 +591,14 @@ class Reader:
         answers: Mapping[str, bool | None],
         decide: bool = True,
         confirm: bool = True,
+        default: bool = True,
     ) -> bool:
         """Keep what the first page proved of the default branch's ancestry for `ask` (`heads.answered`), in a
         transaction of its own before anything that can fail after it: the kept tip, the GitHub ID and the branch stay
         whatever fails later, and a stale `github_id` beside a newer `ancestry_github_id` counts no answer
         (`hub.core_default_since`). `now` is the hub's time before the read asked GitHub. Without `confirm` only a
-        break is kept (`_partial`). With `decide` auto-merge decides the repository again after the commit when the read
+        break is kept (`_partial`), without `default` only one of the GitHub ID (`graphql.Chain.default_read`). With
+        `decide` auto-merge decides the repository again after the commit when the read
         confirmed the chain (`heads.decide_again`); whether it did is the answer."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
@@ -599,6 +614,7 @@ class Reader:
                 began=now,
                 now=context.clock(),
                 confirm=confirm,
+                default=default and page.default_read,
             )
         if began and decide:
             heads.decide_again(repo.id)
@@ -610,11 +626,22 @@ class Reader:
         """A first page GitHub answered in part, whose rest does not parse (a null pull request node beside an error):
         what it proves against the chain - another GitHub ID or default branch, none, or the kept tip outside the tip
         it names - is kept before the failure is raised, as for a hold of the REST compares (`_chain` without
-        `confirm`; follow-up of #4526, point S5). Nothing is kept where GitHub names an error of those parts or of no
-        part, or they do not parse themselves (`parse_chain`)."""
+        `confirm`; follow-up of #4526, point S5). Where GitHub names an error of the default branch, of a comparison or
+        of no part, only another GitHub ID is kept as a break (`parse_chain`, follow-up of #4558); nothing is kept where
+        the ID itself failed or does not parse."""
         chain = parse_chain(answer, bases)
         if chain is not None:
-            self._chain(context, repo, now, ask=ask, page=chain, answers=chain.compared, decide=False, confirm=False)
+            self._chain(
+                context,
+                repo,
+                now,
+                ask=ask,
+                page=chain,
+                answers=chain.compared,
+                decide=False,
+                confirm=False,
+                default=chain.default_read,
+            )
 
     def _write_first(
         self,
@@ -625,9 +652,11 @@ class Reader:
         *,
         ask: Any,
         answers: Mapping[str, bool | None],
-    ) -> bool:
+    ) -> tuple[bool, frozenset[int]]:
         """Write the repository and its listed branches from the first page, and first GitHub's answers of the default
-        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub."""
+        branch's ancestry for `ask` (`heads.answered`); `now` is the hub's time before the read asked GitHub. Whether
+        an answer changed, and the open pull requests into a branch found at another head (`store.write_branch`),
+        which this reconciliation reads again."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
         if page.guard is not None:
@@ -639,13 +668,15 @@ class Reader:
                 repo,
                 github_id=page.github_id,
                 private=page.private,
-                default_branch=page.default_branch,
+                default_branch=_default_branch(repo, page),
                 open_issues=int(page.open_issues or 0),
                 one_review_authors=page.guard,
                 now=now,
             )
+            outdated: frozenset[int] = frozenset()
             for branch in page.branches:
-                changed = store.write_branch(connection, repo, branch, now) or changed
+                wrote, moved = store.write_branch(connection, repo, branch, now, written=context.clock())
+                changed, outdated = wrote or changed, outdated | moved
             files = lists.specs(repo.full_name, repo.branches)
             unnamed = _production(files).keys() - page.production.keys()  # GitHub failed on their values of production
             objects = {
@@ -662,7 +693,7 @@ class Reader:
             if file not in named:
                 LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        return changed or seen
+        return changed or seen, outdated
 
     async def _read_lists(self, context: Any, repos: list[store.Repo], changed: set[UUID]) -> None:
         """Read the changed lists of each repository `lists.reserve` lets the hub ask for, at most every `LISTS_SECONDS`
@@ -842,15 +873,17 @@ def _differs(
     a read writes neither for it (`store.write_pull`), so it would order a read in every reconciliation; and the model
     is compared only for a Review 2 record of the current head (`_review2_of_model`). In both states review columns
     that rest on the source the switch does not count (`Stored.stale_source`, `review_source.stale`) order a read.
-    The hub's own statuses alone never do: GitHub's rollup counts them and the stored CI does not, so the stored one is
-    compared together with them (`derive.with_own`); a CI an older hub counted from them alone is read once
+    The hub's own statuses and those a heavy check left (`agent_hub.pulls.leftovers`) alone never do: GitHub's rollup
+    counts them and the stored CI does not, so the stored one is compared together with them (`derive.with_own`); a CI
+    that counts them, of an older hub or of before the facts named the heavy check, is read once
     (`Stored.miscounted`)."""
     # `unmodelled`: a Review 2 row of the head was written before its model was read, read it once; `unflagged`: a
     # valid Review 2 of the head with defects whose `blocks_merge` no reader wrote yet - read once more, which writes it
     # (`store.Stored.unflagged`); both also when GitHub reports the pull request unchanged
     healing = not records and (stored is not None and (stored.unmodelled or stored.unflagged))
     # `stale_source`: review columns of the source the switch does not count (the activation, the way back), read and
-    # count again; `miscounted`: a CI that counts the hub's own statuses alone, as an older hub wrote it
+    # count again; `miscounted`: a CI that rests on entries the stored one leaves out, as an older hub wrote it or a
+    # write before the facts named a heavy check
     if stored is None or stored.state != "open" or healing or stored.stale_source or stored.miscounted:
         return True
     # the runs rest on another model of the policy than the current one: count them again under it
@@ -860,7 +893,7 @@ def _differs(
     derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
-    # GitHub's rollup counts the hub's own entries on the head, the stored CI does not (`derive.with_own`)
+    # GitHub's rollup counts the entries the stored CI leaves out (`Stored.own`, `derive.with_own`)
     ci = derive.with_own(stored.ci, stored.own)
     if (stored.updated_at, stored.head_sha, ci, stored.comments) != (
         listed.updated_at,

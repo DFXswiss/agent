@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads idle.session_s once at its start, so its idle sessions are not suspended sooner while other sessions wait for room"}

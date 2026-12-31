@@ -1,0 +1,30 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["head_id", "uuid"],
+    ["org_id", "uuid"],
+    ["name", "text"],
+    ["n", "integer"],
+    ["check_run_id", "bigint"],
+    ["phase", "text"],
+    ["said", "text"],
+    ["asked_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"],
+    ["failure", "text"]
+  ],
+  "plaintext_allowed": [
+    "failure",
+    "name",
+    "phase",
+    "said"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "hub migration 20261230184500_hub_ci_report: a check run of the hub's CI controller on a head it checks (ADR-4550); said is what GitHub shows there"
+    ],
+    "writer": [
+      "never deleted (E-66, migration 20261230184500_hub_ci_report)"
+    ]
+  }
+}

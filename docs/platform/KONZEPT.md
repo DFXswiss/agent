@@ -2212,6 +2212,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
   (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
   Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten.
+  Überholt seit 2026-12-30 (ADR-4554, unten): In der CI startet sie auch niemand von Hand.
   Das Label `CI`
   startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu.
   Ein Pull Request
@@ -2227,6 +2228,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
   sofort ab.
+  Der Start von Hand auf GitHub Actions ist seit 2026-12-30 entfallen (ADR-4554, unten).
   Ausnahme seit 2026-12-21 (ADR-1929, unten): auf dem Head des Release-Pull-Requests `staging` → `main` startet der CI-Controller die aufwendigen Plattform-Prüfungen selbst.
   Für `DFXswiss/agent` gilt diese Ausnahme seit 2026-12-24 nicht (ADR-2559, unten).
   Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
@@ -2252,6 +2254,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Review-1-Kommentar.
   Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
   sofort ab.
+  Seit 2026-12-30 läuft auf GitHub Actions keine aufwendige Suite mehr, auch nicht von Hand (ADR-4554, unten).
   Die eine Ausnahme für die Plattform-Prüfungen ist seit 2026-12-21 der Head des Release-Pull-Requests `staging` → `main` (ADR-1929, unten).
   Für `DFXswiss/agent` gilt sie nicht (ADR-2559, unten).
   Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
@@ -2301,7 +2304,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   protocol“) gilt für jedes Kern-Repository.
   Ein Feature-Pull-Request geht nach `develop`; die leichten Prüfungen nach
   dem Review-1-Kommentar seines Heads führen jeden leichten Test aus, den die Änderung berührt (Auswahl fail-closed);
-  ein berührter aufwendiger Test startet weiter nur von Hand.
+  ein berührter aufwendiger Test startet weiter nur von Hand (seit 2026-12-30 nur ausserhalb der CI, ADR-4554, unten).
   Der Release-Pull-Request `develop` → `staging` hat nur
   die leichten Prüfungen.
   Vor jedem Merge von `staging` → `main` sind auf genau seinem Head ein Release-Review und das Cloudflare-Security-Review bestanden.
@@ -2333,6 +2336,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
+- **Since 2026-12-30 [ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)** (the owner's decision of that day): the point above no longer applies.
+  The platform CI starts no heavy check in any repository, not on a release head and not on an order; the merge gate counts none, and the CI only checks the rows of the heavy runs.
+  Every sentence of this decision that has the platform command start a heavy check is replaced by this.
 - **Seit 2026-12-24 [ADR-2559](adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)** (Konzept des Owners vom selben Tag):
   In `DFXswiss/agent` startet nichts einen aufwendigen Test von selbst, und ein aufwendiger Lauf auf dem Release-Head entfällt.
   An seine Stelle treten die Ergebnisse in `docs/platform/test-results.csv`, die das Release-Gate vor `main` selbst liest; `develop` → `staging` wartet auf keines (Entscheid des Owners vom 2026-12-24).
@@ -2348,6 +2354,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Their rows follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there; it shows a result only once every due run has its row.
   The sentences above that put targeted runs before Review 1 hold for quick checks and light tests only.
   The whole rule stands in [`images/harness/topics/run-order.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md).
+- **Since 2026-12-30 [ADR-4554](adr/4554-no-workflow-runs-a-heavy-suite.md)** (owner order of the same day): no heavy suite runs as a workflow of the CI, neither by itself nor on an order, and no start of the hub runs one.
+  A check of the CI only judges the rows of the heavy runs.
+  The runs themselves happen in test VMs: the hub's measuring run and `python3 scripts/due_tests.py run`.
+  The sentences above that let a person start a heavy suite on GitHub Actions hold no more.
 
 <a id="e-60"></a>
 
@@ -3439,6 +3449,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geschärft durch [E-88](#e-88)** (2026-12-15): Für die Koordination entscheidet der Hub nicht nur, er führt sie auch selbst aus; das Gerät führt nur CI-Jobs, Sessions und VMs aus ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)).
   **Ausnahme des Owners vom 2026-12-21** ([ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), [E-59](#e-59)): Auf seine Anordnung „implement in the controller with tests“ startet der CI-Controller die aufwendigen Prüfungen des Release-Pull-Requests `staging` → `main` selbst.
   Diese Startregel gehört zu EE-02 der Bestandsaufnahme und wandert mit WP-20 an den Hub; sie ist keine Erlaubnis für weitere Regeln auf dem Gerät.
+  Since 2026-12-30 that exception is gone with its start rule ([ADR-4552](adr/4552-no-heavy-check-runs-in-the-ci.md)).
   **Geschärft durch [E-96](#e-96)** (2026-12-22): Was nach ADR-820 §3 physisch auf dem Gerät bleibt, liegt im Starter von Lima-VMs oder in einer VM, nie in einem weiteren Programm auf macOS ([ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md)).
 
 <a id="e-77"></a>
@@ -5210,6 +5221,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
+    [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
@@ -5279,7 +5291,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
     `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen mit dem Verzeichnis, in dem jede steht.
     Steht der Commit eines Laufs, dessen Pull Request noch fehlt, nach einem abgebrochenen Durchgang schon am Zweig, liest er auch diesen einen Commit.
-    Ist der offene Pull Request in Konflikt oder fehlt sein Text noch, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
+    Ist der offene Pull Request in Konflikt, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
+    Fehlt nur noch der Text zu einem Commit des Hubs, liest er nichts bei GitHub: Commit und Text hat der Hub behalten, Pull Request und Head synchronisiert.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
@@ -5650,6 +5663,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     entschieden am 2026-12-19 durch [E-92](#e-92): die Bindung wird nicht hingenommen, die Weitergabe kommt ohne Kopie am Hub (Lücken V2 und V6 von [ADR-1774](adr/1774-every-vm-is-self-contained-and-placed-independently.md)); V2 für `test.run`: [ADR-1776](adr/1776-placed-test-runs.md);
     für Arbeits-VM, Testlauf, Browser-VM, CI-Check und Kind-Session die Pakete ML-18, ML-19, ML-20 und ML-17 von [runner-host-inventory.md](runner-host-inventory.md), gleich nach ML-01 vor allen anderen (Schärfung von E-78 vom 2026-12-22),
     mit dem Arbeitsverzeichnis nach [ADR-2020](adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) D-2020-13 (Abschnitt „Placement of work on any device“, mit den Zahlen vom 2026-12-22);
+    die Daten zwischen zwei Geräten laufen seit [ADR-4674](adr/4674-data-between-two-devices-passes-a-process-of-its-own.md) (Entscheid des Auftraggebers vom 2026-12-31) über den Vermittler, einen eigenen Prozess des Hubs, statt durch den Hauptprozess;
     CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
     Arbeits-VM und Kind-Session nach gescheitertem Start auf einem anderen Gerät: ML-18 und ML-17; eine Session nach einem gescheiterten Fortsetzen, das der Runner selbst meldet, auf einem anderen Gerät: Paket noch nicht vergeben;
     Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)

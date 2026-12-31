@@ -467,15 +467,17 @@ def test_the_files_of_a_test_run_ask_no_machine(monkeypatch: pytest.MonkeyPatch,
         return {"direction": "from_run"}
 
     monkeypatch.setattr(runfiles, "bring", bring)
-    env, macs, workvms = FakeEnv(), FakeWorkVms(), SimpleNamespace(deps="deps")
-    calls = Calls(cast(WorkVms, workvms), None, cast(Any, macs), lambda: cast(Any, "kept"))
+    macs, workvms = FakeWorkVms(), SimpleNamespace(deps="deps")
+
+    def dispatcher() -> Calls:  # one per call: `answer_of` names the same pending call each time, taken only once
+        return Calls(cast(WorkVms, workvms), None, cast(Any, macs), lambda: cast(Any, "kept"))
+
     given = {"direction": "from_run", "path": "out", "run_id": "tr-0123456789ab"}
-    assert answer_of(calls, env, "workvm_sync", {**given, **target}) == {
+    assert answer_of(dispatcher(), FakeEnv(), "workvm_sync", {**given, **target}) == {
         "status": "ok",
         "result": {"direction": "from_run"},
     }
-    env = FakeEnv()
-    answer = answer_of(calls, env, "workvm_sync", {**given, **target, "direction": "to_vm"})
+    answer = answer_of(dispatcher(), FakeEnv(), "workvm_sync", {**given, **target, "direction": "to_vm"})
     assert answer["error"]["error"] == "params_invalid"
     assert [item[1] for item in asked] == ["kept", "kept"]
     assert asked[0][0] == "deps"

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner may still decide a planned restart between the moment a session start is scheduled and its turn, or right before an image build begins, which cuts that start or build off"}

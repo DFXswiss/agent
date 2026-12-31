@@ -24,6 +24,7 @@ from tests.platform.hub.cistart.support import (
     copies,
     device_end,
     device_open,
+    heavy_facts,
     listed,
     other_workgroup,
     release,
@@ -64,14 +65,14 @@ def _duplicate(checkpoints: Checkpoints) -> tuple[int, dict[str, object]]:
     return _refusal("duplicate", wg_id=str(checkpoints.scene.wg))
 
 
-def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Checkpoints) -> None:
+def test_a_writer_starts_the_named_checks_of_the_reviewed_head(checkpoints: Checkpoints) -> None:
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     reviewed(checkpoints, 41)
-    status, body = ask(checkpoints, writer, 41, checks=["e2e", "browser", "e2e"])
+    status, body = ask(checkpoints, writer, 41, checks=["static", "lint", "static"])
     assert status == 200, body
     assert (body["repo"], body["number"], body["head_sha"], body["state"]) == ("dfxswiss/agent", 41, HEAD, "open")
     assert (body["checks"], body["actor_id"], body["reason"], body["ended_at"]) == (
-        ["browser", "e2e"],
+        ["lint", "static"],
         writer.id,
         None,
         None,
@@ -82,6 +83,81 @@ def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Chec
     status, page = listed(checkpoints, checkpoints.scene.reader, 41)
     assert status == 200, page
     assert ([item["id"] for item in page["starts"]], page["cut"]) == ([body["id"]], False)
+
+
+@pytest.mark.parametrize("names", [{"checks": []}, {"checks": None}], ids=["empty", "null"])
+@pytest.mark.parametrize("kind", [{}, {"rerun": True}, {"past_review": True}], ids=["start", "rerun", "past-review"])
+def test_a_start_without_a_name_is_refused_and_stores_nothing(
+    checkpoints: Checkpoints, kind: dict[str, Any], names: dict[str, Any]
+) -> None:
+    """ADR-4552: a start without names once meant every heavy check, and none runs in the CI. The hub refuses it for a
+    writer and for an admin, on a head whose checks would start: no row, nothing for the controller, no audit row; the
+    same start with a name goes through. Red on the old state: an empty list was stored for a start."""
+    desk, scene = checkpoints.outbox.desk, checkpoints.scene
+    reviewed(checkpoints, 40)
+    for actor in (scene.writer, scene.admin):
+        status, body = ask(checkpoints, actor, 40, checked=False, **names, **kind)
+        assert (status, body["error"]) == (400, "request_invalid"), body
+    assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    assert audit_rows(desk, store.AUDIT) == []
+    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert ask(checkpoints, scene.admin, 40, **kind)[0] == 200
+
+
+@pytest.mark.parametrize("rerun", [False, True], ids=["start", "rerun"])
+def test_a_named_heavy_check_is_stored_and_the_controller_refuses_it(checkpoints: Checkpoints, rerun: bool) -> None:
+    """Without facts of the head the hub knows no kinds of checks: it hands a start that names a heavy one to the
+    controller as any other, whose end `unknown_check` (ADR-4552) the person reads, and nothing stays open for the
+    head."""
+    writer = checkpoints.scene.writer
+    reviewed(checkpoints, 39)
+    status, made = ask(checkpoints, writer, 39, checks=["coverage"], rerun=rerun)
+    assert (status, made["state"]) == (200, "open"), made
+    [handed] = device_open(checkpoints)[1]["reruns" if rerun else "starts"]
+    assert (handed["id"], handed["checks"]) == (made["id"], ["coverage"])
+    ended = {"state": "refused", "automatic": False}
+    assert device_end(checkpoints, made["id"], "refused", "unknown_check") == (200, ended)
+    [shown] = listed(checkpoints, writer, 39)[1]["starts"]
+    assert (shown["state"], shown["reason"]) == ("refused", "unknown_check")
+    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert ask(checkpoints, writer, 39)[0] == 200  # no duplicate: a light check starts at once
+
+
+@pytest.mark.parametrize("kind", [{}, {"rerun": True}, {"past_review": True}], ids=["start", "rerun", "past-review"])
+def test_the_hub_refuses_a_check_its_facts_name_heavy(checkpoints: Checkpoints, kind: dict[str, Any]) -> None:
+    """Review 2 of #4552: a controller from before ADR-4552 takes a start that names a heavy check, so the hub hands
+    none out that it knows to be heavy, also beside a light one and for an admin. Red on the old state: stored and
+    delivered."""
+    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin
+    reviewed(checkpoints, 38)
+    heavy_facts(checkpoints, 38)
+    for names in (["coverage"], ["coverage", "unit"]):
+        assert ask(checkpoints, admin, 38, checks=names, **kind) == _refusal("unknown_check")
+    assert desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
+    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert [(row[3]["event"], row[3]["reason"]) for row in audit_rows(desk, store.AUDIT)] == [
+        ("refused", "unknown_check")
+    ] * 2
+    assert ask(checkpoints, admin, 38, **kind)[0] == 200  # a light check starts as before
+
+
+def test_the_newest_facts_say_which_check_the_hub_refuses(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4599: the facts built after a push to the base name the heavy checks at its tip. A check it made
+    heavy is refused, and one it made light starts."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    reviewed(checkpoints, 36)
+    heavy_facts(checkpoints, 36)
+    built = "UPDATE hub.core_pull_facts SET facts = %s::jsonb WHERE repo_id = %s AND number = 36"
+    desk.execute(built, '{"heavy_checks": ["agent/coverage", "agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["unit"]) == _refusal("unknown_check")
+    desk.execute(built, '{"heavy_checks": ["agent/unit"]}', repo_id(checkpoints))
+    assert ask(checkpoints, writer, 36, checks=["coverage"])[0] == 200
+
+
+def test_facts_of_another_head_name_no_check_heavy(checkpoints: Checkpoints) -> None:
+    reviewed(checkpoints, 37)
+    heavy_facts(checkpoints, 37, head="e" * 40)
+    assert ask(checkpoints, checkpoints.scene.writer, 37, checks=["coverage"])[0] == 200
 
 
 def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: Checkpoints) -> None:
@@ -607,7 +683,7 @@ def test_a_rerun_is_a_duplicate_only_of_an_open_one_of_the_same_check(checkpoint
     assert ask(checkpoints, writer, 62, checks=["coverage", "flow"], rerun=True)[0] == 200
     assert ask(checkpoints, writer, 62, checks=["flow"], rerun=True) == _duplicate(checkpoints)
     assert ask(checkpoints, writer, 62, checks=["lint"], rerun=True)[0] == 200
-    assert ask(checkpoints, writer, 62)[0] == 200  # a start of the heavy checks beside open reruns
+    assert ask(checkpoints, writer, 62)[0] == 200  # a start beside open reruns
     assert ask(checkpoints, writer, 62) == _duplicate(checkpoints)
 
 
@@ -632,7 +708,7 @@ def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints
     assert ask(checkpoints, scene.reader, 63, checks=["flow"], rerun=True)[0] == 403
     session = session_client(checkpoints, scene.writer.id)
     assert ask(checkpoints, session, 63, checks=["flow"], rerun=True)[1]["error"] == "mode_needs_instruction"
-    assert ask(checkpoints, scene.writer, 63, checks=[], rerun=True)[1]["error"] == "request_invalid"
+    assert ask(checkpoints, scene.writer, 63, checked=False, checks=[], rerun=True)[1]["error"] == "request_invalid"
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
 
 
@@ -688,6 +764,6 @@ def test_the_starts_of_one_workgroup_keep_none_of_another_one_from_the_page(chec
     shared = cast(DeviceView, SimpleNamespace(assigned=lambda: wgs))
     hub = checkpoints.outbox.hub
     with hub.pool.connection() as connection:
-        page = store.open_starts(connection, shared, hub.clock())
+        page = store.open_starts(connection, shared, hub.clock)
     assert (len(page["reruns"]), page["cut"]) == (store.DEVICE_SHOWN, True)
     assert own["id"] in [item["id"] for item in page["reruns"]]

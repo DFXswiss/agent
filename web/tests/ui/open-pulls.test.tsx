@@ -501,6 +501,8 @@ describe('the page "Open pull requests"', () => {
       'Repositories in no figure yet, because the hub has not read them completely: 3.',
     );
     expect(screen.getByTestId('open-pulls.unreadable')).toHaveAttribute('data-total', '1');
+    // a member gets the number alone: no way to names the hub does not tell
+    expect(screen.queryByTestId('open-pulls.pending.link')).toBeNull();
     // it stands alone as well, and a hub from before the field says nothing
     more = { unreadable_total: 0, unreadable: null, pending_total: 2, pending: null };
     act(() => frames.pulls(t.store, { org_id: t.org }));
@@ -509,6 +511,42 @@ describe('the page "Open pull requests"', () => {
     more = {};
     act(() => frames.pulls(t.store, { org_id: t.org }));
     await waitFor(() => expect(screen.queryByTestId('open-pulls.pending')).toBeNull());
+  });
+
+  it('names to an admin each repository the hub has not read completely yet, with the reason', async () => {
+    // Review of #4518: the client dropped the hub's `pending`, so an admin got the number and no name
+    const t = await taskWorld();
+    const pending = [
+      { name: 'other-org/first', reason: 'not_read_yet' },
+      { name: 'other-org/broken', reason: 'read_failing' },
+      { name: 'other-org/held', reason: 'budget_pause' },
+      { name: 'other-org/later', reason: 'a_later_reason' },
+    ];
+    const unreadable = [{ name: 'other-org/old', reason: 'archived' }];
+    serveCounts(t, () => ({ ...COUNTS, unreadable_total: 1, unreadable, pending_total: 4, pending }));
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    const way = await screen.findByTestId('open-pulls.pending.link');
+    expect(way).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
+    expect(screen.getByTestId('open-pulls.pending')).toHaveAttribute('data-total', '4');
+    fireEvent.click(way);
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.pending')).toHaveLength(4));
+    expect(
+      screen.getAllByTestId('open-pulls.all.pending').map((reason) => [reason.dataset.reason, reason.textContent]),
+    ).toEqual([
+      ['not_read_yet', 'not counted yet: the hub is reading its open pull requests for the first time'],
+      ['read_failing', "not counted yet: the hub's newest try to read it failed, and it tries again by itself"],
+      ['budget_pause', "not counted yet: the hub waits for GitHub's rate limit and reads it afterwards"],
+      ['a_later_reason', 'not counted yet: the hub is reading its open pull requests for the first time'],
+    ]);
+    // after the counted ones and the one the hub cannot read; a name, no link, no count
+    const lines = screen.getAllByTestId('open-pulls.all.row');
+    const line = lines[lines.length - 4]!;
+    expect(within(lines[lines.length - 5]!).getByTestId('open-pulls.all.unreadable')).toBeInTheDocument();
+    expect(within(line).getByTestId('open-pulls.all.name')).toHaveTextContent('Repository: first');
+    expect(within(line).queryByRole('link')).toBeNull();
+    expect(within(line).queryByTestId('open-pulls.all.open')).toBeNull();
+    // the page that holds the names leads nowhere for them
+    expect(screen.queryByTestId('open-pulls.pending.link')).toBeNull();
   });
 
   it('shows the organization and the repository apart for mixed owners, keeping the full identifier', async () => {
@@ -871,6 +909,8 @@ describe('the core reads of the overview', () => {
       { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 1, reason: 'archived' }] },
       { repos: [], total: null, uncounted: 0, unreadable_total: 1, unreadable: [{ name: 'a/b' }] },
       { repos: [], total: null, uncounted: 0, pending_total: -1 },
+      { repos: [], total: null, uncounted: 0, pending_total: 1, pending: 'x' },
+      { repos: [], total: null, uncounted: 0, pending_total: 1, pending: [{ name: 'a/b' }] },
     ];
     for (const answer of answers) {
       t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => answer);
@@ -882,6 +922,7 @@ describe('the core reads of the overview', () => {
       unreadableTotal: 0,
       unreadable: [],
       pendingTotal: 0,
+      pending: [],
     });
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => whole);
     expect((await loadOpenCounts(t.context, t.org)).figures?.release).toEqual({ open: 7, states, next, noTask: 0 });

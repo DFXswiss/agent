@@ -14,7 +14,8 @@
     ["reconciled_at", "timestamp with time zone"],
     ["interval_seconds", "integer"],
     ["due_at", "timestamp with time zone"],
-    ["first_seen_at", "timestamp with time zone"]
+    ["first_seen_at", "timestamp with time zone"],
+    ["incomplete_since", "timestamp with time zone"]
   ],
   "unique": [
     "org_id, full_name"
@@ -34,7 +35,8 @@
   "notes": {
     "columns": [
       "one repository of a GitHub owner whose webhook posts to the hub, beside the core repositories, with what the hub",
-      "reads of it and when (ADR-4518, migration 20261230120622_covered_pulls)"
+      "reads of it and when (ADR-4518, migration 20261230120622_covered_pulls)",
+      "migration 20261231013000_covered_follow_up: since when a reading of its open pull requests lacks one of them"
     ],
     "plaintext_allowed": [
       "the name of the default branch, as hub.core_repo keeps it (ADR-4518, migration 20261230120622_covered_pulls)"

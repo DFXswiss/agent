@@ -10,14 +10,14 @@
 //
 // - "Fix conflicts" only for a conflict of a pull request in the same repository and only for users who may write
 //   prompts to the task; a fork's pull request says that the button is not available there;
-// - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
+// - "Check again" (reads the state once more; not for a link of an unknown state) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
 // The second line: the task it is linked to (the workgroup's pages), its responsible person and when it was opened
 // (`Person.tsx`), the hub's reader of the repository when it is not
 // `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
 // REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
-// the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
+// the hub's judgement of the head's migrations - "Not mergeable" while it fails, else passed or
 // running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
 // line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
 // (ADR-1088, `AutoFix.tsx`).
@@ -39,7 +39,8 @@
 // with the reader, the migration check and the verdict; what happens next, the auto-merge line; when it was opened; and
 // every action – "Fix conflicts", "Check again", "Unlink" in the danger tone – in the row's menu (`RowMenu`). The
 // auto-fix line stands in "Details". A link whose state the hub does not know says so with the reason
-// (contracts/changes/PULLS-LINK-STATES.md).
+// (contracts/changes/PULLS-LINK-STATES.md). A link whose address does not open shows the state and the reason the hub
+// stored as well, beside why its details are missing.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
@@ -124,8 +125,8 @@ function useFailure(): (code: string) => string {
   return (code) => (HUB_CODES.includes(code) ? t(`pulls.hub.${code}`) : reason(code));
 }
 
-/** The migration check in one sentence on the row's second line (module comment): the commit status
- * `agent/migrations` of the head - "not mergeable" while it fails, else passed or running. */
+/** The migration check in one sentence on the row's second line (module comment): the hub's
+ * judgement of the head's migrations - "not mergeable" while it fails, else passed or running. */
 function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
   const { t } = useI18n();
   return status === 'failed' ? (
@@ -147,7 +148,8 @@ function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
 }
 
 /** The hub's reader of the repository when it is not `ok`, in one sentence on the row's second line (module comment):
- * `throttled` with the time GitHub's budget returns, `not_configured`; the row is the hub's last read. */
+ * `throttled` with the time GitHub's budget returns, `not_configured`, `failing` (the newest read of a repository
+ * outside the core repositories failed); the row is the hub's last read. */
 function ReaderLine({ reader }: { readonly reader: HubReader }) {
   const { t, locale } = useI18n();
   // read once: it only decides whether the time needs its date
@@ -342,8 +344,9 @@ export function PullRow({
         testId: 'pulls.fix',
       }
     : undefined;
+  // not for an unknown state: the hub has no row to answer with, and its stored state stays whatever a read says
   const more: RowAction[] =
-    pull !== null && display.kind !== 'checking'
+    pull !== null && display.kind !== 'checking' && display.kind !== 'unknown'
       ? [{ id: 'recheck', label: t('pulls.recheck'), onSelect: recheck, testId: 'pulls.recheck' }]
       : [];
   const destructive: RowAction[] =
@@ -382,7 +385,10 @@ export function PullRow({
   };
   const stateWords = (
     <>
-      {pull !== null && <StateWord display={display} hideOpen={showTask && conflict !== null} />}
+      {/* a link whose address does not open has a state only where the hub stored one */}
+      {(pull !== null || display.kind !== 'unchecked') && (
+        <StateWord display={display} hideOpen={showTask && conflict !== null} />
+      )}
       {conflict !== null && (
         <span className="inline-flex min-w-0 max-w-full" data-testid="pulls.conflict" data-conflict={conflict}>
           <StateLabel

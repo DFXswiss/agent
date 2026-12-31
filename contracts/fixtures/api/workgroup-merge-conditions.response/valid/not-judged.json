@@ -7,6 +7,8 @@
   "stage": "release_staging",
   "judged": false,
   "assessed_at": null,
+  "facts_built_at": null,
+  "facts_outdated": false,
   "done": 0,
   "points": [
     {
@@ -14,8 +16,9 @@
       "kind": "conflict",
       "state": "unknown",
       "name": null,
-      "found": { "code": "unread", "values": {} },
+      "found": { "code": "never_read", "values": {} },
       "read_at": null,
+      "refreshing": false,
       "link": null,
       "children": []
     }

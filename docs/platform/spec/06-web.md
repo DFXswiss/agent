@@ -191,8 +191,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: anon
 - Route: `/o/:org`
   - Screen: home, an overview without a single task, step or deploy request (§4.0, ADR-796, ADR-3861), in this order:
-    the head with "New task with agent", the period filter, the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
-    the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations"
+    the head with "New task with agent", the tile of the deploys that wait for approval, the first-task composer (§4), the organization card with its five task states as tiles,
+    the tiles "Tasks assigned to you", "Waiting for you" and "My open tasks", "Model availability" and the link "Situations";
+    the period filter stands in the header (§4.0, ADR-4707)
   - Screen while the feature `start_net_free` is on: the start page of net free, the same page without the composer (§4.0 "Start page of net free", ADR-1189)
   - Right: org:member
 - Route: `/o/:org/situation`
@@ -395,16 +396,22 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Chart: the open pull requests over time at the top of the landing page, below the heading (ADR-1516 section 8), the page's one exception to the calm pages (C6, C14; ADR-796 section 10); it follows the filter "Responsible person" through the address
     - where the points begin to count another number of repositories (`coverage` of the hub's answer), the slot says "{n} repositories from here" in the tooltip and the data table, and one sentence beside the chart names the newest such slot; no earlier point is changed (`OpenPullHistory.tsx`)
   - Overview: while the feature `pulls_one_page` is on, `/o/:org/pulls` is an overview of figures without a single pull request instead (ADR-1516 section 15, `OnePullsPage.tsx`)
-    - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold
+    - every figure is one value the hub stored and the link to the list it counts, with the page's workgroup, person and age; the page computes none, and "–" stands for one the hub does not hold and leads to its list as well, which says what is missing there
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=feature` or `?kind=release` for one kind), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
     - heading: "Pull Requests" with what "open" means behind the i symbol (C15), and the time of the hub's count (`counted_at` of the answer)
     - filters and chart: the filters "Responsible person" and "Age" of the whole page, what they filter behind the i symbol beside them, and directly below them the chart, whose title and legend name the person, the workgroup and the age of the hub's answer (`counts`), with the hub's `gaps`, `slots` and `stale`
     - workgroup: with a person chosen the tabs stand above every figure, since the hub counts a person within one workgroup (`?wg=`, the default without it); without one they stand at the linked ones, which alone depend on it
+    - unknown workgroup: a `wg` of the address goes with a person's read of the page, the chart's included, only once the organization's log shows a workgroup the user reads
+    - for any other one, also a malformed one, no request names it, the page says that the workgroup was not found and falls back to no other, and with a person chosen it shows neither the chart nor the figures of the counted repositories
     - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518)
     - figures of the counted repositories (`GET /v1/orgs/{org}/pulls/open-counts`, one read per age with `limit=1`): open in all and older than 24 hours, 3 days and 7 days side by side, the chosen age marked; for the chosen age the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
-    - below the cards the number of the counted repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure
-    - below it the sentence on the repositories the hub cannot read or has not read completely yet, with the link to the table that names them (`Unreadable`)
+    - below the cards the number of the counted repositories, which follows no age, as the link to `/o/:org/pulls/repos`; the repositories without a current read are named with their number, because their pull requests are in no figure; that number is no link, because the hub has no list of exactly these repositories
+    - below it the sentence on the repositories the hub cannot read and the one on those it has not read completely yet, each with the link to the table that names them (`Unreadable`)
+    - the link stands only for an admin of the organization, whom the hub names them (`unreadable`, `pending`); the table lists each after the counted ones with its reason: `archived`, `not_installed`, `forbidden`, and for one not read completely yet `not_read_yet`, `read_failing` or `budget_pause`
+    - a setting without a repository shows its sentence in place of these figures, with the link to the list of the release pull requests
     - figures of the pull requests linked to tasks of the workgroup (`counts` of `GET /v1/workgroups/{wg}/pr-links?state=open`): open, auto-merge waiting, not told or not read, merged with reviews or fixes pending, state unknown, and the responsible people while no person is chosen; with an unknown state one figure per reason
+    - refresh: the figures of the setting's repositories and those of the linked ones are read again by the same means, each one read at a time with at most one follow-up: on every live frame `pulls`, every 20 s while the page is visible, when it becomes visible or its window gets the focus again, and after a reconnect (`useOrgRead`, `linkFigures.ts`)
+    - the figures shown stay until the answer, and the frame `pr_watch` reads nothing, because the hub works the figures out only after it
     - then "Who worked on a pull request?", closed until asked for (C6); "Link a pull request" stands on the list of the open linked ones and the entry of the production release on the list of the release pull requests
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
@@ -421,6 +428,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - with `?kind=release` it holds the entry of the production release (`ReleaseCard`) for a person who may release
   - Former addresses: an address of `/o/:org/pulls` with a search text (`#q=`, `#list&q=`), a filter or an order other than the first (`sort`) of the linked list goes on to the list page of the linked pull requests, `#obligations&q=` to that of the merged ones, and one with a filter or order of the list of every open pull request (`osort` among them) to `/o/:org/pulls/open`
     - with choices of both lists the section of the address (`#list`, `#open`) decides; without one a filter of the linked list goes first, then the list of every open pull request, then the order of the linked list
+    - the list it opens offers one link to each other list the address named choices of, with these choices (`FormerLists.tsx`); they go along in the history entry, which a filter change hands on, so the address holds only what its own list reads and the links stay after a reload
     - `#people` and `#obligations` show the figures of the linked ones
   - Both, the overview and the list pages:
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
@@ -1098,15 +1106,21 @@ A tile is a count of the hub and as a whole the link to the page that lists what
 It shows, in this order, and nothing else:
 
 1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`, the capture form of "Tasks", `/o/:org/tasks?capture=1`, while the user may write a workgroup) and "New task with agent" (`home.new.toggle`);
-2. the filter line (`home.filters`, `PeriodFilter.tsx`): the one period of the page, "Time range" with 1 h, 5 h, 24 h, 7 d, 30 d and 90 d (`home.period.<range>`), in the address as `?range=`, 24 hours without it;
-3. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
-4. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
-5. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
-6. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
-7. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
-8. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
+2. the first tile (`home.deploys`, `DeployTile`): how many production deploys wait for the reader's approval, the link to `/o/:org/deploys`;
+3. the composer of §4.1 (`home.new`, `home.new.panel`) with its context line, the suggestions and "Optimize processes", open while the organization has no task yet or the address names `?new=1`, closed with `?new=0`;
+4. the organization card (`home.org-card`, `OrgCard.tsx`): the name of the organization, the hub's number of its open tasks (`home.org-card.open`), "Members" and the five task states as tiles (`home.org-card.tiles`): "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today";
+5. the reader's own numbers (`home.work`, `HomeCards.tsx`) as three tiles: "Tasks assigned to you" (`home.steps`), "Waiting for you" (`home.card.waiting`) and "My open tasks" (`home.card.mine`);
+6. the card "Model availability" (`home.availability`, `ModelAvailability.tsx`): the figure of net free of "DFX Workspace", the usable subscriptions, the next release, and the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
+7. one quiet line (`home.links`): the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`, and the line of the milestones (`home.milestones`) while one is open.
 
-The period of the filter line holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
+The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
+It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
+Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges in one row with 8 px at their sides and from 27rem with 12 px.
+A window of 1280 px has that room beside a short organization name while the bar shows no credit; with the credit it depends on the width of the balance, and a large one in German leaves less (ADR-4707 decision 4).
+With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
+There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
+A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
+It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
 "My subscriptions" holds its choice in the page alone: it is not in the address, and the page starts with 24 hours again when it is opened anew.
@@ -1807,6 +1821,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   00:34"; ADR-1051 addendum of 2026-12-21: the operation may be held again then) and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
+  `model_refused` (category `blocked`, ADR-4581) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
   `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
   Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
   Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "Continues by itself once the free subscription quota is enough for its urgency, after a pause of at least 15 minutes." /
@@ -1828,17 +1843,17 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   While the feature `start_net_free` is on, `/o/:org` shows the page `home.netfree` (`NetFreeScreen.tsx`) instead of Home above: the same Home in the form of the DFX Work prototype, without the composer.
   The page shows, in this order, and nothing else:
   1. the head `home.head`: the heading "Home", "Capture task" (`home.capture`) and "New task with agent" (`home.new.toggle`), a link to `/o/:org?new=1`, both while the user may write a workgroup;
-  2. the filter line with the one period of the page (`home.filters`, `?range=`), as on Home;
-  3. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
-  4. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
-  5. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
-  6. the card "Model availability" (`home.availability`), as on Home:
+  2. the first tile, the deploys that wait for the reader's approval (`home.deploys`), as on Home;
+  3. the organization card (`home.org-card`) with the five task states as tiles, as on Home;
+  4. the reader's own numbers (`home.work`): "Tasks assigned to you", "Waiting for you" and "My open tasks", as on Home;
+  5. the card "Model availability" (`home.availability`), as on Home:
      - the figure of net free of "DFX Workspace" in the percentage of the locale, the usable subscriptions and the next release;
      - the two charts of "My subscriptions" one below the other in the full width (`home.availability.charts`, ADR-1189 §11): "Net free over time" and "Token use per hour";
      - the link "AI subscriptions" to "My subscriptions" (`home.availability.subscriptions`);
-  7. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
-  8. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
+  6. one quiet line (`home.links`) with the link "Situations" (`home.situations`) to the sub-page `/o/:org/situation`;
+  7. the part `home.devices`, while the feature `start_device_capacity` is on as well (below).
 
+  The one period of the page (`home.filters`, `?range=`) stands in the header after the organization switcher, as on Home.
   The page opens with six figures (C14): the first tile and the five tiles of the organization card; "Model availability" is a card of its own, not part of the summary.
   The situations of the open tasks stand only on their sub-page, which "Situations" opens.
 
@@ -2881,6 +2896,7 @@ The tab exists for every agent program that runs in a terminal, so for the first
 `core/tasks/combination.ts`), and bears the name of the program the task runs; so do its header, its start line and the
 link of the orchestrator's page.
 Only a task of the third program has no such tab and opens the chat.
+The client reads the program from the task row (`agent_program`, which the hub sends for every task, 03-api.md §4.6.8; `programOf`) and assumes none: for a row of an older hub without it the program of the task's `combination` counts, and a task with neither has the tab under the neutral name "Agent program" and no program's logo.
 
 The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addendum of 2026-12-01, the owner's words
 "ich will das volle claude code, aber in text").
@@ -3995,6 +4011,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
   One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  A row of such a repository is that of the read before: it carries the reader `failing`, and the row says so in one
+  sentence, as it does for a reader that is `throttled` or `not_configured` (`pulls.reader.failing`).
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads
   `not_kept` for its pull requests.
   Rows show open /
@@ -4011,11 +4029,23 @@ The page states no number of the nights, because the hub names none ([E-101](../
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
   "Check again" still reads it.
   Every other row shows the merge state the platform keeps (`watch` of the row, ADR-608) at once, before the read of the hub's row answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for that read.
-  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
+  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state, a kept conflict ("Fix conflicts" needs the pull request's own state) and a kept end of a link the hub stores as open again, which is no merge state (`readsByItself`).
   The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
   When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
   The hub sends the same frame when it writes a closed task's link from its own reader (ADR-608 amendment of 2026-12-22); the row takes it like any other.
   This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
+  The state the hub stored of the link (contracts/changes/PULLS-LINK-STATES.md) wins over every answered read, whichever view asked for it: a read that found an open link merged or closed, an ended one open or ended otherwise, and any read of an unknown one count as none (`displayOf`), and a changed stored state supersedes the answer given before.
+  A superseded answer counts as none, so a link opened again shows "Open" also while the platform still keeps its end.
+  An ended link shows its stored end also over a superseded answer of that same end.
+  The merge state kept beside a stored end or an unknown state never shows, also not while a read runs: the row then says that it is being checked.
+  An end (`merged`, `closed`) the frame brings after the row was loaded shows at once over the stored state "open" or "unknown" of that row, until the hub's next row of the link replaces both (`PullWatch.live`).
+  Over a stored end only a merge does so, over "closed": a stored merge is final (contracts/changes/PULLS-LINK-STATES.md).
+  It is a value the hub stored and sent, no derivation of the client: the frame carries no stored state, and only an end the row was loaded with is no newer than the stored state beside it.
+  After such a frame the lists on the screen that hold the link are read again, as many pages as they hold, so the stored state follows (`core/pulls/queries.ts` `watchList`).
+  They are read 12 s after the last such frame, once for all frames before and one list at a time, because the hub works the stored state out in a pass that follows the frame within 10 s (contracts/changes/PULLS-LINK-STATES.md).
+  Ends that keep arriving postpone that read to 60 s after the first of them at most, and the last of them then gets a read of its own 12 s after its frame.
+  A link of an unknown state offers no "Check again": the hub has no row to answer with, and its stored state stays.
+  A link whose address does not open shows the stored state and its reason as well, without a link to GitHub.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository, never for a `display_only` pull request) posts the fixed platform
   instruction v3 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
@@ -4313,8 +4343,8 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
 - Then, per organization that names the pull request, the responsible task and person and the first ten other tasks that took part (`ResponsibleAnswer`, §5.6), with "Show all {n}" to `…/all?list=tasks&org=`.
-- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
-- For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
+- While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Start checks" (`ui/cistart/CiStartSection.tsx`).
+- For a person with write access it holds the form that starts the named light checks, at least one, of the head the hub keeps; no heavy check runs in the CI (ADR-4552).
 - Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all {n}" with the hub's number (`total`) to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
   After a new start the section reads the list again; until the hub has answered the link names no number.
 - That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub while scrolling (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
@@ -4372,12 +4402,20 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
-  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
-  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, those the hub names before the linked ones, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
-  That view of the sub-page lists every one in the shared sub-page shell, those of a grant first or by name (`?sort=name`), with a search over the names of organization and workgroup.
-  An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
+  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for the workgroup of the user's own release act.
+  A task link alone names no workgroup for it, because nobody approves a release where they hold no live grant.
+  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
+  A row whose release action turns out not to be the user's takes no space.
+  That view of the sub-page reads the grants and the user's own acts (`GET /v1/orgs/{org}/person-acts`, `ui/personacts/useOwnPlaces.ts`) and no link.
+  It lists every one in the shared sub-page shell, in the order of the page or by name (`?sort=name`), with a search over the names of organization and workgroup, and says that there is none only when both reads of every organization succeeded.
+  While a read of an organization failed it says "Not every organization could be searched right now.", without a number, because the page counts nothing itself ([E-101](../KONZEPT.md#e-101)).
+  An organization that answers `404` shows nothing.
+  The page reads all of them again at once on every live frame `pulls` of one of them, so a release the hub learns of after the page opened appears by itself; the own acts of the sub-page and of the section "With your GitHub account" (`ui/personacts/PersonActs.tsx`) follow the same frame, also after a `404`.
+  It also reads all of them after a reconnect and when it becomes visible again.
+  Every 30 seconds while visible it reads only the organizations that did not answer `404`, and of the own acts only those whose read failed: a new release comes by the frame alone, so no timer hides a lost one.
+  Several organizations that keep the release are told apart by their name.
   The page shows the first ten of them (`release.reviews.orgs`), and with more "Show all" to the sub-page `…/all?list=reviews` (`release.reviews.all`), without a number, because the hub names no total of them.
-  Only the drawing is limited: the page reads every organization that did not answer `404`, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
+  Only the drawing is limited: the page reads every organization, because no other answer of the hub names the workgroups of the user's grants together with whether the organization keeps the release, and none answers across organizations.
   That view of the sub-page lists every one in the shared sub-page shell, in the order of the person's organizations or by name (`?sort=name`), with a search over their names.
   It names no number of entries, because the hub holds none, and while the read of an organization failed it does not say that there is none.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
@@ -7572,6 +7610,16 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The task page's tab bar spans the whole content column out of the page's inset: its line runs from edge to edge and its tabs start 16 px from the column's edge, so the task's tabs fit at 1470 px.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
   An indent is no spacing either and keeps its value: the depth of a nested row (session trees, the starts and the monitoring rows), a line set below the text of its row instead of below its mark (task rows, subscription rows), and the room kept free for the bottom navigation below `md`.
+- **Filter card.**
+  An overview may keep its filter card behind a magnifier in its head (`ui/calm/FilterCard.tsx`); the overview of the milestones does (`/o/:org/milestones`).
+  Closed, which is the default, the card takes no height and leaves no gap.
+  The magnifier is an icon button of 44 × 44 px between the heading and the tools; it stays on the heading's line where the tools wrap.
+  At every width the head is exactly as high as without the magnifier, stays inside the inset of the page, and its tools wrap where they wrap without it (`filter-head` of `src/index.css`).
+  This is the one exception to the spacing steps: below `md`, where heading, magnifier and tools share a line that is up to 28 px too short for all of them, the horizontal padding of the last tool gives way, from 16 px down to 2 px, and the tools stand up to 28 px further right.
+  Below `md` the magnifier stands beside the tools without the gap of 16 px, its ground drawn 4 px inside its target; at every other width the tools have their full padding and their place.
+  Opened by the button the search field takes the focus; the button or Escape closes the card, gives the button the focus back and clears no filter.
+  Escape closes the card from each of its fields, the select of the workgroup among them; open choices of a select take their own Escape first.
+  A filter never works unseen: the card is open when the page opens with one of its filters in the address, and while it is closed the button shows the number of filters set, as a mark and in its accessible name.
 - **Type.**
   Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking.
   A section heading is semibold or bold and keeps the size of its place.
@@ -7617,6 +7665,11 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   It holds the brand (the 22 px logo and "Agent" in 18 px bold), the entries as rows of 36 px with a 16 px icon (18 px on the rail) and the current entry on `blue-50`, the workgroups below their sentence-case group label (the default workgroup first, then by name), and at its foot the person with the initials, the own name and the organization, leading to `/settings`.
   A count of an entry is a quiet monospace count, left out on the rail; Home's own badge keeps its look.
   The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
+  Directly after the switch stands the place of the open page (`ui/shell/PageTools.tsx`, `shell.header.page`, [ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md)): the one control that sets the whole page, today the period of the start page (§4.0), and nothing on a page without one.
+  The place takes the width the other parts leave, at least 68 px, and is a size container, so its control picks its form by the available width.
+  Where the bar is too narrow for it, its parts give up width in this order: from `lg` the search, from 256 px down to 160 px; then the page's control, which takes its smaller form;
+  then the name in the switch and, from `sm` and below `lg`, the words of the credit, each down to 44 px.
+  The bar never wraps, and its parts never overlap.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).
@@ -8000,7 +8053,7 @@ A **list page** is a sub-page whose single purpose is one list.
 - #: C14
   - Criterion: A landing page opens with its summary: at most six figures that answer the page's main question, then the overview list.
     Exception by the owner's order of 2026-12-19: the open pull request overview opens with its chart "Open pull requests over time", and its summary follows directly (ADR-796 §10, ADR-1516 §8).
-    The start page `/o/:org` is an overview only and has no overview list: its filter line stands above its summary, and its own numbers follow as tiles (§4.0, ADR-3861).
+    The start page `/o/:org` is an overview only and has no overview list: its period stands in the header, its summary follows its head directly, and its own numbers follow as tiles (§4.0, ADR-3861, ADR-4707).
 - #: C15
   - Criterion: A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`).
     It holds on every page of the web client, on landing pages, sub-pages and in dialogs.

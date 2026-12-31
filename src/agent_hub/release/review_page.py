@@ -28,7 +28,8 @@ release has none at first; until then a review starts only while the head is the
 
 **Where the person may release.** `start_in` names the workgroups of the person's live grants whether a task links the
 pull request or not, and for a closed one too: the page of the pull request shows the release approval of exactly these
-(ADR-1821, amendment of 2026-12-28).
+and of the person's own act (ADR-1821, section 15). It names at most `START_IN_MAX`, the one of the bound production
+target first and then those with another live deploy target, and a review starts in the first one.
 
 **The start** (`start`): the person has a live grant to merge the repository into `main` in the task's workgroup (`403
 forbidden`, `no_grant`), the pull request is open and known to be the repository's own (`409 conflict`, `not_open`), the
@@ -62,7 +63,7 @@ from agent_hub.merging import grants
 from agent_hub.orgs import rights
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
-from agent_hub.release import review_runs
+from agent_hub.release import review_runs, trust
 from agent_hub.release.review_runs import DECIDES, ENDED, FAILED, PASSED, RUNNING, Run
 from agent_hub.sessions.derive import CLOSED, SUSPENDED
 from agent_hub.sessions.derive import FAILED as SESSION_FAILED
@@ -134,11 +135,16 @@ _START_IN = (
     " WHERE a.user_id = %(person)s AND a.access = 'write' AND a.revoked_seq IS NULL AND w.archived_seq IS NULL"
     " AND EXISTS (SELECT 1 FROM hub.merge_grant g WHERE g.wg_id = w.id AND g.person_id = %(person)s"
     " AND g.repo = %(repo)s AND g.base = 'main' AND g.revoked_at IS NULL AND (g.until IS NULL OR g.until > %(now)s))"
-    " ORDER BY w.id LIMIT %(limit)s"
+    " ORDER BY EXISTS (SELECT 1 FROM hub.deploy_target b WHERE b.id = %(bound)s AND b.wg_id = w.id"
+    " AND b.retired_at IS NULL) DESC,"
+    " EXISTS (SELECT 1 FROM hub.deploy_target d WHERE d.wg_id = w.id AND d.retired_at IS NULL) DESC, w.id"
+    " LIMIT %(limit)s"
 )
 """The first workgroups the person may write and has a live grant in (`wg_access_user`, `merge_grant_open`): the write
-access before the limit, so a grant in a workgroup the person only reads takes no place. `rights.can` stays the rule
-of who writes (`_start_in`)."""
+access before the limit, so a grant in a workgroup the person only reads takes no place. The one of the bound production
+target (`trust`, by its ID) comes first, because a release is approved nowhere else, then those with another live deploy
+target (`deploy_target_wg`): the limit never hides it behind grants that release nothing. `rights.can` stays the rule of
+who writes (`_start_in`)."""
 _ASKED = (
     "SELECT r.full_name, v.number, v.type, v.head_sha, v.base_sha, v.from_sha, v.builds_on"
     " FROM hub.release_review_run v JOIN hub.core_repo r ON r.id = v.repo_id WHERE v.task_id = %s"
@@ -277,7 +283,15 @@ def view(
 
 
 def _start_in(connection: Connection, org: UUID, user: UUID, repo: str, now: datetime) -> list[str]:
-    params = {"org": org, "person": user, "repo": repo, "now": now, "limit": START_IN_MAX}
+    bound = trust.current()
+    params = {
+        "org": org,
+        "person": user,
+        "repo": repo,
+        "now": now,
+        "bound": None if bound is None else bound.target,
+        "limit": START_IN_MAX,
+    }
     rows = connection.execute(_START_IN, params).fetchall()
     return [str(wg) for (wg,) in rows if rights.can(connection, user, rights.WG_WRITE, wg_id=wg)]
 
