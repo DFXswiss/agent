@@ -35,7 +35,12 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The end of a pull request stores its view as being read again (`decide.end`), so one opened again at the same head never shows old outcomes as current; while it is not open, the request selects the form from before the last reading (`before_refresh`; `ended` in the views #4580 stored).
    The view also holds the entries of Review 1, Review 2 and the reviews of a release, combined by the background from the review columns while `records_decide` is on, with the time it read them (`tree.reviewed`); the request combines no reviews.
    A review record therefore wakes the job after its commit (`decide.again`): the next pass decides its pull request first, and for one that is not open any more writes these entries alone.
+   Amended on 2026-12-31 (#4848, [E-105](../KONZEPT.md#e-105)): so does every other event that changes what the view would say: a build of the facts that was kept or failed, a change of the pull request or its checks, its end and its reopening.
+   A pass that runs already takes such an event before its next pull request.
+   When the stored view or decision then shows something else, the hub sends the live frame `pulls` of the organization after the commit, also for a decision the merge executor stored and for the views the ageing step marked; the same again sends nothing.
+   The cycle of 60 s stays as the safety net alone: what it finds changed in a view that called its facts current is logged as a defect of the event path.
    `rules` names the base it judged, so the card counts neither the rules nor the stage of a decision for another base; the merge itself reads none of this.
+   Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
    With them it holds each check the passed rule of all checks excused (`tree.excused`, read by `decide._EXCUSED`), the number of approvals and, with the flag, the entries of the workgroup's green checks and approvals.
    The request only reads these and compares no age or time for them; the background turns the flag.
    Every pass of the job begins with an ageing step over all live decisions (`decide.age`): it stores each view whose facts can no longer decide as being read again, and changes neither the verdict nor the blockers.
@@ -55,11 +60,12 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    missing, stale or failed facts are blockers and never trigger a read (point 4); a failed assessment is `unknown` with `assessment_failed`, a `merge` that names another head or a blocker is `unknown` with `decision_contradictory` (fail closed);
    one write by the key; and at most 100 decisions of pull requests that are no longer open per pass are ended, on the partial index `core_pull_decision_live`.
    Nothing in the job reads GitHub.
-   A pass begun between two intervals (decision 1, the ageing step, or a review record) leaves the batch and the ended decisions to the interval; it decides only what a review record named and, at most 100, what aged beside newer facts the hub already keeps.
+   A pass begun between two intervals (decision 1, an event or the ageing step) leaves the batch to the interval.
+   It decides only what an event named, what aged beside newer facts the hub already keeps, and the marked views whose facts can decide again because their repository can be read again; it ends decisions only when an event named an ended pull request.
 3. **The switch** `e93_agent_db_authority`; its value per environment is in `src/agent_hub/features.json`.
    Off, the job reads and writes nothing; no route and no other job reads the table.
 4. **Every statement stays within 100 ms** (E-87, ADR-1191): most are a point read or write by a key, or bounded by `LIMIT` on a partial index, in a transaction of their own pull request.
-   The ageing step marks at most 100 views per transaction; its search and the search for the next expiry walk all live decisions on `core_pull_decision_live`, and the read of the excused checks takes every one of two commits by its key.
+   The ageing step marks at most 100 views per transaction; its search, the one for views whose facts can decide again and the one for the next expiry walk all live decisions on `core_pull_decision_live`, and the read of the excused checks takes every one of two commits by its key.
    `tests/platform/hub/evaluation/test_decide_timing.py` measures each call at 3 000 open and 20 000 closed pull requests.
 
 ## 3. What part 1 does not cover or change

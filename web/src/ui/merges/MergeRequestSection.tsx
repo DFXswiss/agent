@@ -7,8 +7,10 @@
 // - One line of state (`core/merges/conditions.ts` `lineOf`): the hub merges once every condition holds, the merge waits
 //   in its queue, runs, happened at a time, or ended with its reason and what happens next.
 // - The conditions of the merge as a tree (`ConditionTree`), as the hub answers them: while the hub waits for them their
-//   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again every half
-//   minute while the pull request is open and the page is visible, since the hub starts the merge by itself.
+//   answer comes first and the line of state stands quietly below it. Target, tree and merge are read again on every
+//   live frame `pulls` of the organization, which the hub sends when something shown here changed (KONZEPT E-105), after
+//   a reconnect of the live channel and when the page is visible again: one read at a time, and what comes meanwhile is
+//   one more read after it. The read every half minute of an open pull request is only the net for a lost frame.
 // - The approval of a person is a condition of a release into `main` only. For DFXswiss/agent the page's production
 //   release gives it (ADR-1821), so the card only points there; for another repository a person with write access,
 //   or an admin, gives it here for exactly the shown head, after a confirmation. A refusal is said in words with its code on request; a
@@ -49,6 +51,8 @@ import { OVERVIEW_LIMIT } from '../calm/Overview';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
+import { useLiveReload } from '../hooks/useLiveReload';
+import { usePullChanges } from '../hooks/usePullChanges';
 import { useI18n } from '../i18n';
 import { ActionDialog, BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
@@ -305,30 +309,37 @@ export function MergeRequestSection({
   const [sent, setSent] = useState<{ readonly headSha: string; readonly key: string } | null>(null);
   // counts the changes of the merge made here: a read begun before one never overwrites its answer
   const changes = useRef(0);
+  // the reads of the target and of the tree asked, and the newest one shown: an older answer never replaces a newer one
+  const targets = useRef({ asked: 0, shown: 0 });
+  const trees = useRef({ asked: 0, shown: 0 });
 
   // a target or a tree read fine stays when a later read fails; the failure is said only where there is none
-  const fetchTree = useCallback(
-    () =>
-      loadConditions(app.tasks, wg, repo, number).then(
-        (value) => setTree({ kind: 'ready', value }),
-        (caught: unknown) =>
-          setTree((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
-      ),
-    [app, wg, repo, number],
-  );
+  const fetchTree = useCallback(() => {
+    const mine = ++trees.current.asked;
+    return loadConditions(app.tasks, wg, repo, number).then(
+      (value) => {
+        if (mine < trees.current.shown) return;
+        trees.current.shown = mine;
+        setTree({ kind: 'ready', value });
+      },
+      (caught: unknown) =>
+        setTree((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
+    );
+  }, [app, wg, repo, number]);
   // only an open pull request has conditions: they are read with each read of its target
-  const fetchTarget = useCallback(
-    () =>
-      loadTarget(app.tasks, org, wg, repo, number).then(
-        (value) => {
-          setTarget({ kind: 'ready', value });
-          return value.state === 'open' ? fetchTree() : undefined;
-        },
-        (caught: unknown) =>
-          setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
-      ),
-    [app, org, wg, repo, number, fetchTree],
-  );
+  const fetchTarget = useCallback(() => {
+    const mine = ++targets.current.asked;
+    return loadTarget(app.tasks, org, wg, repo, number).then(
+      (value) => {
+        if (mine < targets.current.shown) return undefined;
+        targets.current.shown = mine;
+        setTarget({ kind: 'ready', value });
+        return value.state === 'open' ? fetchTree() : undefined;
+      },
+      (caught: unknown) =>
+        setTarget((shown) => (shown.kind === 'ready' ? shown : { kind: 'failed', code: requestErrorCode(caught) })),
+    );
+  }, [app, org, wg, repo, number, fetchTree]);
 
   const readTarget = useCallback(() => {
     setTarget({ kind: 'loading' });
@@ -358,6 +369,31 @@ export function MergeRequestSection({
     void fetchTarget();
     void readRequest();
   }, [fetchTarget, readRequest]);
+
+  // the hub said that something changed: read everything again, one read at a time (module comment)
+  const following = useRef({ runs: false, again: false });
+  const follow = useCallback(async () => {
+    const state = following.current;
+    state.again = true;
+    if (state.runs) return;
+    state.runs = true;
+    while (state.again) {
+      state.again = false;
+      await Promise.all([fetchTarget(), readRequest()]);
+    }
+    state.runs = false;
+  }, [fetchTarget, readRequest]);
+  const pulls = usePullChanges(org);
+  // the frames and the visibility the card has read for: a hidden page reads nothing and catches up when it is back
+  const readFor = useRef({ pulls, visible });
+  useEffect(() => {
+    const before = readFor.current;
+    readFor.current = { pulls, visible };
+    if (visible && (before.pulls !== pulls || !before.visible)) void follow();
+  }, [pulls, visible, follow]);
+  useLiveReload(app.store, () => {
+    if (visible) void follow();
+  });
 
   // the history of the request, read again when its state changed or on "Read again"; a history read for another
   // request is never shown for this one
@@ -399,7 +435,7 @@ export function MergeRequestSection({
     return () => window.clearTimeout(timer);
   }, [wait, current, readRequest, reads]);
 
-  // the hub starts the merge by itself: while the pull request is open and no merge waits or runs, both are read again
+  // the net for a lost frame: while the pull request is open and no merge waits or runs, both are read again
   const watching = visible && !busy && wait === null && target.kind === 'ready' && target.value.state === 'open';
   useEffect(() => {
     if (!watching) return undefined;

@@ -276,7 +276,7 @@ def _reviews_of_an_ended_one(writer: psycopg.Connection[Any], repo: UUID) -> Non
         with writer.transaction():
             kept = writer.execute(decide._ENDED_REVIEWS, (repo, CLOSED)).fetchone()
         assert kept is not None
-        assert kept[0] == LARGEST.obj
+        assert kept[:2] == (LARGEST.obj, ORG)
 
     _each_call("reviews of an ended one", read)
 
@@ -291,7 +291,8 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
 ) -> None:
     """`decide.age` and `decide._expires_in` over `OPEN` open pull requests and `ENDED_LIVE` that wait for their end:
     while every view is of facts that decide, while every one aged and is marked already (the longest walk, which reads
-    each view and finds none), and while a batch is found and marked. At last one step marks every view."""
+    each view and finds none), and while a batch is found and marked; `decide._readable` over the marked ones, without
+    a change of the repository, while it cannot be read and once it can again. At last one step marks every view."""
     repo = _seed(owner, clock)
     unmarked = Jsonb(tree.view(OUTCOMES, "develop"))
     everything = "UPDATE hub.core_pull_decision SET shown_rules = %s, source_changed_at = %s"
@@ -337,6 +338,21 @@ def test_every_statement_of_the_ageing_step_stays_within_100_ms(
     _each_call("aged, all marked", lambda: aged(late, 0))
     assert next_built() == (None,)
     _each_call("next expiry, all marked", next_built)
+
+    def readable() -> list[tuple[Any, ...]]:
+        with writer.transaction():
+            return writer.execute(decide._READABLE, keys(now)).fetchall()
+
+    owner.execute("UPDATE hub.core_pull_decision SET repo_revision = 1")
+    quiet(migrated_db, *SEEDED)
+    assert readable() == []  # no change of the repository since: nothing to decide again
+    _each_call("readable, none", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s", (repo,))
+    assert readable() == []  # every one walked, none can decide
+    _each_call("readable, all walked", readable)
+    owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE id = %s", (repo,))
+    assert [row[1] for row in readable()] == list(range(CLOSED + 1, CLOSED + 1 + decide.AGED_BATCH))
+    _each_call("readable, a batch", readable)
     owner.execute(everything, (unmarked, clock()))
     assert decide.age(hub_pool, late) == (OPEN + ENDED_LIVE, [])
     assert decide.age(hub_pool, late) == (0, [])
@@ -382,11 +398,13 @@ def test_every_statement_of_the_decision_job_stays_within_100_ms(
         plan = _plan(writer, statement, (repo, middle))
         assert "pull_record_review" in plan or "pull_record_head" in plan  # the head's records by key (#2383)
         _each_call(name, reading(statement))
-    kept: dict[str, Any] = {"repo": repo, "number": middle}
+    kept: dict[str, Any] = {"repo": repo, "number": middle, "built": now}
     writer.execute(
         "UPDATE hub.core_pull_decision SET shown_rules = %s WHERE repo_id = %s AND number = %s", (LARGEST, repo, middle)
     )
-    assert writer.execute(decide._KEPT_VIEW, kept).fetchone() == ("develop", LARGEST.obj, now)
+    stored = writer.execute(decide._KEPT_VIEW, kept).fetchone()
+    assert stored is not None
+    assert (stored[:3], len(stored)) == (("develop", LARGEST.obj, now), decide._KEPT_COLUMNS)
     _each_call("kept view", lambda: writer.execute(decide._KEPT_VIEW, kept).fetchone())
     for fresh in (True, False):
         read = {**kept, "head": found[2], "built": now, "fresh": fresh, "changed": found[9]}

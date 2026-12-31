@@ -459,6 +459,29 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_base_before(c
     assert read(checkpoints)["judged"] is True
 
 
+def test_fresh_facts_of_the_old_base_judge_no_constraint_of_the_workgroup(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4664: a pull request retargeted at an unchanged commit, decided anew on the fresh facts of the old
+    base. Red before: the approvals and the checks of these facts met the workgroup's constraints for the new base."""
+    constrained(checkpoints)
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    desk, repo = checkpoints.outbox.desk, repo_id(checkpoints)
+    given = Jsonb({"approvals": 1})
+    desk.execute("UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", given, repo)
+    decided(checkpoints, rules())
+    store = "UPDATE hub.core_pull_decision SET shown_rules = %s, shown_facts_built_at = %s WHERE number = %s"
+    desk.execute(store, Jsonb(tree.view({**rules(), "approvals": 1}, "develop")), checkpoints.outbox.hub.clock(), NUMBER)
+    assert entry(read(checkpoints), "github_approvals")["state"] == "met"
+    set_pull(checkpoints, NUMBER, base="staging")
+    decided(checkpoints, {**rules(), "base": "staging"})
+    # what the job stores then (`evaluation.decide.view_of`): nothing of the facts of another base
+    desk.execute(store, Jsonb(tree.view(tree.of_branches((), HEAD), "staging")), None, NUMBER)
+    found = read(checkpoints)
+    assert found["facts_built_at"] is None
+    for kind in ("text", "green_checks", "github_approvals"):
+        assert entry(found, kind)["state"] not in ("met", "not_needed"), kind
+
+
 def test_the_same_rows_give_the_same_reviews_whatever_the_time_of_the_request(checkpoints: Checkpoints) -> None:
     """KONZEPT E-101. Red before: the entries of the reviews carried the time of the request."""
     pull(checkpoints, NUMBER)

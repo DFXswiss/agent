@@ -163,22 +163,29 @@ def relay(to: Callable[[Iterable[Key]], object] | None) -> None:
 def announce(keys: Iterable[Key]) -> None:
     """The pull requests `keys` changed: keep them and begin the next pass of `JOB` now; without `keys` only the pass
     begins (a push to a base, which changed every open pull request of it). The hub's CI controller looks at the heads
-    now as well: a new head, a review or a new definition changes their checks. So does the job of the stored decisions,
-    whose views of the merge conditions now rest on outdated facts (`outdated`). After the commit of the change."""
+    now as well: a new head, a review or a new definition changes their checks. So does the job of the stored decisions:
+    it decides each of `keys` again at once (`decide.again`, KONZEPT E-105), also one that ended or opened again, and
+    marks every other view that now rests on outdated facts (`outdated`). After the commit of the change."""
     to = _RELAY[0]
     if to is not None:
         to(keys)
         return
-    TOLD.tell(keys)
+    named = tuple(keys)
+    TOLD.tell(named)
     wake(JOB)
     wake(PLAN_JOB)
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports auto-merge, which imports this area
+
+    for key in named:
+        decide.again(*key)
     outdated()
 
 
 def outdated() -> None:
-    """Something made kept facts undecidable, a change of a pull request or a repository that cannot be read any more:
-    the job `evaluation.decide` marks the stored views that rest on them (`agent_hub.evaluation.decide.outdated`). In
-    the mirror process the hub is told. Memory only, after the commit."""
+    """Something changed whether kept facts decide, a change of a pull request, of its base or of whether its repository
+    can be read: the job `evaluation.decide` marks the stored views that rest on facts that do not any more and decides
+    those again that do once more (`agent_hub.evaluation.decide.outdated`). In the mirror process the hub is told.
+    Memory only, after the commit."""
     to = _RELAY[0]
     if to is not None:
         to(())

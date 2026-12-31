@@ -847,15 +847,37 @@ def test_a_change_and_an_unreadable_repository_name_the_outdated_views_to_the_de
     """KONZEPT E-105: `told.announce` and `told.outdated` begin the pass that marks the stored views; in the mirror
     process they tell the hub, whose own announcement does it."""
     woken: list[str] = []
+    named: list[object] = []
     monkeypatch.setattr("agent_hub.evaluation.decide.outdated", lambda: woken.append("decide"))
+    monkeypatch.setattr("agent_hub.evaluation.decide.again", lambda *key: named.append(key))
     monkeypatch.setattr("agent_hub.pulls.told.wake", lambda _job: True)
-    told_area.announce([])
+    keys = [(UUID(int=5), 1), (UUID(int=5), 2)]
+    told_area.announce(iter(keys))
     told_area.outdated()
-    assert woken == ["decide"] * 2
+    assert (woken, named) == (["decide"] * 2, keys)
     relayed: list[object] = []
     monkeypatch.setattr(told_area, "_RELAY", [relayed.append])
     told_area.outdated()
     assert (relayed, woken) == ([()], ["decide"] * 2)
+
+
+@pytest.mark.parametrize("brought", [built(), hubfacts.Unbuilt("config_invalid")], ids=["built", "failed"])
+def test_a_build_names_its_pull_request_to_the_decision_job_once_its_facts_are_kept(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, brought: Any
+) -> None:
+    """KONZEPT E-105, Review 2 of #4664. Red before: what a build says reached the page with the job's next cycle."""
+    scene = told_scene(checkpoints, monkeypatch)
+    monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", ())
+    named: list[Any] = []
+    kept_rows = "SELECT failure FROM hub.core_pull_facts WHERE number = %s"
+    monkeypatch.setattr(
+        "agent_hub.evaluation.decide.again",
+        lambda *key: named.append((key, scene.desk.rows(kept_rows, support.NUMBER))),
+    )
+    _row(scene, support.NUMBER, **FINISHED)
+    assert lane(scene, brought) == 1
+    failure = None if isinstance(brought, hubfacts.Built) else "config_invalid"
+    assert named == [((scene.repo.id, support.NUMBER), [(failure,)])]
 
 
 @pytest.mark.parametrize("after", [0.0, 0.2])

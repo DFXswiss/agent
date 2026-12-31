@@ -455,8 +455,8 @@ def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_o
     assert expires == hubfacts.MAX_AGE_S - 60
     with hub_pool.connection() as connection, connection.transaction():
         keys = {"oldest": NOW, "repo": repo, "number": LAST - 1, "most": 5}
-        [(_repo, number, read_at, view, newer)] = connection.execute(decide._AGED, keys).fetchall()
-        assert (number, newer) == (LAST, False)
+        [(_repo, number, read_at, view, newer, org)] = connection.execute(decide._AGED, keys).fetchall()
+        assert (number, newer, org) == (LAST, False, ORG)
         params = ([repo], [number], [read_at - timedelta(seconds=1)], [Jsonb(tree.refreshed(view))])
         assert connection.execute(decide._MARK_AGED, params).rowcount == 0
     owner.execute(  # the hub built newer facts of one of them, which a pass then decides at once
@@ -537,6 +537,33 @@ def _view(
         (repo, OPEN_WITH_FACTS),
     ).fetchall()
     return found, view, built
+
+
+def test_a_new_decision_on_fresh_facts_of_the_old_base_shows_nothing_of_it_and_stays_as_it_was(
+    owner: psycopg.Connection[Any], hub_pool: ConnectionPool[psycopg.Connection[Any]]
+) -> None:
+    """Review 2 of #4664: a pull request retargeted at an unchanged commit while its facts are fresh. Red before: the
+    view of the new decision named the new base and showed the outcomes of the facts of the old one with their time.
+    The decision itself is the one of the same rows without this check; facts of the new base show again."""
+    repo = _seed(owner)
+    _found, before, built = _view(owner, hub_pool, repo, NOW)
+    assert (before["base"], before["refreshing"], built) == ("develop", False, NOW - timedelta(minutes=1))
+    owner.execute(
+        "UPDATE hub.core_pull SET base = 'staging' WHERE repo_id = %s AND number = %s", (repo, OPEN_WITH_FACTS)
+    )
+    row = owner.execute(decide.row_statement(classes=False, records=False), (repo, OPEN_WITH_FACTS)).fetchone()
+    assert row is not None
+    alone = decide.decision_of(row, str(row[16]), "staging", NOW)
+    assert (alone.aged, alone.shown is None) == (False, False), "the decision is made on these facts, as before"
+    found, view, at = _view(owner, hub_pool, repo, NOW)
+    assert (found.verdict, found.assessed_sha, found.blockers, found.rules) == (
+        alone.verdict, alone.assessed_sha, alone.blockers, alone.rules,
+    )  # fmt: skip
+    assert at is None
+    assert view == tree.view(alone.branches or tree.of_branches((), HEAD), "staging")
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'staging' WHERE repo_id = %s", (repo,))
+    _found, view, at = _view(owner, hub_pool, repo, NOW)
+    assert (view["base"], view["refreshing"], at) == ("staging", False, built)
 
 
 def test_the_view_names_exactly_the_checks_its_facts_read(
