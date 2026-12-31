@@ -114,10 +114,12 @@ _WORKED = _kept("worked_at", "e.value::float8")
 
 @dataclass(frozen=True)
 class Heartbeat:
-    """Outcome of a heartbeat: `current` False ends the connection; `capacity_changed` announces the new capacity (or
-    a load score that is fresh again)."""
+    """Outcome of a heartbeat: `current` False ends the connection, `revoked` because the device may no longer be used
+    (not because a newer connection took its place); `capacity_changed` announces the new capacity (or a load score
+    that is fresh again)."""
 
     current: bool
+    revoked: bool = False
     capacity_changed: bool = False
 
 
@@ -295,7 +297,7 @@ def heartbeat(
         ),
     ).fetchone()
     if owned is None or device is None or not device[0]:
-        return Heartbeat(current=False)
+        return Heartbeat(current=False, revoked=device is None or not device[0])
     # a connect through a hub process of an older release did not clear it (ADR-087 section 1)
     connection.execute(
         "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL", (device_id,)
