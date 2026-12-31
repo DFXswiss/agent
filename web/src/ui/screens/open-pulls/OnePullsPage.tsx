@@ -27,8 +27,8 @@
 // Every figure is one stored value of the hub (`open-counts`, `core/repos/openCounts.ts`, and `counts` of the workgroup's
 // links), equal to the total of the list it leads to with the same person and age. The page adds, compares
 // and derives none (CONTRIBUTING "The frontend shows what the database holds"); a figure the hub does not hold is
-// "–", which leads to its list as well. An address of the former page that names a list's filter, order or search leads to that list (`useFormerList`),
-// and one with a section in its fragment shows the part that took its place.
+// "–", which leads to its list as well. An address of the former page that names a list's filter, order or search leads
+// to that list (`useFormerList`), and one with a section in its fragment shows the part that took its place.
 import { useEffect, useRef } from 'react';
 import { Link, Navigate, useLocation, useNavigationType, useParams } from 'react-router-dom';
 import { type AddressChanges, addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
