@@ -235,10 +235,15 @@ def test_two_that_start_the_same_child_at_once_start_it_once(
 
 
 def test_a_registration_its_repetition_and_the_net_start_the_child_once(
-    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+    keys: Keys,
+    parent: tuple[str, Any],
+    published: publish.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    migrated_db: HubDatabase,
 ) -> None:
     """The runner sends the same registration twice at the same moment and the net runs beside both, all of them held
-    up at the lock of the audit chain: one child, one decision, one order and one hint."""
+    up at a lock: one child, one decision, one order and one hint. The holder has a connection of its own, since the
+    three and the look at them take every connection of the test's pool."""
     session, ops = parent
     settings.bind(keys.hub.config)
     monkeypatch.setattr(first_start, "GRACE_SECONDS", 0.0)
@@ -251,7 +256,7 @@ def test_a_registration_its_repetition_and_the_net_start_the_child_once(
         *(threading.Thread(target=lambda: answers.append(dict(ops.register(body).json()))) for _ in range(2)),
         threading.Thread(target=lambda: passes.append(first_start.run(keys.hub))),
     ]
-    with keys.hub.pool.connection() as holder, holder.transaction():
+    with migrated_db.admin() as holder, holder.transaction():
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         for thread in threads:
             thread.start()
@@ -372,4 +377,5 @@ def test_the_reads_of_a_pass_use_the_indexes_of_the_open_work(keys: Keys, migrat
         left = connection.execute(f"EXPLAIN {first_start.LEFT_SQL}").fetchall()
     assert any("access_pending_open" in row[0] for row in left), left
     assert not any("Seq Scan" in row[0] for row in missing), missing
-    assert any("session_device_awaited" in row[0] or "session_device_pending" in row[0] for row in missing), missing
+    awaited = ("session_vm_awaited", "session_device_pending")  # both hold only sessions on their way to a VM
+    assert any(name in row[0] for name in awaited for row in missing), "\n".join(row[0] for row in missing)
