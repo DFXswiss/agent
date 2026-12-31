@@ -179,6 +179,7 @@ Nobody saw that these wakes changed nothing.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
 - **A silent device**: a notice the session's device did not take within an hour woke nobody, so it does not count as a wake.
   The guard records it once as the order `unheard` with the beginning of the silence (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
+  The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
   It ends once the session works again or the notice was handed.
 - A refused row the session was not told of (section 9) and the first order of section 7 are given beyond the limit, each once, and count as wakes.
 - **No wait as work** ([E-106](../KONZEPT.md#e-106)): the section adds no state of a task or a session.

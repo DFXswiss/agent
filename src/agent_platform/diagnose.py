@@ -44,6 +44,11 @@ A running task with a session, the main one or a subagent, that is `resuming` si
 newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
+
+A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
+attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
+the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
+`pulls_unfinished` once the platform's wakes changed nothing.
 """
 
 from __future__ import annotations
@@ -226,8 +231,20 @@ REASONS |= {
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
     ),
+    "pulls_unheard": (
+        "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
+        " pull request. Check that the computer is on and online (`agent-platform device list`); it gets the reminder"
+        " by itself once it answers again."
+    ),
+    "pulls_unfinished": (
+        "The task rests with an open pull request, and the platform's wakes did not move it on; it sends no further one"
+        " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
+        ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
+    ),
 }
-TAKING = frozenset({"idle", "suspended", "resuming"})
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+"""The reasons of the task's attention record that are a finding of the same name (module docstring)."""
+TAKING =frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
 the running turn on purpose."""
@@ -494,7 +511,7 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
     """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+    not finish, a pull request nobody moves on (`STANDING`), else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -503,6 +520,10 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
+    record = answer.get("attention")
+    reason = record.get("reason") if isinstance(record, dict) else None
+    if isinstance(reason, str) and reason in STANDING:
+        return finding("task", reason)
     return finding("task", "task_running")
 
 

@@ -1922,7 +1922,7 @@ owner (`agent_hub.attention.derive.served`, contracts/changes/ATTENTION-STATE.md
 stored, so a record of an older release reads with the same values, except a `done/idle` record of a task that never
 had a session, written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`):
 `agent_state` the one state word of the task
-(`working`, `result`, `question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `closed`, `none`; 06-web.md
+(`working`, `result`, `question`, `merge`, `pull`, `assigned`, `starting`, `failed`, `paused`, `unknown`, `closed`, `none`; 06-web.md
 §4.0), `since_kind` the words of its "since" line, `overview` (`working`, `waiting`, `no_agent`) and `situation` (the
 tiles of HOT-53) of an open task (both null for a closed one), `next_action` the next step a person may take (`answer`,
 `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`; null: none but opening the task; a
@@ -3325,7 +3325,7 @@ The answer and its rules are those of `contracts/changes/TASK-GLANCE.md`; the hu
 
 - Endpoint: `GET /v1/tasks/{task}/glance`
   - Right: task:read (`404 not_found` for an unknown task and one the caller may not read)
-  - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
+  - Body / response: → `{glance}`: the task row, its attention record and usage totals, the state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, `last_step`, `waiting`, `model_id`, `subagents`, and `pulls` (at most 100, newest first) with `pulls_total`.
     Each pull request of a core repository (ADR-1137) the task is responsible for names its state, its reviews on the current head, CI, merge state, `reverted_by` and, once merged, its `stages` along its repository's release flow.
 
 The job `glance.stages` (`agent_hub.glance.check`) checks the stages of the merged pull requests at GitHub in the background with the hub's read-only GitHub App and stores them (`hub.core_pull_stage`); it finds reverts by GitHub's revert title (`hub.core_pull_revert`).

@@ -7,26 +7,10 @@
 //
 // Next to the state word the card shows the reason in plain words (`reason-text.ts`) only where it says more than the
 // word (`agentDetail`): "Frage an dich" needs no "The agent has a question" beside it, "Failed" needs the cause.
-//
-// One reason has words of its own instead of the state's: of an agent whose computer takes no reminder
-// (`pulls_unheard`, ADR-1517 section 10) nobody knows that it failed, so the card says "Unknown" and how long the
-// computer is silent.
 import type { AgentState, AttentionRow } from '../store/slices/attention';
 import { REASONS } from './view';
 
 export { AGENT_STATES, type AgentState } from '../store/slices/attention';
-
-const UNHEARD = 'pulls_unheard';
-
-/** The message key of the card's state word (module comment). */
-export function stateKey(row: Pick<AttentionRow, 'reason' | 'agent_state'>): string {
-  return row.reason === UNHEARD ? 'attention.state.unheard' : `attention.state.${row.agent_state}`;
-}
-
-/** The message key of the card's "since" line (module comment). */
-export function sinceKey(row: Pick<AttentionRow, 'reason' | 'since_kind'>): string {
-  return row.reason === UNHEARD ? 'attention.since.unheard' : `attention.since.${row.since_kind}`;
-}
 
 /** Reasons whose words say no more than the state word of their category. */
 const PLAIN: ReadonlySet<string> = new Set([

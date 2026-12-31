@@ -1761,7 +1761,11 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
+    - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold` and `pulls_unheard`
+  - State: `unknown`
+    - English: Unknown
+    - Deutsch: Unbekannt
+    - When (the hub's record): `blocked/pulls_unheard`: the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works (ADR-1517 section 10)
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
@@ -1784,10 +1788,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `idle`, `closed`, `working`, `starting` and an unknown reason add nothing.
   The line after it follows the state word
   (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
-  `assigned`), "Failed for …" (`failed`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  `assigned`), "Failed for …" (`failed`), "Computer silent for …" (`unknown`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
   Each tile of the sub-page of the situations holds the tasks of one situation
-  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed", "Paused" the cards
+  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed" and "Unknown", "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working" and "Starting",
   "Waiting for an answer" and "Needs a decision" the cards "Question for you" (with the reason beside it), "With a

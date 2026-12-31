@@ -8,7 +8,6 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sinceKey } from '../../src/core/attention/agent-state';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import {
@@ -64,8 +63,7 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
   });
 
   it('says that it does not know the state of an agent whose computer takes no reminder', () => {
-    const failed = items.find((item) => item.attention.agent_state === 'failed')!.attention;
-    const attention = { ...failed, reason: 'pulls_unheard' };
+    const attention = items.find((item) => item.attention.reason === 'pulls_unheard')!.attention;
     for (const [locale, word, since] of [
       ['en', 'Unknown', 'Computer silent for 2 h'],
       ['de', 'Unbekannt', 'Rechner still seit 2 h'],
@@ -79,10 +77,9 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
       expect(screen.getByTestId('card.state')).toHaveTextContent(
         `${word} · ${i18n.t('attention.reason.pulls_unheard')}`,
       );
-      expect(i18n.t(sinceKey(attention), { duration: '2 h' })).toBe(since);
+      expect(i18n.t(`attention.since.${attention.since_kind}`, { duration: '2 h' })).toBe(since);
       cleanup();
     }
-    expect(sinceKey(failed)).toBe(`attention.since.${failed.since_kind}`);
   });
 
   it('puts every record into the lists of the overview and the situation the hub names, and "mine" by its person', () => {

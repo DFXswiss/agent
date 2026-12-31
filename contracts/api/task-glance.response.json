@@ -46,9 +46,10 @@
             "working",
             "waiting",
             "done",
-            "failed"
+            "failed",
+            "unknown"
           ],
-          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
+          "description": "the one state word of the glance, derived by the hub: done for a closed task, failed for a failed one, unknown while the computer of its agent is silent (ADR-1517 section 10), working while its agent works or starts, waiting for every other open task (a question, an approval, a result to read, a place to run)"
         },
         "state_since": {
           "$ref": "../common.json#/$defs/time",

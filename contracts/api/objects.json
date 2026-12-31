@@ -1389,6 +1389,7 @@
             "starting",
             "failed",
             "paused",
+            "unknown",
             "closed",
             "none"
           ],
@@ -1403,6 +1404,7 @@
             "starting",
             "blocked",
             "paused",
+            "unknown",
             "pull",
             "none"
           ],

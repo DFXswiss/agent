@@ -406,7 +406,10 @@ WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     {
         NEEDS_DECISION: MappingProxyType({ASSIGNED[1]: "assigned", MERGE[1]: "merge", "": "question"}),
-        BLOCKED: MappingProxyType({QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", "": "failed"}),
+        # `blocked/pulls_unheard`: nobody knows whether the agent failed, so it is never called so (KONZEPT E-106)
+        BLOCKED: MappingProxyType(
+            {QUOTA_WAIT[1]: "paused", URGENCY_HOLD[1]: "paused", PULLS_UNHEARD[1]: "unknown", "": "failed"}
+        ),
         DONE: MappingProxyType(
             {CLOSED: "closed", UNSTARTED: "none", **dict.fromkeys(PULL_LACKS, "pull"), "": "result"}
         ),
@@ -430,7 +433,8 @@ the GitHub quota, or its helpers work), `result` (the agent ended its turn), `qu
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
 computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
+ended at a known time, or the urgency rule holds it), `unknown` (the computer of its agent is silent, so nobody knows
+whether the agent still works), `closed` and `none` (nobody started an agent on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -443,6 +447,7 @@ SINCE_KINDS: Mapping[str, str] = MappingProxyType(
         "starting": "starting",
         "failed": "blocked",
         "paused": "paused",
+        "unknown": "unknown",
         "closed": "done",
         "none": "none",
     }

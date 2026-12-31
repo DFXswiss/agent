@@ -510,7 +510,7 @@ A session of the task reads the same events with its platform tool `get_task` an
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
-It holds the one state word (`working`, `waiting`, `done`, `failed`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
+It holds the one state word (`working`, `waiting`, `done`, `failed`, `unknown`) with `state_since`, the `last_step`, what a waiting task waits for (`waiting`), the `model_id` and the `subagents` at work.
 Its `pulls` are the task's pull requests of the core repositories, newest first, with `pulls_total`.
 Each one names `state` (`draft`, `open`, `merged`, `closed`), `review1` and `review2` (`done`: the review names the current head and reports no defect), `ci` and `mergeable` (`clean`, `conflict`, `unknown`).
 A merged one lists its `stages`: each branch of its repository's release flow (for example `develop`, `staging`, `main`) as `reached`, `outstanding` or `unknown` with its `reason`.
@@ -1245,7 +1245,8 @@ session has not ended).
 `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, `merge` when all its open pull requests are finished and wait for a person's merge, `pull` when
-one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`, `closed`, `none`
+one of them lacks something else, waiting for the `assigned` person, `starting`, `failed`, `paused`,
+`unknown` while the computer of its agent is silent, `closed`, `none`
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
@@ -1286,6 +1287,9 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.
 - One more wake exists: while a pull request the task changed lacks a clean review, the hub's supervision wakes a task stopped so after two minutes, at most twice.
+- `agent_state` `unknown` with `agent_reason` `pulls_unheard` says that the computer of the task's agent has not taken the platform's reminder about an open pull request, so nobody knows whether the agent still works; `since` is the beginning of that silence.
+- `agent_state` `failed` with `agent_reason` `pulls_unfinished` says that the platform's wakes for an open pull request changed nothing and that it sends no further one for this state: write to the task what to do next.
+- `diagnose --task` names both under the same words.
 - `task wait` returns only when the task no longer works in this sense: it goes on while a subagent or an operation of the task runs and while a continuation of a refused turn is due (`timed_out` true when the time runs out first), and returns at once for a stop nothing continues.
 
 Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.

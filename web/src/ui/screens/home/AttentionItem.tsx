@@ -12,7 +12,6 @@
 // A record whose task row is not known yet (a live frame of a new task) loads the row first; a task of a workgroup the
 // verified log does not let the user read is never shown (the hub does not send one; this is the second check).
 import { memo, useEffect, useState } from 'react';
-import { sinceKey } from '../../../core/attention/agent-state';
 import { ensureTask } from '../../../core/attention/load';
 import { exactTime, relativeTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
@@ -92,8 +91,8 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
           {/* since when, for people (C7): a relative time or a duration, the exact local time in the detail */}
           <span className="text-gray-700" data-testid="attention.item.since">
             {row.since_kind === 'done' || row.since_kind === 'none'
-              ? t(sinceKey(row), { time: relativeTime(since, { ...zone, now }) })
-              : t(sinceKey(row), { duration: durationLabel(locale, now - since) })}
+              ? t(`attention.since.${row.since_kind}`, {time: relativeTime(since, { ...zone, now }) })
+              : t(`attention.since.${row.since_kind}`, {duration: durationLabel(locale, now - since) })}
           </span>
           {agent === 'working' && row.subagents_total > 0 && (
             <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>

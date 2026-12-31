@@ -84,8 +84,7 @@ BY_RECORD = {
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
-    # ADR-1517 section 10: a silent device; the web client shows it as unknown, not as failed
-    "blocked/pulls_unheard": "failed",
+    "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",

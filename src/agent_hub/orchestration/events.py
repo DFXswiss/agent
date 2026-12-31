@@ -36,11 +36,13 @@ _OF_STATE: Mapping[str, str] = {
     "question": QUESTION,
     "assigned": QUESTION,
     "failed": FAILED,
+    "unknown": FAILED,
     "paused": STOPPED,
     "closed": STOPPED,
 }
 """The event of the state word of a record (`attention.derive.AGENT_STATES`); a task that starts, works or was never
-started has none."""
+started has none. A task whose computer is silent (`unknown`) wakes the orchestrator like a failed one: somebody must
+look at it, and the look reads the state itself."""
 EVENTS_MAX = 100
 """The events one pass names; the rest stay for the next one."""
 SCAN_MAX = 500
