@@ -251,6 +251,23 @@ From the request of the delivery to the frame it took 10.5 ms for `archived` and
 A pass of one delivery took 20.5 ms, 3.0 ms until the delivery was handed on and 17.5 ms for the settlement of its organization.
 A pass of 40 deliveries of one organization took 82.0 ms, 57.1 ms until the last one was handed on (1.4 ms each) and 24.9 ms for the one settlement.
 Settled per delivery, as before, the settlements alone would have held the last of the 40 deliveries for about 40 times 17.5 ms, 700 ms; now no delivery of a pass waits for a settlement, and a delivery that arrives during the one settlement waits for at most that, 24.9 ms here.
+`POST /v1/github/webhooks` itself is measured whole as well, at the hub as [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) measures a request, since it now announces the delivery it stored.
+`tests/platform/hub/pulls/routes/test_covered_event.py::test_the_webhook_route_as_whole_requests_at_volume_with_and_without_the_announcement` sends GitHub's signed `repository` deliveries `archived` and `unarchived` 25 times each through the real route of a hub with its live bus and its relay.
+The tables hold 396 hooks beside the signing one, 16 of them active and the signing one the oldest, so every other active secret is compared first; 100,000 stored deliveries; 990,000 rows of the feed; 1,820 covered repositories with 30,200 pull requests and 30 core repositories with 800.
+After is the route as it is, where the bus sends the announcement after the commit and the request runs no statement for it; before is the same route with the announcement taken out, which is all this change adds to the request.
+Each cell holds the slowest single request and, after the stroke, the slowest single statement behind it, on test VMs with two cores on 2026-12-31:
+
+| Delivery | Run | Before | After | After, request to the frame `pulls` |
+| --- | --- | --- | --- | --- |
+| `archived` | `tr-cb5b20546929` | 5.8 ms / 1.4 ms | 6.9 ms / 1.5 ms | 80.7 ms |
+| `unarchived` | `tr-cb5b20546929` | 6.2 ms / 1.2 ms | 7.5 ms / 1.2 ms | 71.5 ms |
+| `archived` | `tr-9b4646213ad9` | 1.2 ms / 0.2 ms | 1.9 ms / 0.3 ms | 31.5 ms |
+| `unarchived` | `tr-9b4646213ad9` | 1.1 ms / 0.2 ms | 1.5 ms / 0.2 ms | 25.1 ms |
+
+A request makes 5 statements in either form.
+The first request of a hub, before these, was the slowest of each run, 14.4 ms and 3.6 ms with 10 statements; the list of response times holds the slowest request of the newer run with it, 3.6 ms.
+The last column is the time from the request to the frame at that volume, with the settlement of the organization's figures in the relay's pass; without the announcement no frame came before the relay's timed pass.
+Every single request and statement stays within the maximum of the endpoint, 500 ms, and no maximum is raised.
 These figures are measured and judged by no test ([ADR-3753](3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 
 ## Consequences
