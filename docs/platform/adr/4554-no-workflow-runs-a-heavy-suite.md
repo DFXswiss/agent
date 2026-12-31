@@ -65,7 +65,8 @@ The checks the platform runs from `.agent/ci.json` follow the same order in a pu
 - `scripts/last_test_results.py` reads the reports of pytest, Vitest and Playwright only, no list of jobs of a GitHub run.
 - A branch from before this decision still holds the old files, but GitHub offers a start by hand only for a workflow of the default branch.
   `staging` and `main` lose the files with the next releases.
-- `visual-update.yml` of `DFXswiss/app` and `golden-regenerate.yaml` of `RealUnitCH/app` stay startable ([ADR-1259](1259-sessions-start-allowed-workflows.md)): they write files into the branch of a pull request and are no check.
+- `golden-regenerate.yaml` of `RealUnitCH/app` stays startable ([ADR-1259](1259-sessions-start-allowed-workflows.md)): it writes files into the branch of a pull request and is no check.
+  `visual-update.yml` of `DFXswiss/app` stayed startable as well until 2026-12-31, when the app had removed it and its entry left the lists (ADR-1259, amendment of that day).
 
 ## Alternatives considered
 

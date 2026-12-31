@@ -6,8 +6,8 @@ Every `INTERVAL_SECONDS` it works out, for every kind of person at once (`rights
   refusal per kind of person. Every open pull request, each whose state or head moved or whose author became known
   since its answer, and those without an answer yet.
 - **Of a release** (`keep_release`, `hub.release_own`): the person's own act on a release pull request
-  (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT`,
-  and those without an answer yet.
+  (`release.offer`), for each workgroup with a live deploy target. Every open one, one that changed within `RECENT` or
+  whose release text in the workgroup expired within it or is still valid, and those without an answer yet.
 
 The requests only select the stored answer of the asking person's kind (`store.of_page`, `release.offered`), and only
 while it is one for the present head: the checks of a head say nothing about the next one. They decide
@@ -46,7 +46,9 @@ BACKLOG = 500
 RELEASES = 50
 """At most this many ended releases without an answer per pass, the newest first; every live one is in each pass."""
 RECENT = timedelta(days=2)
-"""A release text is valid for 24 hours, so nothing changes any more for a release that ended longer ago."""
+"""A release text is valid for 24 hours, so nothing changes any more for a release that ended longer ago and whose
+every release request expired longer ago (`_TEXT_RECENT`): a text issued a day after the merge may order its rollout,
+and the offer changes when that text expires (`release._ORDERED`)."""
 OPEN: LiteralString = "SELECT id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ENDED: LiteralString = (
     "SELECT p.id FROM hub.core_pull_acts a JOIN hub.core_pull p ON p.id = a.pull_id"
@@ -77,14 +79,23 @@ _RELEASE: LiteralString = (
     " ON w.org_id = r.org_id LEFT JOIN hub.release_own o ON o.wg_id = w.wg_id AND o.number = p.number"
     " WHERE r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
+_TEXT_RECENT: LiteralString = (
+    "EXISTS (SELECT FROM hub.release_request q WHERE q.wg_id = w.wg_id AND q.number = p.number"
+    " AND q.not_after >= %(recent)s)"
+)
+"""A release request of the workgroup for the pull request whose text expired within `RECENT` or is still valid: the
+offer of a merged release turns from `request_ordered` back to the rollout once that text expired, however long ago
+GitHub's row of the pull request last changed (Review 2 of #4464). The index `release_request_number` (wg_id, number),
+a handful of rows per release."""
 LIVE: LiteralString = (
-    f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s)"
+    f"{_RELEASE} AND (p.state = 'open' OR p.updated_at >= %(recent)s OR {_TEXT_RECENT})"
     " ORDER BY p.state = 'open' DESC, p.number DESC, w.wg_id"
 )
 """The releases an answer may still change for, in every workgroup: never cut, or the ones behind the cut would
-never get theirs."""
+never get theirs. Before, a merged release left them two days after GitHub's row last changed, also while a text that
+ordered its rollout was still valid, and its page named `request_ordered` for ever after that text expired."""
 UNANSWERED: LiteralString = (
-    f"{_RELEASE} AND p.state <> 'open' AND p.updated_at < %(recent)s AND o.wg_id IS NULL"
+    f"{_RELEASE} AND p.state <> 'open' AND p.updated_at < %(recent)s AND NOT {_TEXT_RECENT} AND o.wg_id IS NULL"
     " ORDER BY p.number DESC, w.wg_id LIMIT %(limit)s"
 )
 KEEP_RELEASE: LiteralString = (
