@@ -21,6 +21,7 @@ import { taskTabs } from '../../src/ui/registries/task-tabs';
 import { useDraft } from '../../src/ui/screens/task/TaskFields';
 import { SHOWN_PULLS, TaskSubLine } from '../../src/ui/screens/task/TaskHeadLine';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { durationLabel } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { tab } from '../../src/ui/task-tabs/details';
 import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
@@ -530,10 +531,28 @@ describe('the tab Details', () => {
       expect(field('agent.since')).toBeInTheDocument();
       expect(field('agent.stands').textContent).toContain(words.t('attention.stands', { duration: '' }).trim());
       // the hub still calls it working while nothing of it works: the line never says that it runs
-      put({ category: 'working', reason: 'subagents', hub_next: 'unknown', since, stands_since });
+      const nothingRuns = words.t('attention.stands', { duration: '' }).trim();
+      put({ category: 'working', reason: 'subagents', hub_next: 'continues', since, stands_since });
       expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
-      expect(field('agent.stands')).toBeInTheDocument();
-      expect(field('agent.next')).toHaveAttribute('data-next', 'unknown');
+      expect(field('agent.stands').textContent).toContain(nothingRuns);
+      // its device is silent: nobody knows whether something runs, so the page never says that nothing does, and says
+      // since when no work is known - also where the standstill began with the reason, and where none is stored
+      const long = '2026-06-01T09:00:00.000Z';
+      const [before, after] = words.t('attention.stands.unknown', { duration: '|' }).split('|') as [string, string];
+      const stored: (readonly [Partial<AttentionRow>, string])[] = [
+        [{ category: 'working', reason: 'subagents', stands_since: long }, long],
+        [{ category: 'working', reason: 'operation', stands_since: null }, since],
+        [{ category: 'done', reason: 'pull_checks_red', stands_since: since }, since],
+      ];
+      for (const [values, began] of stored) {
+        put({ hub_next: 'unknown', since, ...values });
+        expect(field('agent.stands').textContent).toBe(
+          `${before}${durationLabel(locale, Date.now() - Date.parse(began))}${after}`,
+        );
+        expect(field('agent.stands').textContent).not.toContain(nothingRuns);
+        expect(field('agent.next')).toHaveAttribute('data-next', 'unknown');
+        if (values.category === 'working') expect(screen.queryByTestId('task.details.agent.since')).toBeNull();
+      }
       // a task an agent works on stands nowhere, and a closed one has no next step
       put({ hub_next: 'works' });
       expect(screen.queryByTestId('task.details.agent.next')).toBeNull();

@@ -191,6 +191,7 @@
   "new": "New task",
   "reason.unknown": "Reason unknown",
   "stands": "Nothing has run for {duration}",
+  "stands.unknown": "No work known for {duration} – unknown whether anything runs",
   "next.continues": "Next: continues by itself",
   "next.person": "Next: a person has to act",
   "next.merges": "Next: the hub merges the pull request",

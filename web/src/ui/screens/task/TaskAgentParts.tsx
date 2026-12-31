@@ -65,19 +65,29 @@ const STAND_TICK_MS = 60_000;
 /** Why an open task no agent works on stands still, beside its state line (ADR-4783): since when it waits this way (a
  *  wait begins with its own reason; a task that needs a person, when it first did), since when nothing of it has worked
  *  at all where that is another time, and what the hub does next - all as the hub stored them. A task that only waits is
- *  never said to run. A reason this page has no words for is named as unknown, never left out. */
+ *  never said to run, and one of which nobody knows whether something runs (a silent device) is never said to stand: the
+ *  page says since when no work is known. A reason this page has no words for is named as unknown, never left out. */
 function TaskStandstill({ record, now }: { readonly record: AttentionRow; readonly now: number }) {
   const { t, locale } = useI18n();
   const next = record.hub_next;
   if (next === undefined || next === null || next === 'works') return null;
   const known = REASONS[record.category as Category].includes(record.reason);
   const stands = record.stands_since ?? null;
+  const unknown = next === 'unknown';
   const runs = record.since_kind === 'working'; // the words of this line would say that it runs
+  const silent = stands ?? record.since; // since when nobody knows of any work
   return (
     <span className="flex flex-col text-sm text-gray-600">
       {!known && <span data-testid="task.details.agent.reason-unknown">{t('attention.reason.unknown')}</span>}
-      {(!runs || stands === null) && <AgentSince attention={record} now={now} testId="task.details.agent.since" />}
-      {stands !== null && (runs || stands !== record.since) && (
+      {(!runs || (stands === null && !unknown)) && (
+        <AgentSince attention={record} now={now} testId="task.details.agent.since" />
+      )}
+      {unknown && (
+        <span data-testid="task.details.agent.stands">
+          {t('attention.stands.unknown', { duration: durationLabel(locale, now - parseTime(silent)) })}
+        </span>
+      )}
+      {!unknown && stands !== null && (runs || stands !== record.since) && (
         <span data-testid="task.details.agent.stands">
           {t('attention.stands', { duration: durationLabel(locale, now - parseTime(stands)) })}
         </span>
