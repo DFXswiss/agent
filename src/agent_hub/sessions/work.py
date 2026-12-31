@@ -243,8 +243,8 @@ class Wait:
 
 
 Meaning = dict[str, str | None]
-"""What a session does, as `hub.session.meaning` holds it and the rows of a session name it: `kind` (`MEANINGS`), and for
-a wait and an unknown its `cause` and its beginning `since`, else null."""
+"""What a session does, as `hub.session.meaning` holds it and the rows of a session name it: `kind` (`MEANINGS`), and
+for a wait and an unknown its `cause` and its beginning `since`, else null."""
 
 
 def meaning(kind: str, wait: Wait | None = None) -> Meaning:

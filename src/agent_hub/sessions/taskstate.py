@@ -469,8 +469,8 @@ _KEEP_ALL = (
 sessions where it changed, by their primary key. A session another transaction holds is left out instead of waited for,
 so the lock order stays as it is; the comparison of the operations' job finds it (`outdated`)."""
 _DERIVE = f"SELECT {derivation_sql('%(task)s')}, {live_sql('%(task)s')}"
-"""What the state of a task and the meaning of its sessions are derived from (`agent_hub.sessions.derive.derivation_sql`,
-`agent_hub.sessions.work.live_sql`), in one statement however many sessions the task has."""
+"""What the state of a task and the meaning of its sessions are derived from
+(`agent_hub.sessions.derive.derivation_sql`, `agent_hub.sessions.work.live_sql`), in one statement however many sessions the task has."""
 _COMPARE = (
     f"SELECT {_COLUMNS}, state_at, waits, {derivation_sql('hub.task.id')}, {live_sql('hub.task.id')} FROM hub.task"
 )
@@ -481,8 +481,8 @@ statement."""
 
 def _outdated(connection: Connection, row: Sequence[Any], now: datetime) -> tuple[TaskRow, Derived | None]:
     """The task of a row of `_COMPARE`, with its derivation when the stored state, reason, beginning, waits or the
-    meaning of a session differ from it. A closed task and a task without a main session (a captured one) are never outdated: a person set their
-    state."""
+    meaning of a session differ from it. A closed task and a task without a main session (a captured one) are never
+    outdated: a person set their state."""
     task = _task(tuple(row[:6]))
     if task.state == CLOSED or row[8] is None:
         return task, None

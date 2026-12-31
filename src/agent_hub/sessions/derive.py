@@ -125,7 +125,8 @@ def model_stop_sql(task: str) -> str:
     the newest entries of its own transitions (`session_transition_pkey`), in the caller's statement."""
     stops = _quoted(MODEL_STOP_REASONS)
     return (
-        "(SELECT x.reason, x.received_at, q.id FROM hub.session q CROSS JOIN LATERAL (SELECT n.state, n.reason, n.received_at"
+        "(SELECT x.reason, x.received_at, q.id FROM hub.session q CROSS JOIN LATERAL"
+        " (SELECT n.state, n.reason, n.received_at"
         f" FROM hub.session_transition n WHERE n.session_id = q.id AND (n.state = '{WORKING}'"
         f" OR (n.state = '{IDLE}' AND n.reason IN ({stops}))) ORDER BY n.seq DESC LIMIT 1) x"
         f" WHERE q.task_id = {task} AND q.state IN ('{IDLE}', '{SUSPENDED}') AND x.state = '{IDLE}'"
