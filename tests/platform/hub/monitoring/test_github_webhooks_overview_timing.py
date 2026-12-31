@@ -62,9 +62,9 @@ def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_withi
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hook = create(admin(watch), OWNER, watch)
     org, now = watch.desk.org, watch.hub.clock()
-    for statement in volume.SEED.split(";"):
-        if statement.strip():
-            owner.execute(statement, {"org": org, "now": now})
+    for part in volume.SEED.split(";"):
+        if part.strip():
+            owner.execute(part, {"org": org, "now": now})
     # listed for the setting alone, as a repository the core organization's overview names and `core_repos.json` not
     owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE org_id = %s", (org,))
     owner.execute(
