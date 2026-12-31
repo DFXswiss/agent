@@ -84,7 +84,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.billing import credit
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP
+from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 
@@ -228,8 +228,7 @@ _INPUTS = (
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
     # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
-    " min(retry_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND retry_wait_until > %(now)s)"
-    " AS retry_until"
+    f" {retry_until_sql('%(now)s')} AS retry_until"
     " FROM hub.session WHERE task_id = t.id) s"
     " WHERE t.id = %(task)s"
 )

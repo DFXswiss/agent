@@ -25,4 +25,18 @@ All changes are additive (ADR-027 section 3).
 
 ## CLI
 - `task show` and `task wait` carry the new field `stop`: null, or `{reason, at, retry_at, continues}`.
-- `continues` is true while the attention record of the refused task is of the category `working`, with `retry_at` only for the reason `model_retry`.
+- `continues` is true while the attention record of the refused task is of the category `working`, or while the hub serves a `retry_at` for the task.
+  Since [ADR-4686](ADR-4686.md) it is true for the records `blocked/model_retry` (with a time) and `working/github_wait`, or while the hub serves a `retry_at`.
+- `retry_at` is the `wait_until` of a record `model_retry`, and else the `retry_at` of the task.
+
+## Follow-up: the continuation behind another record, and the stop a session row keeps
+- New optional field `retry_at` of `api/task-get.response.json`: a time or null.
+  It is the earliest future time at which the runner continues a live session of the task by itself, whichever attention record wins: a record `blocked/quota_wait` or a blocking operation outranks `working/model_retry` and carried no time of it.
+  The hub's clock decides what is future, and the field counts every session of the task, also beyond the 100 the answer serves.
+  A hub before this change sends no such field, and a reader takes its absence as null.
+- A session row keeps the stop reason as its `state_reason` through every state between the refused turn and the next one that is reported without a reason of its own: `idle`, `suspended` and `resuming`.
+  A state reported with a reason of its own (a pause for model quota, credit or the cost bound, the wake of a resume) names that reason while it lasts.
+  A transition to `working` ends the stop, and an end of the session (`stopping`, `stopped`, `failed`) names the reason of the end, or none.
+  The rows of `transitions` stay as the runner reported them.
+  The `reason` of a paused hosted orchestrator (`api/me-orchestrator-get.response.json`) stays the reason of the pause and never names a stop.
+- No field changes its type, and no value is new.
