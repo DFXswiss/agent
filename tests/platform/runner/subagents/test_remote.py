@@ -549,8 +549,8 @@ def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig)
         await sql(env, "UPDATE runner.remote_child SET state = 'failed'")
         failed = await view()
         assert (failed["state"], "final_text" in failed) == ("failed", False)
-        # the turn's ping, then the end's, once: the child was `suspended` and its parent did not ask for the end, so the
-        # end has an ID of its own (ADR-093 addendum PR-4761) - the turn's, repeated, would not tell the parent of it
+        # the turn's ping, then the end's, once: the child was `suspended` and its parent did not ask for the end, so
+        # that has an ID of its own (ADR-093 addendum PR-4761) - the turn's, repeated, would not tell the parent of it
         assert [p.ping_id for p in found.pinged] == [
             turns.ping_id(child, request),
             turns.released_ping_id(child, request),
