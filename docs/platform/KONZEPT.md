@@ -5283,7 +5283,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Messläufe von [ADR-2852](adr/2852-the-hub-measures-develop-every-night.md) lesen GitHub in zwei Hintergrundjobs des Hubs selbst.
     `measuring.publish` liest vor dem Schreiben die beiden Zweige, den offenen Pull Request und die geänderten Listen mit dem Verzeichnis, in dem jede steht.
     Steht der Commit eines Laufs, dessen Pull Request noch fehlt, nach einem abgebrochenen Durchgang schon am Zweig, liest er auch diesen einen Commit.
-    Ist der offene Pull Request in Konflikt oder fehlt sein Text noch, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
+    Ist der offene Pull Request in Konflikt, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
+    Fehlt nur noch der Text zu einem Commit des Hubs, liest er nichts bei GitHub: Commit und Text hat der Hub behalten, Pull Request und Head synchronisiert.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
