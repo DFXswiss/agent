@@ -24,3 +24,4 @@ All changes are additive (ADR-027 section 3).
 
 ## CLI
 - `task show` and `task wait` carry the new field `stop`: null, or `{reason, at, retry_at, continues}`.
+- `continues` is true while the attention record of the refused task is of the category `working`, with `retry_at` only for the reason `model_retry`.

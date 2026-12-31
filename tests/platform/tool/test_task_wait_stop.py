@@ -76,6 +76,44 @@ def test_a_stop_of_a_subagent_still_waits_for_the_final_message_of_the_main_turn
     assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": False}
 
 
+def test_a_stop_of_the_main_turn_settles_at_once_also_after_a_resume_without_a_turn(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pause and a resume without a turn clear the reason of the main session's row while the task keeps the stop:
+    the session's transitions still say that its last turn was refused, so the wait is not held for a final message."""
+    task, write = working_task(tool, hub, account)
+    write("session.output", output("Earlier answer", 1))
+    write("session.hook", ACCEPTED)
+    stopped(hub, task)
+    hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": None}
+    steps = [("working", None), ("idle", "model_rate_limit"), ("suspended", None), ("resuming", None), ("idle", None)]
+    hub.tasks[task]["sessions"][0]["transitions"] = [
+        {"seq": seq, "state": state, "reason": reason, "at": STOPPED_AT, "received_at": STOPPED_AT}
+        for seq, (state, reason) in enumerate(steps, start=1)
+    ]
+    record(hub, task, "blocked", "model_refused")
+    queue(hub, task, [[]])
+    clock = clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task)[1]
+    assert (waited["state"], waited["timed_out"], clock.sleeps) == ("idle", False, 0)
+    assert waited["stop"]["continues"] is False
+
+
+def test_a_wait_in_front_of_the_continuation_holds_the_wait_as_well(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub's record names a GitHub quota wait of an operation before the continuation of the refused turn: the
+    task still goes on by itself, so the wait is not settled, and no time of the continuation is named."""
+    task, _write = working_task(tool, hub, account)
+    stopped(hub, task)
+    record(hub, task, "working", "github_wait", wait_until=RETRY_AT)
+    queue(hub, task, [[]] * 8)
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"]) == ("idle", True)
+    assert waited["stop"] == {"reason": "model_rate_limit", "at": STOPPED_AT, "retry_at": None, "continues": True}
+
+
 def test_a_continuation_that_is_due_holds_the_wait(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
