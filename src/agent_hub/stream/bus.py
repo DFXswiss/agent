@@ -1,6 +1,6 @@
 """The live bus between hub processes: PostgreSQL `LISTEN`/`NOTIFY` (00-overview.md section 4, 03-api.md section 5).
 
-Every hub process runs one `Bus` with one dedicated autocommit connection that listens to two channels:
+Every hub process runs one `Bus` with one dedicated autocommit connection that listens to three channels:
 
 - `hub_events` (`agent_hub.events.notify.CHANNEL`): one message per committed event, sent by the bus of the process
   that stored it right after the commit (`send_events`; the storing transaction itself notifies only where no bus
@@ -13,6 +13,12 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   `NOTIFY_LIMIT` bytes (PostgreSQL allows 8000) travels as `{"i", "a", "f", "w", "r": true}` instead (without the
   data): the other processes send `resync {buffer_overflow}` to the browsers of that audience that would have
   received the frame (same filter: workgroup, monitoring flag) or `reconcile` to the device, and the receivers pull.
+- `hub_deliveries` (`DELIVERY_CHANNEL`): the content-free message `DELIVERY` for a committed webhook delivery of GitHub
+  (`agent_hub.webhooks.store.announce`), sent like an event notification: by the bus of the process that stored it
+  right after the commit, kept and sent again until it is out. Every process, the storing one included, calls
+  `on_delivery` for it, which wakes its relay of the stored deliveries (`agent_hub.webhooks.jobs`), so a delivery is
+  handed on when it is committed and not at the relay's next timed pass. A gap of this channel (a lost connection, a
+  given-up queue) calls `on_delivery` as well; the relay's timed pass covers a process that was not listening at all.
 
 Messages carry identifiers, metadata and items that are signed or encrypted end to end; never plaintext content.
 Sending is asynchronous: `send` and `send_events` queue the text, a sender thread issues `pg_notify` in order over the
@@ -57,6 +63,11 @@ from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
 STREAM_CHANNEL = "hub_stream"
+DELIVERY_CHANNEL = "hub_deliveries"
+DELIVERY = "stored"
+"""The one message of `DELIVERY_CHANNEL`: a webhook delivery is committed. It names none: the relay has its position."""
+RELAY_JOB = "webhooks.relay"
+"""The job a message of `DELIVERY_CHANNEL` wakes in every hub process (`agent_hub.webhooks.jobs`)."""
 NOTIFY_LIMIT = 7900
 POLL_SECONDS = 0.25
 RECONNECT_MIN_SECONDS = 0.2
@@ -152,6 +163,7 @@ class Bus:
         on_message: Callable[[BusMessage], object],
         on_gap: Callable[[], object],
         connect: Connect = psycopg.connect,
+        on_delivery: Callable[[], object] | None = None,
     ) -> None:
         self._connect_kwargs = dict(connect_kwargs)
         self._pool = pool
@@ -161,6 +173,7 @@ class Bus:
         self._on_event = on_event
         self._on_message = on_message
         self._on_gap = on_gap
+        self._on_delivery = on_delivery
         self._connect = connect
         self._stop = threading.Event()
         self._ready = threading.Event()
@@ -205,23 +218,25 @@ class Bus:
     def send(self, text: str) -> None:
         """Queue one message for `STREAM_CHANNEL`."""
         with self._ending:
-            self._enqueue(STREAM_CHANNEL, [text])
+            self._enqueue([(STREAM_CHANNEL, text)])
 
     def send_events(self, texts: Sequence[str]) -> None:
         """Queue the notifications of events that are committed, in their order (`agent_hub.db.pool.HubPool.carry`);
-        once the bus stopped, the caller sends them itself (a pass of a job that outlived the hub's stop)."""
+        once the bus stopped, the caller sends them itself (a pass of a job that outlived the hub's stop). The message
+        `DELIVERY` among them, held by the transaction that stored a webhook delivery, goes to its own channel."""
+        messages = [(DELIVERY_CHANNEL if text == DELIVERY else EVENT_CHANNEL, text) for text in texts]
         with self._ending:
             if not self._ended:
-                self._enqueue(EVENT_CHANNEL, texts)
+                self._enqueue(messages)
                 return
-        self._send_apart([(EVENT_CHANNEL, text) for text in texts])
+        self._send_apart(messages)
 
-    def _enqueue(self, channel: str, texts: Sequence[str]) -> None:
+    def _enqueue(self, messages: Sequence[tuple[str, str]]) -> None:
         """Queue messages (under `_ending`). When more than `QUEUE_MAX` wait then, all of them give way to one `GAP`.
-        The events and revocations given up are committed already, so what each process reads after the gap holds
-        them. After the stop the queue only empties: nothing is given up."""
-        for text in texts:
-            self._queue.put((channel, text))
+        The events, deliveries and revocations given up are committed already, so what each process reads after the gap
+        holds them. After the stop the queue only empties: nothing is given up."""
+        for message in messages:
+            self._queue.put(message)
         if self._ended or self._queue.qsize() <= QUEUE_MAX:
             return
         given_up = 0
@@ -252,7 +267,7 @@ class Bus:
             if self._send(batch):
                 kept, delay = [], RECONNECT_MIN_SECONDS
                 continue
-            kept = [message for message in batch if message[0] == EVENT_CHANNEL or _ENDS_KEYS in message[1]]
+            kept = [message for message in batch if message[0] != STREAM_CHANNEL or _ENDS_KEYS in message[1]]
             if not kept:
                 continue  # nothing waits, so the next message kept is still sent again after the shortest wait
             if self._stop.wait(delay):
@@ -287,9 +302,12 @@ class Bus:
         if payload == WAKE:
             return
         try:
+            if channel == DELIVERY_CHANNEL:
+                self._delivered()
+                return
             if channel == EVENT_CHANNEL:
                 if payload == GAP:
-                    self._on_gap()
+                    self._gap()
                     return
                 self._on_event(parse(payload))
                 return
@@ -301,6 +319,18 @@ class Bus:
         except Exception:
             LOG.error("live bus: a %s notification was not handled", channel, exc_info=True)
 
+    def _delivered(self) -> None:
+        """A webhook delivery is committed, or one may have been while nobody listened (`_gap`)."""
+        if self._on_delivery is not None:
+            self._on_delivery()
+
+    def _gap(self) -> None:
+        """Notifications were lost: the receivers resync (`on_gap`), and the relay looks for deliveries."""
+        try:
+            self._on_gap()
+        finally:
+            self._delivered()
+
     def _listen(self) -> None:
         delay = RECONNECT_MIN_SECONDS
         listened = False
@@ -309,9 +339,10 @@ class Bus:
                 with self._connect(**self._connect_kwargs, autocommit=True) as connection:
                     connection.execute(f"LISTEN {EVENT_CHANNEL}")
                     connection.execute(f"LISTEN {STREAM_CHANNEL}")
+                    connection.execute(f"LISTEN {DELIVERY_CHANNEL}")
                     self.listener_pid = connection.info.backend_pid
                     if listened:
-                        self._on_gap()
+                        self._gap()
                     listened = True
                     delay = RECONNECT_MIN_SECONDS
                     self._ready.set()

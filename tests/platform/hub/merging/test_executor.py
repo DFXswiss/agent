@@ -128,22 +128,22 @@ def test_only_the_end_of_a_request_is_noted_for_the_coordinators_step(
     repo = UUID(repo_id(checkpoints))
     queued(checkpoints, 61, engine)
     run(checkpoints, engine, Writer(answer="unclear"))
-    assert notes.take()[0] == set()  # it waits for its next attempt
+    assert notes.take()[0] == []  # it waits for its next attempt
     queued(checkpoints, 62, engine)
     run(checkpoints, engine, Writer())
-    assert notes.take()[0] == {(repo, 62)}
+    assert notes.take()[0] == [(repo, 62)]
     refused = queued(checkpoints, 63, engine)
     run(checkpoints, Engine(refuse=("checks_not_green",)), Writer())
     assert state(checkpoints, refused)[0] == "refused"
-    assert notes.take()[0] == {(repo, 63)}
+    assert notes.take()[0] == [(repo, 63)]
     browser = checkpoints.scene.writer.browser
     marked = queued(checkpoints, 64, engine)
     running(checkpoints, marked, timedelta(minutes=1))
     assert error(browser.post(f"{requests_path(checkpoints)}/{marked}/cancel", json={}))[1]["state"] == "running"
-    assert notes.take()[0] == set()  # only marked: the executor ends it
+    assert notes.take()[0] == []  # only marked: the executor ends it
     ended = queued(checkpoints, 65, engine)
     assert error(browser.post(f"{requests_path(checkpoints)}/{ended}/cancel", json={}))[1]["state"] == "cancelled"
-    assert notes.take()[0] == {(repo, 65)}
+    assert notes.take()[0] == [(repo, 65)]
 
 
 def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,6 +4,7 @@ record. Against a real PostgreSQL; only `coordinator.step` runs after the event.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterator
 from datetime import timedelta
 from uuid import UUID
@@ -39,6 +40,8 @@ def alone(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
+    monkeypatch.setattr(jobs, "_alarm", [math.inf])
+    monkeypatch.setattr(jobs, "_unread", [0])
     policy.set_hand_over(True)
     yield
     policy.set_hand_over(False)
@@ -56,7 +59,7 @@ def test_a_persons_cancel_reaches_the_step_without_a_sweep(ops: Ops) -> None:
     request(ops, "queued", None, now, "owner")
     _sweep(ops, now)
     assert _state(ops, task).wait_reason == "merge_pending"
-    assert noted.NOTED.take()[0] == set()  # nothing ended yet
+    assert noted.NOTED.take()[0] == []  # nothing ended yet
     [(ident,)] = ops.desk.rows("SELECT id::text FROM hub.merge_request")
     path = f"/v1/workgroups/{ops.desk.wg}/merge-requests/{ident}/cancel"
     answer = ops.scene.admin.browser.post(path, json={})
