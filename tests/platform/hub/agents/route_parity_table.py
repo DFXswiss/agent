@@ -10,7 +10,8 @@ Every route of the hub's own registry with a writing method and an authenticatio
 - `CASES`: a parity case of `route_parity_cases.py`. It plays the same steps on two fresh hubs, once as the person and
   once as the person's own agent, and compares every answer and every stored row. A route that takes something its
   caller signed needs one, since there the hub sees who the author is.
-- `EXCEPTIONS`: the routes where a written decision treats the agent differently, with the exact refusal.
+- `EXCEPTIONS`: the routes where a written decision treats the agent differently, with the exact refusal (`HANDLER`:
+  the same, decided in the route's own handler; `AGENT_ONLY`: the other way round).
 - `BASELINE`: the generic comparison alone. It sends the same request as the person and as the agent and requires the
   same status and error code. Every route of `CASES` passes it as well.
 
@@ -144,6 +145,17 @@ EXCEPTIONS: Mapping[str, Refusal] = {
     **{route: Refusal(G1, 403, "confirmation_required") for route in STEPS},
 }
 
+HANDLER: Mapping[str, Refusal] = {"POST /v1/orgs/{org}/kas/reveal": Refusal(REVEAL, 403, "forbidden")}
+"""The routes whose own handler refuses the agent, after the check of the right: whoever lacks the right gets the same
+answer as person and as agent. That the person sees the password is held by `tests/platform/hub/subscriptions/
+test_org_kas.py::test_a_reveal_is_audited_without_the_value_and_only_for_the_person`."""
+
+OWN_SIGN_IN: Mapping[str, str] = {
+    "POST /v1/session/renew": "the answer describes the signing key of the caller: a browser session's ends, an agent's"
+    " does not"
+}
+"""The routes whose answer is about the caller's own sign-in: only the status and the error code are compared."""
+
 AGENT_ONLY: Mapping[str, Refusal] = {
     route: Refusal(BRIDGE, 403, "forbidden")
     for route in ("PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer")
@@ -151,13 +163,6 @@ AGENT_ONLY: Mapping[str, Refusal] = {
 """The other way round: the person's browser is refused and the person's agent is admitted."""
 
 LIMITS: tuple[Limit, ...] = (
-    Limit(
-        ("POST /v1/orgs/{org}/kas/reveal",),
-        "the organization holds its login",
-        REVEAL,
-        "tests/platform/hub/subscriptions/test_org_kas.py::"
-        "test_a_reveal_is_audited_without_the_value_and_only_for_the_person",
-    ),
     Limit(
         ("POST /v1/orgs/{org}/log",),
         "the batch holds the confirmation of an organization by its name (`trust`)",
@@ -220,6 +225,11 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
         "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
     ),
+    "ci_start": ("POST /v1/workgroups/{wg}/ci-starts",),
+    "release_branches": ("PUT /v1/orgs/{org}/release-branches",),
+    "task_modes": ("PUT /v1/tasks/{task}/modes/{mode}", "DELETE /v1/tasks/{task}/modes/{mode}"),
+    "orchestration": ("POST /v1/me/orchestration/leads", "POST /v1/me/orchestration/watched"),
+    "laptop_release": ("PUT /v1/workgroups/{wg}/host",),
     "github_account": ("PUT /v1/me/github-account", "POST /v1/orgs/{org}/person-pulls"),
     "milestone": (
         "POST /v1/orgs/{org}/milestones",
@@ -295,7 +305,6 @@ BASELINE = frozenset(
         "DELETE /v1/orgs/{org}/agent-profiles/{name}",
         "DELETE /v1/orgs/{org}/github-owners/{owner}",
         "DELETE /v1/tasks/{task}/links/{link}",
-        "DELETE /v1/tasks/{task}/modes/{mode}",
         "DELETE /v1/tasks/{task}/pin",
         "DELETE /v1/tasks/{task}/watch",
         "DELETE /v1/workgroups/{wg}/agent-profiles/{name}",
@@ -303,9 +312,7 @@ BASELINE = frozenset(
         "POST /v1/community/request/reject",
         "POST /v1/deploy-targets/{id}/retire",
         "POST /v1/me/orchestration/claim",
-        "POST /v1/me/orchestration/leads",
         "POST /v1/me/orchestration/passes",
-        "POST /v1/me/orchestration/watched",
         "POST /v1/me/pr-involvement",
         "POST /v1/me/push-subscriptions",
         "POST /v1/me/step-confirmations/search",
@@ -316,7 +323,6 @@ BASELINE = frozenset(
         "POST /v1/orgs/{org}/boards/{board}/unarchive",
         "POST /v1/orgs/{org}/issue-types/{type_id}/archive",
         "POST /v1/orgs/{org}/issue-types/{type_id}/unarchive",
-        "POST /v1/orgs/{org}/kas/reveal",
         "POST /v1/orgs/{org}/measuring-runs",
         "POST /v1/orgs/{org}/measuring-runs/{id}/stop",
         "POST /v1/orgs/{org}/merge-managers",
@@ -359,7 +365,6 @@ BASELINE = frozenset(
         "POST /v1/tasks/{task}/todos/{todo}/done",
         "POST /v1/tasks/{task}/watchers",
         "POST /v1/workgroups/{wg}/attachments/{object}/commit",
-        "POST /v1/workgroups/{wg}/ci-starts",
         "POST /v1/workgroups/{wg}/logs/search",
         "POST /v1/workgroups/{wg}/mac-booking",
         "POST /v1/workgroups/{wg}/mac-booking/end",
@@ -385,7 +390,6 @@ BASELINE = frozenset(
         "PUT /v1/orgs/{org}/measuring-setting",
         "PUT /v1/orgs/{org}/merge-freeze",
         "PUT /v1/orgs/{org}/pull-overview",
-        "PUT /v1/orgs/{org}/release-branches",
         "PUT /v1/orgs/{org}/resolutions/{resolution}",
         "PUT /v1/orgs/{org}/rules/{rule}",
         "PUT /v1/orgs/{org}/sprints/{sprint}",
@@ -401,7 +405,6 @@ BASELINE = frozenset(
         "PUT /v1/tasks/{task}/github-identity",
         "PUT /v1/tasks/{task}/handling",
         "PUT /v1/tasks/{task}/model",
-        "PUT /v1/tasks/{task}/modes/{mode}",
         "PUT /v1/tasks/{task}/monitor",
         "PUT /v1/tasks/{task}/pin",
         "PUT /v1/tasks/{task}/placement",
@@ -410,7 +413,6 @@ BASELINE = frozenset(
         "PUT /v1/workgroups/{wg}/agent-profiles/{name}",
         "PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}",
         "PUT /v1/workgroups/{wg}/auto-merge",
-        "PUT /v1/workgroups/{wg}/host",
         "PUT /v1/workgroups/{wg}/logs",
         "PUT /v1/workgroups/{wg}/mac-booking/holder",
         "PUT /v1/workgroups/{wg}/placement",
@@ -420,7 +422,7 @@ BASELINE = frozenset(
 """The routes whose outcome depends on nobody's signature: the generic comparison is their guard."""
 
 DEEP = frozenset(route for routes in CASES.values() for route in routes)
-EXCEPTED = frozenset(EXCEPTIONS) | frozenset(AGENT_ONLY)
+EXCEPTED = frozenset(EXCEPTIONS) | frozenset(HANDLER) | frozenset(AGENT_ONLY)
 ENTRIES = DEEP | EXCEPTED | BASELINE
 
 HOW_TO_COVER = (

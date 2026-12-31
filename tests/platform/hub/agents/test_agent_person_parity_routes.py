@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from functools import cache
 from typing import Any
 
@@ -145,16 +145,24 @@ def test_the_agent_gets_the_answer_of_its_person_on_every_writing_route(by: Role
         with staged(by, as_agent=as_agent) as stage:
             sides.append(_sent(stage, routes))
     person, agent = sides
+    # a refusal of the handler comes after the check of the right, which only the admin has
+    refusals = {**table.EXCEPTIONS, **(table.HANDLER if by == "admin" else {})}
+
+    def equal(route: str) -> bool:
+        if route in table.OWN_SIGN_IN:
+            return _code(person[route]) == _code(agent[route])
+        return person[route] == agent[route]
+
     different = {
         route: {"person": person[route], "agent": agent[route]}
         for route in routes
-        if route not in table.EXCEPTED and person[route] != agent[route]
+        if route not in refusals and route not in table.AGENT_ONLY and not equal(route)
     }
     assert different == {}, "the agent of a person gets another answer than the person: " + json.dumps(
         different, indent=1, default=str
     )
     # a written decision keeps the agent out: exactly this refusal, and the person is not refused
-    expected = {route: (refusal.status, refusal.code) for route, refusal in table.EXCEPTIONS.items()}
+    expected = {route: (refusal.status, refusal.code) for route, refusal in refusals.items()}
     assert {route: _code(agent[route]) for route in expected} == expected
     assert [route for route in expected if _code(person[route]) == expected[route]] == []
     bridge = {route: (refusal.status, refusal.code) for route, refusal in table.AGENT_ONLY.items()}
@@ -172,25 +180,24 @@ def test_the_generic_comparison_reaches_the_handlers() -> None:
     assert sum(status < 300 for status, _body in answers.values()) >= 40
 
 
-def _names() -> Iterator[Any]:
-    for name in sorted(cases.CASES):
-        repair = table.PENDING.get(name)
-        marks = [] if repair is None else [pytest.mark.xfail(strict=True, raises=Unequal, reason=repair)]
-        yield pytest.param(name, marks=marks)
+def _named(name: str) -> Any:
+    repair = table.PENDING.get(name)
+    marks = [] if repair is None else [pytest.mark.xfail(strict=True, raises=Unequal, reason=repair)]
+    return pytest.param(name, marks=marks)
 
 
 def test_every_case_of_the_table_is_played() -> None:
     assert set(cases.CASES) == set(table.CASES)
 
 
-@pytest.mark.parametrize("name", _names())
+@pytest.mark.parametrize("name", [_named(name) for name in sorted(cases.CASES)])
 def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str) -> None:
     """The same steps by the person and by the person's agent: every answer and everything the hub keeps is equal,
     apart from who is named as the author. The person's steps all succeed and are the routes the table names."""
     case = cases.CASES[name]
     with staged(case.by, as_agent=False) as stage:
         case.play(stage)
-        person, kept = stage.answers(), stage.state()
+        person, kept = stage.answers(), stage.state(case.own)
     assert [answer for answer in person if answer[1] >= 300] == []
     assert {route for route, _status, _body in person} == set(table.CASES[name])
     broken: Exception | None = None
@@ -199,7 +206,7 @@ def test_the_agent_does_what_its_person_does_with_the_same_outcome(name: str) ->
             case.play(stage)
         except Exception as error:  # a step that needed the answer of a refused one; the answers below say which
             broken = error
-        agent, kept_after = stage.answers(), stage.state()
+        agent, kept_after = stage.answers(), stage.state(case.own)
     if agent != person:
         pairs = [{"person": left, "agent": right} for left, right in zip(person, agent, strict=False) if left != right]
         raise Unequal(f"{len(person)} answers for the person, {len(agent)} for the agent; different: {pairs}")

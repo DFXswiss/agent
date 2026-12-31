@@ -61,16 +61,18 @@ def test_every_other_route_is_out_of_a_persons_reach_by_its_class() -> None:
 def test_a_route_has_one_kind_of_entry() -> None:
     assert sorted(table.DEEP & table.EXCEPTED) == []
     assert sorted(table.BASELINE & (table.DEEP | table.EXCEPTED)) == []
+    assert set(table.OWN_SIGN_IN) <= table.BASELINE
 
 
 def test_the_exceptions_are_those_of_the_gate() -> None:
     """The gate of the hub refuses exactly the routes the table names; an exception added in the code alone fails."""
     gate = {f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS)}
     assert set(table.EXCEPTIONS) == gate
+    assert not set(table.HANDLER) & gate
 
 
 def _decisions() -> list[table.Decision]:
-    refusals = [*table.EXCEPTIONS.values(), *table.AGENT_ONLY.values()]
+    refusals = [*table.EXCEPTIONS.values(), *table.HANDLER.values(), *table.AGENT_ONLY.values()]
     return list(dict.fromkeys([*(item.decision for item in refusals), *(item.decision for item in table.LIMITS)]))
 
 

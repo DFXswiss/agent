@@ -9,19 +9,24 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub import subscription_addresses
 from tests.platform.hub.agents.route_parity_stage import Role, Stage
+from tests.platform.hub.cistart import support as checks
 from tests.platform.hub.community.conftest import Member
 from tests.platform.hub.directmessages.conftest import Scene as Messages
+from tests.platform.hub.events.support import stored_org
 from tests.platform.hub.invites.support import create_invitation, revoke_invitation
 from tests.platform.hub.merging import support as merging
 from tests.platform.hub.merging import test_merge_constraints as merge_constraints_suite
 from tests.platform.hub.milestones.support import Board
 from tests.platform.hub.model_credentials import test_store as model_credentials_suite
+from tests.platform.hub.orchestration.support import PATH as ORCHESTRATION
 from tests.platform.hub.orgs.support import SESSION_VM_CPUS, new_id
 from tests.platform.hub.subscriptions import test_org_kas as org_kas_suite
 from tests.platform.hub.subscriptions import test_org_owned as org_owned_suite
@@ -37,22 +42,26 @@ WORKED_AT = "2026-11-20T08:00:00.000Z"
 
 @dataclass(frozen=True)
 class Case:
-    """The steps, the person who plays them, and the tables that hold the author's own keys and nothing else."""
+    """The steps, the person who plays them, and the two kinds of tables that need care (`case`)."""
 
     play: Callable[[Stage], None]
     by: Role
     apart: frozenset[str]
+    own: frozenset[str]
 
 
 CASES: dict[str, Case] = {}
 
 
-def case(by: Role, *, apart: frozenset[str] = frozenset()) -> Callable[[Callable[[Stage], None]], None]:
+def case(
+    by: Role, *, apart: frozenset[str] = frozenset(), own: frozenset[str] = frozenset()
+) -> Callable[[Callable[[Stage], None]], None]:
     """Register the steps under the name of the function, for the person `by`. `apart` names tables the two sides fill
-    differently by design (say why at the case)."""
+    differently by design, `own` tables whose rows stand for the caller itself, so the agent's ID is read there as its
+    person's and the rest of the row is compared (say why at the case)."""
 
     def register(play: Callable[[Stage], None]) -> None:
-        CASES[play.__name__] = Case(play, by, apart)
+        CASES[play.__name__] = Case(play, by, apart, own)
 
     return register
 
@@ -85,7 +94,7 @@ def events(stage: Stage) -> None:
     """Sealed settings and profiles of the workgroup and of the organization."""
     scene, actor = stage.scene, stage.actor
     scene.post(actor, scene.wg_event(actor, "settings.workgroup"))
-    scene.post(actor, scene.wg_event(actor, "wg.profile"), scene.org_event(actor, "org.profile"))
+    scene.post(actor, scene.org_event(actor, "wg.profile", wg=scene.wg), scene.org_event(actor, "org.profile"))
 
 
 @case("writer")
@@ -103,7 +112,7 @@ def merge_constraints(stage: Stage) -> None:
 
 def _checkpoints(stage: Stage) -> Any:
     """What the helpers of the merge suites take of their scene."""
-    return SimpleNamespace(scene=stage.scene, outbox=SimpleNamespace(desk=Tasks(stage.scene)))
+    return SimpleNamespace(scene=stage.scene, outbox=SimpleNamespace(desk=Tasks(stage.scene), hub=stage.hub))
 
 
 @case("admin")
@@ -121,7 +130,7 @@ def merge_request(stage: Stage) -> None:
     merging.pull(checkpoints, 7, task=stage.scene.new_task())
     status, granted = merging.grant(checkpoints, stage.person.id)
     assert status == 200, granted
-    _status, made = merging.ask(checkpoints, stage.actor, 7, key="parity")
+    _status, made = merging.ask(checkpoints, stage.actor, 7, key="parity-case")
     client.post(f"{merging.requests_path(checkpoints)}/{made.get('id')}/cancel", json={})
 
 
@@ -145,6 +154,49 @@ def merge_settings(stage: Stage) -> None:
 
 
 @case("writer")
+def ci_start(stage: Stage) -> None:
+    """The checks of a reviewed pull request, asked for by the person."""
+    checkpoints = _checkpoints(stage)
+    merging.pull(checkpoints, 7, task=stage.scene.new_task())
+    checks.review_row(checkpoints, 7)
+    merging.set_pull(checkpoints, 7, review1_result="no_defect", review1_head_sha=merging.HEAD, review1_count=1)
+    checks.ask(checkpoints, stage.actor, 7)
+
+
+@case("admin")
+def release_branches(stage: Stage) -> None:
+    path = f"/v1/orgs/{stage.scene.org}/release-branches"
+    stage.actor.browser.put(path, json={"branches": ["main", "trunk"]})
+
+
+@case("writer")
+def task_modes(stage: Stage) -> None:
+    path = f"/v1/tasks/{stage.scene.new_task()}/modes/auto_merge"
+    stage.actor.browser.put(path, json={})
+    stage.actor.browser.delete(path)
+
+
+@case("writer")
+def orchestration(stage: Stage) -> None:
+    """What the person tells the own orchestrators: tasks to watch, and the end of a lead one of them holds."""
+    client, ident = stage.actor.browser, stage.scene.new_task()
+    led = {"action": "set", "target": {"task_id": ident}, "until": format_time(stage.hub.clock() + timedelta(hours=1))}
+    lead = stage.agent.browser.post(f"{ORCHESTRATION}/leads", headers={"Agent-Lead": "release-lead"}, json=led)
+    assert lead.status_code == 200, lead.text
+    client.post(f"{ORCHESTRATION}/leads", json={"action": "end", "target": {"task_id": ident}, "force": True})
+    for action in ("add", "remove"):
+        client.post(f"{ORCHESTRATION}/watched", json={"action": action, "task_id": ident})
+
+
+@case("writer")
+def laptop_release(stage: Stage) -> None:
+    """The person's laptop released to a workgroup of the person's private organization and taken back."""
+    private = stored_org(stage.world, stage.person, private=True)
+    for enabled in (True, False):
+        stage.actor.browser.put(f"/v1/workgroups/{private.default_wg}/host", json={"enabled": enabled})
+
+
+@case("writer")
 def github_account(stage: Stage) -> None:
     """The account of the person's own GitHub record, and a pull request the person names to the hub."""
     client = stage.actor.browser
@@ -154,6 +206,8 @@ def github_account(stage: Stage) -> None:
 
 @case("admin")
 def milestone(stage: Stage) -> None:
+    """A milestone from its creation to its end. One item stays open, since a milestone whose items are all done is
+    reached and takes no change any more."""
     board, actor = Board(stage.scene), stage.actor
     ident, item, base = new_id(), new_id(), board.base()
     board.create(actor, milestone=ident, responsible=stage.person)
@@ -162,6 +216,7 @@ def milestone(stage: Stage) -> None:
     board.add_task(actor, ident, stage.scene.new_task())
     [link] = [row[0] for row in stage.world.rows("SELECT id::text FROM hub.milestone_task")] or ["none"]
     actor.browser.post(f"{base}/{ident}/tasks/{link}/end", json={})
+    board.add_item(actor, ident, new_id())
     board.add_item(actor, ident, item)
     board.tick(actor, ident, item)
     board.end_item(actor, ident, item)
@@ -173,8 +228,9 @@ def organization_log(stage: Stage) -> None:
     """A new workgroup and a member's access to it; its key wrapped for everybody who reads it."""
     draft, actor, wg = stage.scene.draft, stage.actor, new_id()
     draft.add("wg_create", actor, wg=wg, epoch=1)
-    draft.add("grant", actor, subject=stage.scene.reader.id, wg=wg, access="read")
     draft.post(actor, draft.wraps(actor, "wg", wg, 1, [stage.person, stage.agent]))
+    draft.add("grant", actor, subject=stage.scene.reader.id, wg=wg, access="read")
+    draft.post(actor)
     actor.browser.post("/v1/wraps", json={"wraps": [draft.wrap(actor, "wg", wg, 1, stage.scene.reader)]})
 
 
@@ -323,7 +379,12 @@ def subscription_transfer(stage: Stage) -> None:
     actor.browser.put(f"{path}/{job}/items/{ident}", json={"record": moved, "expected_version": 1})
 
 
-@case("writer")
+COMMUNITY_OWN = frozenset({"audit", "community_member", "community_request", "community_wrap"})
+"""An agent is a community author of its own, with its own copy of the key (ADR-082 section 1): these rows name who
+holds the key, and the audit rows of the community name that holder as the target."""
+
+
+@case("writer", own=COMMUNITY_OWN)
 def community_founder(stage: Stage) -> None:
     """The first member of the community: its key, the wrap for the next member, a message and its removal."""
     founder, other = Member(stage.hub, stage.actor), Member(stage.hub, stage.scene.stranger)
@@ -337,7 +398,7 @@ def community_founder(stage: Stage) -> None:
     founder.client.delete(f"/v1/community/messages/{message['header']['id']}")
 
 
-@case("writer")
+@case("writer", own=COMMUNITY_OWN)
 def community_member(stage: Stage) -> None:
     """A later member asks for the key and keeps it."""
     founder, member = Member(stage.hub, stage.scene.stranger), Member(stage.hub, stage.actor)

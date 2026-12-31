@@ -59,18 +59,31 @@ ATTRIBUTION = frozenset(
         "by_id",
         "via",
         "via_agent",
+        "way",
         "wrapped_by",
         "wrapper_id",
         "wrapper_sig",
     }
 )
-"""The fields that say who wrote something: they name the agent beside or in place of its person, as they should."""
-VOLATILE = frozenset({"xact"})
-"""Fields that differ between two runs of one caller."""
+"""The fields that say who wrote something, and through what (`way` of a working mode: the web or the tool, ADR-098):
+they name the agent beside or in place of its person, as they should."""
+AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
+    "community_epoch": frozenset({"created_by"}),
+    "community_message": frozenset({"deleted_by"}),
+    "task": frozenset({"opener_id"}),
+    "vault_item": frozenset({"created_by", "policy_set_by", "revoked_by", "updated_by"}),
+}
+"""The same for columns of single tables. A column is named here only when nothing but the shown author follows from it
+(the costs of a task opened by an agent are its person's, `agent_hub.costs.attribution`), so any other table whose
+`created_by` holds the agent is a difference: rules may ask such a column for the person."""
+VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
+"""Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
     {"agent", "audit_count", "audit_count_closed", "audit_prefix_count", "browser_session", "passkey", "request_nonce"}
 )
 """Tables about the sign-in itself (when a key was used last, its nonces) and counts of audit rows by who acted."""
+TOLD = "agent.account_change"
+"""The notice that tells a person of a change their agent made (spec 11): only an agent's act has one."""
 
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
@@ -81,10 +94,12 @@ WORDS = re.compile(r"[a-z_-]+")
 def plain(value: Any, names: Mapping[str, str]) -> Any:
     """`value` without what differs between two runs and without its author (module docstring)."""
     if isinstance(value, dict):
+        # the header of a device request names its signer as `user`
+        signer = {"user"} if "enc_alg" in value else set()
         return {
             text(key, names): plain(item, names)
             for key, item in sorted(value.items())
-            if key not in ATTRIBUTION and key not in VOLATILE
+            if key not in ATTRIBUTION and key not in VOLATILE and key not in signer
         }
     if isinstance(value, list):
         return [plain(item, names) for item in value]
@@ -178,9 +193,21 @@ class Stage:
     def answers(self) -> list[tuple[str, int, Any]]:
         return [call.told(self.names) for call in self.client.calls]
 
-    def state(self) -> dict[str, list[str]]:
+    def _row(self, table_name: str, row: Json, own: frozenset[str]) -> str | None:
+        """One row, plain; None for what is about the sign-in itself or tells the person of an act of the agent."""
+        about = str(row["table_name"]) if table_name == "row_history" else table_name
+        if about in OWN_TABLES or (about == "notification" and row.get("kind") == TOLD):
+            return None
+        authors = AUTHOR_COLUMNS.get(about, frozenset())
+        names = {**self.names, self.agent.id: "<person>"} if about in own else self.names
+        kept = {key: value for key, value in row.items() if key not in authors}
+        if about != table_name and isinstance(row.get("old_values"), dict):
+            kept["old_values"] = {key: value for key, value in row["old_values"].items() if key not in authors}
+        return json.dumps(plain(kept, names), sort_keys=True)
+
+    def state(self, own: frozenset[str] = frozenset()) -> dict[str, list[str]]:
         """Every row of every table of the hub, plain, in an order of its own: `{table: rows}`, empty tables left
-        out."""
+        out. In the tables `own` the agent stands for itself by design, and its ID is read as the person's."""
         found = {}
         with self.database.connect(self.database.owner_role, autocommit=True) as connection:
             tables = connection.execute(
@@ -190,11 +217,10 @@ class Stage:
             for (name,) in tables:
                 if name in OWN_TABLES:
                     continue
-                rows = [row for (row,) in connection.execute(f'SELECT row_to_json(t) FROM hub."{name}" t').fetchall()]
-                if name == "row_history":
-                    rows = [row for row in rows if row["table_name"] not in OWN_TABLES]
-                if rows:
-                    found[str(name)] = sorted(json.dumps(plain(row, self.names), sort_keys=True) for row in rows)
+                rows = connection.execute(f'SELECT row_to_json(t) FROM hub."{name}" t').fetchall()
+                kept = [shown for (row,) in rows if (shown := self._row(name, row, own)) is not None]
+                if kept:
+                    found[str(name)] = sorted(kept)
         return found
 
 
