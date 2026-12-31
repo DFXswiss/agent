@@ -69,16 +69,10 @@ class Backlog:
         while len(self._tasks) > WORK_PER_SOCKET:
             await asyncio.wait(self._tasks, return_when=asyncio.FIRST_COMPLETED)
 
-    def cancel(self, key: Hashable) -> None:
-        """Give up all work of `key`, also what has begun."""
-        for task, owner in self._tasks.items():
-            if owner == key:
-                task.cancel()
-
-    async def drained(self) -> None:
-        """Return once everything handed over has ended."""
-        while self._tasks:
-            await asyncio.wait(self._tasks)
+    async def drained(self, *, without: Hashable = None) -> None:
+        """Return once everything handed over has ended, but for the work of the key `without`, which goes on."""
+        while open_work := [task for task, key in self._tasks.items() if without is None or key != without]:
+            await asyncio.wait(open_work)
 
     async def _run(self, before: asyncio.Task[None] | None, work: Callable[[], Awaitable[None]]) -> None:
         if before is not None:

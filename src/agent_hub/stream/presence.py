@@ -396,7 +396,11 @@ def heartbeat(
         ),
     ).fetchone()
     if owned is None or device is None or not device[0]:
-        return Heartbeat(current=False, revoked=device is None or not device[0])
+        usable_now = device is not None and device[0]
+        if usable_now and found is not None:
+            # the connection ended while its heartbeat waited: only the measurement still counts, at its own time
+            record_load(connection, device_id, now, *found, figures=capacity)
+        return Heartbeat(current=False, revoked=not usable_now)
     # a connect through a hub process of an older release did not clear it (ADR-087 section 1)
     returned = connection.execute(
         "UPDATE hub.device SET offline_since = NULL WHERE id = %s AND offline_since IS NOT NULL RETURNING 1",
@@ -424,7 +428,8 @@ def heartbeat(
 def disconnect(connection: Connection, device_id: UUID, instance: str, connected_at: datetime, now: datetime) -> bool:
     """End the row of this connection (`disconnected_at`; the row and its last heartbeat stay); True when the device
     went offline by it (audited as `device.disconnect`). A row taken over by a newer socket or ended by `expire` is
-    left alone and not audited again."""
+    left alone and not audited again. Lock order: device row, presence row, as `heartbeat`, which may still run."""
+    _device(connection, device_id, "NO KEY UPDATE")
     ended = connection.execute(
         "UPDATE hub.device_presence SET disconnected_at = %s"
         " WHERE device_id = %s AND hub_instance = %s AND connected_at = %s AND disconnected_at IS NULL RETURNING 1",
@@ -448,11 +453,21 @@ def went_offline(connection: Connection, device_ids: Sequence[UUID], now: dateti
 
 def expire(connection: Connection, now: datetime, window: int) -> list[UUID]:
     """End the rows of connections that have not ended and whose heartbeat is older than the online window
-    (`disconnected_at`; the rows and their last heartbeat stay); the devices that went offline."""
+    (`disconnected_at`; the rows and their last heartbeat stay); the devices that went offline. Lock order: device
+    rows, presence rows, as `heartbeat`; a heartbeat that came first keeps its row."""
+    oldest = now - timedelta(seconds=window)
+    stale = connection.execute(
+        "SELECT device_id FROM hub.device_presence WHERE disconnected_at IS NULL AND last_heartbeat_at <= %s",
+        (oldest,),
+    ).fetchall()
+    if not stale:
+        return []
+    ids = [str(row[0]) for row in stale]
+    connection.execute("SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) ORDER BY id FOR NO KEY UPDATE", (ids,))
     rows = connection.execute(
-        "UPDATE hub.device_presence SET disconnected_at = %s"
-        " WHERE disconnected_at IS NULL AND last_heartbeat_at <= %s RETURNING device_id",
-        (now, now - timedelta(seconds=window)),
+        "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = ANY(%s::uuid[])"
+        " AND disconnected_at IS NULL AND last_heartbeat_at <= %s RETURNING device_id",
+        (now, ids, oldest),
     ).fetchall()
     devices = sorted(UUID(str(row[0])) for row in rows)
     went_offline(connection, devices, now)

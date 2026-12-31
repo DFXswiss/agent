@@ -112,6 +112,8 @@ ENDS_OWNER = "live.ends"
 ROWS_OWNER = "live.audit"
 """The owner of the audit rows of the streams (`task live.audit`, `StreamService._write_rows`)."""
 FLUSH_SECONDS = 5.0
+ROW_FRAMES = frozenset({"run.open", "run.began", "run.ended", "run.close"})
+"""The frames that begin or end a stream, so audit rows follow them: only their senders wait while too many rows do."""
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
 FILL_LIMIT = 100
@@ -145,6 +147,13 @@ def work_failed(socket: DeviceSocket, error: BaseException) -> None:
         return
     LOG.error("device socket %s failed", socket.device_id, exc_info=error)
     socket.close(INTERNAL)
+
+
+def go_on(running: set[asyncio.Task[None]], backlog: Backlog) -> None:
+    """Keep in `running` that work of `backlog` is still open, until it has ended."""
+    task = asyncio.create_task(backlog.drained())
+    running.add(task)
+    task.add_done_callback(running.discard)
 
 
 def ended_keys(context: HubContext, keys: Collection[str]) -> set[str]:
@@ -208,6 +217,8 @@ class StreamService:
         """The ends that wait for their admission, of all device sockets (`_admitted_peer`)."""
         self._rows = Rows(ROWS_OWNER, self._write_rows)
         """The audit rows of the streams that are not written yet (`_audit_run_stream`)."""
+        self._beats: set[asyncio.Task[None]] = set()
+        """The heartbeats of sockets that ended, still being recorded (`_serve`)."""
         self._renewer: asyncio.Task[None] | None = None
         self._keys_asked = False
         """Whether a gap waits for its lookup of the open keys, and whether a check runs (`_ask_key_check`)."""
@@ -252,6 +263,8 @@ class StreamService:
             self._renewer.cancel()
             await asyncio.gather(self._renewer, return_exceptions=True)
         await asyncio.gather(*self._tasks, return_exceptions=True)
+        if self._beats and (late := (await asyncio.wait(self._beats, timeout=FLUSH_SECONDS))[1]):
+            LOG.error("live service: the last heartbeats of %d sockets are not recorded", len(late))
         await self._rows.flushed(FLUSH_SECONDS)
         try:
             await asyncio.to_thread(self._transaction, browser.release_instance, self.instance, self.context.clock())
@@ -922,7 +935,8 @@ class StreamService:
             )
             if result.revoked:
                 self._end_relayed(socket.device_id)
-            if result.returned:  # the heartbeat cleared an offline time: the device is back for what depends on it
+            # the heartbeat cleared an offline time: the device is back for what depends on it, unless it just left
+            if result.returned and socket.close_code is None:
                 await asyncio.to_thread(presence.announce_presence, socket.device_id, True)
             if result.capacity_changed:
                 await asyncio.to_thread(presence.announce_capacity, socket.device_id)
@@ -946,12 +960,12 @@ class StreamService:
             kind, key = frame.get("type"), (str(frame.get("placement")), str(frame.get("phase")))
             if kind == "run.data":
                 await backlog.settled(key)
-            elif kind in ("run.open", "run.renew") or backlog.waits(key):
+            if kind in ("run.open", "run.renew") or (kind != "run.data" and backlog.waits(key)):
                 await backlog.add(key, partial(handle, frame))
-                return
-            await handle(frame)
-            # after the frame, whose rows are handed over by now: a socket that ends here loses none of them
-            await self._rows.room()
+            else:
+                await handle(frame)
+            if kind in ROW_FRAMES:  # after the frame: a socket that ends here loses neither it nor its rows
+                await self._rows.room()
 
         backlog = Backlog(partial(work_failed, socket))
         sender = asyncio.create_task(socket.send_loop())
@@ -962,7 +976,6 @@ class StreamService:
             # first, unless it ends with a code already: `left` waits for its audit rows, and an end the receiver joined
             # meanwhile would stay on a socket that sends nothing more
             socket.close(INTERNAL)
-            backlog.cancel(BEATS)  # they would hold up the word that the device is offline
             await runstream.CHANNELS.left(socket, audit=self._audit_run_stream)
         if backlog.broken in done or (receiver in done and receiver.exception() is None):
             with contextlib.suppress(Exception):
@@ -979,7 +992,10 @@ class StreamService:
         if socket.close_code is not None and not gone:
             with contextlib.suppress(Exception):
                 await socket.websocket.close(socket.close_code)
-        await backlog.drained()  # what the device reported of its streams before it left is still recorded
+        # what the device reported of its streams before it left is recorded first; its heartbeats would hold up the
+        # word that it is offline, so they go on beside it (`end_channels`)
+        go_on(self._beats, backlog)
+        await backlog.drained(without=BEATS)
 
 
 def service_of(app: FastAPI) -> StreamService | None:

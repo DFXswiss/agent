@@ -57,7 +57,9 @@ Each admission took a thread of the device calls and held up every later frame a
   When that fails each end is judged alone, so an error of one end ends no other device's socket.
 - The end of a device that may no longer be used is refused with the admission itself, because the heartbeat that ends its socket may still wait.
 - A device socket handles different streams and its heartbeats side by side, and the frames of one stream in their order.
-- A heartbeat that waits keeps the time it arrived at and what its own frame named, and it is given up when its socket ends.
+- A heartbeat that waits keeps the time it arrived at and what its own frame named.
+  When its socket ends it holds up nothing: the device is recorded offline beside it, and of a heartbeat recorded later only the load measurement counts.
+- While too many audit rows wait, only the sockets whose frames begin or end a stream are read no further.
 - The audit rows of the streams are written in their order by one task, soon after the frame and with the frame's time.
   It waits 80 ms for the audit lock, lets the connection go and tries again with a longer wait, at most 320 ms, so it gets its turn also while other writers queue for the lock, as long as that queue takes less than 320 ms.
   While it takes longer, the rows go on waiting.

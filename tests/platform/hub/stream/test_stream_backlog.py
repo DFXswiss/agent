@@ -15,7 +15,7 @@ import time
 import uuid
 from collections.abc import Callable, Coroutine, Iterator, Sequence
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, cast
 from unittest.mock import patch
@@ -90,8 +90,8 @@ def _audit_lock_held(hub: HubHarness) -> Iterator[None]:
         yield
 
 
-def _beat(sessions: list[dict[str, str]] | None = []) -> str:  # noqa: B006 - never changed
-    return json.dumps({"type": "heartbeat", "capacity": dict(CAPACITY), "sessions": sessions, "vms": []})
+def _beat(sessions: list[dict[str, str]] | None = [], **load: int) -> str:  # noqa: B006 - never changed
+    return json.dumps({"type": "heartbeat", "capacity": CAPACITY | load, "sessions": sessions, "vms": []})
 
 
 def test_both_ends_get_their_tickets_while_the_device_calls_and_the_audit_lock_are_taken(
@@ -222,16 +222,93 @@ def test_a_heartbeat_that_waits_keeps_its_time_and_what_its_own_frame_named(
     assert found == list(zip(sent, [{session: "working"}, {}, None], strict=True))
 
 
-def test_a_socket_that_ends_waits_for_none_of_its_heartbeats(live: LiveHub, scene: Moves, relay: Any) -> None:
+def test_a_socket_that_ends_waits_for_none_of_its_heartbeats_and_keeps_their_measurements(
+    hub: HubHarness, live: LiveHub, scene: Moves, relay: Any
+) -> None:
+    """The first heartbeat stands before the end of the connection in the device lane, the second one behind it."""
     placement = _running(scene)
     source, device = _device(live, scene, scene.short), uuid.UUID(scene.short.id)
     _settled(live, source, placement)
+    sent: list[datetime] = []
     with _device_threads_taken(live) as executor:
-        for _ in range(2):
-            source.send(_beat())
-        assert wait_for(lambda: executor.device_queued == 1)
+        for load in (11, 12):
+            hub.clock.advance(3)
+            sent.append(hub.clock())
+            source.send(_beat(cpu_use_pct=load, memory_use_pct=load))
+            _settled(live, source, placement)  # the hub read the heartbeat
         source.close()
         assert wait_for(lambda: device not in live.service.devices)
+        assert executor.device_queued == 2  # the first heartbeat and the end of the connection
+        hub.clock.advance(3)
+
+    def measured() -> list[tuple[Any, ...]]:
+        return scene.desk.rows(
+            "SELECT measured_at, cpu_use_pct FROM hub.device_load WHERE device_id = %s AND measured_at = ANY(%s)"
+            " ORDER BY measured_at",
+            scene.short.id,
+            sent,
+        )
+
+    assert wait_for(lambda: len(measured()) == 2)
+    assert measured() == [(sent[0], 11), (sent[1], 12)]
+    [(ended,)] = scene.desk.rows(
+        "SELECT disconnected_at IS NOT NULL FROM hub.device_presence WHERE device_id = %s", scene.short.id
+    )
+    assert ended
+    assert wait_for(lambda: live.service._beats == set())
+
+
+@pytest.mark.parametrize("ending", ["disconnect", "expire"])
+def test_the_end_of_a_connection_locks_the_device_before_its_presence_like_a_heartbeat(
+    hub: HubHarness, live: LiveHub, scene: Moves, ending: str
+) -> None:
+    """A heartbeat holds the device row and takes the presence row next, while the end of the connection waits."""
+    device = uuid.UUID(scene.short.id)
+    _device(live, scene, scene.short)
+    connected_at, instance = live.service.devices[device].connected_at, live.service.instance
+    later = hub.clock() + timedelta(hours=1)
+    ended: list[Any] = []
+
+    def end() -> None:
+        with hub.pool.connection() as connection, connection.transaction():
+            if ending == "disconnect":
+                ended.append(presence.disconnect(connection, device, instance, connected_at, later))
+            else:
+                ended.append(device in presence.expire(connection, later, 60))
+
+    thread = threading.Thread(target=end)
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SELECT 1 FROM hub.device WHERE id = %s FOR NO KEY UPDATE", (device,))
+        thread.start()
+        time.sleep(0.3)  # long enough for the other one to wait for the device
+        assert ended == []
+        connection.execute("SET LOCAL lock_timeout = '500ms'")
+        connection.execute(
+            "UPDATE hub.device_presence SET worked_at = worked_at WHERE device_id = %s",
+            (device,),
+        )
+    thread.join(10)
+    assert ended == [True]
+
+
+def test_too_many_waiting_rows_hold_up_no_socket_that_wrote_none(
+    hub: HubHarness, live: LiveHub, scene: Moves, relay: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(backlog, "ROWS_WAITING", 1)
+    placement = _running(scene)
+    source, target = _device(live, scene, scene.short), _device(live, scene, scene.room)
+    _send(source, "run.open", placement, "source", phase=PHASE)
+    assert _next(source, "run.")["type"] == "run.relay"
+    with _audit_lock_held(hub):
+        _send(source, "run.ended", placement, "source", phase=PHASE, reason="source_left", seconds=1, bytes=6)
+        assert wait_for(lambda: len(live.service._rows._rows) == 2)
+        _send(target, "run.credit", placement, "target", phase=PHASE, n=1)
+        _send(target, "run.data", placement, "target", phase=PHASE, data="YQ==", more=False)
+        _settled(live, target, placement)
+        _send(source, "run.renew", placement, "target")  # its sender is read no further
+        with pytest.raises(TimeoutError):
+            _next(source, "run.", 0.5)
+    assert _next(source, "run.")["reason"] == "not_found"
 
 
 @contextmanager
@@ -393,24 +470,27 @@ def test_a_socket_with_too_much_open_work_waits(monkeypatch: pytest.MonkeyPatch)
     _run(body)
 
 
-def test_the_work_of_one_key_is_given_up_and_that_of_another_goes_on() -> None:
+def test_the_end_may_leave_out_the_work_of_one_key_which_goes_on() -> None:
     async def body() -> None:
         done: list[str] = []
-        go = asyncio.Event()
+        gates = {"a": asyncio.Event(), "b": asyncio.Event()}
 
-        async def wait(name: str) -> None:
-            await go.wait()
+        async def wait(key: str, name: str) -> None:
+            await gates[key].wait()
             done.append(name)
 
         work = Backlog(_unexpected)
         for key, name in (("a", "a1"), ("a", "a2"), ("b", "b1")):
-            await work.add(key, partial(wait, name))
+            await work.add(key, partial(wait, key, name))
+        ended = asyncio.ensure_future(work.drained(without="a"))
         await asyncio.sleep(0.05)
-        work.cancel("a")
-        await work.settled("a")
-        go.set()
+        assert not ended.done()
+        gates["b"].set()
+        await ended
+        assert done == ["b1"]
+        gates["a"].set()
         await work.drained()
-        assert (done, work.broken.done()) == (["b1"], False)
+        assert done == ["b1", "a1", "a2"]
 
     _run(body)
 
@@ -442,6 +522,38 @@ def test_questions_that_wait_are_answered_together_and_a_failure_is_that_of_its_
         assert [str(answer) for answer in failed] == ["away", "away", "28"]
         assert rounds[2:] == [[13, 13, 14], [13], [13], [14]]
         assert await asked.ask(5) == 10
+
+    _run(body)
+
+
+def test_a_question_whose_asker_is_gone_after_a_failed_round_harms_no_other() -> None:
+    async def body() -> None:
+        rounds: list[list[int]] = []
+        asking: dict[int, asyncio.Future[int]] = {}
+        loop = asyncio.get_running_loop()
+
+        def leaves(number: int) -> None:
+            left = threading.Event()
+            loop.call_soon_threadsafe(lambda: (asking[number].cancel(), loop.call_soon(left.set)))
+            left.wait(10)
+
+        def answer(questions: Sequence[int]) -> list[int]:
+            rounds.append(list(questions))
+            if len(questions) > 1:
+                leaves(1)  # before its turn
+                raise RuntimeError("one of them")
+            if questions[0] in (2, 3):
+                leaves(questions[0])  # while it is answered, and while it fails
+            if questions[0] == 3:
+                raise RuntimeError("its own")
+            return [2 * question for question in questions]
+
+        asked = Asked("live.ends", answer)
+        asking.update({number: asyncio.ensure_future(asked.ask(number)) for number in range(1, 5)})
+        await asyncio.wait(asking.values())
+        assert rounds == [[1, 2, 3, 4], [2], [3], [4]]
+        assert [asking[number].cancelled() for number in range(1, 5)] == [True, True, True, False]
+        assert asking[4].result() == 8
 
     _run(body)
 
@@ -478,7 +590,7 @@ def test_a_round_that_fails_once_is_answered_all_the_same() -> None:
     _run(body)
 
 
-def test_a_heartbeat_that_waits_when_its_socket_ends_is_not_begun() -> None:
+def test_of_the_heartbeats_that_wait_when_their_socket_ends_only_a_measurement_is_recorded() -> None:
     async def body() -> None:
         begun: list[int] = []
         go = asyncio.Event()
@@ -490,13 +602,14 @@ def test_a_heartbeat_that_waits_when_its_socket_ends_is_not_begun() -> None:
             return True
 
         work = Backlog(_unexpected)
-        for number in (1, 2):
-            await work.add("heartbeat", partial(socket._beat, on_heartbeat, {"beat": number}, {}, socket.clock()))
+        load = {"cpu_use_pct": 1, "memory_use_pct": 1}
+        for capacity in ({"beat": 1}, {"beat": 2}, {"beat": 3} | load):
+            await work.add("heartbeat", partial(socket._beat, on_heartbeat, capacity, {}, socket.clock()))
         await asyncio.sleep(0.05)
         socket.close(INTERNAL)
         go.set()
         await work.drained()
-        assert begun == [1]
+        assert begun == [1, 3]
 
     _run(body)
 
