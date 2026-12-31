@@ -62,7 +62,7 @@ def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situati
     assert (situation.kind(task), _word(situation, task)) == (("working", "operation"), "working")
     situation.ops.finish(operation)  # the reported step settles the task in its own transaction
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("blocked", "wake_pending")  # the hub wakes the session for that end (ADR-4685)
     # an operation registered while the session rests makes the task work again, and its expiry ends that
     waiting, _answer = situation.ops.decide(session, "github.comment")
     assert _state(situation, task) == ("working", None)
@@ -71,7 +71,7 @@ def test_a_running_operation_of_a_resting_session_keeps_the_task_working(situati
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"
     assert _state(situation, task) == ("idle", None)
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("blocked", "wake_pending")
 
 
 def test_an_operation_of_an_ended_session_wakes_nobody(situation: Situation) -> None:
