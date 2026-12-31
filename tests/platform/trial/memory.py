@@ -47,7 +47,11 @@ PACKAGES = (
 )
 """The packages and modules whose jobs and routes a trial runs."""
 LOST = (queue.SimpleQueue, queue.Queue, thread_state, weakref.WeakKeyDictionary, weakref.WeakValueDictionary)
-"""Holders `Memory` cannot put back (`unheld`)."""
+"""Holders `Memory` cannot put back (`unheld`), but for those of `REGISTRIES`."""
+REGISTRIES = ("agent_hub.pulls.github_app._KEPT",)
+"""Weak registries by value that `restore` puts back as they were: an ETag cache of a client from before the restart
+stays listed while anything still refers to it, and one a module makes at its import (`hubfacts.SETTLED`) is listed in
+every new process."""
 _PLAIN = (FunctionType, classmethod, staticmethod, property, type)
 
 
@@ -104,6 +108,9 @@ class Memory:
                         self._class(value)
                 elif hasattr(value, "cache_clear"):
                     self._caches.append(value)
+                elif f"{module.__name__}.{name}" in REGISTRIES:
+                    self._held[id(value)] = (value, list(value.items()))
+                    self.names.add(f"{module.__name__}.{name}")
                 elif self._keep(value):
                     self.names.add(f"{module.__name__}.{name}")
 
@@ -139,7 +146,7 @@ class Memory:
     def restore(self) -> None:
         """Every held object as it was when this memory was made."""
         for value, content in self._held.values():
-            if isinstance(value, dict):
+            if isinstance(value, (dict, weakref.WeakValueDictionary)):
                 value.clear()
                 for key, one in content:
                     value[key] = one
@@ -196,4 +203,4 @@ def unheld(packages: Iterable[str] = PACKAGES) -> list[str]:
                 if isinstance(node, ast.Global)
                 for name in node.names
             ]
-    return sorted(set(found) - set(STATELESS))
+    return sorted(set(found) - {*STATELESS, *REGISTRIES})
