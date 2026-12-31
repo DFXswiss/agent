@@ -1091,17 +1091,31 @@ def _handed(
         ({"at": -30, "kind": "hub"}, "ordered"),
         ({"at": -30, "mode": "test"}, "ordered"),
         ({"at": -30, "mid": True}, "ordered"),
-        ({"at": -30}, store.UNANSWERED),
+        ({"at": -30}, "ordered"),
+        ({"at": -90, "kind": "hub"}, "ordered"),
+        ({"at": -90}, store.UNANSWERED),
+        ({"at": -90, "begun": True}, "ordered"),
     ],
-    ids=["no-job", "before-the-instruction", "only-the-hubs-step", "another-modes-driver", "into-the-turn", "since"],
+    ids=[
+        "no-job",
+        "before-the-instruction",
+        "only-the-hubs-step",
+        "another-modes-driver",
+        "into-the-turn",
+        "since",
+        "only-the-hubs-step-after-the-turn",
+        "after-the-turn",
+        "reported-after-its-own-turn",
+    ],
 )
-def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instruction(
+def test_a_changed_draft_is_left_to_the_hub_only_when_a_job_came_after_the_turn(
     ops: Ops, row: dict[str, Any] | None, outcome: str
 ) -> None:
     """ADR-1417 addendum "An early stop no job continues": a task whose draft has changes already and whose session
     stops early while it carries out a person's instruction is continued like any other, for no job of the hub finishes
-    that instruction; once the hub handed the session a job since, its next job continues it. `at`: seconds the row lies
-    before (else after) the start of the turn, which the person's prompt began."""
+    that instruction, also not one handed since; only a job handed after the turn ended continues the session, with its
+    own turn. `at`: seconds the row lies before (else after) the start of the turn, which the person's prompt began and
+    which lasted a minute."""
     task, session, ended = _case(ops)
     _pull(ops, task)
     _mode(ops, task, "coordinator")
@@ -1110,6 +1124,63 @@ def test_a_changed_draft_is_left_to_the_hub_only_after_a_job_since_the_instructi
     assert _decide(ops, _now(ops)) == {outcome: 1}
     assert _events(ops, session)[-1][0] == ("ordered" if outcome == "ordered" else "final")
     assert len(_notices(ops)) == (1 if outcome == "ordered" else 0)
+
+
+def test_the_rest_of_an_instruction_is_continued_after_a_job_of_the_hub(ops: Ops) -> None:
+    """A person's instruction names several things. The session pushes the first, the hub's review job begins a turn of
+    its own, and that turn ends with the rest named as open: while the job's review runs the stop is a legitimate wait,
+    and once no job runs the rest is continued. Red on the old state: any job since the instruction ended the case
+    `unanswered`, and the rest was never done."""
+    lead(ops.desk)
+    now = _now(ops)
+    task, session = ops.session()
+    repo = coordinated._pull(ops, task)
+    _mode(ops, task, "coordinator")
+    _turn(ops, session, now - timedelta(minutes=30))  # the person's prompt; its end is no early stop
+    _wrote(ops, task, session, repo, number=coordinated.NUMBER, at=now - timedelta(minutes=29))
+    assert coordinated._sweep(ops, now - timedelta(minutes=28)) == 1
+    [job] = coordinated._jobs(ops)
+    _session(ops, session, "working", now - timedelta(minutes=27), "platform_prompt")
+    assert coordinated._post(ops, job["id"], session).json() == {"state": "delivered"}
+    # the hub stamps the delivery with its own time: the turn of the job goes on until after it
+    ended = _now(ops) + timedelta(minutes=1)
+    _session(ops, session, "idle", ended)
+    reviewer = coordinated._helper(ops, session, now)
+    _report(ops, session, ended, "open")
+    assert _decide(ops, ended) == {"legitimate": 1}
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", reviewer)
+    _turn(ops, session, ended + timedelta(minutes=1), "platform_prompt")  # the end of the review woke the session
+    _report(ops, session, ended + timedelta(minutes=2), "open")
+    assert _decide(ops, ended + timedelta(minutes=3)) == {"ordered": 1}
+    [notice] = _notices(ops)
+    assert notice["text"] == texts.text("open")
+
+
+@pytest.mark.parametrize("began", [True, False], ids=["after-the-jobs-turn", "before-the-jobs-turn"])
+def test_a_late_delivery_report_belongs_to_the_turn_of_its_job(ops: Ops, began: bool) -> None:
+    """The session takes the job from its rest, and the delivery report reaches the hub only after the job's own turn
+    ended early: that job continues nothing, so the rest of the person's instruction is continued. Reported before its
+    turn began, the job is the session's next turn. Red on the old state: both ended the case `unanswered`."""
+    lead(ops.desk)
+    now = _now(ops)
+    task, session = ops.session()
+    repo = coordinated._pull(ops, task)
+    _mode(ops, task, "coordinator")
+    _turn(ops, session, now - timedelta(minutes=30))  # the person's prompt
+    _wrote(ops, task, session, repo, number=coordinated.NUMBER, at=now - timedelta(minutes=29))
+    assert coordinated._sweep(ops, now - timedelta(minutes=28)) == 1
+    [job] = coordinated._jobs(ops)
+    ended = now - timedelta(minutes=29)
+    if began:
+        _session(ops, session, "working", now - timedelta(minutes=27), "platform_prompt")
+        ended = now - timedelta(minutes=1)
+        _session(ops, session, "idle", ended)
+    assert coordinated._post(ops, job["id"], session).json() == {"state": "delivered"}
+    [row] = [detail for actor, *_, detail in audit_rows(ops.desk, "task.mode_driver") if actor == "device"]
+    assert (row.get("begun"), row.get("mid")) == (True if began else None, None)
+    _report(ops, session, ended, "open")
+    assert _decide(ops, _now(ops)) == {"ordered" if began else store.UNANSWERED: 1}
+    assert len(_notices(ops)) == (1 if began else 0)
 
 
 def test_a_changed_draft_without_an_instruction_of_a_person_is_left_to_the_hub(ops: Ops) -> None:
@@ -1241,7 +1312,7 @@ def test_a_coordinator_task_is_left_to_its_jobs_only_while_the_hub_drives_its_pu
     task, _session, ended = _case(ops)
     _pull(ops, task)
     _mode(ops, task, "coordinator")
-    _handed(ops, task, ended - timedelta(seconds=30))
+    _handed(ops, task, ended + timedelta(seconds=30))
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s AND mode = 'coordinator'",
         Jsonb({"others": {"link:1:" + "h" * 43: handed}}),

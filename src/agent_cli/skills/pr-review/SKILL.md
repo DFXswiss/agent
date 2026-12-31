@@ -89,8 +89,10 @@ Review lanes execute no software (no tests, builds, or servers).
 
 The first review run reads `CONTRIBUTING.md` and `REVIEW.md` at the base
 revision of the pull request, not at its head.
-A pull request that changes either file does not replace that base text for
-the rest of its diff.
+With them it reads the files of `rules/` that apply to the change
+([Rules documents](../../../../docs/a38.md#rules-documents)).
+A pull request that changes a rules document does not replace that base text
+for its own review.
 Both files are binding.
 Quality judges the change
 against those files and against the skills attached to the review.
@@ -143,7 +145,7 @@ the general pull request quality rules of A38
 ([Pull request quality rules](../../../../docs/a38.md#pull-request-quality-rules)):
 declared deviations, complete tests of every function the change adds or
 changes, real tests instead of fake tests, a self-contained pull request,
-every bug found reported, a feature switched by one line,
+no rules document changed together with a file that is no rules document, every bug found reported, a feature switched by one line,
 `docs/ci-runner-budget.md` updated with every change of the automatic jobs or
 their measured figures, and `docs/ci-workflows.md` updated with every workflow
 or platform check added, removed or renamed and every change of what starts

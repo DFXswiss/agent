@@ -57,7 +57,7 @@ from tests.platform.hub.credentials.support import CANARY
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World
 from tests.platform.hub.stream.runplace_side import DELETIONS_KEY, run_device
-from tests.platform.hub.stream.support import LiveHub
+from tests.platform.hub.stream.support import LiveHub, wait_for
 from tests.platform.hub.tasks.conftest import fleet
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.vault.test_vault import KEY
@@ -245,6 +245,8 @@ def _play(
     for process in processes:
         process.join(60)
         assert process.exitcode == 0, process.exitcode
+    # the audit rows of the streams follow their frames (`agent_hub.stream.backlog.Rows`)
+    assert wait_for(lambda: live.service._rows._task is None)
     outs = {spec["device"]: json.loads(Path(spec["out"]).read_text()) for spec in specs}
     outs[devices[0].id]["result_file"] = json.loads(result.read_text())
     # the devices' sockets ended with their processes (the hub counts them offline); like a daemon that reconnects,
