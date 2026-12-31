@@ -346,6 +346,8 @@ Notes:
    Amended on 2026-12-26 (#3054): a file a repository does not have (H-18, H-19, H-36, H-45, H-50) answers `404`, which has no ETag and was one counted read per rebuild.
    It is kept (`hubfacts.AppRead._file`): at a commit's SHA for good, once GitHub gave that commit after the `404`; at a branch as long as the listing of its directory, a conditional request, does not name it.
    A listing of `LISTING_MAX` 1000 entries may be cut, so the file is asked for as before.
+   Amended on 2026-12-31 (#4601): `.agent/ci.json` at a commit's SHA is missing for good only at a second `404`, at least `hubfacts.DEFINITION_SETTLES_S` 30 s after the first (`hubfacts.AppRead._defines`), with no request in between.
+   So a repository without the file costs at most two counted reads of it and one of the commit for each tip of the base.
    Measured in `tests/platform/hub/automerge/test_hubfacts_requests.py`.
    Amended on 2026-12-27 (#3107): `hubfacts.SETTLED` also keeps git trees and files and directories at a commit's SHA, and keeps of a commit or a comparison only what the rules read.
    After a push to the base the comparison of a pull (H-16, H-33, H-41, H-46) comes from the kept one and the comparison of the two bases, one counted read for all pulls of the base (`hubfacts._rebased`).
@@ -551,11 +553,11 @@ Each event with its handler in `pulls/handoff.py`, what it writes from the paylo
   - Written: one row of `hub.core_check`, and the CI rollup is computed again.
   - Queued: an open pull with that head only when its CI state changed, at most once per `CHECK_EVERY` 30 s, reason `check`.
 - **`push` to a listed branch** (`_push`):
-  - Written: the branch's head and CI, and `mergeable_current` false on the open pulls into it.
-  - Queued: the branch (reason `push`) and every open pull into it (reason `base_moved`).
+  - Written: the branch's head and CI.
+  - Queued: the branch, reason `push`.
 - **`push` to any branch** (`_push`):
-  - Written: nothing more.
-  - Queued: every open pull with that head branch, reason `push`.
+  - Written: `mergeable_current` false on the open pulls into it, since #4601 also where the hub does not list the branch.
+  - Queued: every open pull into it (reason `base_moved`) and every open pull with that head branch (reason `push`).
 - **`issues`** (`_issues`):
   - Written: nothing.
   - Queued: the repository, reason `issues`.
@@ -574,6 +576,7 @@ What each queued read fetches:
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
+  Where it finds a listed branch at another head than the kept one (a lost or late delivery), it reads every open pull into it once more in the same pass (#4601), as a delivered push would.
 
 Deliveries do not feed the facts build directly.
 A delivery moves `hub.core_pull.changed_at`, which makes the pull due (note 7).

@@ -65,7 +65,10 @@ The hub binds the adapter at its start (`pulls.bound`); the unit suites bind the
 
 - ADR-1137 never stores GitHub's `UNKNOWN`: it keeps the last answer (`clean`, `conflict`) with the head and base it was computed for (`mergeable_head_sha`, `mergeable_base_sha`) and `mergeable_current` (false while a newer head or base waits for GitHub, also after a push to the base).
 - This side reads `conflict` or `clean` only while `mergeable_current` is true and `mergeable_head_sha` is the current head, else `unknown`; a commit of 64 characters (a SHA-256 repository) is `unknown` too, because an order names commits of 40.
-- `base_sha` is `mergeable_base_sha`; the base tip is the head of the listed `core_branch` of the base, else (a base ADR-1137 lists no branch of) `mergeable_base_sha` while it is current.
+- `base_sha` is the head of the listed `core_branch` of the base while the state is current, else `mergeable_base_sha` (amended by #4601).
+  `mergeable_base_sha` is the base GitHub records with the pull request, which does not follow the branch: compared with the tip, it left every conflict of a pull request opened before the last push unordered.
+  Every move of a base, delivered or found by the reader, ends the currency of the state, so a current state holds for the listed head.
+- The base tip is the head of the listed `core_branch` of the base, else (a base ADR-1137 lists no branch of) `mergeable_base_sha` while it is current; there it only names the order and is no proof of the tip.
 - A row is **consistent** while it is `open`, its merge state is not `unknown` and `base_sha` is the base tip; a row that is not consistent changes nothing here, neither an order nor a clearing.
 - Reading again and reacting to a push are ADR-1137's; this decision neither reads GitHub nor hints a device for it.
 

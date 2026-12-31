@@ -856,6 +856,33 @@ def test_a_second_push_to_the_base_outdates_the_facts_where_the_platform_runs_th
     assert asked == ["invented-org/core"]
 
 
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_listed_base(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """#4601: the merge state and the definition of the checks are those of the base's tip, whether the hub lists the
+    branch or not. Before, the push to a base outside the list left both as they were, so facts judged under the old
+    definition stayed fresh. The branch itself has no row, so there is no read of it."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    repo = listed(writer)
+    opened(writer, base="release/next")
+    opened(writer, 13, seq=2)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    pushed = gh.push(double(), "refs/heads/release/next", DEVELOP, DEVELOP_NEXT, 1100)
+    assert hand(writer, "push", pushed, 3, at=60) == [Read(Key.pull(repo, 12), "base_moved")]
+    assert row(writer, columns="mergeable_current, read_at, delivery_seq") == {
+        "mergeable_current": False,
+        "read_at": FIXED_NOW,
+        "delivery_seq": 1,
+    }
+    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
+    assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
+    assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
+    # the merge state is not current any more: only the outdating itself is left to do, and only where it decides
+    hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
+    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
+
+
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
     """A check reads no field of the pull request: its CI is written with a change row of the check's delivery, while
     `read_at`, `written_by` and `delivery_seq` stay; `changed_at` is the time of the new check row (the trigger

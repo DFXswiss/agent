@@ -89,7 +89,7 @@ Points 2, 3, 4 and 5 of the decision change as follows and point 6 is new; the r
 5. **The last read decides (new).**
    The build raises `Moved` when its last read of the pull request shows another head, text, base or number of changed files than it began with, so no kept judgement stands on a text that changed during the build; the next build reads the new state, and an edit delivered during a build whose answer the deliveries proved makes the facts due again.
    A build that judged the notice or the aggregate asks GitHub for that last read whatever the deliveries prove (`hubfacts._last_read`): the deliveries prove that the pull request is open at the same head, not its text or the SHA of its base.
-   Such a build also compares GitHub's figures of the files, and where the base moved during the build it reads the definition at the new SHA: a different definition raises `Moved`, the same one keeps the build, so a busy `develop` starves no build (`hubfacts._definition_moved`).
+   Such a build also compares GitHub's figures of the files, and where the base moved during the build it reads the definition at the new SHA: a different definition raises `Moved`, the same one keeps the build, so a busy `develop` starves no build (`hubfacts._tip_judged`).
    A build of any other repository asks nothing more than before.
 6. **Every stored rule counts (new).**
    An admin's save leaves an organization at most 100 rules, but a migration that seeds a rule adds it whatever was stored, so an organization at the bound holds more.
@@ -194,7 +194,7 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, with a new vers
    An aggregate stamped under any other definition than the one at the tip never counts.
    A tip that does not read holds the head as `aggregate_unread`, as a definition that does not read does; the hub never falls back to GitHub's recorded base.
 2. **The last read asks for the tip again (amends point 5).**
-   Whether the definition changed during the build is judged by the tip read at first and the tip read at last (`hubfacts._definition_moved`), not by the bases GitHub records in its two answers.
+   Whether the definition changed during the build is judged by the tip read at first and the tip read at last (`hubfacts._tip_judged`), not by the bases GitHub records in its two answers.
    A tip that moved with the same definition keeps the build; another definition, or one that does not read at the new tip, raises `Moved`.
    The comparison of the judged files still follows GitHub's recorded base, since GitHub lists the files of a pull request from it.
 3. **A push to the base and a merge of the hub outdate the kept facts (new).**
@@ -203,7 +203,40 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, with a new vers
    For a repository whose light checks the platform runs, such a push now moves `changed_at` as well (`agent_hub.pulls.handoff`), whatever files it changes, since a delivery's list of files may be cut.
    A merge of the hub in such a repository does the same at once for every other open pull request of the base (`agent_hub.merging.executor._base_moved`), before the next request of that base runs, so none merges under the definition the merge replaced while the push event is on its way.
    A remembered build stands on the proven tip of its base, so a push never renews it.
-   A push whose delivery is lost shows with the reader's reconciliation, and facts older than `MAX_AGE_S` decide nothing in any case.
+   A push whose delivery is lost shows with the reader's reconciliation (second amendment, point 1), and facts older than `MAX_AGE_S` decide nothing in any case.
 4. **A new version (`definition-at-base-tip` after `login-form-full-pages`).**
    Facts kept by the hub before may hold a head wrongly or pass one wrongly, so they decide nothing and are due at once after the deployment.
    The heads held until then are judged anew without a push of their own.
+
+## Second amendment of 2026-12-30: a merge decision is bound to the tip and to the facts it judged
+
+On the findings of the reviews of #4579, which #4601 repairs.
+Point 3 of the amendment above is extended, and points 2 to 5 are new; the rest stands.
+
+1. **A lost delivery and an unlisted base outdate the facts as well (extends point 3).**
+   The reader's reconciliation moved the kept head of a branch without touching the open pull requests into it, so facts judged at the old head stayed usable after a lost delivery.
+   Where a read finds a listed branch at another head than the kept one, the merge state of every open pull request into it is no longer current and its `changed_at` moves (`agent_hub.pulls.store.write_branch`).
+   This holds in every repository, since GitHub computed the merge state for the old head too; each of these pull requests is read once more, as after a delivered push.
+   A delivered push now does the same for a base the hub does not list (`agent_hub.pulls.handoff._push`): the merge state and the definition are those of the base's tip, whether the hub lists the branch or not.
+2. **The facts name the tip they were judged at (new).**
+   In a repository whose light checks the platform runs, the build keeps the tip it read last as the fact `base_tip` (`hubfacts.BASE_TIP`), null where the definition did not read.
+   The merge executor writes no merge while that tip differs from the head the hub keeps of the listed base (`hubfacts.at_tip`); such a request waits for the next build, without an attempt.
+   The fact is no part of the facts key.
+   A base the hub does not list has no kept head, so there the delivered push, a merge of the hub and the age of the facts end them.
+3. **The executor writes only on exactly the facts it assessed (new).**
+   GitHub's merge write pins the head of the pull request, not its base, so a push between the assessment and the write was not noticed.
+   The assessment names the generation of the kept facts it judged, the times of the build and of the read it followed (`merging.policy.Assessment.generation`).
+   The last check before the write, and again the check right before every send, ask whether the same generation is kept, still decides and stands on the kept tip (`merging.executor._facts_moved`).
+   Otherwise nothing is written and the request goes back to `queued` with the reason `facts_pending`; beyond `FACTS_WAIT_SECONDS` it ends as a request whose facts never came.
+   A merge a person makes on GitHub is not concerned.
+4. **A missing definition is final only when GitHub said so twice (new).**
+   Right after a push GitHub may answer `404` for a file that is there.
+   The first `404` of `.agent/ci.json` at a SHA therefore proves nothing: the head is held as `aggregate_unread`, and for `DEFINITION_SETTLES_S` (30 seconds) no request is sent (`hubfacts.AppRead._defines`).
+   Then GitHub is asked once more: a file heals the read, a second `404` is kept for good.
+   A repository without the file pays at most two requests for the file and one for the commit for each tip, never one for each build.
+5. **Other uses of GitHub's recorded base as the tip (new).**
+   The review rules bind by `REVIEW.md` at the tip where the build knows it (`rules.guard.guarded` with `rules_at`); the history of a reviewed head stays compared with the recorded base, after which every commit of the pull request is.
+   The pull request watch names the kept tip of the listed base as `base_sha` and in `text_mark` (`agent_hub.contexts.watch`), so a moved base is noticed while the head stays.
+   Auto-fix takes the listed tip for the base a current merge state holds for ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
+6. **The version of the evidence stays.**
+   What the judgement accepts did not change, and facts without `base_tip` write no merge into a listed base until their ordinary rebuild.
