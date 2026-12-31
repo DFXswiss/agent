@@ -56,9 +56,9 @@ workgroup of its responsible task (ADR-1137 section 6) and to that task's respon
 its owner, an agent read as its user (`shown.PERSON`).
 
 - With `form=3` (`every.FORM`) a person counts over every workgroup the caller reads (`whose`,
-  `agent_hub.pulls.persons`, ADR-1516 section 16), and `person` may also be `none` (without a responsible person) or `hidden` (the responsible task
-  lies in a workgroup the caller does not read). `counts` answers the bars of the page in `people`: one per person with
-  a pull request, whose numbers add up to `total`.
+  `agent_hub.pulls.persons`, ADR-1516 section 16), and `person` may also be `none` (without a responsible person) or
+  `hidden` (the responsible task lies in a workgroup the caller does not read). `counts` answers the bars of the page
+  in `people`: one per person with a pull request, whose numbers add up to `total`.
 - With `form=2` a person without `wg` is that person in the organization's default workgroup (`scope`, `shown.Scope`):
   the form of a page that was open during the deployment.
 - A `wg` the caller does not read is `404 not_found`, so a scope reveals nothing of another workgroup.
