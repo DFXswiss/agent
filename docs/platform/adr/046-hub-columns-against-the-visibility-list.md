@@ -84,6 +84,7 @@ Status: Accepted (2026-11-22)
     - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
     - `measuring_night` → **measuring**: per measured repository and night, whether it passed without a measuring run and the reason (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
+    - `ops_source`, `ops_report` → **opssources**: the registered hub environments and live tests with the newest result of each (ADR-4755).
 - The content type `clear` marks a name or text the hub holds in the clear by such a decision; its values are not made of tokens and are not checked.
   The values of `operator`, `hardware`, `host` and `entry` are not checked either.
 - The content type `word` marks one word of printable ASCII, such as a model ID with `@`, a route with braces or `owner/name#number`; `detail` marks the detail of an audit row, whose strings may also hold spaces, as `agent_hub.audit.detail_schemas` bounds them.

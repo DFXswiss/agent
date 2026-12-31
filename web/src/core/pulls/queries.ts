@@ -31,7 +31,8 @@ export type LinkSort = (typeof LINK_SORTS)[number];
 export const LINK_PAGE = 50;
 
 export interface LinkQuery {
-  /** The links of this task alone, every one of them, newest first; the hub filters and orders these no further. */
+  /** The links of this task alone, every one of them, by the time of the link: of the filters and orders below the hub
+   *  knows `sort` alone, `newest` or `oldest` (contracts/changes/LISTS-VIEWS-TIMES.md). */
   readonly task?: string;
   /** The merged pull requests with reviews or fixes pending (`state=obligation`) in place of the open ones. */
   readonly obligations?: boolean;
@@ -56,8 +57,10 @@ export const linkSort = (value: string): LinkSort => LINK_SORTS.find((sort) => s
 
 /** The query of the request (module comment). */
 export function linkSearch(query: LinkQuery): string {
-  if (query.task !== undefined)
-    return new URLSearchParams({ task: query.task, limit: String(query.limit), total: 'true' }).toString();
+  if (query.task !== undefined) {
+    const order = query.sort === undefined ? {} : { sort: query.sort };
+    return new URLSearchParams({ task: query.task, ...order, limit: String(query.limit), total: 'true' }).toString();
+  }
   const state = query.unknown !== undefined ? 'unknown' : query.obligations === true ? 'obligation' : 'open';
   const params = new URLSearchParams({ state });
   const set = (name: string, value: string | null | undefined) => {

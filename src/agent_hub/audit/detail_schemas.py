@@ -2660,6 +2660,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["type", "error_code", "duplicate_of", "local_check"],
     },
+    "ops_source.create": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
+    "ops_source.retire": {
+        "properties": {"kind": [{"type": "string", "enum": ["hub_env", "live_tests"]}]},
+        "required": ["kind"],
+    },
     "orchestration.claim": {
         "properties": {
             "step": [{"type": "string", "enum": ["take", "renew", "handover", "release"]}],
@@ -3936,6 +3944,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.platform.invites": {"properties": {}, "required": []},
     "read.platform.key": {"properties": {}, "required": []},
     "read.platform.log": {"properties": {}, "required": []},
+    "read.platform.ops_sources": {"properties": {}, "required": []},
     "read.platform.ui_health": {"properties": {}, "required": []},
     "read.platform.user": {"properties": {}, "required": []},
     "read.platform.waiting": {"properties": {}, "required": []},

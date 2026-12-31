@@ -382,6 +382,18 @@
       "group": "github_hook"
     },
     {
+      "action": "ops_source.create",
+      "group": "ops_source"
+    },
+    {
+      "action": "ops_source.retire",
+      "group": "ops_source"
+    },
+    {
+      "action": "read.platform.ops_sources",
+      "group": "read"
+    },
+    {
       "action": "github_owner.request",
       "group": "github_owner"
     },
