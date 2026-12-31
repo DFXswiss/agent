@@ -41,11 +41,11 @@ configuration names none - DEV and STG, which never receive a real DFX credentia
 writes for another organization than its own.
 
 **Pace.** GitHub documents secondary limits of about 80 content-creating requests a minute and 500 an hour, and does not
-say which writes count; one it answers pauses every write of the installation. So the jobs of this package share one
-budget (`PACE`): `PACE_BURST` requests at once and one more every `PACE_SECONDS`, at most 20 + 60 / 10 = 26 in any
-minute and 20 + 3600 / 10 = 380 in any hour, plus what the last write sends beyond its first request, which the next
-ones wait for. It is kept in memory, since exactly one hub process runs per database
-(docs/platform/runbooks/hub-operation.md) and no other environment has the App. Who goes first:
+say which writes count; one it answers pauses every write of the installation. So the jobs of this package and those of
+the hub's CI controller (`agent_hub.cicontrol`) share one budget (`PACE`): `PACE_BURST` requests at once and one more
+every `PACE_SECONDS`, at most 20 + 60 / 10 = 26 in any minute and 20 + 3600 / 10 = 380 in any hour, plus what the last
+write sends beyond its first request, which the next ones wait for. It is kept in memory, since exactly one hub process
+runs per database (docs/platform/runbooks/hub-operation.md) and no other environment has the App. Who goes first:
 
 1. The start of the light checks (`prflow.dispatch`) and Ready (`prflow.ready`) never wait for room. They are booked all
    the same, below zero if need be, and every other write waits until that is made up for.
@@ -53,8 +53,10 @@ ones wait for. It is kept in memory, since exactly one hub process runs per data
 3. The entry of the light checks (`prflow.ci_status`) and the check runs that show the dispatched runs
    (`prflow.run_checks`, ADR-3794), which leave `ENTRY_KEEP` requests of room to them. Among the entries the results go
    first, then the runs that go, then the waits (`cistatus`, "Writing"); among the check runs the ends, then the starts
-   (`runchecks`).
-4. The explanation (`status`), which leaves `STATUS_KEEP`, so also room for the entries.
+   (`runchecks`). The check runs of the hub's own CI controller (`cicontrol.statuses`, ADR-4550) stand beside them, the
+   heads with an end first, then those with a start.
+4. The explanation (`status`) and the status `agent/migrations` (`cicontrol.migrations`), which leave `STATUS_KEEP`, so
+   also room for the entries.
 
 A write that finds no room waits and keeps no record, but for a note of an entry of the light checks (`cistatus`,
 "Writing"). After a rate limit or a failure before anything was sent the pass ends, and nothing but the first two is
@@ -687,8 +689,8 @@ class Pace:
 
 
 PACE: list[Pace] = [Pace()]
-"""The one budget of the jobs `prflow.live`, `prflow.ci_status`, `prflow.run_checks`, `prflow.dispatch` and
-`prflow.ready`."""
+"""The one budget of the jobs `prflow.live`, `prflow.ci_status`, `prflow.run_checks`, `prflow.dispatch`,
+`prflow.ready`, `cicontrol.statuses` and `cicontrol.migrations`."""
 
 
 def requests_of(write: Write) -> int:
