@@ -14,14 +14,17 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db import lockwatch
 from agent_hub.http import timing
 from agent_hub.jobs import turns
 from agent_hub.models import access, pending
+from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _further, _settings
 from tests.platform.hub.models.test_first_start_timing import _LIVE
 from tests.platform.hub.models.test_occasions import _placed
 from tests.platform.hub.models.test_program_limits_timing import clone
@@ -182,6 +185,118 @@ def test_a_batch_of_reports_leads_to_one_decision_per_session(
     assert sorted(decided) == found
     assert f"rows={2 * MANY} decided={MANY} unchanged=0 combined={MANY} held=0 failed=0" in _line(caplog)
     assert open_count(keys) == 0
+
+
+def _crowd(keys: Keys, session: str) -> None:
+    """`MANY` further live sessions of the owner of `session`, each with a task and the order of its own."""
+    [(task,)] = keys.rows("SELECT task_id FROM hub.session WHERE id = %s", session)
+    known = [str(row[0]) for row in keys.rows("SELECT id FROM hub.session")]
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        clone(connection, "task", task, MANY, _TASK)
+        clone(connection, "session", session, MANY, _LIVE)
+        columns = ", ".join(
+            str(row[0])
+            for row in connection.execute(
+                "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub'"
+                " AND table_name = 'session_access' AND column_name <> 'session_id'"
+            ).fetchall()
+        )
+        connection.execute(
+            f"INSERT INTO hub.session_access (session_id, {columns}) SELECT s.id, {columns} FROM hub.session_access a,"
+            " hub.session s WHERE a.session_id = %s AND NOT s.id = ANY(%s::uuid[])",
+            (session, known),
+        )
+
+
+def _stored_again(keys: Keys, record: UUID) -> None:
+    """The owner stored the further subscription `record` again: one open row for all the owner's live sessions."""
+    writer = UUID(keys.bill.scene.writer.id)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), writer, SUBSCRIPTION, keys.hub.clock(), record=record)
+
+
+def _released(keys: Keys) -> list[str]:
+    """The sessions that got an order for a stored subscription."""
+    query = "SELECT session_id::text FROM hub.access_decision WHERE trigger = %s ORDER BY session_id"
+    return [str(row[0]) for row in keys.rows(query, access.RELEASE)]
+
+
+def test_a_subscription_stored_again_without_effect_takes_no_lock_of_the_audit_chain(keys: Keys) -> None:
+    """The real decision for hundreds of sessions, none of which changes: the row is closed while another transaction
+    holds the lock every writer needs."""
+    _settings(keys, "subscription")
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session, order = _placed(keys)
+    assert order.key == record
+    _crowd(keys, session)
+    _stored_again(keys, UUID(record))
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        pending.drain(keys.hub)
+        assert open_count(keys) == 0
+    assert _released(keys) == []
+
+
+def test_a_subscription_stored_again_decides_exactly_the_sessions_that_change(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A few sessions without an access among hundreds that keep theirs: only they reach the decision under the locks."""
+    _settings(keys, "subscription")
+    without = sorted(_placed(keys)[0] for _ in range(3))
+    record = _further(keys, keys.bill.scene.writer.id, 20)
+    session, order = _placed(keys)
+    assert order.key == record
+    _crowd(keys, session)
+    under_locks: list[str] = []
+    real = access.decide_again
+
+    def decide_again(connection: Any, asked: list[UUID], now: datetime, **options: Any) -> list[UUID]:
+        under_locks.extend(str(found) for found in asked)
+        return real(connection, asked, now, **options)
+
+    monkeypatch.setattr(access, "decide_again", decide_again)
+    _stored_again(keys, UUID(record))
+    pending.drain(keys.hub)
+    assert open_count(keys) == 0
+    assert sorted(under_locks) == _released(keys) == without
+
+
+def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With pieces of one session: the row behind a stored subscription is decided after its first session, and one
+    opened meanwhile before its second. The row's sessions are found once and each is judged once."""
+    behind, late = sorted(UUID(_placed(keys)[0]) for _ in range(2))
+    keys.execute(
+        "UPDATE hub.session SET owner_id = %s WHERE id = ANY(%s)", keys.bill.scene.reader.id, [behind, late]
+    )
+    _stored_again(keys, UUID(uuid7()))
+    _reported(keys, [behind])
+    looked: list[UUID] = []
+    looked = _looked(monkeypatch, lambda _session: None if looked else _reported(keys, [late]))
+    queued: list[Any] = []
+    monkeypatch.setattr(pending.worker, "queue", queued.append)
+    monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
+    finds: list[str] = []
+    real = pending.asked
+
+    def asked(connection: Any, row: pending.Pending, *rest: Any) -> list[UUID]:
+        finds.append(row.occasion)
+        return real(connection, row, *rest)
+
+    monkeypatch.setattr(pending, "asked", asked)
+    with caplog.at_level(logging.INFO, logger=pending.LOG.name):
+        assert pending.drain(keys.hub) == 2
+    assert looked == [sessions[0], behind]
+    assert " held=0 failed=0 more=1 " in _line(caplog)
+    assert queued == [pending.after_answer]
+    pending.drain(keys.hub)
+    assert looked == [sessions[0], behind, late, sessions[1]]
+    while open_count(keys):
+        pending.drain(keys.hub)
+    assert looked == [sessions[0], behind, late, *sessions[1:]]
+    assert finds == [pending.CREDENTIAL, pending.SESSION, pending.SESSION]
+    assert (len(queued), pending._PART) == (SESSIONS - 1, {})
 
 
 def test_a_lock_that_stays_held_costs_a_round_a_few_waits(

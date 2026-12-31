@@ -17,6 +17,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.device.features import CAPACITY_MOVE, MODEL_ACCESS_ORDER
 from agent_hub.http import timing
 from agent_hub.models import access, pending
+from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.scheduler import settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions.effects import Effects
@@ -43,6 +44,8 @@ TRIES = 20
 FILLED_TRIES = 4
 MAXIMUM_MS = 500.0
 """The longest answer of `POST /v1/device/operations` (the default of the list of the response times)."""
+ONE_SECONDS = 1.0
+"""What a row may wait beside the piece before it: the start of the drain, the decision that ends the piece, its own."""
 CONVOY, HOLD_SECONDS = 8, 0.005
 """Other writers at the lock of the audit chain and how long each holds it: on 2026-12-31 production showed 7 and 10
 connections waiting for that lock. They hold it briefly here, so that the wait of the registration for all of them stays
@@ -149,6 +152,52 @@ def test_the_first_start_of_a_child_elsewhere_beside_a_filled_queue(
     assert max([*idle, *filled]) <= MAXIMUM_MS
     assert min(left) > 0, "the queue was empty before the order stood, so nothing was measured beside it"
     assert keys.rows("SELECT count(*) FROM hub.access_pending WHERE trigger = 'child'") == [(0,)]
+
+
+def _stored_again(keys: Keys, parent: str, caplog: pytest.LogCaptureFixture) -> tuple[float, float, float]:
+    """A further subscription of the owner of all live sessions is stored again, which changes none of them, and a
+    report on a session of another person stands behind it: the seconds until the report's row and until the
+    subscription's row were closed, and the hub's ms of a child's registration made between the two."""
+    [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", parent)
+    [(record,)] = keys.rows(
+        "SELECT c.id::text FROM hub.credential c WHERE c.kind = %s AND NOT c.is_primary AND NOT EXISTS"
+        " (SELECT 1 FROM hub.session_access a WHERE a.key = c.id::text) ORDER BY c.id LIMIT 1",
+        SUBSCRIPTION,
+    )
+    [(behind,)] = keys.rows("SELECT id::text FROM hub.session WHERE id <> %s ORDER BY id LIMIT 1", parent)
+    keys.execute("UPDATE hub.session SET owner_id = %s WHERE id = %s", keys.bill.scene.reader.id, behind)
+
+    def closed(occasion: str) -> float:
+        while keys.rows("SELECT 1 FROM hub.access_pending WHERE occasion = %s AND decided_at IS NULL", occasion):
+            time.sleep(0.01)
+        return time.perf_counter() - begun
+
+    effects = Effects()
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, effects, UUID(owner), SUBSCRIPTION, keys.hub.clock(), record=UUID(record))
+        pending.sessions(connection, effects, [UUID(behind)], access.READING, keys.hub.clock())
+    with real_decisions(keys.hub):
+        begun = time.perf_counter()
+        effects.flush()
+        delay = closed(pending.SESSION)
+        registered = _registered(keys, parent, caplog)
+        whole = closed(pending.CREDENTIAL)
+    return delay, whole, registered
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(3600)
+@pytest.mark.parametrize("busy", [False, True], ids=["alone", "behind other writers"])
+def test_a_subscription_stored_again_delays_a_row_behind_it_by_one_piece(
+    keys: Keys, parent: str, migrated_db: HubDatabase, caplog: pytest.LogCaptureFixture, busy: bool
+) -> None:
+    caplog.set_level(logging.INFO, logger=timing.LOGGER)
+    with _convoy(migrated_db) if busy else contextlib.nullcontext():
+        delay, whole, registered = _stored_again(keys, parent, caplog)
+    print(f"\nstored again, busy={busy}: row behind {delay:.2f} s, whole row {whole:.2f} s, child {registered} ms")
+    assert delay <= pending.PIECE_SECONDS + ONE_SECONDS
+    assert registered <= MAXIMUM_MS
+    assert keys.rows("SELECT count(*) FROM hub.access_decision WHERE trigger = %s", access.RELEASE) == [(0,)]
 
 
 @contextlib.contextmanager

@@ -16,6 +16,7 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK, brief_audit_lock
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, pending
+from agent_hub.models.occasions import SUBSCRIPTION
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import settings
 from agent_hub.sessions import child_retry, first_start, jobs
@@ -136,6 +137,36 @@ def test_the_registration_decides_and_announces_the_child_whatever_the_queue_hol
             assert open_count(keys) == QUEUED
         finally:
             gate.set()
+
+
+def test_the_registration_starts_the_child_while_a_subscription_stored_again_is_worked_through(
+    keys: Keys, parent: tuple[str, Any], published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker is at a session of the owner whose further subscription was stored again: the child starts all the
+    same."""
+    session, _ops = parent
+    [(owner,)] = keys.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    reached, go_on = threading.Event(), threading.Event()
+
+    def look(*_args: Any) -> bool:
+        reached.set()
+        assert go_on.wait(60)
+        return False
+
+    monkeypatch.setattr(access, "changes", look)
+    with real_decisions(keys.hub):
+        try:
+            effects = Effects()
+            with keys.hub.pool.connection() as connection, connection.transaction():
+                now = keys.hub.clock()
+                pending.credential(connection, effects, UUID(owner), SUBSCRIPTION, now, record=UUID(uuid7()))
+            effects.flush()
+            assert reached.wait(10)
+            child, _answer = _registered(parent)
+            _started_once(keys, published, child)
+            assert open_count(keys) == 1
+        finally:
+            go_on.set()
 
 
 def test_the_registration_starts_the_child_while_a_row_of_the_queue_fails(

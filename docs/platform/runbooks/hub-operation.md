@@ -657,6 +657,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 
 The line `access.pending_drained` names the held rows and the longest decision of each drain, its waits for locks included.
+`more` counts the rows whose second was up and that go on in the next drain: many lines in a row with `more=1` are one row with many sessions.
 Without the line no drain ends: look for the work that holds the lock it waits for.
 The table `hub.hub_wait` keeps it, also when the log no longer reaches back that far:
 `SELECT minute, kind, subject, holder, holder_state, place, waiting, waited_seconds, held_seconds FROM hub.hub_wait ORDER BY seen_at DESC LIMIT 50`.

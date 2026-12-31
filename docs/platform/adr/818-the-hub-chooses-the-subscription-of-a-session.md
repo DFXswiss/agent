@@ -361,6 +361,9 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   it looks at a session without a lock first and takes the lock of the audit chain only when the order would change; it judges a session once for all rows of its list; and every wait for a lock is bounded.
   The notification worker tries a row up to three times, with waits of 80, 320 and 2,000 ms: PostgreSQL grants a lock in the order of the waits, and a wait took about a second in production, so brief waits alone would decide nothing under that load.
   Once a holder stopped three decisions in a row, the rest of that try takes only locks that are free.
+  A row takes its turn for at most a second; what is left of its sessions goes on in the next drain, behind the rows not begun yet.
+  Without that bound a subscription stored again, which names every live session of its owner, held up the whole queue three times on 2026-12-31, for 11 to 18 minutes each, although it changed no order.
+  Its sessions are found once, with the blocks a renewed subscription ends, under the locks and in the order of before.
   The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
   Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.
   The claim is an advisory lock and no row lock: a report writes the rows of the queue while it holds the lock of the audit chain, so a decision that held a row and waited for that lock would close a circle.
