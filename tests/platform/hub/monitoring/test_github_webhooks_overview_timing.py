@@ -23,12 +23,14 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import Pull, Repo
 from agent_hub.http import limits, timing
+from agent_hub.pulls import handoff
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_github_webhooks import PATH, SHA, create, relayed, secret_of
 from tests.platform.hub.pulls.routes import test_pull_overview_timing as volume
 from tests.platform.hub.pulls.timing_links import job_summary
+from tests.platform.hub.quiet import quiet
 
 DELIVERIES = 100
 """Deliveries per event, each relayed in a pass of its own."""
@@ -59,15 +61,21 @@ def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_withi
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one source
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hook = create(admin(watch), OWNER, watch)
-    desk = watch.desk
-    volume.seeded(desk, owner, migrated_db)
-    saved = desk.scene.admin.browser.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": volume.SETTING})
-    assert saved.status_code == 200, saved.text
-    [(in_effect,)] = owner.execute(
-        "SELECT count(*) FROM hub.core_repo WHERE full_name = 'example-org/repo-1' AND NOT coordinated"
-        " AND unlisted_at IS NULL"
-    ).fetchall()
-    assert in_effect == 1  # in effect by the setting alone
+    org, now = watch.desk.org, watch.hub.clock()
+    for statement in volume.SEED.split(";"):
+        if statement.strip():
+            owner.execute(statement, {"org": org, "now": now})
+    # listed for the setting alone, as a repository the core organization's overview names and `core_repos.json` not
+    owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE org_id = %s", (org,))
+    owner.execute(
+        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+        (org, volume.SETTING, org, now),
+    )
+    quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.audit_read_wait", "hub.core_pull_overview")
+    # in effect by the setting alone: no row of the volume is coordinated
+    coordinated = owner.execute("SELECT count(*) FROM hub.core_repo WHERE org_id = %s AND coordinated", (org,))
+    assert coordinated.fetchone() == (0,)
+    assert len(handoff.listed_repos(owner, "example-org/repo-1")) == 1
     repo, pull = _repo()
     payloads: dict[str, Callable[[int], dict[str, Any]]] = {
         "push": lambda n: gh.push(repo, "refs/heads/feature-1", "0" * 40, SHA, 1000 + n),
@@ -91,20 +99,20 @@ def test_a_delivery_of_a_repository_of_the_setting_is_stored_and_handed_on_withi
         for n in range(WARM, WARM + DELIVERIES):
             delivered(event, n)
         snapshot = found.snapshot()
-        for item in snapshot.routes:
-            if (item.method, item.route) == ROUTE:
-                assert item.count == DELIVERIES, item
-                lines.append(f"{event}: {item.count} requests, slowest {item.largest * 1000:.1f} ms at the hub")
-                over, slowest = over + item.over, max(slowest, item.largest * 1000)
+        for route in snapshot.routes:
+            if (route.method, route.route) == ROUTE:
+                assert route.count == DELIVERIES, route
+                lines.append(f"{event}: {route.count} requests, slowest {route.largest * 1000:.1f} ms at the hub")
+                over, slowest = over + route.over, max(slowest, route.largest * 1000)
         listed = [item for item in snapshot.statements if item.owner == RELAY and item.shape.text.startswith(LISTED)]
         assert listed, "the relay never read the listed repositories in effect"
-        for item in sorted(snapshot.statements, key=lambda one: -one.largest):
-            if item.owner in (RELAY, f"{ROUTE[0]} {ROUTE[1]}"):
+        for statement in sorted(snapshot.statements, key=lambda one: -one.largest):
+            if statement.owner in (RELAY, f"{ROUTE[0]} {ROUTE[1]}"):
                 lines.append(
-                    f"{event}: {item.owner} {item.shape.text[:80]!r} x{item.count}, slowest"
-                    f" {item.largest * 1000:.1f} ms"
+                    f"{event}: {statement.owner} {statement.shape.text[:80]!r} x{statement.count}, slowest"
+                    f" {statement.largest * 1000:.1f} ms"
                 )
-                over, slowest = over + item.over, max(slowest, item.largest * 1000)
+                over, slowest = over + statement.over, max(slowest, statement.largest * 1000)
         lines.append(
             f"{event}: `handoff.listed_repos` x{sum(item.count for item in listed)}, slowest"
             f" {max(item.largest for item in listed) * 1000:.1f} ms"
