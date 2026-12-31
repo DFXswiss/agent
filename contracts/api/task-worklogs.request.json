@@ -10,6 +10,14 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "newest",
+        "oldest"
+      ],
+      "description": "the order by the time the log was written: newest first (the order without it) or the other way round (LISTS-VIEWS-TIMES); before then belongs to this order (any other 400 request_invalid, pointer /before)"
     }
   },
   "additionalProperties": false

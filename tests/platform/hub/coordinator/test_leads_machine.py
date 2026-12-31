@@ -402,15 +402,18 @@ def test_a_review_that_does_not_start_is_an_error_after_the_bound() -> None:
     late = step(led(mergeable="unknown"), unknown, machine.LATE_AFTER + MINUTE)
     assert (late.order, late.late) == (None, "merge_unknown")
     assert State.of(late.json(NOW)) == late
-    # a job, a turn, a new head and the end of the pull request end it; a wait for a person does not
+    # a job, a turn that still writes the head, a new head and the end of the pull request end it; a wait for a person
+    # does not, nor a turn that wrote nothing for `OWN_TURN_WAIT`, which holds the head no longer (ADR-3486 point 2)
+    turn = led(mergeable="unknown", turn_ended=False)
     for ended in (
         led(),
-        led(mergeable="unknown", turn_ended=False),
+        replace(turn, wrote_at=NOW + 16 * MINUTE),
         led(head=OTHER, mergeable="unknown"),
         led(open=False),
     ):
         assert step(ended, late, 17 * MINUTE).late is None
-    assert step(led(mergeable="unknown", held=True), late, 17 * MINUTE).late == "merge_unknown"
+    for still in (led(mergeable="unknown", held=True), turn):
+        assert step(still, late, 17 * MINUTE).late == "merge_unknown"
     # Review 2 whose model is not read is late first and then ordered as if there were none (ADR-3398)
     second = led(review1=clean(1), review2_unread=True)
     held = step(second, State())

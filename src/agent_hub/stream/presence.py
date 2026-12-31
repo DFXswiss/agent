@@ -195,13 +195,25 @@ class Heartbeat:
 
 
 # The device rule of the signature gate (agent_hub.device.keys): active, principal enabled, an org device still an
-# active member of its org. Gives (usable, capacity, load_measured_at).
+# active member of its org.
+_USABLE = (
+    "d.state = 'active' AND p.disabled_at IS NULL AND (d.kind <> 'org' OR EXISTS (SELECT 1 FROM hub.org_member m"
+    " WHERE m.org_id = d.owner_org AND m.principal_id = d.id AND m.removed_seq IS NULL))"
+)
+# Gives (usable, capacity, load_measured_at).
 _DEVICE = (
-    "SELECT d.state = 'active' AND p.disabled_at IS NULL AND (d.kind <> 'org' OR EXISTS (SELECT 1 FROM hub.org_member m"
-    " WHERE m.org_id = d.owner_org AND m.principal_id = d.id AND m.removed_seq IS NULL)), d.capacity,"
-    " d.load_measured_at"
+    f"SELECT {_USABLE}, d.capacity, d.load_measured_at"
     " FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = %s"
 )
+
+
+def usable(connection: Connection, device_ids: Iterable[UUID]) -> set[UUID]:
+    """The devices among `device_ids` that may be used now, by the rule their next heartbeat is judged by."""
+    rows = connection.execute(
+        f"SELECT d.id FROM hub.device d JOIN hub.principal p ON p.id = d.id WHERE d.id = ANY(%s::uuid[]) AND {_USABLE}",
+        (sorted({str(item) for item in device_ids}),),
+    ).fetchall()
+    return {UUID(str(row[0])) for row in rows}
 
 
 def _device(connection: Connection, device_id: UUID, lock: str) -> tuple[bool, Any, datetime | None] | None:

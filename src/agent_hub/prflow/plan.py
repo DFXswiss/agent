@@ -55,9 +55,12 @@ them:
   with the detail `NO_RUN`, and only once facts proven until `runs.KNOWN_AFTER` after the start
   (`Assessment.proven_at`) show a light workflow without a run: nothing ran, so it is no retry, and it starts the
   workflows without a run alone (`live._ran`). The question after it needs the same proof about the recovery. That wait
-  ends with the next build: facts older than `hubfacts.MAX_AGE_S` are no assessment, so while there is one, its time
-  passes the start. Without usable facts nothing is planned, and the job of the coordinator ends the wait of a head the
-  hub leads (`coordinator.machine.LIGHT_WAIT`). A run that ended with `startup_failure` ran no job and counts as none
+  ends with the first facts whose proof reaches the time of the start plus `runs.KNOWN_AFTER`, not with the next fresh
+  build as such: a build that asked GitHub for the workflow runs proves up to its own time, but one the mirror answered
+  only as far as the delivery ledger had compared, so while a long comparison goes on several builds may prove too
+  little. Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
+  coordinator ends the wait of a head the hub leads (`coordinator.machine.LIGHT_WAIT`).
+  A run that ended with `startup_failure` ran no job and counts as none
   (`automerge.rules.checks.not_run`).
   While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended

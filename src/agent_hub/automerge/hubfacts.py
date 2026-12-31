@@ -274,6 +274,7 @@ from agent_hub.automerge import (
     readied,
     release_hold,
     review_columns,
+    rulesrelease,
     selfmerge,
     standing,
     unchanged,
@@ -934,6 +935,9 @@ class AppRead:
             return None
         if isinstance(held, mirrored.Mirrored):
             found = held.answer(path, query, pull.get("merge_commit_sha"))
+            used = USED.get()
+            if used is not None and found is not None and path.endswith("/actions/runs"):
+                used.runs_mirrored |= ("head_sha", held.sha) in query
         else:
             found = held.answer(path, query)
         self.held += found is not None
@@ -1283,6 +1287,9 @@ class Used:
     answer was: no delivery names a change of it."""
     begun: int = field(default_factory=_changes_said)
     """The number of the changes said when the build began (`changed`)."""
+    runs_mirrored: bool = False
+    """The mirror gave the build the list of the head's workflow runs (`AppRead._held`); False when GitHub did, also
+    where the ledger proves the list but the mirror lacks a time or a file of one run (`_proven_at`)."""
 
     def changed(self) -> bool:
         """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
@@ -1513,6 +1520,17 @@ def changes_workflows(changed: list[str] | None) -> bool | None:
     """The fact `WORKFLOWS` of `paths_of`: whether a path - also the old one of a rename - lies below `WORKFLOWS_DIR`;
     None (not known) for a list that may be cut or does not read."""
     return None if changed is None else any(path.startswith(WORKFLOWS_DIR) for path in changed)
+
+
+def rules_files(files: list[dict[str, Any]] | None) -> str | None:
+    """The fact `rules_files` of `changed_files` (`rules.paths.rules_files`, ADR-4767), with both paths of a rename.
+    None also for an entry without its name or a rename without its old one, so nothing GitHub left out passes as
+    clean."""
+    for item in files or ():
+        named = [item.get("filename"), *([item.get("previous_filename")] if item.get("status") == "renamed" else [])]
+        if not all(isinstance(name, str) and name for name in named):
+            return None
+    return paths.rules_files(paths_of(files))
 
 
 def _word(value: object) -> str:
@@ -3353,6 +3371,7 @@ async def build(
     facts.update(
         {
             WORKFLOWS: changes_workflows(changed),  # the merge writer's token (ADR-1759 section 3)
+            rulesrelease.RULES_FILES: rules_files(files),  # `rules_mixed` and `rules_release` (ADR-4767)
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
@@ -4820,20 +4839,22 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
     return True
 
 
-def _proven_at(job: _Job) -> datetime:
-    """Until when the facts of the build prove that a workflow of the head has no run (`prflow.plan.Assessment`). The
-    mirror answers the workflow runs only where the ledger proves them (`heldchecks.Head.flows`), and then no lost
-    delivery hides before `Mirrored.proven_at`, however long the ledger's walk took; else GitHub itself was asked, after
-    the build was taken."""
-    held = job.held
-    if isinstance(held, mirrored.Mirrored) and held.head is not None and held.head.flows:
-        return min(held.proven_at, job.at)
+def _proven_at(job: _Job, used: Used) -> datetime:
+    """Until when the facts of the build prove that a workflow of the head has no run (`prflow.plan.Assessment`), by
+    the source that gave the build the list of the head's workflow runs (`Used.runs_mirrored`). Where the mirror did,
+    no lost delivery hides before `Mirrored.proven_at`, however long the ledger's walk took. Else GitHub itself was
+    asked, after the build was taken: that the ledger proves the list (`heldchecks.Head.flows`) does not say that the
+    mirror could give it. The runs of the merge commit do not count: a start runs on the head. A build that read no
+    list names no workflow without a run, so its time proves nothing."""
+    if used.runs_mirrored and isinstance(job.held, mirrored.Mirrored):
+        return min(job.held.proven_at, job.at)
     return job.at
 
 
-def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None) -> bool:
+def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None, used: Used) -> bool:
     """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
-    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=_proven_at(job))
+    proven = _proven_at(job, used)
+    done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=proven)
     outcome = buildhours.KEPT if built is not None else buildhours.FAILED
     if failure == "moved":
         outcome = buildhours.MOVED
@@ -4926,7 +4947,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     with transaction(context.pool) as connection:
         if built is not None and used.changed():
             built, failure = None, "outdated"
-        if not _keep(connection, job, built, failure):
+        if not _keep(connection, job, built, failure, used):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     finished = built is not None and hubdecide.finished_of(built, records=records)
@@ -5400,12 +5421,15 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
     # a hold is part of the key only while it stands: without one the key is that of the same facts before the holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
-    # the summary blocks decide no merge
+    # the summary blocks decide no merge; rules documents and their release only where the head changes some, so a
+    # release lets a head that was refused before be ordered again
     keyed = {
         name: value
         for name, value in decided.items()
         if name not in (admins.FROM_ADMIN, owners.FROM_OWNER, SUMMARY_BOTH)
         and (name not in holds.NAMES or value is not False)
+        and (name != rulesrelease.RULES_FILES or value != paths.RULES_NONE)
+        and (name != rulesrelease.RELEASED or value is not False)
     }
     return Facts(
         **{
