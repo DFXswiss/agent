@@ -66,7 +66,7 @@ def test_the_report_that_decides_many_links_stays_below_100_ms(
 ) -> None:
     policy.set_hand_over(False)
     # with the hand-over off the ordered attempt goes to no one (WP-29a, `store._not_handed`)
-    decide_anew(checkpoints, owner, migrated_db, monkeypatch, route=ROUTE, reason="executor_unavailable")
+    within(ROUTE, decide_anew(checkpoints, owner, migrated_db, monkeypatch, reason="executor_unavailable"))
 
 
 @pytest.mark.timing
@@ -78,11 +78,17 @@ def test_the_report_of_a_workgroup_that_is_not_judged_stays_below_100_ms(
 ) -> None:
     settings_event(checkpoints)  # saved, never published: the hub keeps no constraints of it (`stale`)
     policy.set_hand_over(True)
-    decide_anew(
-        checkpoints, owner, migrated_db, monkeypatch, route=UNJUDGED, reason="constraints_unjudged", repo=MANDATE
-    )
+    found = decide_anew(checkpoints, owner, migrated_db, monkeypatch, reason="constraints_unjudged", repo=MANDATE)
     # the report read why (`constraints.CAUSES`), and each link says it
     assert owner.execute(CAUSED).fetchall() == [("stale", FINISHED)]
+    within(UNJUDGED, found)
+
+
+def within(route: str, durations: list[float]) -> None:
+    """Print the figures of `route` and hold its bound for every call."""
+    print("ms max/p99/median", route, [round(value, 1) for value in figures(durations)])
+    over = [round(value * 1000, 1) for value in durations if value >= rt.BOUND_SECONDS]
+    assert not over, {route: over}
 
 
 def decide_anew(
@@ -91,11 +97,10 @@ def decide_anew(
     database: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    route: str,
     reason: str,
     repo: str = rt.REPO,
-) -> None:
-    """Measure the report whose `FINISHED` finished links are all decided anew and wait with `reason` (module
+) -> list[float]:
+    """The durations of the report whose `FINISHED` finished links are all decided anew and wait with `reason` (module
     docstring), the seed's repository renamed to `repo`."""
     timer, _routes = rt.prepare(checkpoints, owner, monkeypatch)
     owner.execute("UPDATE hub.core_repo SET full_name = %s WHERE full_name = %s", (repo, rt.REPO))
@@ -129,7 +134,4 @@ def decide_anew(
             (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None) for found in ordered
         ), ordered
 
-    durations = rt.measure(timer, decided)
-    print("ms max/p99/median", route, [round(value, 1) for value in figures(durations)])
-    over = [round(value * 1000, 1) for value in durations if value >= rt.BOUND_SECONDS]
-    assert not over, {route: over}
+    return rt.measure(timer, decided)

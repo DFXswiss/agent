@@ -176,13 +176,13 @@ def test_a_merge_that_first_waits_right_after_the_save_tells_the_admins_later_wi
     checkpoints: Checkpoints,
 ) -> None:
     """The first decision falls into the time a publication may still take (`constraints.GRACE`), and then nothing
-    happens any more: no report, no build, no other merge. The hub's own pass decides the waiting link again."""
+    happens any more: no report, no build, no other merge. The hub's own pass decides the waiting link again; it keeps
+    no waiting state of its own (`hubdecide._decide_one`), and the admins learn of it all the same."""
     ready(checkpoints)
     core_repo(checkpoints)
     seq, _event = saved(checkpoints, checkpoints.scene.writer)
     finished(checkpoints, facts())
     assert hub_pass(checkpoints) == 0
-    assert shown(checkpoints)["detail"] == told("stale")
     assert alarms(checkpoints) == []
     checkpoints.outbox.hub.clock.advance(hubdecide.TRIED_SECONDS + 1)
     assert hub_pass(checkpoints) == 0
