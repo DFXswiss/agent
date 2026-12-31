@@ -48,9 +48,9 @@ _COUNTS = (
 
 
 def measured(connection: psycopg.Connection[Any]) -> dict[str, int]:
-    """The pull requests that stand still now, by cause; one with several causes, for example silent and late, counts for
-    each. `step_failed` counts the kept failures, so one of the whole task (`failing.SHARED`) counts once however many
-    pull requests it has, and so does one of the newest pull request without a name (`failing.NEWEST`)."""
+    """The pull requests that stand still now, by cause; one with several causes, for example silent and late, counts
+    for each. `step_failed` counts the kept failures, so one of the whole task (`failing.SHARED`) counts once however
+    many pull requests it has, and so does one of the newest pull request without a name (`failing.NEWEST`)."""
     named = {"silent": machine.SILENT, "light": machine.LIGHT_MISSING, "mode": store.MODE, "limit": failing.LIMIT}
     row = cast(tuple[int, ...], connection.execute(_COUNTS, named).fetchone())  # an aggregate has one row always
     return dict(zip(CAUSES, row, strict=True))
