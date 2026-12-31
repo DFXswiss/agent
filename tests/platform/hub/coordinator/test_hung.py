@@ -4,13 +4,18 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
 
+import psycopg
 import pytest
 
-from agent_hub.coordinator import machine
+from agent_hub.coordinator import given, machine, store
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision.rules import DELIVERY_BOUND
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -30,8 +35,10 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _sweep,
     _turn,
 )
+from tests.platform.hub.coordinator.test_coordinator_timing import LINKS, OPERATIONS, RED, _timed
 from tests.platform.hub.coordinator.test_leads import _test_run
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["CoreOrg", "core_org"]
@@ -143,8 +150,10 @@ def test_a_turn_with_a_sign_of_work_or_a_reason_to_wait_never_hangs(ops: Ops, si
     assert _order(ops, task).parked
 
 
-def test_a_workgroup_the_hub_does_not_lead_keeps_a_turn_that_hangs(ops: Ops) -> None:
-    task, session, now = _in_a_turn(ops)
+@pytest.mark.parametrize("conflict", [False, True], ids=["no job", "a job of the time the hub led"])
+def test_a_workgroup_the_hub_does_not_lead_keeps_a_turn_that_hangs(ops: Ops, conflict: bool) -> None:
+    """Red on the old state for the job: it keeps the setting of its order, and the session was replaced by it."""
+    task, session, now = _in_a_turn(ops, conflict=conflict)
     lead(ops.desk, enabled=False)
     _online(ops, now + HUNG)
     _sweep(ops, now + HUNG)
@@ -227,6 +236,130 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
             *(session, task),
         )
         at = later
+
+
+def test_a_refusal_just_after_the_delivery_still_counts_at_the_end_of_the_longest_wait(ops: Ops) -> None:
+    """Red on the old state: the refusal was read for `REVIEW_WAIT` only, so a pass right after the longest wait of a
+    job did not see it and counted a try."""
+    task, session, now = _reviewing(ops)
+    _operation(ops, session, "subagent.request", "denied", at=now + MINUTE, error="limit_exceeded")
+    with transaction(ops.hub.pool) as connection:
+        for minutes, read in ((2, 1), (14, 1), (17, 0)):
+            found = store.working_of(connection, UUID(task), now + machine.REVIEW_WAIT + timedelta(minutes=minutes))
+            assert len(found.refused) == read, minutes
+
+
+def _gave_verdict(ops: Ops, session: str, now: datetime) -> str:
+    """A review subagent on the test's device that gave its verdict and rests since two minutes after `now`."""
+    helper = _helper(ops, session, now)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), helper)
+    _ended(ops, helper, "working", now)
+    _operation(ops, helper, "review.verdict", "succeeded", at=now + MINUTE)
+    _ended(ops, helper, "idle", now + 2 * MINUTE)
+    return helper
+
+
+def test_a_finished_review_another_writer_holds_is_left_to_the_next_pass(ops: Ops) -> None:
+    """Red on the old state: the pass waited for the row while it held the global audit lock."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    held, free = _gave_verdict(ops, session, now), _gave_verdict(ops, session, now)
+    later = now + 2 * MINUTE + DELIVERY_BOUND + MINUTE
+    _online(ops, later)
+
+    def states() -> dict[str, str]:
+        rows = ops.desk.rows("SELECT id::text, state FROM hub.session WHERE task_id = %s AND depth > 0", task)
+        return {str(row[0]): str(row[1]) for row in rows}
+
+    with transaction(ops.hub.pool) as other:
+        other.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (held,))
+        _sweep(ops, later)
+        assert states() == {held: "idle", free: "stopping"}
+    _sweep(ops, later + MINUTE)
+    assert states()[held] == "stopping"
+
+
+@pytest.mark.parametrize("open_", [True, False], ids=["open", "just ended"])
+def test_no_review_ends_while_its_parent_instructs_a_subagent(ops: Ops, open_: bool) -> None:
+    """The hub cannot read which subagent an instruction is for, so none of that parent ends until it was taken."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    helper = _gave_verdict(ops, session, now)
+    told = now + DELIVERY_BOUND
+    if open_:
+        _test_run(ops, session, told, "subagent.instruct")
+    else:
+        _operation(ops, session, "subagent.instruct", "succeeded", at=told)
+    for later, state in ((told + 3 * MINUTE, "idle"), (told + DELIVERY_BOUND + MINUTE, "stopping")):
+        _online(ops, later)
+        _sweep(ops, later)
+        [(found,)] = ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)
+        assert found == ("idle" if open_ else state)
+
+
+SESSIONS, OF_TASK = 20_000, 400
+"""Ended sessions of other tasks, and finished review subagents of the measured one, beside the operations and links of
+`test_coordinator_timing` (`RED`, `OPERATIONS`, `LINKS`)."""
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The three reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
+    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`) and the reviews to end
+    (`given._FINISHED`). The measured task has `OPERATIONS` ended operations, `OF_TASK` review subagents and as many
+    links; beside it lie `SESSIONS` sessions, `RED` operations and `LINKS` links of other tasks."""
+    task, session, now = _in_a_turn(ops, conflict=True)
+    later = now + HUNG
+    owner.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT gen_random_uuid(), gen_random_uuid(), org_id, wg_id, owner_id, device_id, 0, 'stopped', created_at"
+        " FROM hub.session, generate_series(1, %s) WHERE id = %s",
+        (SESSIONS, session),
+    )
+    for _ in range(OF_TASK):
+        _gave_verdict(ops, session, now - timedelta(hours=1))
+    for whose, count in (("gen_random_uuid()", RED), ("s.task_id", OPERATIONS)):
+        owner.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            f" created_at, finished_at) SELECT gen_random_uuid(), s.org_id, s.wg_id, {whose}, s.id, s.device_id,"
+            " s.owner_id, 'github.push', 'succeeded', %s, %s FROM hub.session s, generate_series(1, %s) n"
+            " WHERE s.id = %s",
+            (now, now, count, session),
+        )
+    owner.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " SELECT gen_random_uuid(), l.org_id, l.repo_id, 1000 + n, gen_random_uuid(), 'title', now()"
+        " FROM (SELECT org_id, repo_id FROM hub.core_pull_task WHERE task_id = %s LIMIT 1) l, generate_series(1, %s) n",
+        (task, LINKS),
+    )
+    ops.desk.execute("UPDATE hub.session SET active_at = %s WHERE task_id = %s", now, task)
+    _online(ops, later)
+    quiet(migrated_db, "hub.session", "hub.session_transition", "hub.operation", "hub.core_pull_task")
+    pool, task_id = ops.hub.pool, UUID(task)
+
+    def hangs() -> None:
+        with transaction(pool) as connection:
+            assert store.hung(connection, store.newest_main(connection, task_id), later)
+
+    def refused() -> None:
+        with transaction(pool) as connection:
+            assert connection.execute(store._REFUSED, (task_id, now - machine.REVIEW_WAIT)).fetchall() == []
+
+    def finished() -> None:
+        with transaction(pool) as connection:
+            assert len(given.finished(connection, task_id, later)) == given.LIMIT
+
+    _timed(
+        (
+            ("hung (_NO_SIGN)", hangs, lambda: None),
+            ("_REFUSED", refused, lambda: None),
+            ("given.finished (_FINISHED)", finished, lambda: None),
+        )
+    )
 
 
 @pytest.mark.parametrize("case", ["finished", "young", "no verdict", "works", "operation", "offline"])

@@ -118,11 +118,11 @@ subagent - its turn ended without an answer, or no subagent was started at all -
 open, still bounded by `REVIEW_WAIT`. The first job of a review run waits with the reason `review_running` while a
 subagent created since the step began still runs, at most `REVIEW_WAIT` (`_review_running`), so a review started on
 another order is not started twice. A defect fixed without a new head (only in the pull request's text) is reviewed
-again the same way: the review job tells the session to give its subagent the run once more (`texts.REVIEW_LOOP`), and a
-run that ends without a result is started again. While the hub leads (ADR-4700), a review that has no device yet is
-named `review_waits_device` and holds both its first job and a second start, and `REVIEW_WAIT` counts from its first
-turn (`_run_from`); a review whose subagent a limit refused (`Facts.review_refused`) is ordered again after a growing
-time and counts as no try.
+again the same way: the review job tells the session to give its subagent the run once more, or a new one when the hub
+ended it after its verdict (`texts.REVIEW_LOOP`, `given`), and a run that ends without a result is started again.
+While the hub leads (ADR-4700), a review that has no device yet is named `review_waits_device` and holds both its first
+job and a second start, and `REVIEW_WAIT` counts from its first turn (`_run_from`); a review whose subagent a limit
+refused (`Facts.review_refused`) is ordered again after a growing time and counts as no try.
 
 **An interrupted job** (test (c) of 2026-12-23): a step's own job that was delivered to a session that is gone
 (`Facts.gone`) without its result on the head is offered again - the same kind, run and facts as a new, undelivered job
@@ -779,6 +779,9 @@ class Facts:
     """The newest state change of the task's newest main session or of any of its subagents (their newest
     `hub.session_transition`); None without one. While the hub leads only the changes of the subagents that work on this
     pull request count, and those of the main session while it does (`store.work_on`)."""
+    rested_since: datetime | None = None
+    """As `helper_quiet_since`, without the changes of subagents the hub ties to no pull request (`store.work_on`), read
+    only while the hub leads: the growing time of a delivered job counts from it (`_idle`)."""
     helping: bool = False
     """A subagent that works on this pull request runs, a review or not (`store.work_on`), read only while the hub
     leads."""
@@ -1822,13 +1825,14 @@ def _idle(facts: Facts, state: State, order: Order, now: datetime) -> bool:
     it, and does not start the growing bound again. Work the job itself began counts before its first push
     (`Facts.may_work`): a second job beside a running fix is worse than a late one. Work of another pull request does
     not count, and work the hub can tie to none (`Facts.untied`) holds the job no longer than the bound, which is at
-    least `REVIEW_IDLE` (ADR-4700)."""
+    least `REVIEW_IDLE` and which no change of a subagent the hub ties to none starts again (`Facts.rested_since`,
+    ADR-4700)."""
     working = facts.operating or facts.helping or facts.helper_busy_since is not None
     if (working and not facts.untied) or facts.checking or facts.may_work:
         return False
     if not facts.turn_ended or not facts.helpers_read:
         return False
-    ends = (facts.helper_quiet_since, facts.operated_at, facts.checked_at)
+    ends = (facts.rested_since, facts.operated_at, facts.checked_at)
     return now > again_at(_began(state), order.rested, ends)
 
 
@@ -1934,13 +1938,14 @@ def _unconfirmed(facts: Facts, state: State, now: datetime) -> State:
     `DELIVERY_BOUND` nothing changes; after it, the job's result on the head counts as its delivery (at the job's own
     time, so its step's wait and the freshness of an invalid record count from there; the job is not overdue), else
     the job is `overdue` and told again (`retold`). A job that waits for the end of the session's turn (`Order.parked`)
-    is offered to nobody yet, so it is not overdue, and its bound begins with that end (`Order.offered`)."""
+    is offered to nobody yet, so it is not overdue, and its bound begins with that end (`Order.offered`); one parked
+    while the hub led counts as every other once it does not, since no later decision ends that wait."""
     order = cast(Order, state.order)  # `waiting`: the state holds a job
     if now - order.at <= DELIVERY_BOUND:
         return state
     if _answered(facts, order):
         return replace(state, order=replace(order, delivered_at=order.at))
-    return state if order.parked else replace(state, order=retold(order, now))
+    return state if order.parked and facts.leads else replace(state, order=retold(order, now))
 
 
 def growing(times: int) -> timedelta:
@@ -2759,15 +2764,16 @@ def _red(
     of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once,
     and so does a database change notice that fails only after it (`Facts.notice`). The rows of the heavy runs are
     another cause than a failed light check, so each of the two gives its job also after one for the other: at once when
-    the other cause ended without a new head and nobody works on the pull request any more (`_worked`), at the latest
-    `CHECKS_WAIT` after the job before. "Once" is one job per cause: the same job offered again is a new
+    the other cause ended without a new head and nobody works on the pull request any more (`_worked`; work the hub ties
+    to no pull request, `Facts.untied`, holds it no more than it holds `_idle`), at the latest `CHECKS_WAIT` after the
+    job before. "Once" is one job per cause: the same job offered again is a new
     delivery of it with a new ID and no further round (`_offered`), and the job for the rows counts one round per head,
     also when it returns after a longer wait for the checks or after a job for a light check (`State.rows_got`)."""
     why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
         told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
-        works = _worked(facts) and now - _began(state) <= CHECKS_WAIT
+        works = _worked(facts) and not facts.untied and now - _began(state) <= CHECKS_WAIT
         if told and (works or why == before.reason):
             return _unpushed(facts, state, now, make_id)
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):

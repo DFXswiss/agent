@@ -6,9 +6,11 @@ review is refused, although nothing of it runs.
 
 Ended is a subagent of the profile `review` that gave a review verdict in its newest turn, rests since at least
 `DELIVERY_BOUND` - its main session is woken with the answer at once and has read it by then -, has no subagent of its
-own that lives and no operation that has not ended, and whose device is online. It is stopped as a person or its main
-session stops one (`session.control`): its answer, its history and its verdict stay. A new instruction needs a new
-subagent, as the next review always gets one."""
+own that lives and no operation that has not ended, and whose device is online. None is ended while its parent has a
+`subagent.instruct` that has not ended, or ended less than `DELIVERY_BOUND` ago: which subagent it is for lies in its
+sealed parameters, so each may be the one, and its next turn may not have begun yet. It is stopped as a person or its
+main session stops one (`session.control`): its answer, its history and its verdict stay. An instruction after that
+needs a new subagent, which the texts of the session say (`texts.SAME_HEAD`, the topic `subagents`)."""
 
 from __future__ import annotations
 
@@ -37,6 +39,8 @@ _FINISHED = (
     " FROM hub.session_transition t WHERE t.session_id = s.id AND t.state = 'working'), s.created_at))"
     " AND NOT EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.session_id = s.id"
     " AND o.state IN ('accepted', 'executing'))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.session_id = s.parent_session_id"
+    " AND o.type = 'subagent.instruct' AND (o.state IN ('accepted', 'executing') OR o.finished_at > %(rested)s))"
     " AND NOT EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = s.task_id AND c.parent_session_id = s.id"
     " AND c.state NOT IN ('stopped', 'failed'))"
     " ORDER BY s.id LIMIT %(limit)s"
@@ -52,8 +56,9 @@ def finished(connection: Connection, task_id: UUID, now: datetime) -> list[UUID]
 
 
 def end(connection: Connection, task_id: UUID, reviews: list[UUID], now: datetime, effects: Effects) -> None:
-    """Stop the `reviews` (`finished`) that still rest. The task's row is only tried, as for a wake (`store.wake`): a
-    pass that does not get it leaves them to the next one."""
+    """Stop the `reviews` (`finished`) that still rest. The task's row is only tried, as for a wake (`store.wake`), and
+    so is each review's own (as `sweep._live`): the pass holds the global audit lock here, so it waits for no writer. A
+    pass that does not get a row leaves it to the next one."""
     from agent_hub.contexts import watch  # noqa: PLC0415 - the contexts area imports the pull request areas
     from agent_hub.operations.remote import CONTROL_HINT  # noqa: PLC0415 - as above
 
@@ -61,7 +66,12 @@ def end(connection: Connection, task_id: UUID, reviews: list[UUID], now: datetim
         return
     task = lock_task(connection, task_id)
     for review in reviews:
-        child = lock_session(connection, review)
+        free = connection.execute(
+            "SELECT id FROM hub.session WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED", (review,)
+        ).fetchone()
+        if free is None:
+            continue
+        child = lock_session(connection, review)  # this transaction holds the row, so it waits for nobody
         if task is None or child is None or child.device_id is None or child.state not in RESTS:
             continue  # it works again, or ended meanwhile
         if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects):

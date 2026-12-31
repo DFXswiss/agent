@@ -980,10 +980,12 @@ def answers(run: int, repo: str, base: str | None) -> bool:
 SAME_HEAD = (
     " A defect you fixed without changing a file (only the pull request's text, a comment or a label) leaves the head"
     " as it is, so no review of a new head follows: give the same subagent the run once more with subagent.instruct"
-    " and wait for its answer again."
+    " while it lives, else start a new review subagent as in step 1 (the hub may end a review subagent from 15 minutes"
+    " after its verdict on), and wait for the answer again."
 )
 """A fix that brings no new head (test (a) of 2026-12-23, gap 5): the session runs the review of the same head again,
-whose result the hub reads; a run that ends without one is started again by the hub (`machine._run_ended`)."""
+whose result the hub reads; a run that ends without one is started again by the hub (`machine._run_ended`). The hub ends
+a review subagent that gave its verdict (`agent_hub.coordinator.given`), so the same one may be gone by then."""
 REVIEW_LOOP = (
     "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
     "3. When it lists defects, fix every one on the pull request's branch, run the targeted tests of the files you"

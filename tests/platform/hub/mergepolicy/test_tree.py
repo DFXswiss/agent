@@ -435,7 +435,7 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (None, tree.NOT_NEEDED, "driver_none"),
         (tree.Driver("review_1"), tree.RUNNING, "driver_job_review_1"),
         (tree.Driver("review_1", "review_running"), tree.RUNNING, "driver_waits_review_running"),
-        (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
+        (tree.Driver("ask"), tree.RUNNING, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
         (tree.Driver("ask", "session_asked"), tree.RUNNING, "driver_waits_session_asked"),
         (tree.Driver("review_1", "review_waits_device"), tree.RUNNING, "driver_waits_review_waits_device"),

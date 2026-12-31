@@ -134,7 +134,7 @@ These are estimates from the constants; the time of a review and of a check is n
 
 | Cause | Today | Proof |
 |---|---|---|
-| Review 1 waited for work on another pull request | gone for a first job, open for a repeat (G4) | `test_parallel.py`, `test_leads.py` |
+| Review 1 waited for work on another pull request | gone, for a repeat too since ADR-4700 (G4) | `test_parallel.py`, `test_leads.py` |
 | Every head waited up to 2 hours | gone; the author's own turn still holds 1 hour (G11) | `test_parallel.py`, `test_leads_machine.py` |
 | One job at a time per task | gone, proven for two pull requests | `test_parallel.py` |
 | The session may not help itself | still so by design (G12) | no test |
@@ -144,10 +144,10 @@ The repairs that followed:
 | Repair | Today | Proof |
 |---|---|---|
 | A job left behind comes again | works | `test_leads.py`, `test_parallel.py` |
-| A job nobody takes is told again and the session replaced | works, except G4 | `test_untaken.py` |
+| A job nobody takes is told again and the session replaced | works; G4 is repaired by ADR-4700 | `test_untaken.py`, `test_hung.py` |
 | A finished pull request names what holds it | works, except G3 | `test_finish.py`, `test_finished.py` |
 | `hand_back` ends | works | `test_hand_back_ends.py` |
-| Pull requests of one task move in parallel | works, except G4 | `test_parallel.py` |
+| Pull requests of one task move in parallel | works; G4 is repaired by ADR-4700 | `test_parallel.py` |
 | The step follows the event at once | works, but costs load (G9) | `test_coordinator.py` |
 | A lost delivery hands no job out twice | works, except after a restart of the runner (G14) | `test_lost_delivery.py` |
 | The setting of the workgroup switches tasks on | works; switching off does not (G7) | `test_hub_leads.py` |
@@ -161,7 +161,7 @@ Except for `test_leads_machine.py` and most of `test_finish.py`, which test the 
 - **Many pull requests and tasks**: a pass takes up to 500 tasks one after another, and enrolment takes 20 tasks per pass, so 100 tasks are led after about 5 minutes.
 - **Reviews in parallel**: every review is a subagent of its own; the main session requests them all in one turn and is the only serial point.
 - **A crashed or lost session**: it counts as gone after 10 minutes, and its delivered jobs are offered again at most twice.
-- **A session that hangs in its turn**: no end (G4).
+- **A session that hangs in its turn**: it is replaced after two hours without a sign of work (G4, repaired by ADR-4700).
 - **An expired token**: it is renewed 5 minutes before its end; a revoked one costs one attempt of a start or a Ready (G1).
 - **A restart of the hub in the middle of a step**: the transaction rolls back and the next pass repeats it.
 - **A restart between a claim and its call to GitHub**: a merge is read back and tried again within minutes, a start of the light checks is lost (G1).
@@ -223,7 +223,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G3**: The coordinator does not know a stopped, queued or running merge.
   - After 1 hour it asks the session for a new head, which repeats checks or reviews and cannot merge either.
   - After an outage of more than 1 hour that job comes at once, because the time of the step is kept while the facts are stale.
-- **G4**: A silent session or a left job can hold a pull request without a limit.
+- **G4** (repaired by [ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md)): A silent session or a left job can hold a pull request without a limit.
   - The open turn of the session has no limit once the head has a Review 1.
   - The replacement of a session that does not take its job, and the repeat of a job left behind, wait for work on other pull requests of the task.
 - **G5**: The limit of rounds bounds nothing.
@@ -252,14 +252,14 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 - **G17**: A base that is red itself gives one useless job per pull request every 2 hours.
 - **G18**: A migration that no longer fits the base is found after both reviews, and its rename loses them.
 - **G19**: Two pull requests that name each other in `Merge order` wait without an end.
-- **G20**: A review subagent that waits for a device counts as a running review, and a second one is ordered beside it after 4 hours.
+- **G20** (repaired by ADR-4700): A review subagent that waits for a device counts as a running review, and a second one is ordered beside it after 4 hours.
 - **G21**: Two rules carry a review to a new head, one of the mode and one of both ways, and they can disagree.
-- **G22**: At 20 live sessions of a task and no free device, a further review is refused and the refusal counts as a try.
+- **G22** (repaired by ADR-4700): At 20 live sessions of a task and no free device, a further review is refused and the refusal counts as a try.
 
 ### Small
 
-- **G23**: A job held back behind an open turn is audited as `undelivered`.
-- **G24**: The reason `person_asked` is shown although a session got the job.
+- **G23** (repaired by ADR-4700): A job held back behind an open turn is audited as `undelivered`.
+- **G24** (repaired by ADR-4700): The reason `person_asked` is shown although a session got the job.
 - **G25**: The head of a fork waits for its checks without a limit or a signal.
 - **G26**: A change of the responsible task starts the state of a pull request anew.
 - **G27**: No alert was found that uses the late and silent steps.

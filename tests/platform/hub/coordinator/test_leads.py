@@ -563,6 +563,31 @@ def test_only_untied_work_that_runs_is_named_as_such() -> None:
     assert not untied(None, ended=now)
 
 
+def test_only_what_the_hub_ties_to_the_pull_request_begins_the_growing_time_again() -> None:
+    """ADR-4700 point 8. Red on the old state: each state change of a subagent the hub ties to nothing began the time of
+    a delivered job again, so in a task where something always runs it came only after `CHECKS_WAIT`."""
+    now = datetime(2026, 12, 27, 12, tzinfo=UTC)
+    main = UUID(int=1)
+
+    def work(pull: str | None, on: str) -> store.Work:
+        helper = store.Subagent(now, runs=False, reviews=True, moved=now + timedelta(minutes=9))
+        touches = store.Touches([store.Touch(main, on, now)], {})
+        found = store.Working([store.Item(pull, subagent=helper, reviews=True)], touches, now)
+        return store.work_on(found, "o/r#1", (main, "idle", None, now + timedelta(minutes=5)))
+
+    minutes: dict[tuple[str | None, str], tuple[int, int | None]] = {
+        (None, "o/r#1"): (9, 5),
+        ("o/r#1", "o/r#1"): (9, 9),
+        ("o/r#1", "o/r#2"): (9, 9),
+        ("o/r#2", "o/r#1"): (5, 5),
+        (None, "o/r#2"): (9, None),
+    }
+    for (pull, on), (quiet, rested) in minutes.items():
+        found = work(pull, on)
+        assert found.quiet_since == now + timedelta(minutes=quiet)
+        assert found.rested_since == (None if rested is None else now + timedelta(minutes=rested))
+
+
 def test_a_helper_of_another_pull_request_delays_no_second_start_of_a_review(ops: Ops) -> None:
     """Review 2 of #2867: the quiet time of a review run counts the changes on its own pull request alone. Red on the
     old state: the newest change of the task held the run."""

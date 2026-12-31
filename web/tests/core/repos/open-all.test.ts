@@ -143,6 +143,25 @@ describe('the answer of the hub', () => {
     expect(page.pulls.slice(STATES.length).map((pull) => pull.next)).toEqual([...NEXT]);
   });
 
+  it('reads a step the hub sends as unknown by its word, and keeps a word it does not know', async () => {
+    const t = await taskWorld();
+    const words = ['parked', 'no_device', 'a_newer_step', null];
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total: null,
+      uncounted: 0,
+      pulls: words.map((unknown) => ({ ...ROW, work: { ...ROW.work, step: 'unknown', unknown } })),
+      more: false,
+      next: null,
+    }));
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
+    expect(page.pulls.map((pull) => [pull.work?.step, pull.work?.unknown])).toEqual([
+      ['parked', null],
+      ['no_device', null],
+      ['unknown', 'a_newer_step'],
+      ['unknown', null],
+    ]);
+  });
+
   it('keeps the total as the hub gives it: none is null, never the number of its rows', async () => {
     const t = await taskWorld();
     let total: number | null = null;

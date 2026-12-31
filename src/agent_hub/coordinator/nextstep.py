@@ -130,7 +130,9 @@ STEPS = (
     *OWN,
 )
 """Every word of `step`, as the contract lists them. Written out on purpose: a word the machine gets later is `unknown`
-here until it is added to this list, the contract and the client's texts, and never an answer outside the contract."""
+here until it is added to this list, the contract and the client's texts, and never an answer outside the contract. A
+page loaded before knows no word added here, so it is answered as `unknown` with its word
+(`agent_hub.pulls.every.LATER_STEPS`)."""
 MAIN = "main"
 
 JOB_BOUNDS: Mapping[str, timedelta] = {
@@ -1019,7 +1021,7 @@ class Task:
         live = next((live for _pull, live, _reviewer in lives if live.id in began), None)
         operated = _after(work.operated_at, DELIVERY_BOUND)
         until = max((at for at in (operated, work.may_until) if at is not None), default=None)
-        return Around(live, checks[0], (work.quiet_since, checks[1]), until, work.quiet_since)
+        return Around(live, checks[0], (work.rested_since, checks[1]), until, work.quiet_since)
 
     def alone(self) -> bool:
         """The hub knows one open pull request of the task at most, so work it can tie to none is that one's."""

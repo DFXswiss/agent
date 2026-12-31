@@ -126,7 +126,8 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
   A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
   What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
-  A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub.
+  A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub, but not while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago.
+  All of this holds only while the hub leads, by the setting as each pass reads it.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).
   A row of a pull request of the task besides its newest one also names that pull request's `number`, also its last

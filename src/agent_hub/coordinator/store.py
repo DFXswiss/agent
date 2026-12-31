@@ -735,6 +735,9 @@ class Work:
     """When the newest running review subagent among it was created."""
     quiet_since: datetime | None = None
     """The newest state change of its subagents, and of the main session while that works on the pull request."""
+    rested_since: datetime | None = None
+    """As `quiet_since`, without the changes of subagents the hub ties to no pull request: in a task where something
+    always runs they would begin the growing time of a delivered job (`machine._idle`) again and again (ADR-4700)."""
     writing: bool = False
     """A subagent that wrote the pull request runs and does not only wait for a result of its head (`CHECK_WAITS`)."""
     testing: bool = False
@@ -941,7 +944,8 @@ class Working:
     now: datetime
     taken: Mapping[str, tuple[UUID, datetime]] = field(default_factory=dict)
     refused: Sequence[tuple[UUID, datetime]] = ()
-    """The requests for a subagent a limit refused within `machine.REVIEW_WAIT`, the newest first: who asked, when."""
+    """The requests for a subagent a limit refused within `machine.REVIEW_WAIT` and `DELIVERY_BOUND`, the newest first:
+    who asked, when."""
 
     def mixed(self, session: UUID, pull: str) -> bool:
         """Whether the running turn of `session` may be on `pull` although `Touches.on` does not say so: it began with
@@ -984,7 +988,8 @@ def working_of(connection: Connection, task_id: UUID, now: datetime) -> Working:
     links: list[tuple[Any, ...]] = []
     if any(subagent.reviews for subagent in subagents.values()):
         links = connection.execute(_WRITTEN, (task_id, list(READING_ROLES))).fetchall()
-    refused = connection.execute(_REFUSED, (task_id, now - machine.REVIEW_WAIT)).fetchall()
+    # the longest wait counts from the delivery, and the session may ask only at the end of `DELIVERY_BOUND` after it
+    refused = connection.execute(_REFUSED, (task_id, now - machine.REVIEW_WAIT - DELIVERY_BOUND)).fetchall()
     found = attributed(subagents, operations, written, links, None if driver is None else driver[0], now=now)
     return replace(found, refused=[(row[0], row[1]) for row in refused])
 
@@ -1035,7 +1040,8 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
     main session. Work the hub can tie to no pull request - also the running turn of a session it can tie to none - only
     keeps a job a session has from counting as ended or left (`operating`, `helping`, `busy_since`, `quiet_since`); it
     never holds the first job of a head (`writing`, `reviewing_since`: only work tied to `pull`; ADR-3486), nor, once it
-    is all that runs (`untied`), the repeat of a delivered fix, conflict or ask job (ADR-4700)."""
+    is all that runs (`untied`), the repeat of a delivered fix, conflict or ask job, whose growing time the changes of
+    such a subagent do not begin again either (`rested_since`, ADR-4700)."""
     here = [item for item in working.items if item.pull is None or item.pull == pull]
     helping = [item for item in here if item.began is None and item.subagent is not None]
     running = [item for item in helping if item.pull is not None and cast(Subagent, item.subagent).runs]
@@ -1043,6 +1049,7 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
     tied_ends = [item.ended for item in here if item.began is not None and item.pull is not None]
     helpers = [(cast(Subagent, item.subagent), item.reviews) for item in helping]
     moved = [helper.moved for helper, _reviews in helpers]
+    rested = [cast(Subagent, item.subagent).moved for item in helping if item.pull is not None]
     waiting = {item.session for item in here if item.waits and item.pull is not None}
     unsure = False
     if main is not None:
@@ -1050,6 +1057,7 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         unsure = on is None and main[1] not in QUIET
         if on in (None, pull):
             moved.append(main[3])
+            rested.append(main[3])
     may_work, may_until = _may_work(working, pull, main)
     tied = [cast(Subagent, item.subagent) for item in running if item.reviews]
     review = max(
@@ -1074,6 +1082,7 @@ def work_on(working: Working, pull: str, main: Newest = None) -> Work:
         helping=any(helper.runs for helper, _reviews in helpers),
         busy_since=max((helper.at for helper, reviews in helpers if reviews and helper.runs), default=None),
         quiet_since=max((at for at in moved if at is not None), default=None),
+        rested_since=max((at for at in rested if at is not None), default=None),
         may_work=may_work,
         may_until=may_until,
     )
@@ -1507,6 +1516,7 @@ def _led(connection: Connection, work: Work, pull: Any, red: dict[str, Any] | No
         "fix_open": merge != "clean" and autofix.repairing(connection, pull[0], str(pull[4]), conflict=conflict),
         "leads": True,
         "operated_at": work.operated_at,
+        "rested_since": work.rested_since,
         "may_work": work.may_work,
         "untied": work.untied,
         "held": personwaits.waits(connection, pull[0]),
@@ -1910,12 +1920,14 @@ def wake(
     wait: timedelta,
     online_seconds: int,
     effects: Effects,
+    leads: bool,
 ) -> machine.State:
     """Start a main session for a job no session takes (module docstring, `wake`): the job is not delivered, and the
     task's main session is `gone`, read under the task's prompt lock and row - one the hub started for a job of the task
     for at least `wait` (`_one_wake`) - or it rests beside the job for `machine.TAKE_WAIT`, or its turn hangs (`hung`),
     and is replaced (`untaken.replaced`, ADR-3370, ADR-4700); what keeps the hub from that is on the job
-    (`Order.held`). A task
+    (`Order.held`), and no longer once the session is gone. The hung turn and that name hold only while the hub `leads`,
+    as this pass read the setting: a job keeps the setting of its order (`Order.leads`) also after it is off. A task
     closed in the meantime gets no start (a closed task is a person's decision, which ADR-1517's start would reopen and
     the sweep never takes). The start is ADR-1517's
     (`agent_hub.openpulls.store.start_main`, reason `platform_open_pull`), whose guard leaves a task in this mode to
@@ -1940,13 +1952,16 @@ def wake(
         wait = machine.start_wait(order)  # ordered after that session ended or came to rest: its end says nothing of it
     session: UUID | None = None
     if main is None or gone(main, now):
+        order = replace(order, held=None)  # what it named was the session's
         if main is None or main[3] is None or main[3] <= now - wait:
             session = openpulls.start_main(connection, locked, now, online_seconds, effects)
     else:
         bound = max(machine.TAKE_WAIT, wait)
-        stuck = order.leads and hung(connection, main, now)
+        stuck = leads and hung(connection, main, now)
         if not stuck:
-            order = untaken.able(connection, locked, main, order, now, bound=bound, online_seconds=online_seconds)
+            order = untaken.able(
+                connection, locked, main, order, now, bound=bound, online_seconds=online_seconds, leads=leads
+            )
         found = untaken.replaced(
             connection,
             locked,
@@ -1956,6 +1971,7 @@ def wake(
             bound=bound,
             online_seconds=online_seconds,
             effects=effects,
+            leads=leads,
             hung=stuck,
         )
         if isinstance(found, str):
@@ -2018,7 +2034,7 @@ def step(
     stored_keys = set(stored_others)
     before, swapped = _swapped(before, None if read is None else read[0], kept, now)
     # a state without a job wakes nothing (`wake`), so a task without facts passes them too: its hand-back may wake
-    wakes = {"online_seconds": online_seconds, "effects": effects}
+    wakes = {"online_seconds": online_seconds, "effects": effects, "leads": leads}
     why = start_reason_of(connection, task_id) if read is None else machine.NO_WHY
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()), why)
     # every pull request is read and decided first; then the one wake of the pass, the state's write and the audit

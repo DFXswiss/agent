@@ -10,5 +10,6 @@
 - Read its answer with `get_subagent_result`: `working` while its turn runs, then `final_text`.
 - It keeps its conversation: give the next step with `subagent.instruct`, and end it with `subagent.stop`.
   It also ends when you end.
+  The hub may end a review subagent from 15 minutes after its verdict on: start a new one for a further review then.
 - Decide what it leaves open, and check its result before you build on it.
 <!-- for end -->

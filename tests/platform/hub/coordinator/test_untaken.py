@@ -26,6 +26,7 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.usage import binding
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
+from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
@@ -815,6 +816,56 @@ def test_a_subagent_that_runs_holds_no_replacement(ops: Ops) -> None:
     _able(ops, now)
     _online(ops, now + HOUR)
     _sweep(ops, now + HOUR)
+    assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
+
+
+@pytest.mark.parametrize("ordered_led", [False, True], ids=["never led", "switched off after the order"])
+@pytest.mark.parametrize("work", ["subagent", "operation"])
+def test_where_the_hub_does_not_lead_all_work_of_the_task_keeps_its_session(
+    ops: Ops, work: str, ordered_led: bool
+) -> None:
+    """ADR-4700 holds only while the hub leads: else a subagent that runs, or a pending operation of any session of the
+    task, keeps the session without an end, and the job names nothing. Red on the old state: the session was replaced
+    after an hour and its running subagent ended, also for a job ordered before the setting was switched off."""
+    if not ordered_led:
+        lead(ops.desk, enabled=False)
+    task, session, now = _ordered(ops)
+    lead(ops.desk, enabled=False)
+    helper = _helper(ops, session, now, state="working" if work == "subagent" else "idle", profile="development")
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), helper)
+    if work == "operation":
+        _held(ops, pytest.MonkeyPatch(), helper, "operation", now)
+    over = now + machine.CHECKS_WAIT + HOUR
+    for at in (now + ABLE, now + HOUR, over - DELIVERY_BOUND, over):
+        _online(ops, at)
+        _sweep(ops, at)
+        assert _main_sessions(ops, task) == [(session, "idle", None)]
+        order = _state(ops, task).order
+        assert order is not None
+        assert (order.leads, order.held, order.able_since) == (ordered_led, None, None)
+    ended = "UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE session_id = %s"
+    ops.desk.execute(ended, over, helper)
+    _ended(ops, helper, "idle", over)
+    for minutes, sessions in ((1, 1), (14, 1), (17, 2)):
+        _online(ops, over + timedelta(minutes=minutes))
+        _sweep(ops, over + timedelta(minutes=minutes))
+        assert len(_main_sessions(ops, task)) == sessions, minutes
+
+
+def test_what_kept_a_session_goes_from_the_job_with_the_session(ops: Ops) -> None:
+    """Red on the old state: the job of the new session still named what had kept the one before."""
+    task, session, now = _ordered(ops)
+    _held(ops, pytest.MonkeyPatch(), session, "operation", now)
+    _able(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    assert order.held == machine.SESSION_BUSY
+    _ended(ops, session, "stopped", now + ABLE)
+    _online(ops, now + ABLE + timedelta(minutes=11))
+    _sweep(ops, now + ABLE + timedelta(minutes=11))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.held, str(order.woken)) == (None, _main_sessions(ops, task)[-1][0])
     assert [row[1] for row in _main_sessions(ops, task)] == ["stopped", "requested"]
 
 
