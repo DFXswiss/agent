@@ -81,7 +81,20 @@ def alarms(checkpoints: Checkpoints) -> list[tuple[str, str]]:
         alarm.KIND,
     )
     assert {row[2] for row in rows} <= {str(checkpoints.scene.wg)}
-    return [(str(row[0]), str(row[1])) for row in rows]
+    return sorted((str(row[0]), str(row[1])) for row in rows)
+
+
+def one_each(checkpoints: Checkpoints, ref: str) -> list[tuple[str, str]]:
+    """Exactly one notification `ref` for every admin of the organization (`alarms`): the scene's admin and the owner
+    of the link's task, whom the scene makes an admin so the hub merges their pull requests (`support.by_admin`)."""
+    desk = checkpoints.outbox.desk
+    rows = desk.rows(
+        "SELECT principal_id::text FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'", desk.org
+    )
+    found = sorted((ref, str(row[0])) for row in rows)
+    assert (ref, checkpoints.scene.admin.id) in found
+    assert len(found) == 2
+    return found
 
 
 def later(checkpoints: Checkpoints) -> None:
@@ -137,10 +150,11 @@ def test_a_lost_publication_is_named_told_and_repaired_later_and_the_merge_resum
     assert alarms(checkpoints) == []  # the publication may still be on its way
     later(checkpoints)
     waits(checkpoints)
-    assert alarms(checkpoints) == [(f"stale:{seq}", checkpoints.scene.admin.id)]
+    told_once = one_each(checkpoints, f"stale:{seq}")
+    assert alarms(checkpoints) == told_once
     alarm._SEEN.clear()  # another process of the hub, or a restart: still at most once
     waits(checkpoints)
-    assert len(alarms(checkpoints)) == 1
+    assert alarms(checkpoints) == told_once
     finished(checkpoints, facts())
     assert hub_pass(checkpoints) == 0
     assert hub_pass(checkpoints) == 0  # it waits its turn
@@ -165,7 +179,8 @@ def test_disputed_constraints_hold_the_merges_until_the_next_save(checkpoints: C
     assert publish(checkpoints, body(seq, event))[0] == 200
     other = body(seq, event, separate_duties=True)
     assert publish(checkpoints, other) == MISMATCH
-    assert alarms(checkpoints) == [(f"disputed:{seq}", scene.admin.id)]  # at once, before any merge waits
+    told_once = one_each(checkpoints, f"disputed:{seq}")
+    assert alarms(checkpoints) == told_once  # at once, before any merge waits
     assert publish(checkpoints, body(seq, event)) == MISMATCH  # the same event is never published again
     assert publish(checkpoints, other) == MISMATCH
     waits(checkpoints)
@@ -173,13 +188,13 @@ def test_disputed_constraints_hold_the_merges_until_the_next_save(checkpoints: C
     assert events(checkpoints)[-1] == ("waiting", UNJUDGED, "disputed")
     later(checkpoints)
     waits(checkpoints)
-    assert len(alarms(checkpoints)) == 1
+    assert alarms(checkpoints) == told_once
     newer, ident = saved(checkpoints, scene.writer)
     waits(checkpoints)  # the cause changed: shown and audited again
     assert events(checkpoints)[-1] == ("waiting", UNJUDGED, "stale")
     assert publish(checkpoints, body(newer, ident))[0] == 200
     assert decided(checkpoints, merge_item(facts()))[0]["state"] == "merging"
-    assert len(alarms(checkpoints)) == 1
+    assert alarms(checkpoints) == told_once
 
 
 def test_a_publication_of_somebody_else_tells_every_admin_at_once(checkpoints: Checkpoints) -> None:
@@ -226,7 +241,7 @@ def test_a_refused_request_names_the_cause_and_its_repair(checkpoints: Checkpoin
     [(found, blockers)] = checkpoints.outbox.desk.rows("SELECT state, blockers FROM hub.merge_request")
     assert (found, blockers) == ("refused", ["merge_criteria", "merge_criteria_stale", "checks"])
     assert REASON_TEXTS[BLOCKERS["stale"]] == REPAIRS["stale"]
-    assert alarms(checkpoints) == [(f"stale:{seq}", checkpoints.scene.admin.id)]
+    assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
 
 
 def test_a_pull_request_without_a_link_names_the_cause_as_well(checkpoints: Checkpoints) -> None:
@@ -239,7 +254,7 @@ def test_a_pull_request_without_a_link_names_the_cause_as_well(checkpoints: Chec
     assert hub_pass(checkpoints) == 0
     rows = audit_rows(checkpoints.outbox.desk, unlinked.AUDIT)
     assert [(row[3]["reason"], row[3].get("cause")) for row in rows] == [(UNJUDGED, "stale")]
-    assert alarms(checkpoints) == [(f"stale:{seq}", checkpoints.scene.admin.id)]
+    assert alarms(checkpoints) == one_each(checkpoints, f"stale:{seq}")
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert hub_pass(checkpoints) == 1
 
