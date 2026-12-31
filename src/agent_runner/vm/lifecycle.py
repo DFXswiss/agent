@@ -149,7 +149,8 @@ Further rules:
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
   deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
   newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without
-  a session that has not ended gets none: the workgroup's next session start makes its VM.
+  a session that has not ended gets none: the workgroup's next session start makes its VM. The health probe finds a
+  running VM without its instance, `missing_pass()` (task `vm-pool`) a stopped one, both without a restart.
 - `replace_pass()` (task `vm-pool`) carries out `agent-runner vm replace VM_ID` with the steps of the golden switch
   and ends the cordons of VMs that are no longer live.
 - `idle_pass()` (task `vm-idle`, every 60 s): a running VM without an active session whose last use is
@@ -513,6 +514,7 @@ class VmManager:
         self._recovered: set[str] = set()
         # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
         self._rebuild: dict[str, VmRow] = {}
+        self._implausible = False  # the last listing of `missing_pass` was not believed (logged once)
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
         self.golden_cleanup = GoldenCleanup(env, env.golden_records)
@@ -2122,6 +2124,51 @@ class VmManager:
         for vm_id in await records.prune_cordons(env.db):
             env.log("vm.cordon_ended", {"vm_id": vm_id})  # the closed VM was deleted or replaced
         return replaced
+
+    async def missing_pass(self) -> list[str]:
+        """Find the `stopped` workgroup VMs whose Lima instance is gone (deleted or moved away outside the runner) and
+        treat each like a running one found missing (`_lost`, HOT-38); returns their IDs. The health probe sees running
+        VMs only, so without this pass such a row lived until the next restart of the daemon and kept its golden.
+
+        One `limactl list` per pass, and none without a stopped workgroup VM; the rows are read before it, so a VM made
+        meanwhile is never judged. A missing answer never deletes a row: a failed listing changes nothing, and one that
+        names no instance of any VM or golden the store knows (an empty or a wrong Lima home) is not believed
+        (`vm.listing_implausible`, logged once until a listing is believed again). Each VM is held by a claim (one
+        somebody works on waits for the next pass), read again and looked up a second time by its name before it counts
+        as gone. A VM set aside after a failed restart (HOT-34) is treated alike: without its instance there is no disk
+        left to analyse."""
+        env = self.env
+        stopped = [row for row in await records.live(env.db, "stopped") if row.wg_id is not None]
+        if not stopped:
+            return []
+        expected = {row.lima_name for row in await records.live(env.db)}
+        expected.update((await records.golden_names(env.db)).values())
+        try:
+            names = {instance.name for instance in await env.blocking(env.lima.list)}
+        except LimaError as exc:
+            env.log("vm.listing_failed", {"code": exc.code})
+            return []
+        missing = [row for row in stopped if row.lima_name not in names]
+        if missing and not names & expected:
+            if not self._implausible:
+                env.log("vm.listing_implausible", {"instances": len(names), "missing": len(missing)})
+            self._implausible = True
+            return []
+        self._implausible = False
+        found = []
+        for row in missing:
+            if env.stopping():
+                break
+            assert row.wg_id is not None
+            async with self.claims.alone(row.wg_id, row.id, "lost", shared=False, wait=False) as mine:
+                if not mine:
+                    continue
+                current = await records.get(env.db, row.id)
+                if current is None or current.state != "stopped" or not await self._gone(current):
+                    continue
+                await self._lost(current)
+                found.append(row.id)
+        return found
 
     async def rebuild_pass(self) -> list[str]:
         """Make the fresh VM of every workgroup VM whose instance was found missing (`_lost`): from the pool or a

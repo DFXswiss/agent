@@ -1292,6 +1292,8 @@ def test_a_child_that_works_or_whose_parent_works_still_holds_and_nothing_is_end
         working = harness.session(old.id, WG_A, "working")
         holds.append({"reason": "session_active", "session_id": working, "since": "2026-11-21T12:00:00.000Z"})
     hook = Checkpoints(harness)
+    if case == "parent_unknown":
+        hook.busy.add(child)  # the subagents area has no word of the hub that the parent rests
     calls = len(harness.fake.ops())
 
     assert run_pass(harness, hook) == []
@@ -1302,6 +1304,24 @@ def test_a_child_that_works_or_whose_parent_works_still_holds_and_nothing_is_end
         holds, key=lambda hold: hold["session_id"]
     )
     assert "start" not in harness.fake.ops()[calls:]
+
+
+def test_a_child_of_a_parent_without_a_row_here_ends_in_one_pass_and_frees_the_old_golden(harness: Harness) -> None:
+    """Addendum PR-4761: the parent runs on another device, or its row is gone. Once the subagents area says that it
+    rests (by the hub's word), one pass retires the VM, and the old golden is held by nothing any more."""
+    old = outdated_stopped(harness)
+    child = child_of(harness, old.id, "01930003-0000-7000-8000-0000000000aa")
+    hook = Checkpoints(harness)
+    hook.busy.add(child)
+    assert run_pass(harness, hook) == []  # no word of the hub: held, as before
+    assert [item["id"] for item in harness.live()] == [old.id]
+
+    hook.busy.clear()
+    assert run_pass(harness, hook) == [old.id]
+    assert hook.released == [[child]]
+    assert state_of(harness, child) == "stopped"
+    assert [item for item in harness.live() if item["golden_version"] == "g1"] == []
+    assert old.lima_name not in harness.fake.instances  # its disk is free
 
 
 def test_resting_children_are_not_ended_while_a_later_step_keeps_the_vm(harness: Harness) -> None:

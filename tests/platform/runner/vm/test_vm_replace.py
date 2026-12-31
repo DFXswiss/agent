@@ -161,6 +161,108 @@ def test_a_failing_limactl_is_no_missing_instance_and_a_vm_deleted_meanwhile_is_
     assert harness.unreachable == []
 
 
+# -- the periodic search among the stopped VMs (ADR-093 addendum PR-4761) ---------------------------------------------
+
+
+def missing(harness: Harness, *steps: Callable[[VmManager], Any]) -> list[list[str]]:
+    """One `missing_pass` of a daemon that runs, and one more after each of `steps`; what each pass found."""
+
+    async def body(manager: VmManager) -> list[list[str]]:
+        manager._reconciled.set()
+        found = [await manager.missing_pass()]
+        for step in steps:
+            step(manager)
+            found.append(await manager.missing_pass())
+        return found
+
+    made: list[list[str]] = harness.run(body, reconcile=False)
+    return made
+
+
+def names(harness: Harness) -> list[str]:
+    return [line[0] for line in harness.logs]
+
+
+def listings(harness: Harness) -> int:
+    """The listings of all instances so far; a look at one instance names it."""
+    return [argv for argv, _timeout in harness.fake.calls].count(["list", "--json"])
+
+
+def test_a_stopped_vm_whose_instance_is_gone_is_marked_deleted_without_a_restart(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = stop_vm_of(harness, WG_B)
+    harness.fake.instances.pop(old.lima_name)
+    before = listings(harness)
+
+    assert missing(harness) == [[old.id]]
+    assert listings(harness) == before + 1  # one listing of all instances per pass, however many VMs are stopped
+    assert {row["id"]: row["state"] for row in harness.vms()} == {old.id: "deleted", kept.id: "stopped"}
+    assert names(harness).count("vm.instance_missing") == 1
+    assert harness.unreachable == []
+    assert missing(harness) == [[]]  # found once
+
+
+@pytest.mark.parametrize("waits", [True, False])
+def test_a_stopped_vm_found_missing_is_rebuilt_only_for_a_session_that_waits(harness: Harness, waits: bool) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    harness.session(old.id, WG_A, "suspended" if waits else "stopped")
+    harness.fake.instances.pop(old.lima_name)
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        return await manager.missing_pass(), await manager.rebuild_pass()
+
+    found, made = harness.run(body, reconcile=False)
+    assert found == [old.id]
+    assert len(made) == int(waits)
+    assert ("vm.rebuild_unneeded" in names(harness)) is not waits
+
+
+def test_a_failed_or_implausible_listing_deletes_nothing(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    kept = dict(harness.fake.instances)
+
+    def fails(_manager: VmManager) -> None:
+        harness.fake.fail["list"] = (1, "", "boom\n")
+
+    def empty(_manager: VmManager) -> None:
+        harness.fake.fail.pop("list", None)
+        harness.fake.instances.clear()
+
+    def foreign(_manager: VmManager) -> None:
+        harness.fake.add("somebody-elses")  # another Lima home: none of the runner's own names
+
+    def back(_manager: VmManager) -> None:
+        harness.fake.instances.update(kept)
+
+    assert missing(harness, fails, empty, foreign, back) == [[], [], [], [], []]
+    assert [(row["id"], row["state"]) for row in harness.live()] == [(old.id, "stopped")]
+    assert "vm.instance_missing" not in names(harness)
+    assert names(harness).count("vm.listing_failed") == 1
+    assert names(harness).count("vm.listing_implausible") == 1  # said once, not every minute
+
+
+def test_a_vm_somebody_works_on_waits_for_the_next_pass(harness: Harness) -> None:
+    old = stop_vm_of(harness_with_golden(harness))
+    harness.fake.instances.pop(old.lima_name)
+
+    async def body(manager: VmManager) -> tuple[list[str], list[str]]:
+        manager._reconciled.set()
+        async with manager.claims.alone(WG_A, old.id, "stop", shared=False, wait=False) as mine:
+            assert mine
+            busy = await manager.missing_pass()
+        return busy, await manager.missing_pass()
+
+    assert harness.run(body, reconcile=False) == ([], [old.id])
+
+
+def test_without_a_stopped_workgroup_vm_nothing_is_listed(harness: Harness) -> None:
+    running_vm(harness)
+    calls = harness.fake.ops().count("list")
+    assert missing(harness) == [[]]
+    assert harness.fake.ops().count("list") == calls
+
+
 # -- `agent-runner vm replace` --------------------------------------------------------------------------------------
 
 

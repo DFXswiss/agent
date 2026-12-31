@@ -210,6 +210,75 @@ def test_every_ancestor_must_rest(rig: Rig, case: str, rests: bool) -> None:
     run(rig, body)
 
 
+PROMPT = {
+    "operation_id": "01930031-0000-7000-8000-000000000031",
+    "params_event_id": "01930032-0000-7000-8000-000000000032",
+    "triggered_by": OWNER,
+}
+
+
+@pytest.mark.parametrize(
+    ("case", "rests"),
+    [
+        ("no_state", False),  # no device state yet
+        ("no_field", False),  # an older hub, or one that knows a reason to keep the child
+        ("told", True),
+        ("told_grandparent_gone", True),
+        ("told_parent_works_here", False),  # what this device sees itself still counts
+        ("instruction_listed", False),
+        ("instruction_open", False),
+        ("hand_over", False),
+    ],
+)
+def test_a_child_of_a_parent_without_a_row_here_rests_by_the_hubs_word(rig: Rig, case: str, rests: bool) -> None:
+    """ADR-093 addendum PR-4761: the parent runs on another device or its row is gone, so only the hub knows whether it
+    rests (`parent_rests` in the device state). Without the word the child holds its VM as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        judged = child
+        async with env.pool.connection() as conn:
+            if case == "told_grandparent_gone":
+                judged = await grandchild(found, child)
+            if case != "told_parent_works_here":
+                await conn.execute("UPDATE runner.session SET parent_id = %s WHERE id = %s", (uuid7(), child))
+            if case == "instruction_open":
+                await instructions.add(
+                    conn,
+                    operation_id=uuid7(),
+                    child_id=child,
+                    parent_id=parent,
+                    actor_id=OWNER,
+                    created_at=datetime.now(UTC),
+                    delivered_at=datetime.now(UTC),
+                )
+        if case == "told_parent_works_here":
+            await set_state(found, parent, "working")
+        entry: dict[str, Any] = {"session_id": judged, "parent_elsewhere": True}
+        if case != "no_field":
+            entry["parent_rests"] = True
+        if case == "instruction_listed":
+            entry["child_prompts"] = [PROMPT]
+        found.ops.kit.session_env.desired = None if case == "no_state" else {"sessions": [entry]}
+        under_way = None
+        if case == "hand_over":
+            under_way = asyncio.ensure_future(asyncio.sleep(3600))
+            found.controller.remote.placing[judged] = under_way
+        try:
+            assert await found.controller.turns.release(vm_id, [judged]) == {judged: rests}
+        finally:
+            if under_way is not None:
+                under_way.cancel()
+        assert (await found.stored(judged)).state == ("stopped" if rests else "suspended")
+        # a parent elsewhere is told by its own device (`remote.Remote.released`), one here by this one
+        told = [ping.parent_session_id for ping in found.pinged if not ping.wake]
+        assert told == ([child] if case == "told_grandparent_gone" else [])
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("parent_state", ["stopping", "stopped", "failed"])
 def test_a_child_whose_parent_ended_is_ended(rig: Rig, parent_state: str) -> None:
     async def body(env: Any) -> None:

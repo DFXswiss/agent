@@ -178,6 +178,8 @@ start makes its VM.
 Do not move an instance away by
 hand: should it happen anyway, the runner deletes the VM's row at the next failed probe and rebuilds it
 (`vm.instance_missing`, `vm.rebuilt` in the log); the sessions continue from their checkpoints.
+A stopped VM has no probe: the runner notices its missing instance within a minute, in the next pass of task `vm-pool`.
+It believes no listing that names none of its instances (`vm.listing_implausible`): check the Lima home then.
 A lost VM without a waiting session is not rebuilt (`vm.rebuild_unneeded`).
 
 From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy.

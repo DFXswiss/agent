@@ -7,7 +7,9 @@ again: `stopped` at once, the VM is not started for it). Such a child has no con
 could only run again once its parent resumed and instructed it, so without this a resting task kept its VM on the
 old golden for an unbounded time. Its last turn ended, was handled and pinged before it was suspended: the parent gets
 a `subagent.finished` notice of its own for the end and reads that result with `get_subagent_result` (`stopped`, the
-last `final_text`). Without an enrolled device nothing rests and nothing is ended."""
+last `final_text`). For a parent on another device, or one whose row is gone, the hub decides whether it rests
+(`parent_rests` of the device state, addendum PR-4761). Without an enrolled device nothing rests and nothing is
+ended."""
 
 from __future__ import annotations
 

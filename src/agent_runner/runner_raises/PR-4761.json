@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner ends a resting child whose parent it does not know once the hub says in the device state that the parent rests (parent_rests), so its outdated VM moves; an older runner reads past the field and keeps the VM and its golden."}
