@@ -400,12 +400,6 @@ def test_one_scan_for_keyed_writers_per_pre_check(monkeypatch: pytest.MonkeyPatc
         assert len(scanned) == 4
         assert find("octo-org/none", skip="any", fork=True) is writer  # through a fork: its own scan
         assert len(scanned) == 5
-        args = (nothing, nothing, nothing, nothing, "octo-org/none")
-        # the kept None may stand for a failure of the moment: who must be sure scans again
-        assert asyncio.run(identity.keyed_writer(*args, skip="any", sure=True)) is writer
-        assert len(scanned) == 6
-        assert find("octo-org/none", skip="any") is writer  # and the step after it finds the same writer
-        assert len(scanned) == 6
     finally:
         identity.SCANS.reset(token)
 

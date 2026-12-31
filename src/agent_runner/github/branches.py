@@ -12,7 +12,7 @@ An identity that may only read the repository creates the branch in its fork (th
 `from` is resolved in the repository, the fork is created when it has none yet (`fork.ensure`), a `from` that names a
 branch is brought to the repository's state in the fork first (`fork.sync`, merge-upstream), and the branch is created
 in the fork at the repository's commit. The result names the fork (`fork`) and what will not run for it
-(`fork_notice`). The pre-check takes that way only while no account of the task may write the repository
+(`fork_notice`). The pre-check takes that way only while the hub names no account that writes the repository
 (`branch_home.writes_here`).
 
 A company account's GitHub App (ADR-681 section 2) creates a branch whose files below `.github/workflows/` differ from

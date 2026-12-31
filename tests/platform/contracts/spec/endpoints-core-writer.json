@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by the HOT-33 addendum of 2026-12-31 (contracts/changes/CORE-WRITER.md): a device asks which company account writes a core repository in place of one that may only read it (03-api.md section 6.1).",
+  "rights": [
+    "device:wg"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/device/core-writer/{owner}/{name}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

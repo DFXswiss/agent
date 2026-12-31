@@ -32,8 +32,8 @@ enough to read for any pull request, so a session checks the verification of its
 
 An identity that may only read the repository pushes to its fork (HOT-33, the pre-check's `fork`; the fork is created
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
-result names it (`fork`) - only while no account of the task may write the repository, or for a branch that is in the
-fork already (`_here`, `branch_home.writes_here`). A merge commit made in the repository itself never goes to a fork
+result names it (`fork`) - only while the hub names no account that writes the repository instead, as for a branch
+that is in the fork already (`_here`, `branch_home.writes_here`). A merge commit made in the repository itself never goes to a fork
 (`_merge_here`, #2596): the pre-check runs once more with the identity that writes the repository, else it is
 `repo_read_only`.
 
@@ -95,8 +95,8 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
 
 async def _here(request: PrecheckRequest, github: GitHubClient, repo: str, info: dict[str, Any]) -> None:
     """Whether the push belongs in the repository itself, before its way through a fork is looked for: a merge commit
-    made there (`_merge_here`), and every branch that is not in the own fork already while an account of the task may
-    write the repository (`branch_home.writes_here`)."""
+    made there (`_merge_here`), and every branch for which the hub names an account that writes the repository
+    (`branch_home.writes_here`)."""
     await _merge_here(request, github, repo, info)
     branch, sha = str(request.params["branch"]), str(request.params["commit_sha"])
     await branch_home.writes_here(request, github, repo, info, branch=branch, commit=sha)

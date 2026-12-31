@@ -7729,6 +7729,14 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     With `operation=<id>` (switch `hub_pull_facts`) a kept answer carries `facts` instead of `pull`, without the merge state as a condition; its `ended_at` is GitHub's time of the merge or close, null while the pull request is open or when the hub keeps none (ADR-2032 S11, the device's outcome round).
     A malformed owner, name or number is `404 not_found`, a missing or malformed `session` `400 request_invalid`.
     Read audit `read.device.core_pull`
+- Endpoint: `GET /v1/device/core-writer/{owner}/{name}?session=<id>&act=<act>` **(HOT-33, addendum of 2026-12-31)**
+  - Right: device:wg
+  - Request → Response: `act` `branch` (with `branch` a commit or push to it, without it a new branch), `pull` (`branch` is the head) or `change` (`number`), and the device's facts `fork=1` and `chosen=1` → `{writer:{identity,login}}` or `{writer:null,reason}`.
+    The company account that writes a listed coordinated core repository in place of the acting account, which may only read it (`agent_hub.pulls.device_writer`): the platform's own GitHub App enabled for the session's workgroup whose installation reaches the repository, or for `change` exactly the App that opened the pull request.
+    `reason` `session` (another device's or an unknown session), `not_core`, `fork` (the branch is in a fork and stays there), `chosen` (a pull request of a chosen account from a branch of the repository), `author` (no account of the workgroup opened the pull request) or `no_writer`; the acting account then goes on as before.
+    One statement of indexed reads from the database, no request to GitHub (E-93); the device carries the answer out and decides nothing (`agent_runner.github.branch_home`, E-76).
+    A malformed owner or name is `404 not_found`, anything else malformed or missing `400 request_invalid` with its pointer.
+    Read audit `read.device.core_writer`
 - Endpoint: `GET /v1/device/github-mirror/{owner}/{name}/pulls/{number}?session=<id>&operation=<id>` **(ADR-2032 S9b, #3054)**
   - Right: device:wg
   - Request → Response: `session` (the device's session) and `operation` (the operation of it that reads) → `{kept:true,as_of,pull:{number,title,body,state,draft,html_url,changed_files,head:{ref,sha},base:{ref,sha},mergeable,ci}}` or `{kept:false,reason}`.
@@ -9714,10 +9722,10 @@ as it is); the new branch starts at the repository's commit.
 the fork (`head` = `<fork owner>:<head>`) when the identity may not push and its fork holds the head.
 The session
 always names the repository; the results of these four types carry `fork` when a fork was used.
-The fork is the last way (HOT-33, addendum of 2026-12-31): while another identity the task owner may act with signs and may write the repository itself, these four types act with that one, and the branch and the pull request are in the repository (`github.branch_home`).
+The fork is the last way (HOT-33, addendum of 2026-12-31): the runner first asks the hub for the company account that writes the repository (`GET /v1/device/core-writer/{owner}/{name}`), these four types act with the one it names, and the branch and the pull request are in the repository (`github.branch_home`).
 An identity chosen explicitly or by a default is not replaced: the operation is `repo_read_only` and names the other one.
-Only a branch the task already has in its fork goes on there.
-A pull request that identity opened is also changed and closed with it (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
+Only a branch the task already has in its fork goes on there, which the hub decides as well.
+A pull request a GitHub App of the workgroup opened is also changed and closed with that App (`github.update_pull_request`, and `state` of `github.update_issue`), since GitHub refuses that to another account that may only read the repository.
 The results of `github.create_branch` and `github.create_pull_request` with `fork` also carry `fork_notice` (at most 1024 characters): that the hub starts no light checks for the branch, so its heavy runs stay refused and the hub does not merge it, and what helps.
 When no fork can be
 used - the repository does not allow forks and the identity has none, GitHub refuses to create one, or the

@@ -840,8 +840,7 @@ async def _merge_here(
     """The merge commit of a head in the repository itself is made there: an identity that may only read the repository
     is `identity.WriterNeeded` before a fork is looked for or created (`merge_base.writes_here`), whether the session
     named it or the preparation's own identity may no longer act. A normal commit goes to the repository itself as well
-    while an account of the task may write it, unless its branch is in the own fork already
-    (`branch_home.writes_here`)."""
+    while the hub names an account that writes it (`branch_home.writes_here`)."""
     if prep is None:
         await branch_home.writes_here(request, github, repo, info, branch=str(request.params["branch"]))
         return

@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.request.json",
+  "title": "GET /v1/device/core-writer/{owner}/{name} request",
+  "description": "query parameters: session, the device's session whose operation writes; act, what it writes: branch (a commit or a push to branch, or a new branch when branch is absent), pull (a new pull request with the head branch, required) or change (title, text, draft or state of the pull request number, required); fork=1, a fact of the device: the task's own operations there made the branch, or the commit to push, in a fork; chosen=1, a fact of the device: the acting identity was chosen for the operation, its session, its task or by a default",
+  "type": "object",
+  "properties": {
+    "session": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "act": {
+      "type": "string",
+      "enum": [
+        "branch",
+        "pull",
+        "change"
+      ]
+    },
+    "branch": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 255
+    },
+    "number": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}$"
+    },
+    "fork": {
+      "const": "1"
+    },
+    "chosen": {
+      "const": "1"
+    }
+  },
+  "required": [
+    "session",
+    "act"
+  ],
+  "additionalProperties": false
+}
