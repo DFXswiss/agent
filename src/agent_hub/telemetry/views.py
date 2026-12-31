@@ -56,6 +56,7 @@ VIEWS = (
     "settings",
     "platform-invites",
     "platform-fleet",
+    "platform-ops-sources",
     "security",
     "invite",
     "login",

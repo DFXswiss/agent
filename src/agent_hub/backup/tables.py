@@ -929,6 +929,14 @@ EXCLUDED: Mapping[str, str] = {
         "the platform's GitHub webhooks and their secrets, which never leave the hub (ADR-798 A1.2): no org's data; a"
         " restored hub gets new hooks from a platform operator, who enters their secrets at GitHub"
     ),
+    "ops_source": (
+        "the platform's registered operations sources (ADR-4755), no org's data: which environments exist and the"
+        " digests of their report tokens never leave the hub; an operator registers them again at a restored hub"
+    ),
+    "ops_report": (
+        "the newest result of each operations source (ADR-4755), no org's data: the job and the next reports write it"
+        " again"
+    ),
     "github_delivery": (
         "the platform-wide feed of GitHub's deliveries (ADR-798 A1.3), no org's data: devices read it from its current"
         " end, and a missed delivery is covered by the slow fallback poll"

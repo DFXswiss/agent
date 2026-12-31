@@ -38,8 +38,6 @@ export type {
 
 export const linkId = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
 export const listKey = (wg: string, task: string | null): string => `${wg} ${task ?? ''}`;
-/** The workgroup's list of the links whose merge obligation is open (ADR-1153, `state=obligation`). */
-export const obligationsKey = (wg: string): string => `${wg} obligation`;
 /** `wg` and the pull request's key (`core/pulls/address.ts` `pullKey`). */
 export const statusKey = (wg: string, key: string): string => `${wg} ${key}`;
 
@@ -80,6 +78,8 @@ export interface ListFigures {
   /** The total of the whole filtered list and of the persons, only when the read asked for them. */
   readonly total?: number | null;
   readonly openPeopleTotal?: number | null;
+  /** Whether the hub took the order of the read (`LinkList.viewed`). */
+  readonly viewed?: boolean | null;
 }
 
 const NO_FIGURES: ListFigures = { counts: null, stalePeople: null };
@@ -91,7 +91,9 @@ const figureFields = ({
   openPeople = null,
   total = null,
   openPeopleTotal = null,
+  viewed = null,
 }: ListFigures) => ({
+  ...(viewed !== null && { viewed }),
   ...(counts !== null && { counts }),
   ...(stalePeople !== null && { stalePeople }),
   ...(openPeople !== null && { openPeople }),
@@ -135,6 +137,7 @@ export function listPage(
           openPeople: known.openPeople ?? null,
           total: known.total ?? null,
           openPeopleTotal: known.openPeopleTotal ?? null,
+          viewed: known.viewed ?? null,
         };
     return {
       ...state,
