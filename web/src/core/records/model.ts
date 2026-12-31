@@ -72,6 +72,8 @@ export const AUTO_MERGE_BLOCKERS = [
   'changes_requested',
   'pr_text',
   'protected_path',
+  'rules_mixed',
+  'rules_release',
   'merge_method',
   'approvals',
   'named_checks',

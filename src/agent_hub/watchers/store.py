@@ -29,7 +29,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.device.tasks import decode_cursor, encode_cursor
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.notifications.rules import new_id
 from agent_hub.notifications.work import readers
@@ -138,24 +138,34 @@ def watched(connection: Connection, user: UUID, tasks: Sequence[UUID]) -> Mappin
     return {task: task in found for task in tasks}
 
 
-def list_watchers(connection: Connection, task: TaskRow, *, before: str | None, limit: int) -> dict[str, Any]:
+def list_watchers(
+    connection: Connection,
+    task: TaskRow,
+    *,
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+    oldest: bool = False,
+    mark: str = "",
+) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/watchers`: the open watchers who read the task, newest first (`since`, then the row's
-    ID, both descending), at most `limit`, with the cursor of the next page and `total`, the hub's count of the whole
-    list."""
+    ID, both descending) or with `oldest` the other way round (`task_watcher_list`, read forwards or backwards), at most
+    `limit` after the row `after`, with the cursor of the next page - its ID behind the `mark` of the order
+    (`agent_hub.events.views.View.mark`) - and `total`, the hub's count of the whole list."""
     values: dict[str, Any] = {"task": task.id, "wg": task.wg_id, "limit": limit + 1}
+    side, way = (">", "ASC") if oldest else ("<", "DESC")
     page = ""
-    if before is not None:
-        values["at"], values["last"] = decode_cursor(before)
-        page = " AND (w.since, w.id) < (%(at)s, %(last)s)"
+    if after is not None:
+        values["at"], values["last"] = after
+        page = f" AND (w.since, w.id) {side} (%(at)s, %(last)s)"
     listed = f"FROM hub.task_watcher w WHERE w.task_id = %(task)s AND w.ended_at IS NULL AND {_READS}"
     total = cast(tuple[int], connection.execute(f"SELECT count(*) {listed}", values).fetchone())[0]
     rows = connection.execute(
-        f"SELECT w.id, w.user_id, w.since, w.source {listed}{page} ORDER BY w.since DESC, w.id DESC LIMIT %(limit)s",
+        f"SELECT w.id, w.user_id, w.since, w.source {listed}{page} ORDER BY w.since {way}, w.id {way} LIMIT %(limit)s",
         values,
     ).fetchall()
     shown = rows[:limit]
     return {
         "watchers": [{"user_id": str(row[1]), "since": format_time(row[2]), "source": row[3]} for row in shown],
-        "next_before": encode_cursor(shown[-1][2], shown[-1][0]) if len(rows) > limit else None,
+        "next_before": encode_cursor(shown[-1][2], f"{mark}{shown[-1][0]}") if len(rows) > limit else None,
         "total": total,
     }

@@ -13,12 +13,13 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
-from agent_hub.coordinator import enrol, light, light_begun, machine, store, texts
+from agent_hub.coordinator import enrol, jobs, light, light_begun, machine, noted, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app import display
 from agent_hub.pulls import handoff
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub import person_waits
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
@@ -252,10 +253,10 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     """DFXswiss/agent#2666 and #2757 on 2026-12-26: a development subagent for a change of its own held every pull
     request of the task (`work_running`, then `review_running`), and so did its test run. It holds none before its first
     push and then only the pull request it wrote; nor does a review whose pull request the hub cannot tell
-    (ADR-3486)."""
+    (ADR-3486), once the `DELIVERY_BOUND` in which it may be of any head is over (point 10, `test_own_way.py`)."""
     now = _now(ops)
     task, session = _two_pulls(ops, now)
-    helper = _helper(ops, session, now - timedelta(minutes=1), profile=profile)
+    helper = _helper(ops, session, now - DELIVERY_BOUND - timedelta(minutes=1), profile=profile)
     ops.desk.execute(
         "UPDATE hub.session h SET device_id = m.device_id FROM hub.session m WHERE m.id = %s AND h.id = %s",
         *(session, helper),
@@ -274,8 +275,9 @@ def test_only_a_review_or_a_subagent_of_this_pull_request_holds_its_review(ops: 
     assert _driver(ops, task)["order"]["id"] == job["id"]  # its work goes on
     with transaction(ops.hub.pool) as connection:
         found = store.working_of(connection, UUID(task), now + timedelta(minutes=1))
-        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat (ADR-3364)
-        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(may_work=True)
+        # it holds no step; it may be the one that does the delivered job, which only delays the job's repeat
+        # (ADR-3364), and it may build a head, which only keeps the hour of the author's own turn (ADR-3486 point 2)
+        assert store.work_on(found, store.key_of(REPO, NUMBER)) == store.Work(building=True, may_work=True)
     [(repo,)] = ops.desk.rows("SELECT repo_id::text FROM hub.core_pull WHERE number = %s", NUMBER)
     _wrote(ops, task, helper, repo, number=NUMBER, at=now + timedelta(minutes=2))
     with transaction(ops.hub.pool) as connection:
@@ -806,6 +808,34 @@ def test_light_checks_whose_start_and_recovery_were_lost_get_a_job_at_once(ops: 
     _sweep(ops, now + 23 * minute)
     runs = _state(ops, task)
     assert (runs.step, runs.order, runs.wait_reason) == ("checks", None, "checks_pending")
+
+
+def test_a_lost_start_the_flow_noted_gets_its_job_without_a_sweep(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What the flow does after it recorded `ci_lost` (`prflow.jobs.sweep`): it notes the pull request, and the job
+    `coordinator.step` alone orders the job. No build and no pass of `coordinator.sweep` comes after the question."""
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    now, minute = _now(ops), timedelta(minutes=1)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _start(ops, repo, "ci_dispatch", now, records="true")
+    _start(ops, repo, "ci_recover", now + 11 * minute, records="true", no_run="true")
+    _checks(ops, repo, "none", built=now + 20 * minute, light_missing=True)
+    _sweep(ops, now + 20 * minute)
+    assert _state(ops, task).order is None
+    monkeypatch.setattr(noted, "NOTED", noted.Noted())
+    monkeypatch.setattr(jobs, "_stepped", {})
+    monkeypatch.setattr(jobs, "_waiting", {})
+    at = now + 21 * minute
+    context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: at, config=ops.hub.app.state.hub.config)
+    _start(ops, repo, "ask", at, claimed=False, reason="ci_lost")
+    jobs.step_noted(context)
+    assert _state(ops, task).order is None  # the question alone wakes nothing
+    noted.note_pull((UUID(repo), NUMBER))
+    jobs.step_noted(context)
+    asked = _state(ops, task).order
+    assert asked is not None
+    assert (asked.kind, asked.reason) == ("ask", "checks")
 
 
 def test_auto_fix_never_orders_a_conflict_the_machine_ordered(ops: Ops) -> None:

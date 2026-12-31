@@ -1,0 +1,201 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-ops-sources.response.json",
+  "title": "GET /v1/platform/ops-sources response",
+  "description": "The operations sources (ADR-4755), live ones first, at most 100 (`truncated` when older retired ones were left out), each with its stored results; never a token. A result whose `stale_at` had passed when the hub answered is `outdated` and grey; a reader shows it so from that time on.",
+  "type": "object",
+  "properties": {
+    "sources": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "kind": {
+            "enum": [
+              "hub_env",
+              "live_tests"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+          },
+          "origin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 267
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "retired_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "type": "array",
+            "maxItems": 6,
+            "items": {
+              "$ref": "#/$defs/item"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "name",
+          "origin",
+          "created_at",
+          "retired_at",
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "Older retired sources were left out of this answer."
+    }
+  },
+  "required": [
+    "sources",
+    "truncated"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "time_or_null": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "enum": [
+            "hub",
+            "postgres",
+            "tunnel",
+            "backup",
+            "host",
+            "log_access",
+            "live_tests"
+          ]
+        },
+        "state": {
+          "enum": [
+            "not_reported",
+            "outdated",
+            "stale",
+            "ok",
+            "unreachable",
+            "unknown",
+            "failing",
+            "not_measured",
+            "degraded",
+            "failed",
+            "high",
+            "full",
+            "passed",
+            "not_checked"
+          ]
+        },
+        "colour": {
+          "enum": [
+            "green",
+            "yellow",
+            "red",
+            "grey"
+          ]
+        },
+        "value": {
+          "type": "object",
+          "description": "The measured values of the kind: the newest good backup, the use of the host in whole percent, or the counts of the live tests.",
+          "properties": {
+            "last_success_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "cpu_percent": {
+              "$ref": "#/$defs/percent"
+            },
+            "mem_percent": {
+              "$ref": "#/$defs/percent"
+            },
+            "disk_percent": {
+              "$ref": "#/$defs/percent"
+            },
+            "environment": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,62}$"
+            },
+            "started_at": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "exit_code": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            "passed": {
+              "$ref": "#/$defs/tests"
+            },
+            "failed": {
+              "$ref": "#/$defs/tests"
+            }
+          },
+          "additionalProperties": false
+        },
+        "measured_at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "stale_at": {
+          "$ref": "#/$defs/time_or_null"
+        },
+        "changed_at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "kind",
+        "state",
+        "colour",
+        "value",
+        "measured_at",
+        "stale_at",
+        "changed_at"
+      ],
+      "additionalProperties": false
+    },
+    "percent": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100
+    },
+    "tests": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 100000
+    }
+  }
+}

@@ -1,11 +1,9 @@
-"""U-HUB-models (ADR-818 amendment 2026-12-16, the owner's rule): at every selection of a subscription - a main
-session, a child session such as a review, a retry, the end of a wait - the hub takes the eligible subscription with
-the highest product of the share left of its 5-hour window and the share left of its week, across the owner's own
+"""U-HUB-models (KONZEPT E-73, ADR-818 section 4): [E-73](docs/platform/KONZEPT.md#e-73) decides at every selection of a
+subscription - a main session, a child session such as a review, a retry, the end of a wait - across the owner's own
 subscription, the organization's further subscriptions and those of the operator's pool. No owner, parent, current
-access, source or placement outweighs a higher figure; ties go by placements, then key; a subscription without a
-reading never outranks a measured one; refused, login-required and used-up ones never compete. Authorization, the
-crossing rules, the pinned combination and the catalog stay as they are, and a running session is never moved for a
-higher figure.
+access or source outweighs a higher rank; ties go by placements, then key; a subscription without a reading never
+outranks a measured one; refused, login-required and used-up ones never compete. Authorization, the crossing rules,
+the pinned combination and the catalog stay as they are, and a running session is never moved for a higher rank.
 
 The model picker (`GET /v1/orgs/{org}/models`, ADR-641 section 4) judges the same subscriptions by the same rules and
 names the same states for both agent programs: the caller's own one, those of the organization and the crossing rules
@@ -21,7 +19,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.models import access, limits
+from agent_hub.models import access, assigned, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.orgs import logs
 from agent_hub.scheduler import settings as scheduler_settings
@@ -86,8 +84,9 @@ def _shared(keys: Keys, five: float | None = None, week: float | None = None) ->
 
 def _figure(keys: Keys, session: str, key: str) -> float:
     found = _candidates(keys, session)[key]
-    assert found["free"] == found["rank"]  # the log shows the figure the choice compares
-    return float(found["rank"])
+    # the log shows the true quota, and beside it the rank the choice compares
+    assert found["rank"] == pytest.approx(found["free"] / (1 + found["placements"]))
+    return float(found["free"])
 
 
 def test_the_highest_product_wins_across_own_shared_and_operator(keys: Keys) -> None:
@@ -140,6 +139,10 @@ def test_the_own_and_the_organizations_subscription_compete_by_their_figures(
     alone = program.session(keys)
     assert _decide(keys, alone, _now(keys), applied=True) == Order("subscription", SHARED, shared)
     program.own(keys, 20, 60)  # 80 % x 40 % = 32 %
+    # the first session has ended: nobody is on the organization's one now
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", alone)
+    _wait(keys, 1)
+    _shared_reading(keys, shared, 40, 40)
     crossing = program.session(keys)
     assert _decide(keys, crossing, _now(keys), applied=True) == Order("subscription", SHARED, shared)
     assert _figure(keys, crossing, shared) == pytest.approx(36.0)
@@ -281,8 +284,8 @@ def _json(value: object) -> str:
 
 @programs.both
 def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys, program: programs.Program) -> None:
-    """A review child of a parent that runs on a subscription takes the highest figure, not its parent's; the parent
-    keeps running where it is - no forced interruption."""
+    """A review child of a parent that runs on a subscription is chosen for by KONZEPT E-73, not put on its
+    parent's; the parent keeps running where it is - no forced interruption."""
     _settings(keys, "subscription")
     parent_on, higher = program.shared(keys, 10, 10), program.shared(keys, 50, 50)  # 81 % and 25 %
     parent = program.session(keys)
@@ -300,19 +303,83 @@ def test_a_child_is_not_bound_to_its_parents_lower_subscription(keys: Keys, prog
 
 
 @programs.both
-def test_placements_in_flight_never_invert_the_order_of_the_figures(keys: Keys, program: programs.Program) -> None:
-    """Many concurrent starts land on the subscription with the higher figure until a reading changes it: the old
-    penalty of 10 points per placement would have sent the third start to the lower one."""
+def test_concurrent_starts_spread_by_the_figures(keys: Keys, program: programs.Program) -> None:
+    """Many concurrent starts never all land on the one with the higher figure until a reading changes it."""
     _settings(keys, "subscription")
     high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
     sessions = [program.session(keys, keys.issuer if n % 2 else None) for n in range(6)]
-    for n, session in enumerate(sessions):
-        assert _decide(keys, session, _now(keys) + timedelta(seconds=n + 1), applied=True) == Order(
-            "subscription", SHARED, high
-        )
+    orders = [
+        _decide(keys, session, _now(keys) + timedelta(seconds=n + 1), applied=True)
+        for n, session in enumerate(sessions)
+    ]
+    assert orders == [Order("subscription", SHARED, key) for key in (high, low, high, low, high, low)]
     found = _candidates(keys, sessions[-1])
-    assert (found[high]["placements"], found[high]["rank"]) == (5, pytest.approx(36.0))
-    assert (found[low]["placements"], found[low]["rank"]) == (0, pytest.approx(32.0))
+    assert (found[high]["placements"], found[high]["rank"]) == (3, pytest.approx(9.0))
+    assert (found[low]["placements"], found[low]["rank"]) == (2, pytest.approx(32 / 3))
+
+
+@programs.both
+def test_the_sessions_on_the_own_subscription_count_for_it(keys: Keys, program: programs.Program) -> None:
+    """Like is compared with like: the orders on the owner's marked subscription name no key, and count for it as those
+    on an organization's one count for that one."""
+    _settings(keys, "auto", own_to_dfx=True)
+    program.own(keys, 0, 10)  # 90 %
+    shared = program.shared(keys, 0, 40)  # 60 %
+    orders = []
+    for _ in range(3):
+        _wait(keys, 1)
+        session = program.session(keys)
+        orders.append(_decide(keys, session, _now(keys), applied=True))
+    # 90 against 60, then 45 against 60, then 45 against 30
+    own = Order("subscription", "own")
+    assert orders == [own, Order("subscription", SHARED, shared), own]
+    session = program.session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) is not None  # 30 each: the own one stays, by the walk
+    assert _current(keys, session)[1:4] == ("subscription", "own", None)
+
+
+@programs.both
+def test_a_start_on_the_only_own_subscription_is_seen_by_the_next_choice(keys: Keys, program: programs.Program) -> None:
+    """An own subscription nothing competes with is assigned under the same lock as every other one, so a choice at the
+    same moment that does compare it counts that start. Red before: the placement took no lock."""
+    _settings(keys, "subscription")
+    program.own(keys, 0, 0)
+    first = program.session(keys)
+    assert _decide(keys, first, _now(keys), applied=True) == Order("subscription", "own")
+    session, hub = program.session(keys), keys.hub
+    with hub.pool.connection() as connection, connection.transaction():
+        order = access.decide(
+            connection,
+            session,
+            _now(keys),
+            trigger=access.START,
+            catalog=hub.config.model_catalog,
+            root_key=hub.config.platform_root_key,
+        )
+        assert order == Order("subscription", "own")
+        held = connection.execute(
+            "SELECT objid FROM pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+        ).fetchall()
+        assert (access.ACCESS_LOCK,) in held
+    own = program.key(keys.bill.scene.writer.id)
+    with hub.pool.connection() as connection:
+        found = assigned.sessions(connection, new_id(), [own], {}, _now(keys))
+    assert found[own].count == 2
+
+
+@programs.both
+def test_the_children_of_a_session_count_each_other(keys: Keys, program: programs.Program) -> None:
+    """A child is assigned with its registration, before it starts: each of several reviews counts the ones before."""
+    _settings(keys, "subscription")
+    one, two = sorted([program.shared(keys, 40, 40), program.shared(keys, 40, 40)])
+    parent = program.session(keys)
+    keys.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", parent)
+    orders = []
+    for _ in range(4):
+        _wait(keys, 1)
+        child = program.pinned(keys, _child(keys, parent, model_id=OPUS, state="requested"))
+        orders.append(_decide(keys, child, _now(keys), trigger=access.CHILD, applied=True))
+    assert orders == [Order("subscription", SHARED, key) for key in (one, two, one, two)]
 
 
 @programs.both
@@ -323,7 +390,7 @@ def test_equal_figures_tie_by_placements_then_key(keys: Keys, program: programs.
     at = _now(keys)
     assert _decide(keys, first, at + timedelta(seconds=1), applied=True) == Order("subscription", SHARED, one)  # key
     second = program.session(keys)
-    # the same figure: the one without a placement since its reading
+    # the same figure: the one without a session
     assert _decide(keys, second, at + timedelta(seconds=2), applied=True) == Order("subscription", SHARED, two)
 
 
@@ -439,9 +506,9 @@ def test_the_highest_figure_is_skipped_while_expired_refused_or_used_up(keys: Ke
 @programs.both
 def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, program: programs.Program) -> None:
     """The same rule at every selection: a main session's start, a review child's creation, the end of a wait and a
-    move after the access was refused all take the highest figure."""
+    move after the access was refused all take the highest rank."""
     _settings(keys, "subscription")
-    high, low = program.shared(keys, 40, 40), program.shared(keys, 20, 60)  # 36 % and 32 %
+    high, low = program.shared(keys, 40, 40), program.shared(keys, 80, 80)  # 36 % and 4 %
     main = program.session(keys)
     assert _decide(keys, main, _now(keys), applied=True) == Order("subscription", SHARED, high)
     review = program.pinned(keys, _child(keys, main, model_id=OPUS))
@@ -450,8 +517,8 @@ def test_a_main_session_a_review_child_and_a_retry_choose_alike(keys: Keys, prog
     _mark(keys, high, "blocked", review)
     _again(keys, review, access.OBSERVATION)
     assert _current(keys, review)[1:4] == ("subscription", SHARED, low)
-    # a session that waits on a used-up subscription takes the highest figure when its wait ends, not the one it
-    # waited on
+    # a session that waits on a used-up subscription is chosen for anew when its wait ends (KONZEPT E-73); it does not
+    # stay with the one it waited on
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), high)
     waiting = program.session(keys)
     keys.execute(

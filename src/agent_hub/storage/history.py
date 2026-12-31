@@ -530,6 +530,26 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
+        # the newest result of a registered operations source (ADR-4755): every replaced one but the moving figures of a
+        # host, of which only a change of state is kept; selected by the source's own ID, which is no device's, so no
+        # organization's export carries it; the hub deletes no row
+        "ops_report": (
+            Kept(
+                (("device", "source_id"),),
+                ("source_id", "kind"),
+                watched=("state", "colour", "value"),
+                events="UPDATE",
+                when="OLD.kind <> 'host'",
+            ),
+            Kept(
+                (("device", "source_id"),),
+                ("source_id", "kind"),
+                watched=("state", "colour"),
+                events="UPDATE",
+                when="OLD.kind = 'host'",
+                suffix="history_host",
+            ),
+        ),
         # the CI controller of the hub (20261230133000_hub_ci_controller): the time a device's controller last asked,
         # the time the hub last looked and the claim of a pass, move alone; the short-lived download link of a check is
         # never kept
@@ -805,6 +825,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # whether the hub leads the pull requests of a workgroup (20261228084800_wg_hub_leads): overwritten by its next
         # change (coordinator/hubleads.py), switching off keeps the row
         "wg_hub_leads": (Kept(WG, ("wg_id",)),),
+        # a question for figures of the pull request process (20261231080000_coordinator_figures): each try of its
+        # job and its end are updates, the answer is written once; asked again it is a new row
+        "coordinator_figures": (Kept(WG, ("id",)),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
@@ -1443,6 +1466,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "what a list shows of an open pull request, replaced when the job coordinator.next_steps works out another"
             " answer (pulls.shown, 20261229140500_pull_figures); derived from tables that keep their own history",
         ),
+        "core_pull_wait": (
+            "3c",
+            "what the next step of an open pull request waits for now, replaced when the job openpulls.sweep sees"
+            " another wait (openpulls.wakes, 20261231071500_core_pull_order_limit); every order the guard made for it"
+            " is in core_pull_order with its step",
+        ),
         "covered_pull_shown": (
             "3c",
             "what a list shows of an open pull request of a covered repository, replaced as core_pull_shown"
@@ -1777,6 +1806,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
         ),
+        "rules_release": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per release of a pull request that changes"
+            " rules documents, which counts for its head alone (ADR-4767, personacts/rules.py)",
+        ),
         "core_default_head": (
             "kept",
             "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
@@ -1883,6 +1917,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; retired_at is set by a retire or a rotation, both audited (github_hook.retire,"
             " github_hook.create with rotated; 0100_github_webhooks)",
+        ),
+        "ops_source": (
+            "kept",
+            "never deleted; retired_at is set once by a platform operator, audited (ops_source.retire, ADR-4755)",
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
