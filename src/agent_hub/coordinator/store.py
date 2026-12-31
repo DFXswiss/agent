@@ -2087,10 +2087,11 @@ def _one_job(
     two jobs of one pull request.
     One job waits for the others: a `hand_back`, whose session runs the whole process of its pull request itself, comes
     only while no other pull request of the task holds an undelivered job or one whose turn has not begun (`held`), so
-    it never takes the turn in which the machine's jobs are handed over. Its state stays as it was (`_behind`), a new
-    place stays unkept, and the next pass decides it again; it holds no job of the machine."""
+    it never takes the turn in which the machine's jobs are handed over. A job stale facts hide (`Decision.hidden`) is
+    handed over in no turn now, so it holds no `hand_back`. Its state stays as it was (`_behind`), a new place stays
+    unkept, and the next pass decides it again; it holds no job of the machine."""
     started = [running(item.before) for item in decisions]  # one read per delivered job (`_ENTERED`)
-    held = {item.key for item, run in zip(decisions, started, strict=True) if run} | busy
+    held = {item.key for item, run in zip(decisions, started, strict=True) if run and not item.hidden} | busy
     found: list[Decision] = []
     for item, run in zip(decisions, started, strict=True):
         if run and _delivered(item.before) and not _keeps(item.before, item.after):
@@ -2104,7 +2105,7 @@ def _one_job(
             if item.key is None or item.key in kept:
                 found.append(replace(item, after=_behind(item)))
             continue
-        if running(item.after):
+        if running(item.after) and not item.hidden:
             held.add(item.key)
         else:
             held.discard(item.key)
