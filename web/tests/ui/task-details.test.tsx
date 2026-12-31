@@ -514,6 +514,13 @@ describe('the tab Details', () => {
       put({ category: 'blocked', reason: 'a_later_reason', hub_next: 'continues' });
       expect(field('agent.reason-unknown')).toHaveTextContent(words.t('attention.reason.unknown'));
       expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
+      // a wait inside `working` reads as a wait while nothing works: the hub's word, never "Running for"
+      for (const reason of ['github_wait', 'model_retry']) {
+        put({ category: 'working', reason, agent_state: 'paused', since_kind: 'paused', hub_next: 'continues' });
+        expect(field('agent')).toHaveAttribute('data-state', 'paused');
+        expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
+        expect(field('agent.since')).toBeInTheDocument();
+      }
       // a task an agent works on stands nowhere, and a closed one has no next step
       put({ hub_next: 'works' });
       expect(screen.queryByTestId('task.details.agent.next')).toBeNull();

@@ -1260,8 +1260,9 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
-Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, `agent_since` the time it began, `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
-`hub_next` is `works` (an agent works), `continues` (the task goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the task's open pull request), `nothing` (the hub starts nothing by itself: write to the task) or `unknown`; null for a closed task and from an older hub.
+Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, `agent_since` the time the state `agent_state` began, `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
+`hub_next` is `works` (an agent works), `continues` (the task goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request), `watches_pull` (the task rests and the hub follows its open pull request), `nothing` (the hub starts nothing by itself: write to the task) or `unknown`; null for a closed task and from an older hub.
+`agent-platform diagnose --task` answers from the same `hub_next`: `task_running` only for `works`, else one of `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull`, `task_rests` and `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
@@ -1282,7 +1283,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.reason` is `model_rate_limit` (a rate limit, HTTP 429), `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` on an `idle` task, and `model_access_unavailable` on a `failed` task whose session got no model access at its start.
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
-- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
+- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `paused`, `agent_reason` `github_wait`) and goes on by itself.
 - `stop.continues` false says that nothing continues it by itself (`agent_state` `failed` with `agent_reason` `model_refused` or `model_access_missing`, or a state that waits for a person or for quota): a new prompt starts the next turn.
 - The platform continues a turn ended by a rate limit, an overload or a server error after 10 seconds, 3 minutes and 10 minutes; after a rate limit it keeps trying for about eight days, after the two others it gives up.
 - It never continues a refused sign-in or a billing refusal by itself, and a session without model access only once its owner stores an access.

@@ -21,7 +21,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
 3. writes only on a change; `updated_at` grows strictly per row (at least 1 µs past the stored value), so a client
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
-   entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
+   entered its category (a phase change inside `working` changes neither, except that `since` begins again when a wait
+   with a known end begins or ends there while nothing of the task works, ADR-4783) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), and of `blocked/model_refused` the time of the stop (the task's `state_at`,
    ADR-4581). A new row starts with `seq` 1 and `since` = the task's last state change. The
@@ -61,6 +62,7 @@ from agent_hub.attention.derive import (
     DONE,
     GITHUB_WAIT,
     HUB_UNKNOWN,
+    HUB_WORKS,
     MODEL_REFUSED,
     MODEL_RETRY,
     OCCASIONS,
@@ -107,8 +109,8 @@ ROW_FIELDS = (
     "hub_next",
 )
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
-"""The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
-amendment 2026-12-11); every other row leaves the field out."""
+"""The reasons whose rows always carry `wait_until`, null when the time is unknown (ADR-081 section 5; `github_wait`,
+HOT-52; `model_retry`, FIX-02 amendment 2026-12-11); every other row carries it only with a stored time."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
 """The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
 ROW_WIDTH = len(ROW_FIELDS) + 1
@@ -512,7 +514,8 @@ def _read(
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
-        pull_open=bool(row[19]),
+        # of an idle task `pulls` was read: None says that every linked pull request is known as merged or closed
+        pull_open=bool(row[19]) and (state != "idle" or pull is not None),
     )
     return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
 
@@ -560,6 +563,10 @@ def _lock(
 
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
     """The record to store (module docstring, step 3)."""
+    next_step = hub_next(read.inputs, derived)
+    # inside `working` the task stands in a wait with a known end while nothing of it works
+    waited = current.wait_until is not None and current.hub_next != HUB_WORKS
+    waits_now = derived.wait_until is not None and next_step != HUB_WORKS
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
     if new:
@@ -575,6 +582,9 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         seq, since = current.seq + 1, captured if step else now
     elif derived.category == DONE and derived.reason != current.reason:
         # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
+        seq, since = current.seq, now
+    elif derived.category == WORKING and waits_now != waited:
+        # the wait names its own beginning, and the work after it is not counted from before it (KONZEPT E-106)
         seq, since = current.seq, now
     elif derived.category in OCCASIONS and (
         (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
@@ -597,7 +607,7 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         read.subagents_active,
         derived.wait_until,
         derived.need,
-        hub_next(read.inputs, derived),
+        next_step,
     )
 
 
@@ -632,20 +642,22 @@ def with_attention(connection: Connection, tasks: list[dict[str, Any]]) -> list[
 
 
 def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
-    """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` only for a quota reason) with what
+    """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` for a quota reason, null when its time
+    is unknown, and for every other record that stores a time, also one of a reason added later) with what
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of that
     is stored, so a record written by an older release reads with the same values. What the hub does next (`hub_next`,
     ADR-4783) is stored; an open task whose record an older release wrote says `unknown` until it is derived again."""
     (owner,) = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
-    if found["reason"] not in QUOTA_REASONS:
+    if found["wait_until"] is None and found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
-    if found["hub_next"] is None and (found["category"], found["reason"]) != (DONE, CLOSED):
-        found["hub_next"] = HUB_UNKNOWN
+    closed = (found["category"], found["reason"]) == (DONE, CLOSED)  # also one an older release closed
+    step = None if closed else found["hub_next"] or HUB_UNKNOWN
     return {
         **found,
-        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),
+        "hub_next": step,
+        **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"], hub_next=step),
     }
 
 

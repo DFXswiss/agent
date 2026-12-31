@@ -44,6 +44,11 @@ A running task with a session, the main one or a subagent, that is `resuming` si
 newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
+
+A task none of this is found of is `task_running` only while the hub's attention record says that an agent works on it
+(`hub_next` `works`, ADR-4783); one that stands still is named by what the hub does next with it (`STANDS`), as the task
+page and `task show` say it, and is not healthy: `task_continues`, `task_needs_person`, `task_merges`,
+`task_watches_pull`, `task_rests` or `task_unknown`.
 """
 
 from __future__ import annotations
@@ -227,6 +232,28 @@ REASONS |= {
         " twice."
     ),
 }
+REASONS |= {
+    "task_continues": "No agent works on the task now; it goes on by itself. `task show` names the reason and the time.",
+    "task_needs_person": "No agent works on the task; a person has the next step. `task show` names the reason.",
+    "task_merges": "No agent works on the task; the hub merges its pull request by itself.",
+    "task_watches_pull": (
+        "No agent works on the task; the hub follows its open pull request. `task show` names what the pull request"
+        " lacks. Write to the task to have an agent go on with it."
+    ),
+    "task_rests": "No agent works on the task, and the hub starts none by itself. Write to the task to continue it.",
+    "task_unknown": "The hub does not know whether an agent works on the task. Check again in a minute.",
+}
+STANDS: dict[str, str] = {
+    "continues": "task_continues",
+    "person": "task_needs_person",
+    "merges": "task_merges",
+    "watches_pull": "task_watches_pull",
+    "nothing": "task_rests",
+    "unknown": "task_unknown",
+}
+"""What the hub does next with a task that stands still (`hub_next` of its attention record, ADR-4783) as the reason of
+the finding: the task page, `task show` and diagnose say the same from that one record. `works` is `task_running`, as
+is a task whose hub sends no next step."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
@@ -492,9 +519,19 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
     return False
 
 
+def hub_next(answer: dict[str, Any]) -> object:
+    """What the hub does next with the task, as its attention record in the task answer stores it (ADR-4783); None
+    without a record of this task and from an older hub."""
+    record, row = answer.get("attention"), answer.get("task")
+    if isinstance(record, dict) and isinstance(row, dict) and record.get("task_id") == row.get("task_id"):
+        return record.get("hub_next")
+    return None
+
+
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
-    """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+    """The finding of a task that neither waits for a place nor ended: a start that does not finish, a prompt that does
+    not arrive, a resume that does not finish, else what the hub's record says of a task that stands still (`STANDS`),
+    else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -503,7 +540,7 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
-    return finding("task", "task_running")
+    return finding("task", STANDS.get(str(hub_next(answer)), "task_running"))
 
 
 def _task(account: Account, task: str) -> dict[str, str]:

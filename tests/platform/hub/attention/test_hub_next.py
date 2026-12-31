@@ -1,5 +1,5 @@
 """What the hub does next with a task (ADR-4783), as a pure function of the facts and the state word: every record of
-every category has one, also a reason a later release adds."""
+every category has one, also a reason a later release adds; and the state word the clients show follows it."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from agent_hub.attention.derive import (
     Attention,
     Inputs,
     hub_next,
+    served,
 )
 
 MAIN = UUID("0190f000-0000-7000-8000-0000000000a1")
@@ -45,12 +46,14 @@ def _next(record: Attention, task_state: str = "idle", *, pull_open: bool = Fals
         (Attention("blocked", "device_unreachable"), "scheduling", False, "continues"),
         # a person decides first, whatever else is known
         (Attention("needs_decision", "device_missing"), "scheduling", False, "person"),
-        (Attention("needs_decision", "quota_choice", wait_until=AT), "idle", True, "person"),
         (Attention("needs_decision", "merge"), "idle", True, "person"),
+        # the owner may choose DFX access, and without a choice the task goes on when the quota is back
+        (Attention("needs_decision", "quota_choice", wait_until=AT), "idle", True, "continues"),
+        # a stuck task needs somebody; its open pull request does not hide that
         (Attention("blocked", "session_failed"), "failed", False, "person"),
-        (Attention("blocked", "session_failed"), "failed", True, "watches_pull"),
-        (Attention("blocked", "model_refused"), "idle", False, "nothing"),
-        (Attention("blocked", "model_refused"), "idle", True, "watches_pull"),
+        (Attention("blocked", "session_failed"), "failed", True, "person"),
+        (Attention("blocked", "model_refused"), "idle", False, "person"),
+        (Attention("blocked", "model_refused"), "idle", True, "person"),
         (Attention("done", "pull_checks_red"), "idle", True, "watches_pull"),
         (Attention("done", "pull_hub_merge"), "idle", True, "merges"),
         (Attention("done", "idle"), "idle", False, "nothing"),
@@ -60,6 +63,30 @@ def _next(record: Attention, task_state: str = "idle", *, pull_open: bool = Fals
 )
 def test_the_next_step_of_the_hub(record: Attention, task_state: str, pull_open: bool, expected: str | None) -> None:
     assert _next(record, task_state, pull_open=pull_open) == expected
+
+
+@pytest.mark.parametrize("reason", ["github_wait", "model_retry"])
+def test_a_wait_beside_a_running_turn_is_work_and_after_it_a_wait(reason: str) -> None:
+    record = Attention("working", reason, wait_until=AT)
+    for main, subagent, step, word in (
+        (True, False, "works", "working"),
+        (False, True, "works", "working"),
+        (False, False, "continues", "paused"),
+    ):
+        inputs = Inputs("working", None, main_id=MAIN, main_working=main, subagent_working=subagent)
+        assert hub_next(inputs, record) == step
+        shown = served("working", reason, owner=MAIN, ref_id=None, hub_next=step)
+        assert (shown["agent_state"], shown["since_kind"]) == (word, word)
+
+
+def test_the_next_step_changes_no_word_outside_a_wait() -> None:
+    for category, (_order, reasons) in CATEGORIES.items():
+        for reason in reasons:
+            if reason in ("github_wait", "model_retry"):
+                continue
+            plain = served(category, reason, owner=MAIN, ref_id=None)
+            record = _next(Attention(category, reason))
+            assert served(category, reason, owner=MAIN, ref_id=None, hub_next=record) == plain, (category, reason)
 
 
 def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> None:

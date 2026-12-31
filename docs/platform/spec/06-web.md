@@ -1733,7 +1733,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `working`
     - English: Agent is working
     - Deutsch: Agent arbeitet
-    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, `working/github_wait`
+    - When (the hub's record): `working/working`, `working/operation`, `working/subagents`, and `working/github_wait` or `working/model_retry` while a turn of the task runs meanwhile (`hub_next` `works`, ADR-4783)
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -1768,6 +1768,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
     - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
     - When (the hub's record): also `working/model_retry`, a turn a model refusal ended that the platform continues by itself at its time; nothing runs until then (P1 of 2026-12-22).
+    - When (the hub's record): also `working/github_wait` while nothing of the task works (`hub_next` `continues`, ADR-4783); its "since" is the beginning of the wait.
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen

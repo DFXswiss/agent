@@ -3,6 +3,7 @@ minutes, with whether the record names a reason; the next step of the hub is sto
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
 
@@ -10,10 +11,12 @@ import psycopg
 import pytest
 
 from agent_hub.attention import jobs, standstill
+from agent_hub.attention.derive import UNNAMED_REASONS
 from agent_hub.audit import chain
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
+from tests.platform.hub.attention.test_pulls import Pulls
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -92,6 +95,85 @@ def test_a_prompt_nobody_took_is_open_work(situation: Situation) -> None:
     situation.hub.clock.advance(61)
     assert _run(situation) == 1
     assert _details(situation)[0]["open"] == "prompt"
+
+
+def test_a_prompt_sent_during_a_turn_and_never_taken_is_open_work_and_a_withdrawn_one_is_not(
+    situation: Situation,
+) -> None:
+    task, session = situation.working()
+    situation.hub.clock.advance(5)
+    situation.prompt(task)
+    situation.step(session, "idle")
+    [(event,)] = situation.desk.rows(
+        "SELECT id FROM hub.event WHERE task_id = %s AND kind = 'prompt' ORDER BY received_at DESC LIMIT 1", task
+    )
+    now = situation.hub.clock()
+    withdraw = (
+        "INSERT INTO hub.prompt_withdrawal (event_id, task_id, requested_by, requested_at, withdrawn_at)"
+        " VALUES (%s, %s, %s, %s, %s)"
+    )
+    situation.desk.execute(withdraw, event, task, situation.scene.writer.id, now, now)
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 0
+    situation.desk.execute("DELETE FROM hub.prompt_withdrawal WHERE event_id = %s", event)
+    assert _run(situation) == 1
+    assert _details(situation)[0]["open"] == "prompt"
+
+
+def test_an_open_pull_request_is_open_work_and_an_ended_one_is_not(situation: Situation) -> None:
+    pulls = Pulls(situation)
+    pulls.link(1, state="open")
+    situation.refresh(pulls.task)
+    ended = Pulls(situation)
+    ended.links = 10
+    ended.link(2, state="closed")
+    situation.refresh(ended.task)
+    assert situation.kind(ended.task) == ("done", "idle")
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    [detail] = _details(situation)
+    assert detail["open"] == "pull"
+    assert detail["reason"].startswith("pull_")
+    assert detail["named"] is (detail["reason"] not in UNNAMED_REASONS)
+
+
+def test_a_wait_with_a_time_is_counted_as_named_and_a_question_of_a_working_task_is_not_counted(
+    situation: Situation,
+) -> None:
+    task, session = situation.working()
+    situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", task)
+    until = situation.hub.clock() + timedelta(hours=1)
+    situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
+    situation.step(session, "idle")
+    assert _stored(situation, task) == "continues"
+    asks = situation.insert_task(situation.desk.wg, situation.scene.writer.id, state="working")
+    situation.desk.execute("UPDATE hub.task SET open_todos = 1 WHERE id = %s", asks)
+    situation.refresh(asks)
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET category = 'needs_decision', reason = 'assigned', hub_next = 'person'"
+        " WHERE task_id = %s",
+        asks,
+    )
+    situation.hub.clock.advance(601)
+    assert _run(situation) == 1
+    assert _details(situation) == [{"reason": "github_wait", "named": True, "open": "todo", "stood_s": 601}]
+
+
+def test_a_next_step_that_contradicts_its_category_is_derived_again(situation: Situation) -> None:
+    """A hub of the release before changes the category of a record and leaves its `hub_next` (rolling start)."""
+    task = _resting(situation)
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = 'works' WHERE task_id = %s", task)
+    assert _run(situation) == 0
+    assert _stored(situation, task) == "nothing"
+
+
+def test_two_passes_side_by_side_count_a_standstill_once(situation: Situation) -> None:
+    _resting(situation, todos=1)
+    situation.hub.clock.advance(601)
+    with ThreadPoolExecutor(2) as pool:
+        counted = list(pool.map(lambda _pass: _run(situation), range(2)))
+    assert sum(counted) + _run(situation) == 1  # a pass that met the lock leaves the count to the next one
+    assert len(_details(situation)) == 1
 
 
 def test_a_record_of_an_older_release_says_unknown_until_the_job_derives_it(

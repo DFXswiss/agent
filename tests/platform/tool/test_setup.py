@@ -953,6 +953,36 @@ def test_diagnose_task(tool: Tool, hub: HubFake, account: User, task: dict[str, 
     assert "<script>" not in json.dumps(findings)
 
 
+@pytest.mark.parametrize(
+    ("hub_next", "reason"),
+    [
+        ("works", "task_running"),
+        (None, "task_running"),  # an older hub names no next step
+        ("continues", "task_continues"),
+        ("person", "task_needs_person"),
+        ("merges", "task_merges"),
+        ("watches_pull", "task_watches_pull"),
+        ("nothing", "task_rests"),
+        ("unknown", "task_unknown"),
+    ],
+)
+def test_diagnose_says_of_a_standing_task_what_its_record_says(
+    tool: Tool, hub: HubFake, account: User, hub_next: str | None, reason: str
+) -> None:
+    """ADR-4783: diagnose, the task page and `task show` answer from the one stored `hub_next`."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    record = {"task_id": task_id, "category": "done", "reason": "idle", "hub_next": hub_next}
+    hub.tasks[task_id] = {"task": {"task_id": task_id, "state": "idle"}, "attention": record}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    if reason != "task_running":
+        assert document["healthy"] is False
+    # the record of another task says nothing about this one
+    hub.tasks[task_id]["attention"] = {**record, "task_id": "01a1ee56-5e00-7242-9e24-f87629ad2978"}
+    assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == "task_running"
+
+
 def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user(private_org=False)
     pair_user(tool, hub, user)

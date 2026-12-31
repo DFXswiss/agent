@@ -415,12 +415,13 @@ AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
     }
 )
 """The one state word of a task (06-web.md section 4.0, "One state per card"): category → reason → state, `""` every
-other reason of the category. The words are `working` (an agent works, also while an action of it runs or waits for
-the GitHub quota, or its helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
+other reason of the category. The words are `working` (an agent works, also while an action of it runs or its
+helpers work), `result` (the agent ended its turn), `question` (a person must answer, approve
 or decide), `merge` (its pull requests are finished and wait for a person's merge), `pull` (a pull request of it lacks
 something else, which the clients name by the reason), `assigned` (it waits for its person), `starting` (it waits for a
-computer or starts), `failed` (stuck), `paused` (it waits for model quota, the platform continues a turn a model refusal
-ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent on it).
+computer or starts), `failed` (stuck), `paused` (it waits for model quota or for GitHub's quota, the platform continues a
+turn a model refusal ended at a known time, or the urgency rule holds it), `closed` and `none` (nobody started an agent
+on it).
 Every record of the hub derives the task's state at its write, so the word needs no other input."""
 SINCE_KINDS: Mapping[str, str] = MappingProxyType(
     {
@@ -487,9 +488,9 @@ HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN = "merges", "watches_pull", "n
 HUB_NEXT = (HUB_WORKS, HUB_CONTINUES, HUB_PERSON, HUB_MERGES, HUB_WATCHES, HUB_NOTHING, HUB_UNKNOWN)
 """What the hub does next with an open task (ADR-4783, `hub_next`): `works` (an agent works, nothing stands still),
 `continues` (the task goes on by itself, at `wait_until` where the record names it), `person` (a person has the next
-step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the task's open pull request),
-`nothing` (the hub starts nothing by itself) and `unknown` (never stored: a record not derived since the column
-exists)."""
+step), `merges` (the hub merges the pull request), `watches_pull` (the hub follows the resting task's open pull
+request), `nothing` (the hub starts nothing by itself) and `unknown` (nobody knows; also a record not derived since the
+column exists, for which nothing is stored)."""
 UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread"})
 """The reasons that say that a task rests but not why (ADR-4783): with open work such a record is a standstill without a
 named reason. A reason a later release adds counts as named unless it stands here."""
@@ -521,11 +522,23 @@ def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID
     return ref_id if reason == ASSIGNED[1] else owner
 
 
-def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None) -> dict[str, Any]:
+def shown_state(category: str, reason: str, hub_next: str | None) -> str:
+    """The state word the clients show: `agent_state`, except that a wait inside `working` reads as a wait only while
+    nothing works, which the stored next step says (ADR-4783): an operation waits for GitHub's quota while a turn runs,
+    or after it."""
+    word = agent_state(category, reason)
+    if category == WORKING and word in ("working", "paused"):
+        return {HUB_WORKS: "working", HUB_CONTINUES: "paused"}.get(hub_next or "", word)
+    return word
+
+
+def served(
+    category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None, hub_next: str | None = None
+) -> dict[str, Any]:
     """What the clients show of a record (module docstring), in the form of the `attention_row`: the state word and
     its "since" kind, the overview and the situation of an open task, the task state of the design DFX Work, the next
     step and the person it waits for."""
-    state = agent_state(category, reason)
+    state = shown_state(category, reason, hub_next)
     person = waits_for(owner, reason, ref_id)
     return {
         "agent_state": state,
@@ -655,7 +668,8 @@ class Inputs:
     """The task's newest row of the hub's supervision that is not `delivered` is `escalated` under the newest input of
     a person (ADR-1490, rule 6)."""
     pull_open: bool = False
-    """The task opened a pull request that is neither merged nor closed, whatever the task's state (`hub_next`)."""
+    """The task opened a pull request that is neither merged nor closed (`hub_next`); of an idle task not one the hub
+    already knows as merged or closed although its link has no outcome yet."""
 
 
 @dataclass(frozen=True)
@@ -851,19 +865,30 @@ def derive(inputs: Inputs) -> Attention:
 
 def hub_next(inputs: Inputs, record: Attention) -> str | None:
     """What the hub does next with the task of the derived `record` (`HUB_NEXT`), None for a closed task. It follows
-    the facts and the state word, never a list of reasons, so a reason a later release adds has a next step too."""
+    the facts, the category and the state word, never a list of reasons, so a reason a later release adds has a next
+    step too."""
     word = agent_state(record.category, record.reason)
     if word == "closed":
         return None
-    if record.category == NEEDS_DECISION:
+    if word == "unknown":  # the word of a release that names a task whose device is silent: nobody knows
+        return HUB_UNKNOWN
+    # the task that waits for model quota goes on by itself, also while its owner may choose DFX access before that
+    if record.category == NEEDS_DECISION and record.reason != QUOTA_CHOICE[1]:
         return HUB_PERSON
-    placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
-    if record.wait_until is not None or word in ("paused", "starting") or placed_later:
-        return HUB_CONTINUES
-    if word == "working":
+    waiting = record.wait_until is not None or word == "paused"
+    turn = inputs.main_working or inputs.subagent_working  # an agent works while something else of the task waits
+    if record.category == WORKING and word != "starting" and (turn or not waiting):
         return HUB_WORKS
+    placed_later = inputs.task_state in ("scheduling", "starting")  # the scheduler tries again by itself
+    if record.category not in (BLOCKED, DONE) or waiting or placed_later:
+        return HUB_CONTINUES
+    return _at_rest(inputs, record)
+
+
+def _at_rest(inputs: Inputs, record: Attention) -> str:
+    """`hub_next` of a task that stands still and does not go on by itself."""
+    if record.category == BLOCKED:
+        return HUB_PERSON  # it is stuck: whether a guard of its pull request wakes it depends on the repository
     if record.reason == "pull_hub_merge":
         return HUB_MERGES
-    if inputs.pull_open:
-        return HUB_WATCHES
-    return HUB_NOTHING if next_action(record.category, record.reason) is None else HUB_PERSON
+    return HUB_WATCHES if inputs.pull_open else HUB_NOTHING

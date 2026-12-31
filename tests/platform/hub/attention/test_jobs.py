@@ -102,6 +102,36 @@ def test_recheck_ends_a_timed_wait_whose_time_passed(
     assert jobs.recheck(context) == 0
 
 
+def test_a_wait_without_a_turn_begins_its_own_since_and_ends_it(situation: Situation) -> None:
+    """ADR-4783, KONZEPT E-106: `since` of a wait is the beginning of the wait, not of the work before it, and the work
+    after it is not counted from before it; beside a running turn the wait changes nothing."""
+    task, session = situation.working()
+    began = situation.record(task)
+    assert began is not None
+
+    def wait(minutes: int | None) -> tuple[object, int, str]:
+        situation.hub.clock.advance(60)
+        until = None if minutes is None else situation.hub.clock() + timedelta(minutes=minutes)
+        situation.desk.execute("UPDATE hub.session SET github_wait_until = %s WHERE id = %s", until, session)
+        situation.refresh(task)
+        record = situation.record(task)
+        assert record is not None
+        answer = situation.scene.writer.browser.get(f"/v1/tasks/{task}").json()["attention"]
+        return record.since, record.seq, answer["agent_state"]
+
+    assert wait(20) == (began.since, began.seq, "working")  # the turn runs while an operation waits
+    situation.step(session, "idle")
+    waits = situation.record(task)
+    assert waits is not None
+    assert (waits.kind, waits.since, waits.seq) == (("working", "github_wait"), situation.hub.clock(), began.seq)
+    assert wait(40) == (waits.since, began.seq, "paused")  # another time of the same wait
+    situation.step(session, "working")
+    again = situation.record(task)
+    assert again is not None
+    assert (again.since, again.seq) == (situation.hub.clock(), began.seq)
+    assert wait(None) == (again.since, began.seq, "working")
+
+
 def test_a_device_of_the_whole_organization_counts_as_assigned(situation: Situation) -> None:
     """KOR-41: a device given to the organization serves every workgroup; a waiting task does not need one."""
     wg, owner = situation.desk.wg, situation.scene.writer.id

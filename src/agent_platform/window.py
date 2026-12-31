@@ -79,7 +79,7 @@ from agent_platform import screenlink, sessions, tasks, terminal, weblinks, wind
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.devicereq import device_keys
-from agent_platform.diagnose import REASONS, chosen_access, resume_stuck, start_stuck, task_next
+from agent_platform.diagnose import REASONS, chosen_access, hub_next, resume_stuck, start_stuck, task_next
 from agent_platform.errors import PlatformError, unanswered
 from agent_platform.orgs import find_org
 from agent_runner.crypto.encoding import parse_time
@@ -967,7 +967,8 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
         return f"The session's start is stuck: {REASONS['session_start_stuck']}"
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
-    return STATES.get(str(state), WORKS)
+    waits = state in ("working", "idle") and hub_next(answer) == "continues"  # a wait is no work (KONZEPT E-106)
+    return REASONS["task_continues"] if waits else STATES.get(str(state), WORKS)
 
 
 def window_log(account: Account, local: Local, task: str, rounds: int | None = None) -> dict[str, Any]:

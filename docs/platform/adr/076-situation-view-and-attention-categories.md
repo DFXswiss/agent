@@ -41,7 +41,9 @@ Changed 2026-12-31 by rule [E-106](../KONZEPT.md#e-106): the category `working` 
 - Table `hub.task_attention` (one row per task, migration `0021_task_attention`): `category`, `reason`, `ref_kind` +
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
-  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle), `subagents_total`,
+  inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle; since
+  [ADR-4783](4783-a-task-says-why-it-stands-still.md) a wait in which nothing of the task works begins its own `since`,
+  and so does the work after it), `subagents_total`,
   `subagents_active` and `updated_at`.
   It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.

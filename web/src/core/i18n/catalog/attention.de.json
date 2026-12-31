@@ -188,7 +188,7 @@
   "next.person": "Als Nächstes: eine Person muss handeln",
   "next.merges": "Als Nächstes: der Hub merged den Pull Request",
   "next.watches_pull": "Als Nächstes: der Hub verfolgt den Pull Request weiter",
-  "next.nothing": "Als Nächstes: nichts, bis jemand der Aufgabe schreibt",
+  "next.nothing": "Als Nächstes: nichts, bis eine Nachricht die Aufgabe erreicht",
   "next.unknown": "Als Nächstes: unbekannt",
   "item.next": "Nächster Schritt",
   "item.since": "Seit {time}",

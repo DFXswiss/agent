@@ -1375,7 +1375,7 @@
               "type": "null"
             }
           ],
-          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); absent for every other reason and from an older hub"
+          "description": "KOR-50, ADR-081 section 5: the time a quota_wait or quota_choice record (and, FIX-02 amendment 2026-12-11, a model_retry record: the platform continues a turn a model rate limit, an overload or a server error ended) continues by itself; for a github_wait record (HOT-52: an operation waits for the GitHub account's quota) the time the operation is checked again, when it goes on by itself or is held again (ADR-1051 addendum of 2026-12-21) (null: unknown); every other record has it only where it stores a time (ADR-4783); absent from an older hub"
         },
         "agent_state": {
           "type": "string",
@@ -1392,7 +1392,7 @@
             "closed",
             "none"
           ],
-          "description": "contracts/changes/ATTENTION-STATE.md: the one state word of the task (06-web.md section 4.0), derived by the hub from category and reason (agent_hub.attention.derive.AGENT_STATES); the clients show it and compute none"
+          "description": "contracts/changes/ATTENTION-STATE.md: the one state word of the task (06-web.md section 4.0), derived by the hub from category and reason (agent_hub.attention.derive.AGENT_STATES) and, for a wait inside working, from the stored hub_next (ADR-4783: paused while nothing works); the clients show it and compute none"
         },
         "since_kind": {
           "type": "string",
@@ -1506,7 +1506,7 @@
               "type": "null"
             }
           ],
-          "description": "contracts/changes/ADR-4783.md: what the hub does next with the task (agent_hub.attention.derive.hub_next), stored with the record: works (an agent works), continues (it goes on by itself, at wait_until where the record names it), person (a person has the next step), merges (the hub merges its pull request), watches_pull (the hub follows its open pull request), nothing (the hub starts nothing by itself), unknown (not derived yet); null for a closed task; absent from an older hub"
+          "description": "contracts/changes/ADR-4783.md: what the hub does next with the task (agent_hub.attention.derive.hub_next), stored with the record: works (an agent works), continues (it goes on by itself, at wait_until where the record names it), person (a person has the next step), merges (the hub merges its pull request), watches_pull (the task rests and the hub follows its open pull request), nothing (the hub starts nothing by itself), unknown (not derived yet, or nobody knows); null for a closed task; absent from an older hub"
         },
         "waits_for": {
           "anyOf": [

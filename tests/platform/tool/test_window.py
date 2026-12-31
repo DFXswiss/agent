@@ -1361,6 +1361,14 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task waits for a decision of a person (github_connection); the browser shows which."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "operation_refused"},
          "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
+        # a wait in which nothing works is no work, and one beside a running turn is (ADR-4783)
+        ({"state": "working"},
+         {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "continues"},
+         "No agent works on the task now; it goes on by itself."),
+        ({"state": "idle"}, {"task_id": task, "category": "working", "reason": "model_retry", "hub_next": "continues"},
+         "No agent works on the task now; it goes on by itself."),
+        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "works"},
+         "The session works."),
         # the record of another task, and a record that needs nobody, say nothing of their own
         ({"state": "idle"}, {"task_id": uuid7(), "category": "needs_decision", "reason": "question"},
          "The session finished its turn and waits for the next prompt."),
