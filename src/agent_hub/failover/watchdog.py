@@ -383,7 +383,7 @@ def _heard_sql(session: str, device: str) -> str:
     return (
         f"(SELECT jsonb_build_array(COALESCE(p.reported_states -> {session},"
         f" p.reported_states -> '{BEFORE}' -> {session}), p.worked_at -> {session},"
-        f" extract(epoch FROM p.connected_at), {last_frame('p.')},"
+        f" (p.reported_states -> {session}) IS NULL, {last_frame('p.')},"
         f" CASE WHEN p.reported_states ? '{UNSTEADY}' THEN p.reported_states -> '{BACK}'"
         " ELSE to_jsonb(extract(epoch FROM p.connected_at)) END,"
         f" p.reported_states -> '{UNSTEADY}') FROM hub.device_presence p"
@@ -422,7 +422,9 @@ class Heard:
         device's contact became unsteady, so it hides a session it lost no longer than late reports do."""
         if found is None:
             return cls()
-        said, worked, connected, frame, back, unsteady = found
+        # `before` by the key the word stands under, not by its time: a connect takes its time before the row's lock, so a
+        # frame of the connection before it may be stored with a later one
+        said, worked, before, frame, back, unsteady = found
         at = now.timestamp()
         quiet = frame is None or frame <= at - SILENT_SECONDS
         judged_at = frame if quiet and frame is not None and frame > at - HELD_SECONDS else at
@@ -432,7 +434,7 @@ class Heard:
         bounded = unsteady is None or unsteady > at - HELD_SECONDS
         return cls(
             named,
-            named is not None and named_at < connected,
+            named is not None and before,
             None if worked is None else datetime.fromtimestamp(worked, UTC),
             None if back is None or not bounded else datetime.fromtimestamp(back, UTC),
             quiet and bounded,
@@ -456,7 +458,7 @@ class Heard:
 
 def heard(connection: Connection, device_id: UUID, session_id: UUID, now: datetime) -> Heard:
     """What the heartbeats of the device's connection say of the session."""
-    found = connection.execute(HEARD_SQL, (*[str(session_id)] * 3, device_id)).fetchone()
+    found = connection.execute(HEARD_SQL, (*[str(session_id)] * 4, device_id)).fetchone()
     return Heard.of(None if found is None else found[0], now)
 
 

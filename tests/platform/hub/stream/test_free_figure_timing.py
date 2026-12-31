@@ -95,6 +95,8 @@ BOUNDED = frozenset(
         "watchdog.ENDED_SQL",
         "watchdog.judged (waiting session)",
         "watchdog._locked",
+        "watchdog._locked (after a reconnect)",
+        "watchdog.judged (after a reconnect)",
         "diskroom.reservations (one device)",
         "GET /v1/orgs/{org}/devices",
         "GET /v1/workgroups/{wg}",
@@ -291,16 +293,18 @@ def _beat(connection: Any, device: UUID, now: datetime, states: dict[str, str]) 
     assert beat.current
 
 
-def _reconnect(desk: Desk, figures: dict[str, list[float]]) -> None:
+def _reconnect(desk: Desk, task: str, session: str, figures: dict[str, list[float]]) -> None:
     """A connect of a device whose columns are full, with as many words from before its last connect (Review 2 of
-    #4663), and the first heartbeat after it, which reads twice `presence.KEPT_SESSIONS` of them."""
-    device, window = UUID(desk.scene.device.id), desk.hub.config.device_online_seconds
+    #4663), the first heartbeat after it, which reads twice `presence.KEPT_SESSIONS` of them, and what the watchdog
+    reads of the waiting `session` then, which each last frame before a connect names."""
+    own, device, window = UUID(session), UUID(desk.scene.device.id), desk.hub.config.device_online_seconds
     connects, beats = list[float](), list[float]()
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
         for turn in range(TRIES + 1):
             for frame in range(presence.KEPT_SESSIONS // NAMED_SESSIONS):
-                now, states = desk.hub.clock.advance(1), {str(new_id()): "working" for _ in range(NAMED_SESSIONS)}
+                now, states = desk.hub.clock.advance(1), {str(new_id()): "working" for _ in range(NAMED_SESSIONS - 1)}
+                states[session if frame else str(new_id())] = "idle"
                 started = time.perf_counter()
                 _beat(connection, device, now, states)
                 if turn and not frame:
@@ -317,7 +321,20 @@ def _reconnect(desk: Desk, figures: dict[str, list[float]]) -> None:
             " WHERE device_id = %s",
             (presence.BEFORE, device),
         ).fetchall()
-        assert before == 2 * presence.KEPT_SESSIONS
+        assert before == 2 * presence.KEPT_SESSIONS - 1  # the session itself was named before both connects
+        now = desk.hub.clock()
+
+        def locked() -> None:
+            with connection.transaction():
+                found = watchdog._locked(connection, UUID(task), own, now)
+            assert found is not None
+            assert found[1].heard is not None
+            assert found[1].heard.before
+
+        figures["watchdog._locked (after a reconnect)"] = _slowest(locked)
+        figures["watchdog.judged (after a reconnect)"] = _slowest(
+            lambda: watchdog.judged(connection, own, device, "idle", now, now=now)
+        )
     figures["presence.connect (full columns)"] = connects
     figures["presence.heartbeat (after a reconnect)"] = beats
 
@@ -379,7 +396,7 @@ def test_the_free_figure_answers_within_100_ms_at_production_volume(
     browser = scene.writer.browser
     if not BASE:
         _watchdog(desk, owner, task, session, figures)
-        _reconnect(desk, figures)
+        _reconnect(desk, task, session, figures)
         _first_trim(desk, owner, figures)
         built(browser)  # the stored answer of the fleet (`agent_hub.platform.fleet_store`)
     stack = hub.app.middleware_stack

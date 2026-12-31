@@ -533,6 +533,19 @@ def test_a_reconnect_does_not_judge_a_session_by_a_word_from_before_it(hub: HubH
     assert not _works(hub, device, session)
 
 
+def test_a_word_of_the_connection_before_is_known_by_its_key_and_not_by_its_time(hub: HubHarness, scene: Scene) -> None:
+    """Review 1 of #4663: a connect takes its time before the row's lock, so a frame of the connection before it may be
+    stored with a later time. Its `idle` counted as a word of the present connection and ended a session at work."""
+    device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-00000000000f")
+    connected, _ = _connect(hub, device, ONE)
+    beat = {"instance": ONE, "connected_at": connected, "capacity": CAPACITY}
+    later = hub.clock() + timedelta(seconds=2)
+    assert _do(hub, presence.heartbeat, device, now=later, states={str(session): "idle"}, **beat).current
+    connected, _ = _connect(hub, device, TWO)
+    assert connected < later
+    assert _works(hub, device, session, 3)
+
+
 def test_the_word_of_a_frame_expires_between_two_heartbeats(hub: HubHarness, scene: Scene) -> None:
     """Review 2 of #4645: only a heartbeat drops old words from the row, so one read later still counted."""
     device, session = UUID(scene.device.id), UUID("01a20000-0000-7000-8000-000000000009")
