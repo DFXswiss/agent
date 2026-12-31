@@ -1120,6 +1120,7 @@ A window of 1280 px has that room beside a short organization name while the bar
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 A second click on the button closes it too, and so does a press or a focus outside of it; the menu of the organization switcher closes in the same way, so one of the two is open at a time.
+The end of the loading of the page leaves an open menu and the focus in it alone.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
 On other pages the charts keep a range switch of their own.
@@ -7670,6 +7671,7 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   Where the bar is too narrow for it, its parts give up width in this order: from `lg` the search, from 256 px down to 160 px; then the page's control, which takes its smaller form;
   then the name in the switch and, from `sm` and below `lg`, the words of the credit, each down to 44 px.
   The bar never wraps, and its parts never overlap.
+  The place lies above the page and the bottom bar, over which its menu opens, and below every dialog.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).

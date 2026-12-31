@@ -106,6 +106,15 @@ test.describe('with the switch on', () => {
       expect(await headerProblems(page), language).toEqual([]);
       expect(await horizontalOverflow(page), language).toBeNull();
     }
+    // the backdrop of a dialog opened from the switcher covers the period too: a click there does not reach it
+    await page.getByTestId('org-switcher.current').click();
+    await page.getByTestId('org-switcher.create.open').click();
+    await expect(page.getByTestId('org-switcher.create')).toBeVisible();
+    const reached = await page.getByTestId('home.period.24h').evaluate((range) => {
+      const box = range.getBoundingClientRect();
+      return range.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+    });
+    expect(reached).toBe(false);
   });
 
   test('beside the credit the period has the form its balance leaves room for, and the bar one line', async ({
@@ -128,8 +137,11 @@ test.describe('with the switch on', () => {
       await navigateInApp(page, '/settings/preferences');
       await page.getByTestId('settings.language.select').selectOption(language);
       await expect(page.locator('html')).toHaveAttribute('lang', language);
-      // loaded anew, so the header reads this balance
+      // the hub has the language before the page is left: the load below reads it from there
+      await expect(page.getByTestId('settings.language.saved')).toBeVisible();
+      // loaded anew, so the header reads this balance; the load locks the identity, so the user signs in again
       await page.goto(`/o/${user.org}`);
+      await page.getByTestId('login.submit').click();
       await expect(page.getByTestId('credit.badge')).toHaveText(words);
       for (const width of [1440, 1280, 1101, 820, 390, 360]) {
         await page.setViewportSize({ width, height: 800 });

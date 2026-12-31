@@ -71,6 +71,9 @@ function press(element: HTMLElement) {
   fireEvent.click(element);
 }
 
+/** The layer an element's class gives it (`z-40`, `z-[35]`); jsdom paints nothing. */
+const layer = (element: HTMLElement) => Number(/(?:^|\s)z-\[?(\d+)/.exec(element.className)![1]);
+
 const FORMS = [
   { form: 'Home', netFree: false, page: 'home.screen' },
   { form: 'the start page of net free', netFree: true, page: 'home.netfree' },
@@ -153,6 +156,39 @@ describe('the period of the start page in the header', () => {
     expect(periods()).toBeNull();
   });
 
+  it('lies below a dialog opened from the switcher and above the page and the bottom bar', async () => {
+    const { made, org } = await signedIn(true);
+    open(made, `/o/${org}`);
+    fireEvent.click(await screen.findByTestId('org-switcher.create.open'));
+    const backdrop = (await screen.findByTestId('org-switcher.create')).parentElement!;
+    const place = screen.getByTestId('shell.header.page');
+    // the dialog stands before the place in the document, so on the same layer the place would lie above it
+    expect(backdrop.compareDocumentPosition(place) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(layer(place)).toBeLessThan(layer(backdrop));
+    // the opened choices are inside the place and have its layer
+    expect(layer(place)).toBeGreaterThan(layer(await screen.findByTestId('shell.bottom')));
+    expect(place).toContainElement(screen.getByTestId('home.period.compact'));
+  });
+
+  it.each(FORMS)('keeps an open menu and the focus when $form ends its loading', async ({ netFree, page }) => {
+    const { made, org } = await signedIn(netFree);
+    open(made, `/o/${org}`);
+    await screen.findByTestId(page);
+    // as while another organization loads: its verified log is not there yet
+    const { store } = made.app;
+    const { byId } = store.getState().orgs;
+    const show = (entries: typeof byId) => act(() => store.update('orgs', (orgs) => ({ ...orgs, byId: entries })));
+    show({ ...byId, [org]: { ...byId[org]!, log: null } });
+    expect(screen.queryByTestId('home.org-card')).toBeNull();
+    fireEvent.click(screen.getByTestId('home.period.open'));
+    const menu = screen.getByTestId('home.period.menu');
+    expect(screen.getByTestId('home.period.menu.24h')).toHaveFocus();
+    show(byId);
+    expect(screen.getByTestId('home.org-card')).toBeInTheDocument();
+    expect(screen.getByTestId('home.period.menu')).toBe(menu);
+    expect(screen.getByTestId('home.period.menu.24h')).toHaveFocus();
+  });
+
   // that the charts follow the period is tested with their figures in `../start-net-free.test.tsx`
   it.each(FORMS)('sets the address of $form, and a reload keeps it', async ({ netFree, page }) => {
     const { made, org } = await signedIn(netFree);
@@ -226,6 +262,8 @@ describe('the compact form of the period', () => {
     expect(button()).toHaveAttribute('aria-expanded', 'true');
     expect(menu()).toHaveAttribute('id', button().getAttribute('aria-controls'));
     const group = within(menu()!).getByRole('radiogroup', { name: 'Zeitraum' });
+    // a radio group is none of the popups `aria-haspopup` can name
+    expect(button()).not.toHaveAttribute('aria-haspopup');
     expect(group).toHaveClass('flex-col');
     // side by side the ranges stand closer where the place is just wide enough, never below a touch target
     expect(screen.getByTestId('home.period.30d')).toHaveClass(

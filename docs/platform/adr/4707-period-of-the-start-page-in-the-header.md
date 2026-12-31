@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-31), a decision of that day.
 It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (where the one period of the page stands), and with it the texts of [ADR-1189](1189-start-page-net-free.md) and [ADR-796](796-calm-pages.md) that name that place.
+Amended on 2026-12-31 ([#4760](https://github.com/DFXswiss/agent/pull/4760)): the layer of the place (decision 2), what the button announces (decision 3) and what the end of the loading leaves alone (decision 5).
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61), [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
@@ -28,6 +29,7 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
    The header knows no page, and the control goes with the page that rendered it.
    Empty, the place takes no room.
    It holds the one control that sets the whole page, no navigation ([ADR-765](765-header-without-navigation.md)) and no second one.
+   Its layer lies above the page and the bottom bar, because its menu opens over them, and below every dialog, whose backdrop covers the control too.
 3. **The available width picks the form.**
    The place takes the width the switcher and the header items leave and is a size container.
    From 24rem of it the period is the segmented control, below one button with the chosen range that opens the same ranges one below the other.
@@ -36,6 +38,9 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
    The ranges of the segmented control stand in one row and never wrap.
    The menu of the button and the one of the organization switcher close on a press or a focus outside of them (`web/src/ui/hooks/useLeave.ts`), so one of the two is open at a time and neither knows the other.
    A second click on the button closes its menu, also in a browser that gives a clicked button no focus.
+   The button has `aria-expanded` and `aria-controls` and no `aria-haspopup`.
+   What it opens is a radio group, and `aria-haspopup` can name only a menu, a list box, a tree, a grid or a dialog, so every value would announce a wrong popup.
+   The radio group stays, because both forms are the same choice with the same keys.
 4. **The bar never wraps, nothing in it overlaps, and its parts give up width in a fixed order.**
    On a page with such a control, first the search of the header, from the breakpoint `lg` (1101 px): from 256 px down to 160 px.
    So a window of 1280 px without a credit in the bar shows the segmented control beside a short organization name ("DFX") in every language.
@@ -49,6 +54,7 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
 5. **Everything else of the period stays.**
    The ranges, the default of 24 hours, the address `?range=` and what follows the period are those of ADR-3861.
    No request is added or changed.
+   The filter is the same element while the page loads and after it, so an open menu and the focus in it outlast the end of the loading.
 
 ## Alternatives
 

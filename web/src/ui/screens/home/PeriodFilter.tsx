@@ -35,7 +35,10 @@ interface Props {
 
 /** The compact form: the chosen range as a button in the look of the organization switcher, and its menu. The arrow
  *  keys choose, as in the segmented control; Enter, Space or a click on a range and Escape close it with the focus back
- *  on the button. A second click on the button closes it, and so does a press or a focus outside of it (`useLeave`). */
+ *  on the button. A second click on the button closes it, and so does a press or a focus outside of it (`useLeave`).
+ *  The button has no `aria-haspopup`: it opens a radio group, and the attribute knows only a menu, a list box, a tree,
+ *  a grid and a dialog, so each value would announce a wrong popup. `aria-expanded` and `aria-controls` say that it
+ *  opens something and what (ADR-4707 decision 3). */
 function PeriodMenu({ period, onPeriod }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
