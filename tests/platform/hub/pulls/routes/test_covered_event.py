@@ -293,7 +293,6 @@ def whole_deliveries(
 @pytest.mark.timeout(900)
 def test_the_webhook_route_as_whole_requests_at_volume_with_and_without_the_announcement(
     desk: Desk,
-    seed: CoveredSeed,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
     published: Stamped,
@@ -311,6 +310,7 @@ def test_the_webhook_route_as_whole_requests_at_volume_with_and_without_the_anno
     for kind in limits.PER_MINUTE:  # the route is measured, not the rate limit of one source
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     rows = at_volume(desk, owner, migrated_db)
+    seed = CoveredSeed(desk.hub.pool, desk.scene.org, desk.hub.clock())
     hook = {"id": uuid4(), "owner": "example-org", "secret": SECRET, "created_by": uuid4(), "kind": "owner"}
     seed.insert("github_hook", {**hook, "created_at": seed.now - timedelta(days=400)})
     position = "SELECT seq FROM hub.github_delivery_relay"
