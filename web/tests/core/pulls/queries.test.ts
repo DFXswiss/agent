@@ -5,17 +5,15 @@ import { applyFrame } from '../../../src/core/net/frames';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { loadQuery, type QueryRead } from '../../../src/core/pulls/links';
 import {
-  END_REREAD_MAX_MS,
-  END_REREAD_MS,
   LINK_SORTS,
   linkSearch,
   linkSort,
   queryKey,
   rereadQueries,
-  watchList,
+  rereadShown,
   watchQuery,
 } from '../../../src/core/pulls/queries';
-import type { Store } from '../../../src/core/store/store';
+import { createStore } from '../../../src/core/store/store';
 import { taskWorld } from '../tasks/world';
 import { sealedRow } from './rows';
 
@@ -102,15 +100,72 @@ describe('the query of a list of linked pull requests', () => {
 
 describe('the lists on the screen', () => {
   it('reads those of the workgroup again, and none that left the screen', async () => {
-    const store = {} as Store;
-    const [mine, other, gone] = [vi.fn(), vi.fn(), vi.fn()].map((read) => read.mockResolvedValue(undefined));
+    const store = createStore();
+    const reads = [vi.fn(), vi.fn(), vi.fn(), vi.fn()].map((read) => read.mockResolvedValue(undefined));
+    const [mine, other, gone, own] = reads;
     watchQuery(store, 'wg', mine!);
     watchQuery(store, 'other', other!);
     watchQuery(store, 'wg', gone!)();
+    watchQuery(store, 'wg', own!, true);
+    const counts = () => reads.map((read) => read.mock.calls.length);
+    // a change the page made itself: a list that took it over already is left out
     await rereadQueries(store, 'wg');
-    expect(mine).toHaveBeenCalledTimes(1);
-    expect(other).not.toHaveBeenCalled();
-    expect(gone).not.toHaveBeenCalled();
+    expect(counts()).toEqual([1, 0, 0, 0]);
+    // a change the hub told of is none the page made
+    await rereadShown(store, 'wg');
+    expect(counts()).toEqual([2, 0, 0, 1]);
+  });
+
+  it('reads them at each frame of the workgroup and each new connection, at once and what arrives meanwhile once', async () => {
+    const store = createStore();
+    const order: string[] = [];
+    const waiting: (() => void)[] = [];
+    const read = (name: string) => () => {
+      order.push(name);
+      return new Promise<void>((resolve) => waiting.push(resolve));
+    };
+    /** Lets the read that runs end, and what follows it begin. */
+    const next = async () => {
+      waiting.shift()!();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    };
+    const frame = (data: unknown) => applyFrame(store, 'pr_links', data, 0);
+    const changed = (wg = 'wg') => frame({ org_id: 'org', wg_id: wg });
+    const connect = () => store.update('connection', (now) => ({ ...now, round: now.round + 1 }));
+    const forget = [watchQuery(store, 'wg', read('list')), watchQuery(store, 'wg', read('beside'), true)];
+    // the first read begins with the frame itself, with no timer before it
+    changed();
+    expect(order).toEqual(['list']);
+    changed();
+    connect();
+    changed();
+    await next();
+    expect(order).toEqual(['list', 'beside']);
+    await next();
+    expect(order.splice(0)).toEqual(['list', 'beside', 'list']);
+    await next();
+    await next();
+    expect(order.splice(0)).toEqual(['beside']);
+    // a new connection alone
+    connect();
+    expect(order.splice(0)).toEqual(['list']);
+    await next();
+    await next();
+    expect(order.splice(0)).toEqual(['beside']);
+    // another workgroup, a frame of another form and a sign-out ask for nothing
+    changed('other');
+    for (const bad of [null, {}, { wg_id: 5 }]) frame(bad);
+    store.reset();
+    expect(order).toEqual([]);
+    // nor does anything once no list is on the screen, until one is again
+    forget.forEach((leave) => leave());
+    forget[0]!();
+    changed();
+    await rereadShown(store, 'wg');
+    expect(order).toEqual([]);
+    watchQuery(store, 'wg', read('later'));
+    changed();
+    expect(order).toEqual(['later']);
   });
 
   it('keeps the total of the hub as it answers it, also against the rows, and none where the hub stores none', async () => {
@@ -217,74 +272,8 @@ describe('the lists on the screen', () => {
     expect(t.client.of(route)).toHaveLength(1);
   });
 
-  it('reads the lists that hold a link again once after the last live end of it, one at a time', async () => {
-    const t = await taskWorld();
-    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [row], next_cursor: null, total: 1 }));
-    const search = linkSearch({ limit: 10 });
-    const key = queryKey(t.wg, search);
-    await loadQuery(t.context, t.org, t.wg, search);
-    const order: string[] = [];
-    const read = (name: string) => async () => {
-      order.push(`${name} begins`);
-      await Promise.resolve();
-      order.push(`${name} ends`);
-    };
-    const forget = [
-      watchList(t.store, t.wg, key, read('list')),
-      watchList(t.store, t.wg, 'not loaded', read('beside')),
-      watchList(t.store, 'own', key, read('own')),
-      watchList(t.store, 'else', 'not loaded', read('else')),
-    ];
-    const frame = (state: string, at: string) => {
-      const watch = { state, checked_at: at, current: true };
-      applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
-    };
-    vi.useFakeTimers();
-    try {
-      frame('clean', '2026-12-12T08:00:00.000Z'); // no end: nothing is read for it
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order).toEqual([]);
-      frame('closed', '2026-12-12T09:00:00.000Z');
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - 1);
-      frame('merged', '2026-12-12T10:00:00.000Z');
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - 1);
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      const each = ['list', 'beside', 'own'].flatMap((name) => [`${name} begins`, `${name} ends`]);
-      expect(order.splice(0)).toEqual(each);
-      // a list that left the screen is not read, and a sign-out asks for nothing
-      frame('closed', '2026-12-12T11:00:00.000Z');
-      forget[0]!();
-      forget[1]!();
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      // ends that keep arriving do not postpone the read without limit, and the last of them gets its own
-      const step = END_REREAD_MS - 2000;
-      const rounds = END_REREAD_MAX_MS / step;
-      for (let round = 0; round < rounds; round += 1) {
-        expect(order).toEqual([]);
-        frame(round % 2 === 0 ? 'merged' : 'closed', '2026-12-12T12:00:00.000Z');
-        await vi.advanceTimersByTimeAsync(round < rounds - 1 ? step : step - 1);
-      }
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS - step - 1);
-      expect(order).toEqual([]);
-      await vi.advanceTimersByTimeAsync(1);
-      expect(order.splice(0)).toEqual(['own begins', 'own ends']);
-      await vi.advanceTimersByTimeAsync(END_REREAD_MAX_MS);
-      expect(order).toEqual([]);
-      t.store.reset();
-      await vi.advanceTimersByTimeAsync(END_REREAD_MS);
-      expect(order).toEqual([]);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
   it('reads nothing for a store without a list on the screen', async () => {
-    await expect(rereadQueries({} as Store, 'wg')).resolves.toBeUndefined();
+    await expect(rereadQueries(createStore(), 'wg')).resolves.toBeUndefined();
+    await expect(rereadShown(createStore(), 'wg')).resolves.toBeUndefined();
   });
 });

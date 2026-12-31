@@ -101,8 +101,9 @@ export function storedOf(link: Pick<PullLink, 'state' | 'stateReason' | 'openedA
 const endOf = (read: PullState): PullOutcome | null =>
   read.merged ? 'merged' : read.state === 'closed' ? 'closed' : null;
 
-/** Whether an answered read says something else than the state the hub stored of the link (module comment). */
-function contradicts(read: PullState, ended: Ended | null, stored: Stored | null): boolean {
+/** Whether an answered read says something else than the state the hub stored of the link (module comment). The lists are
+ *  then read again (`status.ts`). */
+export function contradicts(read: PullState, ended: Ended | null, stored: Stored | null): boolean {
   if (ended !== null) return endOf(read) !== ended.outcome;
   return stored !== null && (stored.state === 'unknown' || endOf(read) !== null);
 }

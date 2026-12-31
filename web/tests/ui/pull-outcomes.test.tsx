@@ -116,5 +116,10 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
     expect(screen.getAllByTestId('attention.pull.state').map((word) => word.textContent)).toEqual(
       ['unknown', 'open', 'merged'].map((state) => EN.t(`pulls.state.${state}`)),
     );
+    // why the hub knows no state, on the line of that link alone
+    const reason = screen.getByTestId('attention.pull.unknown-reason');
+    expect(reason).toHaveAttribute('data-reason', 'not_core');
+    expect(reason).toHaveTextContent(EN.t('pulls.unknown.reason.not_core'));
+    expect(screen.getAllByTestId('attention.pull')[0]).toContainElement(reason);
   });
 });

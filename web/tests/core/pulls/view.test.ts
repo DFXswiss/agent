@@ -29,6 +29,8 @@ import {
   linkList,
   listKey,
   lastState,
+  listFailed,
+  listLoading,
   listPage,
   type PullLink,
   type PullStatus,
@@ -736,18 +738,14 @@ describe('slice pulls', () => {
         again();
         send(store, end);
         expect(shown(store)).toBe(end);
-        const first = store.getState().pulls.lastEnd;
-        expect(first).toEqual({ id });
-        // the same end sent again stays live and is no further end
+        // the same end sent again stays live
         send(store, end);
         expect(shown(store)).toBe(end);
-        expect(store.getState().pulls.lastEnd).toBe(first);
         // the hub's next row holds it open with that end beside it: opened again, also when the frame is sent once more
         load(store, STORED.open, { state: end, checkedAt: LATER, current: true });
         expect(shown(store)).toBe('open');
         send(store, end);
         expect(shown(store)).toBe('open');
-        expect(store.getState().pulls.lastEnd).toBe(first);
         // an end reported with the time of the last check is one as well, and a merge state after it takes it back
         again();
         send(store, end, LOADED);
@@ -756,6 +754,48 @@ describe('slice pulls', () => {
         expect(shown(store)).toBe('open');
       },
     );
+
+    it('keeps a frame for the lists that are being read, and lets the newer check of the two stand', () => {
+      const store = createStore();
+      const [reading, beside] = [listKey(WGID, null), listKey(WGID, 'other')];
+      const row = (checkedAt: string): PullLink => ({
+        ...link('a'),
+        ...STORED.open,
+        openedAt: LOADED,
+        watch: { state: 'clean', checkedAt, current: true },
+      });
+      const answer = (key: string, checkedAt: string) => listPage(store, key, [row(checkedAt)], null, true);
+      // no list is read: nothing is kept
+      send(store, 'merged');
+      expect(store.getState().pulls.arrived).toEqual({});
+      listLoading(store, reading);
+      listLoading(store, beside);
+      send(store, 'closed');
+      send(store, 'merged');
+      answer(beside, LOADED);
+      expect(shown(store)).toBe('merged');
+      // the other read still runs, and its older answer takes nothing back
+      answer(reading, LOADED);
+      expect(shown(store)).toBe('merged');
+      expect(store.getState().pulls.arrived).toEqual({});
+      // a check of the same time or a later one is no older
+      for (const at of [LATER, LAST]) {
+        listLoading(store, reading);
+        send(store, 'merged');
+        answer(reading, at);
+        expect(shown(store), at).toBe('open');
+      }
+      // a row without a check takes the frame, and a read that failed ends the keeping
+      listLoading(store, reading);
+      send(store, 'merged');
+      load(store, STORED.open);
+      expect(shown(store)).toBe('merged');
+      listLoading(store, reading);
+      send(store, 'merged');
+      expect(store.getState().pulls.arrived).toHaveProperty([id]);
+      listFailed(store, reading, 'unavailable');
+      expect(store.getState().pulls.arrived).toEqual({});
+    });
 
     it('keeps the code of a failed read beside a live end', () => {
       const store = createStore();

@@ -7,6 +7,7 @@ import '../i18n/lazy/pulls';
 import {
   type AutoFix,
   type AutoMerge,
+  caughtUp,
   type LinkList,
   type PullCounts,
   type PullLink,
@@ -64,11 +65,17 @@ export function listLoading(store: Store, key: string, keep = false): void {
 }
 
 export function listFailed(store: Store, key: string, code: string): void {
-  store.update('pulls', (state) => ({
-    ...state,
-    lists: { ...state.lists, [key]: { ...linkList(state, key), status: 'error', code } },
-  }));
+  store.update('pulls', (state) => {
+    const lists = { ...state.lists, [key]: { ...linkList(state, key), status: 'error' as const, code } };
+    return { ...state, lists, arrived: stillArrived(state, lists) };
+  });
 }
+
+const NO_FRAMES: PullsState['arrived'] = {};
+
+/** The frames kept for the lists that are being read: none once no read runs. */
+const stillArrived = (state: PullsState, lists: PullsState['lists']): PullsState['arrived'] =>
+  Object.values(lists).some((list) => list.status === 'loading') ? state.arrived : NO_FRAMES;
 
 /** The hub's figures of a workgroup's open list (its first page): `counts` and, while the hub has the feature
  *  `pulls_stale_by_person` on, `stalePeople` (PR-STALE-BY-PERSON). */
@@ -108,7 +115,8 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
- *  supersedes the device answer of its pull request (`supersede`). */
+ *  supersedes the device answer of its pull request (`supersede`), and one a frame told of while the page was read takes
+ *  that over (`caughtUp`). */
 export function listPage(
   store: Store,
   key: string,
@@ -120,9 +128,11 @@ export function listPage(
   store.update('pulls', (state) => {
     const links = { ...state.links };
     let status = state.status;
-    for (const item of items) {
-      status = supersede(status, links[idOf(item)], item);
-      links[idOf(item)] = item;
+    for (const row of items) {
+      const id = idOf(row);
+      const item = caughtUp(row, state.arrived[id]);
+      status = supersede(status, links[id], item);
+      links[id] = item;
     }
     const known = linkList(state, key);
     const before = first ? [] : known.ids;
@@ -136,15 +146,11 @@ export function listPage(
           total: known.total ?? null,
           openPeopleTotal: known.openPeopleTotal ?? null,
         };
-    return {
-      ...state,
-      links,
-      status,
-      lists: {
-        ...state.lists,
-        [key]: { ids, nextCursor, status: 'ready', code: null, ...figureFields(kept) },
-      },
+    const lists = {
+      ...state.lists,
+      [key]: { ids, nextCursor, status: 'ready' as const, code: null, ...figureFields(kept) },
     };
+    return { ...state, links, status, lists, arrived: stillArrived(state, lists) };
   });
 }
 

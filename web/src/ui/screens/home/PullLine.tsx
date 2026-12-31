@@ -19,7 +19,7 @@ import { formatNumber } from '../../../core/i18n';
 import { pullLabel } from '../../../core/pulls/address';
 import { fixConflicts } from '../../../core/pulls/fix';
 import { loadLinks } from '../../../core/pulls/links';
-import { watchList } from '../../../core/pulls/queries';
+import { watchQuery } from '../../../core/pulls/queries';
 import { canFix, endedOf, stateOf, storedOf } from '../../../core/pulls/view';
 import { linkList, listKey, type PullLink } from '../../../core/pulls/state';
 import type { PullUntold } from '../../../core/store/slices/pulls';
@@ -114,6 +114,15 @@ function PullEntry({ org, link, writer }: { readonly org: string; readonly link:
           {conflict !== null && ` · ${t(`pulls.conflict.${conflict}`)}`}
         </span>
       )}
+      {display.kind === 'unknown' && (
+        <span
+          className="min-w-0 text-gray-700 [overflow-wrap:anywhere]"
+          data-testid="attention.pull.unknown-reason"
+          data-reason={display.reason}
+        >
+          {t(`pulls.unknown.reason.${display.reason}`)}
+        </span>
+      )}
       <MergeObligation link={link} testId="attention.pull.obligation" />
       {link.untold !== undefined && <Untold untold={link.untold} />}
       {canFix(display, writer) && status.kind !== 'sent' && (
@@ -164,12 +173,11 @@ export function PullLine({
   useEffect(() => {
     if (load) void loadLinks(app.tasks, org, task.wg_id, task.task_id);
   }, [app, org, task.wg_id, task.task_id, load, count, open]);
-  // the live channel brings an end without the link's stored state: the task's list is read again for it
+  // the hub stored a change of the workgroup's links: the task's list is read again for it
   useEffect(() => {
     if (!load) return undefined;
-    const key = listKey(task.wg_id, task.task_id);
     const read = () => loadLinks(app.tasks, org, task.wg_id, task.task_id, false, { again: true });
-    return watchList(app.store, key, key, read);
+    return watchQuery(app.store, task.wg_id, read, true);
   }, [app, org, task.wg_id, task.task_id, load]);
   if (!load || links.length === 0) return null;
   return (
