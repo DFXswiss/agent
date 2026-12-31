@@ -3,7 +3,8 @@
 // switcher at its left, directly after it the place for the one control of the open page (`PageTools.tsx`, ADR-4707;
 // nothing while the page has none), then at its right the further discovered header items (`shell/header/<area>.tsx`,
 // e.g. the credit and the notification bell) and the account entry with its menu (`AccountMenu`). Where the bar is too
-// narrow the switcher and the credit are cut, down to a touch target; nothing lies over anything. The state of the live
+// narrow the search gives up width first (from `lg`, down to 160 px), then the page's control, then the switcher and,
+// below `lg`, the credit are cut, down to a touch target; nothing lies over anything. The state of the live
 // connection is in the account menu, as in the design; the header keeps its polite live region
 // (`ConnectionAnnouncer`), which announces each change while the menu is closed. Signed out, without a sidebar, it spans the
 // page with the brand at its left and the sign-in link at its right; on the sign-in page itself (`/login`) that link
@@ -22,7 +23,7 @@ import { Brand } from './Brand';
 import { ConnectionAnnouncer } from './ConnectionBanner';
 import { useAppEnv } from './context';
 import { HeaderNoticeSlot } from './header/joined';
-import { PAGE_TOOLS_PLACE } from './PageTools';
+import { PAGE_ITEMS_SHRINK, PAGE_TOOLS_PLACE } from './PageTools';
 
 export { isAccountPage } from './accountPage';
 
@@ -70,7 +71,10 @@ export function Header({ items, pageTools }: Props) {
               )}
             </div>
             {unlocked && <div ref={pageTools} className={PAGE_TOOLS_PLACE} data-testid="shell.header.page" />}
-            <div className="flex h-16 min-w-min items-center justify-end gap-2" data-testid="shell.header.items">
+            <div
+              className={`flex h-16 min-w-min items-center justify-end gap-2 ${PAGE_ITEMS_SHRINK}`}
+              data-testid="shell.header.items"
+            >
               {unlocked && <ConnectionAnnouncer />}
               {unlocked ? (
                 <Deferred>

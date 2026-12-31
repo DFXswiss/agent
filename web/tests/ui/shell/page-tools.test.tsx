@@ -90,6 +90,9 @@ describe('the period of the start page in the header', () => {
     // the bar keeps its height, and the place its width of what is left
     expect(screen.getByTestId('shell.header')).toHaveClass('h-16');
     expect(place).toHaveClass('flex-1', '[container-type:inline-size]', 'empty:hidden');
+    // from `lg` the header items give up the width of their search before it
+    expect(place).toHaveClass('lg:basis-[27rem]', 'lg:shrink-[1000000]');
+    expect(screen.getByTestId('shell.header.items')).toHaveClass('lg:shrink-[1000000000000]', 'min-w-min');
   });
 
   // that the charts follow the period is tested with their figures in `../start-net-free.test.tsx`
@@ -166,6 +169,13 @@ describe('the compact form of the period', () => {
     expect(menu()).toHaveAttribute('id', button().getAttribute('aria-controls'));
     const group = within(menu()!).getByRole('radiogroup', { name: 'Zeitraum' });
     expect(group).toHaveClass('flex-col');
+    // side by side the ranges stand closer where the place is just wide enough, never below a touch target
+    expect(screen.getByTestId('home.period.30d')).toHaveClass(
+      'px-2',
+      '[@container_(min-width:27rem)]:px-3',
+      'min-w-11',
+    );
+    expect(screen.getByTestId('home.period.menu.30d')).toHaveClass('px-3');
     const words = (radios: HTMLElement[]) => radios.map((radio) => radio.textContent);
     expect(words(within(group).getAllByRole('radio'))).toEqual(
       words(within(screen.getByTestId('home.period.wide')).getAllByRole('radio')),

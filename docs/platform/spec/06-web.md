@@ -1114,7 +1114,7 @@ It shows, in this order, and nothing else:
 
 The one period of the page (`home.filters`, `PeriodFilter.tsx`) stands in the header directly after the organization switcher ([ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md), §12.3a), on both forms of the start page and on no other page.
 It has the ranges 1 h, 5 h, 24 h, 7 d, 30 d and 90 d, its accessible name is "Time range", and the choice is in the address as `?range=`, 24 hours without it.
-Where the header leaves 27rem it is the segmented control (`home.period.<range>`).
+Where the header leaves 24rem it is the segmented control (`home.period.<range>`), its ranges with 8 px at their sides and from 27rem with 12 px; a window of 1280 px has that room beside a short organization name.
 With less room, also because of a long organization name, it is one button with the chosen range (`home.period.open`) that opens the same ranges one below the other (`home.period.menu`).
 There the arrow keys choose as in the segmented control; Enter, Space or a click on a range and Escape close the menu with the focus back on the button.
 It holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
@@ -7654,7 +7654,9 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   The 64 px header stands beside it with the organization switch at its left (the ghost button with the organization's name, on the token `ghost-surface`: the surface, one step lighter in the dark theme) and the credit, the bell (from `md`) and the account entry at its right.
   Directly after the switch stands the place of the open page (`ui/shell/PageTools.tsx`, `shell.header.page`, [ADR-4707](../adr/4707-period-of-the-start-page-in-the-header.md)): the one control that sets the whole page, today the period of the start page (§4.0), and nothing on a page without one.
   The place takes the width the other parts leave, at least 68 px, and is a size container, so its control picks its form by the available width.
-  Where the bar is too narrow, the name in the switch is cut, and from `sm` the words of the credit too, each down to 44 px; the bar never wraps, and its parts never overlap.
+  Where the bar is too narrow for it, its parts give up width in this order: from `lg` the search, from 256 px down to 160 px; then the page's control, which takes its smaller form;
+  then the name in the switch and, from `sm` and below `lg`, the words of the credit, each down to 44 px.
+  The bar never wraps, and its parts never overlap.
   The account entry opens the account menu (`ui/shell/AccountMenu.tsx`): the person (the own name and the short user ID after an "@") with the state of the live connection, Profile, Settings, AI subscriptions, the organization's devices and Sign out; the theme stays on Settings, Preferences (ADR-765).
   Below `md` the bottom bar is 64 px high with 20 px icons and 12 px labels, and More opens the sheet of the other entries with their quiet counts: the dialog of every page (`Sheet`, above).
   The tab bar of the category "Tasks" also stands above the task page and the session page, with no tab marked and "Tasks" current in the navigation, as the prototype (`NavCategory.also`).

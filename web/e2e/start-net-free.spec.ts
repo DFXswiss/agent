@@ -10,7 +10,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import type { Page } from '@playwright/test';
 import { choosePeriod } from './helpers/home.ts';
 import { axeViolations, horizontalOverflow, settled } from './helpers/layout-checks.ts';
-import { onboard } from './helpers/onboard.ts';
+import { navigateInApp, onboard } from './helpers/onboard.ts';
 
 test.describe('with the switch on', () => {
   test.use({ startNetFree: true });
@@ -59,8 +59,8 @@ test.describe('with the switch on', () => {
       expect(await headerProblems(page), `${width} px`).toEqual([]);
       expect(await horizontalOverflow(page), `${width} px`).toBeNull();
       // all ranges side by side where the header has the room beside the name, else the button with the chosen one
-      await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1600 });
-      await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width === 1600 });
+      await expect(page.getByTestId('home.period.open')).toBeVisible({ visible: width < 1440 });
+      await expect(page.getByTestId('home.period.wide')).toBeVisible({ visible: width >= 1440 });
     }
     // with the keyboard: directly after the switcher, the arrow keys choose, Escape closes with the focus back
     const button = page.getByTestId('home.period.open');
@@ -77,6 +77,35 @@ test.describe('with the switch on', () => {
     await choosePeriod(page, '90d');
     await expect(page).toHaveURL(/[?&]range=90d(&|$)/);
     await expect(page.getByTestId('subscriptions.hours')).toHaveAttribute('data-range', '90d');
+  });
+
+  test('a desktop of 1280 px shows every range beside a short organization name in each language', async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await addAuthenticator(page);
+    const user = await onboard(page, { origin: baseURL!, name: 'DFX', code: false });
+    for (const [language, day] of [
+      ['de', '24 Std.'],
+      ['en', '24 h'],
+    ] as const) {
+      await navigateInApp(page, '/settings/preferences');
+      await page.getByTestId('settings.language.select').selectOption(language);
+      await expect(page.locator('html')).toHaveAttribute('lang', language);
+      await navigateInApp(page, `/o/${user.org}`);
+      await expect(page.getByTestId('home.period.24h')).toHaveText(day);
+      await expect(page.getByTestId('home.period.24h')).toBeVisible();
+      await expect(page.getByTestId('home.period.open')).toBeHidden();
+      // the ranges stand in one line, each at least 44 px wide
+      const boxes = await Promise.all(
+        (await page.getByTestId('home.period.wide').getByRole('radio').all()).map((range) => range.boundingBox()),
+      );
+      expect(new Set(boxes.map((box) => box!.y)).size).toBe(1);
+      expect(Math.min(...boxes.map((box) => box!.width))).toBeGreaterThanOrEqual(44);
+      expect(await headerProblems(page), language).toEqual([]);
+      expect(await horizontalOverflow(page), language).toBeNull();
+    }
   });
 });
 

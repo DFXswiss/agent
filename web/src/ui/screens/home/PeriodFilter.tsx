@@ -6,8 +6,9 @@
 // under the same names.
 //
 // Two forms, picked by the width the header leaves (a container query, so nothing moves after the first paint): the
-// segmented control where all six ranges fit side by side (27rem, in every language), else one button with the chosen
-// range that opens the same ranges one below the other. The other form is not displayed, so the keyboard and a screen
+// segmented control where all six ranges fit side by side in every language (27rem; from 24rem with 8 px instead of
+// 12 px at the sides of a range), else one button with the chosen range that opens the same ranges one below the other.
+// The header's search gives up width for it first (`PageTools.tsx`). The other form is not displayed, so the keyboard and a screen
 // reader meet one.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { DEFAULT_HISTORY_RANGE, HISTORY_RANGES, historyRange } from '../../../core/subscriptions/summary';
@@ -55,7 +56,7 @@ function PeriodMenu({ period, onPeriod }: Props) {
   return (
     <div
       ref={root}
-      className="relative min-w-0 [@container_(min-width:27rem)]:hidden"
+      className="relative min-w-0 [@container_(min-width:24rem)]:hidden"
       onBlur={(event) => {
         if (!root.current!.contains(event.relatedTarget)) setOpen(false);
       }}
@@ -102,8 +103,14 @@ export function PeriodFilter({ period, onPeriod }: Props) {
   return (
     <PageTools>
       <div className="flex min-w-0 flex-1 items-center" data-testid="home.filters">
-        <div className="hidden [@container_(min-width:27rem)]:flex" data-testid="home.period.wide">
-          <RangeSwitch ranges={HISTORY_RANGES} value={historyRange(period)} onChange={onPeriod} testId="home.period" />
+        <div className="hidden [@container_(min-width:24rem)]:flex" data-testid="home.period.wide">
+          <RangeSwitch
+            ranges={HISTORY_RANGES}
+            value={historyRange(period)}
+            onChange={onPeriod}
+            testId="home.period"
+            padding="px-2 [@container_(min-width:27rem)]:px-3"
+          />
         </div>
         <PeriodMenu period={period} onPeriod={onPeriod} />
       </div>

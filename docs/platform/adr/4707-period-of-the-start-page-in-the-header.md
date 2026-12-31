@@ -30,11 +30,16 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
    It holds the one control that sets the whole page, no navigation ([ADR-765](765-header-without-navigation.md)) and no second one.
 3. **The available width picks the form.**
    The place takes the width the switcher and the header items leave and is a size container.
-   From 27rem of it, the width of the longest texts of a language (German, 428 px), the period is the segmented control of before; below, it is one button with the chosen range that opens the same ranges one below the other.
+   From 24rem of it the period is the segmented control, below one button with the chosen range that opens the same ranges one below the other.
+   From 27rem, the width of the longest texts of a language (German, 428 px), its ranges keep the 12 px at their sides; from 24rem to there they have 8 px (German, 380 px), each still at least 44 px wide.
    So a long organization name counts as well as a narrow window, and nothing is measured in a script or moves after the first paint.
-4. **The bar never wraps and nothing in it overlaps.**
-   Where it is too narrow for everything, the name in the organization switcher is cut first, and from 640 px the words of the credit too, each down to a touch target of 44 px.
-   The search, "Create", the bell and the account entry keep their size and place, and the bar its 64 px.
+4. **The bar never wraps, nothing in it overlaps, and its parts give up width in a fixed order.**
+   On a page with such a control, first the search of the header, from the breakpoint `lg` (1101 px): from 256 px down to 160 px.
+   So a window of 1280 px shows the segmented control beside a short organization name in every language.
+   Then the control itself, down to its button.
+   Last the name in the organization switcher and, from 640 px and below `lg`, the words of the credit, each down to a touch target of 44 px.
+   "Create", the bell and the account entry keep their size and place, and the bar its 64 px.
+   On a page without such a control the search keeps its 256 px unless the bar would not fit otherwise.
 5. **Everything else of the period stays.**
    The ranges, the default of 24 hours, the address `?range=` and what follows the period are those of ADR-3861.
    No request is added or changed.
@@ -51,5 +56,6 @@ It amends [ADR-3861](3861-start-page-overview-only.md) decisions 2, 4 and 5 (whe
 ## Consequences
 
 - The start page is one row lower in height, and the period stays at the same place while the page loads another organization.
+- Beside a long organization name the search of the start page is narrower although the button leaves room: the styles alone cannot know that the segmented control does not fit in the end.
 - The period scrolls away with the header, as it scrolled away with its row.
 - A further page that has one control for everything on it can use the same place.
