@@ -64,8 +64,9 @@ that an open question (rule 3a) comes before the record of every other rule but 
    `needs_decision/device_missing`; otherwise the reason's record or `working/queued`;
 5. task `starting` → `working/starting`; task `working` (ADR-4581: a session of it works, a subagent of it starts or
    an operation of a live session of it runs, `agent_hub.sessions.derive.works_sql`) → an operation of the task
-   `accepted` or `executing` → `working/operation`, no session of depth 0 `working` but a subagent `working` or on its
-   way to work → `working/subagents`, else `working/working`;
+   `accepted` or `executing` → `working/operation` - unless it only waits while a turn runs, which the record then
+   names (ADR-4783) -, no session of depth 0 `working` but a subagent `working` or on its way to work →
+   `working/subagents`, else `working/working`;
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); a task whose reason is a stop by the model provider
@@ -544,11 +545,14 @@ gets a prompt nobody took yet, or which the hub is about to book as finished), `
 `nothing` (the hub starts nothing by itself) and `unknown` (nobody knows: the device it depends on is silent, or its
 runner carries out a test without asking the hub for a place, `Inputs.run_untold`; also a record not derived since the
 column exists, for which nothing is stored)."""
-UNNAMED_REASONS = frozenset({IDLE, "pull_late_silent", "pull_undecided", "pull_unread", WORKING, "subagents"})
+UNNAMED_REASONS = frozenset(
+    {IDLE, "pull_late_silent", "pull_undecided", "pull_unread", WORKING, "operation", "subagents"}
+)
 """The reasons that do not say why a task stands still (ADR-4783): with open work such a record is a standstill without
-a named reason. `working` and `subagents` say that something works, so of a task of which nothing does they hide the
-cause (a helper that only waits for its start or for model quota). A reason a later release adds counts as named unless
-it stands here."""
+a named reason. `working`, `operation` and `subagents` say that something works, so of a task of which nothing does they
+hide the cause (a helper that only waits for its start or for model quota, a test that waits for its machine); of a task
+of which something works they name it, and it stands nowhere (`Inputs.works`). A reason a later release adds counts as
+named unless it stands here."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -793,7 +797,7 @@ def _last_turn(inputs: Inputs) -> Attention | None:
 
 
 def _working(inputs: Inputs) -> Attention:
-    if inputs.operation_running:
+    if inputs.operation_running and (inputs.machine_runs or not inputs.turn_runs):
         return Attention(WORKING, "operation")
     if not inputs.main_working and inputs.subagent_working:
         return Attention(WORKING, "subagents")

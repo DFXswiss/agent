@@ -35,13 +35,19 @@ Last it books the tasks whose agent reported them done while something was still
 
 Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
-section 7).
+section 7). A task whose look or refresh fails is logged and holds back no other.
+
+The job is the safety net of the events: a device that comes or goes and a placed test that begins or ends refresh the
+records at once (`agent_hub.attention.signals`, KONZEPT E-105). It logs the records it still had to correct
+(`corrected`); the waits whose time passed (`_TIMED`) and the pull requests are its regular work and are not among them.
 
 `attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
 """
 
 from __future__ import annotations
 
+import logging
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -60,14 +66,18 @@ from agent_hub.attention.derive import (
     QUOTA_WAIT,
     URGENCY_HOLD,
 )
+from agent_hub.attention.standstill import alone
 from agent_hub.jobs import Job
 from agent_hub.jobs.turns import Turns, bound
 from agent_hub.openpulls.wakes import limited, silent
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 
+LOG = logging.getLogger("agent_hub.attention")
 INTERVAL_SECONDS = 60.0
 BATCH = 20
+NAMED = 20
+"""The tasks a line of the log names at most."""
 PULLED = 5
 """The idle tasks whose pull requests one statement reads (`_moved`): with `pulls.LINKS` links of each, a statement
 stays within the bound of ADR-1191."""
@@ -101,12 +111,13 @@ def backfill(context: Any) -> int:
             return total
 
 
+_TIMED = "SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+"""The waits whose time has passed: only this job finds them, so they are its regular work and no correction."""
 _RECHECK = (
     "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling'"
     # each part is a query of its own: joined by OR the planner asks the records and sessions of every task there is
     " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.category = 'done'"
     " AND a.reason = 'idle' AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id)"
-    " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
     " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.reason <> ALL(%(told)s)"
     " AND (a.hub_next IN ('continues', 'unknown') OR (a.category = 'working' AND a.reason = 'operation')"
     " OR (a.hub_next = 'works' AND EXISTS (SELECT 1 FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
@@ -155,8 +166,15 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
-        with connection.transaction():
-            lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
+        try:
+            with connection.transaction():
+                lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
+        except Exception:
+            if connection.closed:
+                raise
+            named = ",".join(str(task_id) for task_id, _reason in part)
+            LOG.exception("%s pulls tasks=%s failed", RECORDS.job, named)
+            continue
         found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if _differs(reason, lacks.get(task_id))}
     return found
 
@@ -171,25 +189,49 @@ def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
     has passed, of the tasks whose next step a device decides and of the tasks whose pull requests moved (module
     docstring); how many were looked at."""
+    corrected: list[UUID] = []
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "told": list(TOLD), "now": context.clock()}
-            found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
+            params = {"timed": [GITHUB_WAIT[1], MODEL_RETRY[1]], "now": context.clock()}
+            timed = [task_id for (task_id,) in connection.execute(_TIMED, params).fetchall()]
+            others = [task_id for (task_id,) in connection.execute(_RECHECK, {"told": list(TOLD)}).fetchall()]
         lacking = _moved(connection, context.clock())
-        found += lacking
+        regular = {*timed, *lacking}
+        found = [*regular, *(task_id for task_id in others if task_id not in regular)]
         due: list[UUID] = []
         for start in range(0, len(found), BATCH):
-            with connection.transaction():
-                due += store.moved(connection, found[start : start + BATCH], context.clock(), pull_known=lacking)
+            due += _due(connection, found[start : start + BATCH], context, lacking)
         with RECORDS.round() as pass_:
             for task_id in pass_.turns(due):
                 effects = Effects()
-                with pass_.step(task_id) as wait_ms:
+                with alone(connection, RECORDS.job, "record", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
                         bound(connection, wait_ms)
-                        store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
+                        changed = store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
+                    if changed and task_id not in regular:
+                        corrected.append(task_id)
                     effects.flush()
+    if corrected:
+        named = ",".join(str(task_id) for task_id in corrected[:NAMED])
+        LOG.info("%s corrected=%d tasks=%s", RECORDS.job, len(corrected), named)
     return len(found) + _reports(context)
+
+
+def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str]) -> list[UUID]:
+    """The tasks of one batch whose record would change (`store.moved`). A batch that fails is looked at task by task,
+    so the one that fails holds back no other."""
+    try:
+        with connection.transaction():
+            return store.moved(connection, tasks, context.clock(), pull_known=lacking)
+    except Exception:
+        if connection.closed:
+            raise
+        LOG.warning("%s a batch of %d tasks failed", RECORDS.job, len(tasks), exc_info=True)
+    found: list[UUID] = []
+    for task_id in tasks:
+        with alone(connection, RECORDS.job, "look", task_id), connection.transaction():
+            found += store.moved(connection, [task_id], context.clock(), pull_known=lacking)
+    return found
 
 
 def _reports(context: Any) -> int:
@@ -199,13 +241,13 @@ def _reports(context: Any) -> int:
             waiting = completion.pending_reports(connection)
         due: list[UUID] = []
         for task_id in waiting:
-            with connection.transaction():
+            with alone(connection, REPORTS.job, "report", task_id), connection.transaction():
                 if completion.report_holds(connection, task_id):
                     due.append(task_id)
         with REPORTS.round() as pass_:
             for task_id in pass_.turns(due):
                 effects = Effects()
-                with pass_.step(task_id) as wait_ms:
+                with alone(connection, REPORTS.job, "report", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
                         bound(connection, wait_ms)
                         completion.recheck_reports(connection, task_id, context.clock(), effects)

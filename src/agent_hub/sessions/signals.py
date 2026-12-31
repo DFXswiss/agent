@@ -7,7 +7,8 @@
   the device follow now (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records,
   and no reader waits for an interval. The same holds for a task whose session on the device is being woken for the end
   of a step (ADR-4685): its record says whether that device can be asked at all (`blocked/wake_pending` or
-  `blocked/wake_unknown`).
+  `blocked/wake_unknown`). Then the records follow that depend on the device while no task state does: a turn, a start,
+  a waiting prompt or a running test there (`agent_hub.attention.signals.follow_device`, ADR-4783).
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks, from the running operations (the
@@ -36,6 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
+from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
@@ -95,6 +97,7 @@ def on_device(_name: str, ids: Mapping[str, Any]) -> None:
         with _lock:
             _pending.discard(device)
         follow_device(context, device)
+        records.follow_device(context, device)
 
     with _lock:
         if device in _pending:

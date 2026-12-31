@@ -162,8 +162,9 @@ def test_every_reason_also_a_later_one_has_a_next_step_the_contract_lists() -> N
 
 
 def test_the_reasons_that_name_no_cause_say_that_a_task_rests_or_works() -> None:
-    """A wait names its cause; `working` and `subagents` hide it once nothing works (a helper that only waits)."""
-    says_work = {"working", "subagents"}
+    """A wait names its cause; what says that something works hides it once nothing does (a helper that only waits, a
+    test that waits for its machine)."""
+    says_work = {"working", "operation", "subagents"}
     assert UNNAMED_REASONS & set(CATEGORIES["working"][1]) == says_work
     assert set(CATEGORIES["done"][1]) > UNNAMED_REASONS - says_work
 
@@ -318,8 +319,29 @@ def test_a_test_the_hub_cannot_see_is_neither_work_nor_a_standstill() -> None:
     assert (waits.hub_next, waits.stands_since) == ("continues", AT)
 
 
-def test_a_helper_that_only_waits_begins_a_cause_without_a_name() -> None:
-    """A named wait before it is another cause: `working/subagents` says that the helper works."""
-    named = replace(STORED, reason="operation", hub_next="continues", stands_since=STARTED, cause_since=STARTED)
-    found = _store(named, Attention("working", "subagents"), task_state="working")
+@pytest.mark.parametrize("reason", ["subagents", "operation"])
+def test_a_helper_or_a_test_that_only_waits_begins_a_cause_without_a_name(reason: str) -> None:
+    """A named wait before it is another cause: the record says that the helper or the operation works."""
+    named = replace(STORED, reason="queued", hub_next="continues", stands_since=STARTED, cause_since=STARTED)
+    found = _store(named, Attention("working", reason), task_state="working")
     assert (found.stands_since, found.cause_since) == (STARTED, AT)
+
+
+@pytest.mark.parametrize(
+    ("facts", "reason"),
+    [
+        ({"turn_runs": True, "main_working": True}, "working"),
+        ({"turn_runs": True, "subagent_working": True}, "subagents"),
+        ({"machine_runs": True}, "operation"),
+        ({"machine_runs": True, "turn_runs": True, "main_working": True}, "operation"),
+        ({}, "operation"),
+    ],
+)
+def test_the_record_beside_a_running_operation_names_what_runs(facts: dict[str, Any], reason: str) -> None:
+    """An operation that only waits is not named while a turn runs, and a task that works stands nowhere."""
+    inputs = Inputs("working", None, main_id=MAIN, main_state="idle", operation_running=True, **facts)
+    assert derive(inputs) == Attention("working", reason)
+    found = _store(STORED, derive(inputs), task_state="working", operation_running=True, **facts)
+    works = bool(facts)
+    assert found.hub_next == ("works" if works else "continues")
+    assert (found.stands_since is None, found.cause_since is None) == (works, works)

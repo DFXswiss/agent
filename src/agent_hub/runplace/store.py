@@ -97,6 +97,9 @@ NO_LEASE = datetime.min.replace(tzinfo=UTC)
 """A time before the end of every lease (`lease_floor`)."""
 LIVE = ("placed", "accepted", "running")
 ENDED = ("ended", "refused", "lost", "cancelled")
+MOVED = "run.moved"
+"""The internal signal (`session_id`) after the commit in which a session's attempt began to run or ended: the record of
+its task follows (`agent_hub.attention.signals`)."""
 OUTCOMES = frozenset({"passed", "failed", "error", "timed_out", "cancelled"})
 EVENTS = frozenset({"accepted", "refused", "alive", "started", "ended"})
 REASON_LOST = "device_lost"
@@ -790,7 +793,8 @@ def _renew(connection: Connection, attempt_id: UUID, lease: datetime) -> None:
 
 def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: str, now: datetime) -> dict[str, Any]:
     """The source ends its attempt (module docstring): `cancelled` while it lives, the ticket closed; an attempt that
-    ended keeps its state. The target stops once its desired state no longer lists it."""
+    ended keeps its state. The target stops once its desired state no longer lists it. `target` and `session` of the
+    answer are the route's own, to tell them (`agent_hub.runplace.routes`)."""
     if reason not in REASON_CANCEL:
         raise HubError("request_invalid")
     found = of_source(connection, device, attempt_id)
@@ -800,8 +804,8 @@ def cancel(connection: Connection, device: UUID, *, attempt_id: UUID, reason: st
             "UPDATE hub.work_start SET closed_at = %s, target = NULL WHERE seq = %s AND closed_at IS NULL",
             (now, found.work_start),
         )
-        return {"state": "cancelled", "target": str(found.target)}
-    return {"state": found.state, "target": str(found.target)}
+        return {"state": "cancelled", "target": str(found.target), "session": str(found.session_id)}
+    return {"state": found.state, "target": str(found.target), "session": str(found.session_id)}
 
 
 def orders_read(device: UUID) -> Read:

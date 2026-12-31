@@ -4,6 +4,7 @@ the next step of the hub, stored and derived again where a record lacks it or co
 
 from __future__ import annotations
 
+import logging
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
@@ -12,11 +13,15 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub import signals
 from agent_hub.attention import jobs, standstill, store
 from agent_hub.attention.derive import CATEGORIES, HUB_NEXT, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.notifications import signals as notification_signals
 from agent_hub.registry import JOBS, concat_sequences
+from agent_hub.runplace.store import MOVED
+from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation, attention_frames
 from tests.platform.hub.attention.test_pulls import Pulls
@@ -172,6 +177,112 @@ def test_a_test_beside_a_refused_operation_begins_and_ends_the_standstill(situat
     )
     jobs.recheck(context)
     assert _stands(situation, task) == situation.hub.clock()
+
+
+def test_the_record_follows_the_begin_and_the_end_of_its_test_by_their_signal(
+    situation: Situation, bound: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """KONZEPT E-105: no pass of a job is needed, and the recheck finds nothing left to correct."""
+    task, session = situation.working()
+    operation = _test_run(situation, session)
+    _ticket(situation, operation)
+    situation.step(session, "idle")
+    assert (_stored(situation, task), _stands(situation, task)) == ("continues", situation.hub.clock())
+    situation.hub.clock.advance(5)
+
+    def moved() -> None:
+        signals.emit(MOVED, session_id=UUID(session))
+        notification_signals.wait()
+
+    _place(situation, operation)
+    moved()
+    assert (_stored(situation, task), _stands(situation, task)) == ("works", None)
+    situation.desk.execute("UPDATE hub.run_placement SET state = 'lost', ended_at = %s", situation.hub.clock())
+    with held(situation.hub.app.state.hub.pool):
+        brief(moved)  # a held lock is not waited for: the recheck finds the task
+    assert _stored(situation, task) == "works"
+    with caplog.at_level(logging.INFO, logger="agent_hub.attention"):
+        jobs.recheck(situation.hub.app.state.hub)
+        assert (_stored(situation, task), _stands(situation, task)) == ("continues", situation.hub.clock())
+        assert f"attention.recheck corrected=1 tasks={task}" in caplog.text
+        caplog.clear()
+        situation.desk.execute("UPDATE hub.run_placement SET state = 'running', ended_at = NULL")
+        moved()
+        assert _stored(situation, task) == "works"
+        jobs.recheck(situation.hub.app.state.hub)
+    assert "corrected" not in caplog.text
+
+
+@pytest.mark.parametrize("what", ["turn", "helper starts", "prompt", "test elsewhere"])
+def test_the_record_follows_a_device_that_goes_silent_and_returns_by_its_signal(
+    situation: Situation, bound: None, what: str
+) -> None:
+    """A turn, a start, a waiting prompt and a test that runs there for a session elsewhere: the state of the task does
+    not change, so the settled task states do not carry the record along."""
+    task, session = situation.working()
+    device, before = situation.scene.device.id, "works"
+    if what == "helper starts":
+        child = _helper(situation, session)
+        situation.desk.execute(
+            "UPDATE hub.session SET state = 'agent_starting', device_id = %s WHERE id = %s", device, child
+        )
+        situation.step(session, "idle")
+        before = "continues"
+    elif what == "prompt":
+        situation.step(session, "idle")
+        situation.hub.clock.advance(1)
+        situation.prompt(task)
+        before = "continues"
+    elif what == "test elsewhere":
+        operation = _test_run(situation, session)
+        _ticket(situation, operation)
+        _place(situation, operation)
+        situation.step(session, "idle")
+        situation.desk.execute(
+            "UPDATE hub.session SET device_id = %s WHERE id = %s", situation.scene.other_device.id, session
+        )
+    assert _stored(situation, task) == before
+    situation.hub.clock.advance(5)
+    silent = situation.hub.clock()
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", silent, device)
+    presence.announce_presence(device, False)
+    notification_signals.wait()
+    assert _stored(situation, task) == "unknown"
+    assert _stands(situation, task) is not None
+    situation.desk.execute("UPDATE hub.device SET offline_since = NULL WHERE id = %s", device)
+    presence.announce_presence(device, True)
+    notification_signals.wait()
+    assert _stored(situation, task) == before
+
+
+@pytest.mark.parametrize("step", ["moved", "refresh"])
+def test_a_task_whose_recheck_fails_holds_back_no_other(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, step: str
+) -> None:
+    context = situation.hub.app.state.hub
+    tasks = []
+    for _ in range(3):
+        task, session = situation.working()
+        operation = _test_run(situation, session)
+        _ticket(situation, operation)
+        situation.step(session, "idle")
+        _place(situation, operation)
+        tasks.append(task)
+    broken = tasks[0]
+    works = getattr(store, step)
+
+    def failing(connection: Any, given: Any, *rest: Any, **named: Any) -> Any:
+        if broken in ([str(task) for task in given] if step == "moved" else [str(given)]):
+            raise ValueError("no record")
+        return works(connection, given, *rest, **named)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, step, failing)
+        jobs.recheck(context)
+    assert [_stored(situation, task) for task in tasks] == ["continues", "works", "works"]
+    assert f"task={broken} failed" in caplog.text
+    jobs.recheck(context)
+    assert _stored(situation, broken) == "works"
 
 
 def test_a_device_that_goes_silent_beside_a_question_begins_a_standstill_and_its_return_ends_it(
@@ -447,8 +558,9 @@ def test_an_open_obligation_of_a_merge_is_open_work(situation: Situation) -> Non
     assert _details(situation) == [{"reason": "idle", "named": False, "open": "merge", "stood_s": 601}]
 
 
-def test_a_wait_is_counted_as_named_also_while_the_task_state_says_working(situation: Situation) -> None:
-    """A wait for GitHub's quota, and a task whose operation only waits for a test machine: both stand still."""
+def test_a_wait_is_counted_also_while_the_task_state_says_working(situation: Situation) -> None:
+    """A wait for GitHub's quota, which the record names, and a task whose operation only waits for a test machine,
+    whose record says that the operation runs: both stand still, the second one without a named reason."""
     task, session = situation.working()
     _open_todo(situation, task)
     until = situation.hub.clock() + timedelta(hours=1)
@@ -459,15 +571,63 @@ def test_a_wait_is_counted_as_named_also_while_the_task_state_says_working(situa
     _open_todo(situation, queued)
     _ticket(situation, _test_run(situation, other))
     situation.refresh(queued)
-    assert _stored(situation, queued) == "works"  # its turn still runs
+    # its turn still runs, and the record names that
+    assert (situation.kind(queued), _stored(situation, queued)) == (("working", "working"), "works")
     situation.step(other, "idle")
     assert (situation.kind(queued), _stored(situation, queued)) == (("working", "operation"), "continues")
     situation.hub.clock.advance(601)
     assert _run(situation) == 2
     assert sorted((row["reason"], row["named"], row["open"]) for row in _details(situation)) == [
         ("github_wait", True, "todo"),
-        ("operation", True, "todo"),
+        ("operation", False, "todo"),
     ]
+
+
+def test_a_task_whose_test_or_helper_runs_is_not_counted(situation: Situation) -> None:
+    """The reasons of the category `working` name what runs as long as something does."""
+    task, session = situation.working()
+    _open_todo(situation, task)
+    operation = _test_run(situation, session)
+    _ticket(situation, operation)
+    _place(situation, operation)
+    situation.step(session, "idle")
+    assert (situation.kind(task), _stored(situation, task)) == (("working", "operation"), "works")
+    helped, other = situation.working()
+    _open_todo(situation, helped)
+    child = _helper(situation, other)
+    situation.step(child, "working")
+    _ticket(situation, _test_run(situation, child))
+    situation.step(other, "idle")
+    assert (situation.kind(helped), _stored(situation, helped)) == (("working", "subagents"), "works")
+    situation.hub.clock.advance(3600)
+    assert _run(situation) == 0
+
+
+def test_a_pass_takes_a_share_and_the_rest_follows(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first pass after a deployment finds every task that rests: none is lost, and one that always fails does not
+    use up the share of the others."""
+    woken: list[tuple[str, float]] = []
+    monkeypatch.setattr(standstill, "PER_PASS", 2)
+    monkeypatch.setattr(standstill, "wake", lambda name, after: woken.append((name, after)))
+    tasks = [_resting(situation, todo=True) for _ in range(5)]
+    situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL")
+    situation.hub.clock.advance(601)
+    again = ("attention.standstill", 1.0)
+    assert [_run(situation), _run(situation)] == [0, 0]  # four of five records derived
+    assert woken == [again, again]
+    works = standstill._count_one
+
+    def failing(connection: Any, task_id: UUID, now: Any) -> bool | None:
+        if str(task_id) == tasks[0]:
+            raise ValueError("no record")
+        return works(connection, task_id, now)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "_count_one", failing)
+        assert [_run(situation), _run(situation), _run(situation)] == [2, 2, 0]
+    assert woken == [again] * 4
+    assert _run(situation) == 1
+    assert len(_details(situation)) == 5
 
 
 @pytest.mark.parametrize("contradiction", ["works", "person", "merges", "NULL"])

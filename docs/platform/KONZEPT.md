@@ -5294,7 +5294,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
     It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
     Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
-    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
+    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation, unless it only waits beside a running turn, and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
     The category `working` also holds the reasons `queued` and `starting`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
     The overview `working`, shown as "Running", counts both (`OVERVIEW`).
     The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation and a starting subagent (`AGENT_STATES`).

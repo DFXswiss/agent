@@ -323,13 +323,13 @@ def test_running_operations_and_their_steps_refresh_the_record(situation: Situat
     task, session = situation.working()
     situation.hub.clock.advance(1)
     operation, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")  # it only waits, and the turn runs (ADR-4783)
     situation.ops.step(operation, "executing")
     assert situation.kind(task) == ("working", "operation")
     situation.ops.finish(operation)
     assert situation.kind(task) == ("working", "working")
     waiting, _answer = situation.ops.decide(session, "github.comment")
-    assert situation.kind(task) == ("working", "operation")
+    assert situation.kind(task) == ("working", "working")
     situation.hub.clock.advance(31 * 60)
     assert operation_jobs.expire(situation.hub.app.state.hub) == 1
     assert situation.ops.state(waiting) == "expired"

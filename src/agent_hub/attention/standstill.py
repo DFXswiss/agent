@@ -13,10 +13,10 @@ The job `attention.standstill` (`agent_hub.attention.jobs`) runs every minute, o
    show that the count runs and how many standstills there are in all. `stood_s` is the age of the whole standstill.
 
 A task stands still while nothing of it works, whatever its record says (`stands_since`): one that waits for a place,
-for a test machine, for GitHub's quota or for a continuation is counted too, and named; one that asks a person while a
-turn or a subagent of it works is not, nor one whose test the runner carries out without a word to the hub
-(`derive.Inputs.run_untold`: nobody knows whether it runs). A record that says that something works while nothing does
-(a helper that only waits) is counted without a reason. `cause_since` begins again when the reason starts or stops to
+for GitHub's quota or for a continuation is counted too, and named; one that asks a person while a turn or a subagent of
+it works is not, nor one whose test the runner carries out without a word to the hub (`derive.Inputs.run_untold`: nobody
+knows whether it runs). A record that says that something works while nothing does (a helper that only waits, a test
+that waits for its machine) is counted without a reason. `cause_since` begins again when the reason starts or stops to
 say why the task stands, never when one named reason follows another: a standstill is counted once as named and once as
 unnamed at most per such change, and an unnamed one only when it lasted `STANDSTILL_AFTER` itself.
 
@@ -30,7 +30,8 @@ The search holds no lock and reads the standing records by a partial index (`tas
 read again under the audit lock, the first lock of every writer of a record, by the task's key alone. Every task has a
 short transaction of its own, whose waits for a lock are bounded; one that met a held lock is left over, comes first in
 the next pass, and that pass follows soon (`agent_hub.jobs.turns`, ADR-4716 section 7). A task whose step fails for
-another reason is logged and passed over, so it holds back no other task (`_alone`).
+another reason is logged and passed over, so it holds back no other task (`alone`). A pass takes `PER_PASS` tasks of
+each step at most and leaves the others to the passes that follow within seconds.
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ import psycopg
 from agent_hub.attention import store
 from agent_hub.attention.derive import IDLE, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit.chain import AuditRow, append_audits, wait_audit_lock
-from agent_hub.jobs.turns import Turns, bound
+from agent_hub.jobs.runner import wake
+from agent_hub.jobs.turns import AGAIN_S, Turns, bound
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import untaken_sql
 
@@ -55,6 +57,9 @@ LOG = logging.getLogger("agent_hub.attention")
 JOB = "attention.standstill"
 AUDIT = "task.standstill"
 STANDSTILL_AFTER = timedelta(minutes=10)
+PER_PASS = 100
+"""The records one pass derives, and the standstills it counts, at most: each takes the audit lock for its short
+transaction, and the first pass after a deployment finds every task that rests. The rest follows `AGAIN_S` later."""
 UNDERIVED: Turns[UUID] = Turns(JOB)
 """The records whose derivation another transaction's lock left over."""
 STANDING: Turns[UUID] = Turns(JOB)
@@ -111,30 +116,55 @@ _CONFIRMED = f"{_STANDING} AND a.task_id = %(task)s FOR UPDATE OF a"
 
 
 @contextmanager
-def _alone(connection: psycopg.Connection[Any], what: str, task_id: UUID) -> Iterator[None]:
-    """The step of one task: its failure is logged and holds back no other task. A lost connection ends the pass."""
+def alone(connection: psycopg.Connection[Any], job: str, what: str, task_id: UUID) -> Iterator[None]:
+    """The step of one task of `job`: its failure is logged and holds back no other task. A lost connection ends the
+    pass."""
     try:
         yield
     except Exception:
         if connection.closed:
             raise
-        LOG.exception("%s %s task=%s failed", JOB, what, task_id)
+        LOG.exception("%s %s task=%s failed", job, what, task_id)
+
+
+class _Share:
+    """The steps one pass may take (`PER_PASS`): only a step that was done uses one up, never a failed or a refused
+    one, so no task that fails keeps the ones behind it from their turn."""
+
+    def __init__(self, found: int) -> None:
+        self.found = found
+        self.done = 0
+
+    @property
+    def used_up(self) -> bool:
+        return self.done >= PER_PASS
+
+    def rest_follows(self) -> bool:
+        """Whether the pass left tasks to the next one, which is woken for them; the search finds them again."""
+        rest = self.used_up and self.found > self.done
+        if rest:
+            wake(JOB, after=AGAIN_S)
+        return rest
 
 
 def _derive_open(context: Any) -> bool:
-    """Step 1 of the module docstring; whether every record got its turn (no lock was held too long)."""
+    """Step 1 of the module docstring; whether every record got its turn."""
     with context.pool.connection() as connection:
         with connection.transaction():
             found = [task_id for (task_id,) in connection.execute(_UNDERIVED).fetchall()]
+        share = _Share(len(found))
         with UNDERIVED.round() as pass_:
             for task_id in pass_.turns(found):
+                if share.used_up:
+                    break
                 effects = Effects()
-                with _alone(connection, "derive", task_id), pass_.step(task_id) as wait_ms:
+                with alone(connection, JOB, "derive", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
                         bound(connection, wait_ms)
                         store.refresh(connection, task_id, context.clock(), effects)
+                    share.done += 1
                     effects.flush()
-    return not pass_.cut
+    return not share.rest_follows() and not pass_.cut
 
 
 def _count_one(connection: psycopg.Connection[Any], task_id: UUID, now: datetime) -> bool | None:
@@ -171,20 +201,25 @@ def _count_one(connection: psycopg.Connection[Any], task_id: UUID, now: datetime
 def count(context: Any) -> int:
     """The job (module docstring); how many standstills it counted."""
     if not _derive_open(context):
-        return 0  # the lock is busy: the next pass follows soon
+        return 0  # the lock is busy or records are left: the next pass follows soon
     counted: list[bool] = []
     with context.pool.connection() as connection:
         with connection.transaction():
             params = {"before": context.clock() - STANDSTILL_AFTER}
             found = [row[0] for row in connection.execute(_FOUND, params).fetchall()]
+        share = _Share(len(found))
         with STANDING.round() as pass_:
             for task_id in pass_.turns(found):
-                with _alone(connection, "count", task_id), pass_.step(task_id) as wait_ms:
+                if share.used_up:
+                    break
+                with alone(connection, JOB, "count", task_id), pass_.step(task_id) as wait_ms:
                     with connection.transaction():
                         bound(connection, wait_ms)
                         named = _count_one(connection, task_id, context.clock())
+                    share.done += 1
                     if named is not None:
                         counted.append(named)
+        share.rest_follows()
     if counted:
         LOG.info("%s counted=%d unnamed=%d", JOB, len(counted), counted.count(False))
     return len(counted)

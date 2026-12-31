@@ -16,7 +16,8 @@ Both routes exist only while the switch `placed_test_runs` is on (`agent_hub.fea
 are no route (`404`), as before ADR-1776.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the attempt's row under its primary key and the
-ticket's row, a handful of statements.
+ticket's row, a handful of statements. Once a run began or ended, the record of its task follows after the commit and
+outside the request (`run.moved`, `agent_hub.attention.signals`, ADR-4783).
 
 **Audit.** `report` and `cancel` are traced by the attempt's row and its history (`hub.row_history`, the trigger of
 migration `20261219103000_run_placement`); a stream writes `run_stream.connect {phase}` and `run_stream.close
@@ -32,6 +33,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
+from agent_hub import signals
 from agent_hub.central.relay import Online
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
@@ -91,7 +93,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     device, now = device_id(principal), context.clock()
     root, online = context.config.platform_root_key, Online(now, context.config.device_online_seconds)
 
-    def work(connection: Any) -> tuple[dict[str, Any], UUID, list[UUID]]:
+    def work(connection: Any) -> tuple[dict[str, Any], store.Attempt, list[UUID]]:
         answer = store.report(
             connection,
             device,
@@ -108,13 +110,15 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
             answer["relay"], tell = relay.keyed(connection, attempt, body.run_key, root, online)
         elif attempt.state in store.ENDED:
             tell = relay.executor_of(connection, attempt.id)
-        return answer, attempt.source, tell
+        return answer, attempt, tell
 
-    answer, source, tell = await _write(context, work)
+    answer, attempt, tell = await _write(context, work)
     if answer["state"] in ("refused", "ended"):
-        hint(source, "reconcile")
+        hint(attempt.source, "reconcile")
     for executor in tell:
         hint(executor, "reconcile")
+    if body.event == "started" or attempt.state in store.ENDED:
+        signals.emit(store.MOVED, session_id=attempt.session_id)
     return answer
 
 
@@ -131,4 +135,5 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: CancelReq
     answer, tell = await _write(context, work)
     for told in (UUID(answer.pop("target")), *tell):  # the grant's executor ends the grant of a cancelled run at once
         hint(told, "reconcile")
+    signals.emit(store.MOVED, session_id=UUID(answer.pop("session")))
     return answer

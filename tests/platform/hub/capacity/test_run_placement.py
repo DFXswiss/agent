@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub import vm_size
+from agent_hub import signals, vm_size
 from agent_hub.capacity import disk, starts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -527,6 +527,42 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
     cancel = {"placement_id": pid, "reason": "operation_ended"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "ended"}
     assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
+
+
+def test_the_begin_and_every_end_of_a_run_are_announced_with_its_session(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`run.moved` (ADR-4783), after the commit: the record of the task follows the start and the end of its test. A
+    report that only renews and a poll of a living attempt announce nothing."""
+    told: list[tuple[str, str]] = []
+    emit = signals.emit
+
+    def heard(name: str, **ids: Any) -> int:
+        if name == store.MOVED:
+            told.append((str(ids["session_id"]), attempts(scene, str(ids["session_id"]))[-1][1]))
+        return emit(name, **ids)
+
+    monkeypatch.setattr(signals, "emit", heard)
+    _, session = scene.task(state="working")
+    op = operation(scene, session)
+    answer = poll(scene, session, op).json()
+    target = scene.fleet.client(_target_of(scene, answer))
+    pid = answer["placement_id"]
+    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
+    target.post(REPORT, json={"placement_id": pid, "event": "alive"})
+    poll(scene, session, op)
+    assert told == []
+    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "c" * 32})
+    assert told == [(session, "running")]
+    target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
+    assert told[1:] == [(session, "ended")]
+    poll(scene, session, op)  # the source learns it: the record is looked at once more
+    assert told[2:] == [(session, "ended")]
+    _, other = scene.task(state="working")
+    second = poll(scene, other, operation(scene, other)).json()
+    cancel = {"placement_id": second["placement_id"], "reason": "operation_ended"}
+    assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "cancelled"}
+    assert told[3:] == [(other, "cancelled")]
 
 
 def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(scene: Moves) -> None:

@@ -202,8 +202,8 @@ LINK_OPEN = (
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
 )
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
-_SUBAGENT_WORKS = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
-"""The states of a subagent that works or is on its way to work (rule 5)."""
+ON_ITS_WAY = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
+"""The states of a session that works or is on its way to work (of a subagent: rule 5)."""
 WAITING_TYPES = (
     "browser.open",
     "github.get_checks",
@@ -325,7 +325,7 @@ _INPUTS = (
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
     # a subagent works or is on its way to work (ADR-4581, as `agent_hub.sessions.derive.works_sql` counts it)
-    f" COALESCE(bool_or(depth > 0 AND state IN ({_SUBAGENT_WORKS})), false) AS subagent_working,"
+    f" COALESCE(bool_or(depth > 0 AND state IN ({ON_ITS_WAY})), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
     " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
     # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
@@ -337,7 +337,7 @@ _INPUTS = (
     " COALESCE(bool_or(state = 'working' AND NOT interrupted AND wait_until IS NULL AND silent_at IS NULL), false)"
     " AS turn_runs,"
     # a silent device matters where it carries a turn, a start or a wait of rules 3c and 3d
-    f" min(silent_at) FILTER (WHERE state IN ({_SUBAGENT_WORKS}) OR (state NOT IN ('stopped', 'failed')"
+    f" min(silent_at) FILTER (WHERE state IN ({ON_ITS_WAY}) OR (state NOT IN ('stopped', 'failed')"
     " AND (github_wait_until > %(now)s OR retry_wait_until > %(now)s))) AS silent_since"
     f" FROM ({_SESSIONS}) z) s"
     f" CROSS JOIN LATERAL ({_RUNS}) u"
