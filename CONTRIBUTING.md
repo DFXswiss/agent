@@ -572,6 +572,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
+  Where the reviews are records the hub writes no such record any more; one written before keeps counting (ADR-1468, amended on 2026-12-31).
   In a repository whose reviews are comments, a review comment of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
   In a repository whose reviews are records, as here, the hub carries both review records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in").
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
@@ -1107,7 +1108,12 @@ A task in the working mode `coordinator` has the same budget: its light jobs sta
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
-The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+For such a failure it writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the pull request's text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
+The text alone does not prove that this head was made: a later job leaves out another one only when the branch has a commit after the named SHA.
+The clean reviews carry over to that head when the merge conflicted in nothing or in nothing but Markdown and CSV files and no other file was edited (ADR-2930, ADR-3588).
+After a conflict in any other file they do not, and the reduced review of the resolution is due ([ADR-3099](docs/platform/adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit, or a proven failure of a runner or of GitHub, ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
+A start that brought no run is no retry and costs no second budget: the hub starts the workflows without a run once more (ADR-1661 section 5).
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the heavy run `web/unit test coverage` runs them as well.
 On `develop` a newer head cancels the light runs of older heads, also in a burst of merges, and no merge into `develop` waits for one; the budget counts per push.
 The release PR takes both results from its current head.

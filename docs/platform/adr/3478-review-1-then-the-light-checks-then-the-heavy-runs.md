@@ -48,7 +48,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
    - the head only takes the base branch in, also with a conflict in nothing but Markdown and CSV files ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md));
    - its own commits since the reviewed head change nothing but CSV files (point 6);
    - it changes only screenshot baselines that a visual review approved ([ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md));
-   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+   - the hub recorded the carry in the working mode `coordinator` ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)), since 2026-12-31 only while the review comments decide.
 6. A commit that only enters rows is the second of these cases, in the owner's words: «messzeilen sind csv dateien, csv datein zählen nicht als änderung. auch bei merge conflicts in md oder csv dateien zählt es nicht als ändeurng und darf nicht nochmals review 1 verlangen»
    Its head needs the light checks again, the reviews are carried; the heavy runs do not run again for it.
 7. The three kinds of pull request whose light checks start without a Review 1 stay as they are: a release pull request a bot opened, that of a measuring run ([ADR-2852](2852-the-hub-measures-develop-every-night.md)) and one no task leads (ADR-1921).
@@ -115,7 +115,7 @@ Amended on 2026-12-30, after both reviews of #4351: the job for the rows stands 
      A shorter time hidden does not stop these minutes, so the job may have been listed for less than 15 minutes when the session is replaced.
      While the job is hidden, the state names the read reason of the facts, as in the step `checks`.
      Facts that stay stale for `CHECKS_WAIT` (6 hours) end the wait as in that step: the hub withdraws the job and gives the job `ask`.
-     That holds for the head of a fork too: its light checks ran before the job came, so its wait without a limit ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks) is over.
+     That holds for the head of a fork too: its light checks ran before the job came, so its own wait for their first run ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum on forks) is over.
      A hidden job holds back no job `hand_back` of another pull request of the task.
      Once the light checks are green again and the rows still open, it comes again in the same round.
      The hub looks for no earlier heavy work when it offers the job again: the report names only the runs whose row is not in the branch yet, and the text of the job tells the session to start none of them that already runs.

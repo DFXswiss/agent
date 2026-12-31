@@ -41,12 +41,69 @@ OWNER: LiteralString = (
 """The owner of a task when that person is an admin of the organization now, no row otherwise (the rule of `TASK`; both
 by their keys). A session of such a task gives the review record of another task's pull request
 (`agent_hub.operations.review_records`, ADR-4405)."""
+CREATION_SKEW: LiteralString = "interval '60 seconds'"
+"""How far the time the hub received a creation's end (`hub.core_pull_task.at`, `hub.operation.finished_at`, the hub's
+clock) may lie before GitHub's creation time of the pull request (`hub.core_pull.created_at`, GitHub's clock) and still
+be its creation: the clocks of the hub's processes and GitHub's differ (as `agent_hub.automerge.heads.SKEW_S`)."""
+
+
+def creation_counts(row: LiteralString) -> LiteralString:
+    """Whether the creation `row` (an SQL alias of `hub.core_pull_task` with `repo_id`, `number`, `pull_id` and `at`)
+    is proven to be the creation of the present pull request of its number, so that it may count for an exemption
+    (ADR-695, addendum of 2026-12-31). The hub keeps one pull request per repository name and number, so after the
+    repository was replaced under the same name a creation of the old pull request, stored before or registered late
+    after the replacement, would count for the new one. It never decides whether a row counts against an exemption:
+    a row of anybody else always does, whatever pull request it names (`CORE`, `agent_hub.automerge.owners`).
+
+    The mirror's row of the number (`hub.gh_pull`, by its unique key under the repository's GitHub ID) is the present
+    pull request only when GitHub's creation time is the reader's (`hub.core_pull.created_at`): after a replacement a
+    delivery moves the reader's row at once, `hub.core_repo.github_id` only at the next read of the repository, so
+    until then the mirror's row under the old GitHub ID is the old pull request and is not compared. The creation is
+    proven when its `pull_id` is the ID of that mirror's row, never when the two differ. Without one of them - a row of
+    an older device or from before the ID was kept, or no matching mirror yet - it is proven only by what the hub
+    proves itself: the hub received the end of the operation (`at`, the hub's receive time `hub.operation.finished_at`)
+    no earlier than GitHub created the present pull request (`CREATION_SKEW` for the clocks), as no operation creates
+    a pull request that does not exist yet, and the mirror holds no pull request of the row's `pull_id` that GitHub
+    created at another time (by its primary key). Without the pull request's row it is not proven. Every decision
+    reads it again, so a rightful creation the hub cannot compare yet counts once the mirror or the row arrives. Two
+    gaps stay (ADR-695, addendum of 2026-12-31): a creation without an ID or of a pull request the mirror never held
+    is decided by the times, so an end the hub received late, or within `CREATION_SKEW` before GitHub created the
+    replacement, is taken for the creation of the replacement; and an old pull request GitHub created in the same
+    second as the replacement passes the comparison of the times while `hub.core_repo.github_id` is stale, so its ID
+    proves the old creation for the replacement. The reader keeps no immutable ID of the present pull request or of
+    the repository at its read that the mirror's row could be compared with (`hub.core_pull.node_id` is GitHub's node
+    ID, which the mirror does not keep), so closing it needs a new column and a change of the reader."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
+        " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"
+        " '/', 1)) AND cg.created_at = cc.created_at WHERE cc.repo_id = "
+        + row
+        + ".repo_id AND cc.number = "
+        + row
+        + ".number AND ("
+        + row
+        + ".pull_id = cg.id OR (("
+        + row
+        + ".pull_id IS NULL OR cg.id IS NULL) AND "
+        + row
+        + ".at >= cc.created_at - "
+        + CREATION_SKEW
+        + " AND NOT EXISTS (SELECT 1 FROM hub.gh_pull og WHERE og.id = "
+        + row
+        + ".pull_id AND og.owner = lower(split_part(cr.full_name, '/', 1)) AND og.created_at <> cc.created_at))))"
+    )
+
+
 CORE: LiteralString = (
-    "(SELECT COALESCE(bool_and(" + TASK + "), false) FROM hub.core_pull_task by"
-    " WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
+    "(SELECT COALESCE(bool_and(" + TASK + ") AND bool_or(" + creation_counts("by") + "), false)"
+    " FROM hub.core_pull_task by WHERE by.repo_id = p.repo_id AND by.number = p.number AND by.role = 'created')"
 )
-"""Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): one probe of the partial index
-`core_pull_task_created`, then the task and the membership by their keys."""
+"""Whether a core pull request comes from an admin (`p` its row of `hub.core_pull`): every creation of it names a
+task of an admin, and at least one of them is proven to be the creation of the present pull request
+(`creation_counts`). A creation of anybody else counts against it whatever pull request it names, so a row of another
+incarnation of the repository under the same name can only take the exemption, never give it (ADR-695, addendum of
+2026-12-31). One probe of the partial index `core_pull_task_created`, then the task, the membership and the pull
+request by their keys."""
 OUTSIDE: LiteralString = (
     "(SELECT COALESCE(bool_and(" + TASK + ") AND bool_or(ln.source = 'device'), false)"
     " FROM hub.pr_link_pull ln JOIN hub.pr_involvement by"

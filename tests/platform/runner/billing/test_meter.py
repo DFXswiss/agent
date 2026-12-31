@@ -30,6 +30,11 @@ class Recorder:
         return len(self.items)
 
 
+async def written(conn: Any, outbox: Any) -> int:
+    """Write what the meter measured and still keeps, as when metering is switched off (`meter.tick`)."""
+    return await meter._combine(conn, outbox, [], {})
+
+
 def test_split_and_pieces() -> None:
     assert meter.split(10, 3) == [4, 3, 3]
     assert meter.split(2, 3) == [1, 1, 0]
@@ -53,7 +58,8 @@ def test_a_shared_vm_is_split_and_nothing_is_charged_twice(rig: Rig) -> None:
         async with env.pool.connection() as conn, conn.transaction():
             assert await meter.measure(env.context, conn, recorder, T0) == 0  # first sight: from now on
         async with env.pool.connection() as conn, conn.transaction():
-            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=30_001)) == 2
+            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=30_001)) == 0
+            assert await written(conn, recorder) == 2
         assert [(i["session_id"], i["runtime_ms"]) for i in recorder.items] == [(first, 15_001), (second, 15_000)]
         ((cpus, memory),) = await env.rows("SELECT cpus, memory_mib FROM runner.vm WHERE id = %s", vm)
         # a workgroup VM is sized in cores: its item names no size, only its capacity (its `cpus` are its packages,
@@ -74,15 +80,18 @@ def test_a_shared_vm_is_split_and_nothing_is_charged_twice(rig: Rig) -> None:
             assert await meter.measure(env.context, conn, recorder, T0 + timedelta(seconds=10)) == 0
         rows = await env.rows("SELECT measured_through FROM runner.billing_meter")
         assert rows[0][0] == T0 + timedelta(milliseconds=30_001)
-        # the same time again: nothing; a long gap in pieces of one hour
+        # the same time again: nothing; a long gap in pieces of one hour, the last of which goes on
         async with env.pool.connection() as conn, conn.transaction():
             assert await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=30_001)) == 0
-            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(hours=1, seconds=40)) == 4
-        # nobody holds it: measured, not charged
+            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(hours=1, seconds=40)) == 2
+        # nobody holds it: measured, not charged; what its sessions had is written
         await pk.set_state(first, "suspended")
         await pk.set_state(second, "stopped")
         async with env.pool.connection() as conn, conn.transaction():
-            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(hours=2)) == 0
+            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(hours=2)) == 2
+        assert sum(item["runtime_ms"] for item in recorder.items) == 3_640_000
+        async with env.pool.connection() as conn, conn.transaction():
+            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(hours=2, seconds=5)) == 0
         # a stopped VM loses its row: the gap until it runs again is free
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = %s", (vm,))
@@ -109,6 +118,7 @@ def test_further_vms_come_from_the_extension_point(rig: Rig, monkeypatch: Any) -
         async with env.pool.connection() as conn, conn.transaction():
             await meter.measure(env.context, conn, recorder, T0)
             await meter.measure(env.context, conn, recorder, T0 + timedelta(seconds=1))
+            await written(conn, recorder)
         assert [(i["vm_id"], i["vm_kind"], i.get("size"), i["runtime_ms"]) for i in recorder.items] == [
             ("wvm-1", "work", "large", 1000),
             ("wvm-2", "work", None, 1000),
@@ -135,11 +145,12 @@ def test_the_task_meters_only_on_a_platform_device_of_a_billing_hub(rig: Rig) ->
         assert await meter.tick(env.context, service) == 0  # no billing section
         session_env.desired = ACTIVE
         assert await meter.tick(env.context, service) == 0  # first sight
-        assert await meter.tick(env.context, service) == 1
-        assert [kind for kind, _ in await pk.kit.outbox()].count("runtime") == 1
-        # billing switched off: the rows go, switched on again it starts from then
+        assert await meter.tick(env.context, service) == 0  # measured and kept
+        assert [kind for kind, _ in await pk.kit.outbox()].count("runtime") == 0
+        # billing switched off: what was measured is written, the rows go, switched on again it starts from then
         session_env.desired = {"billing": {"api": 1, "active": False}}
-        assert await meter.tick(env.context, service) == 0
+        assert await meter.tick(env.context, service) == 1
+        assert [body["runtime_ms"] for kind, body in await pk.kit.outbox() if kind == "runtime"] == [10_000]
         assert await env.rows("SELECT vm_id FROM runner.billing_meter") == []
         session_env.device_kind = "org"
         assert await meter.tick(env.context, service) == 0
@@ -164,7 +175,9 @@ def test_towards_a_hub_of_reservations_every_device_meters_with_the_capacity(rig
         session_env.desired = {"billing": {"api": 2, "active": False, "orgs": {}}}
         context = SimpleNamespace(config=SimpleNamespace(vm_disk_gib=100))
         assert await meter.tick(context, service) == 0  # first sight
-        assert await meter.tick(context, service) == 1
+        assert await meter.tick(context, service) == 0
+        async with session_env.transaction() as conn:
+            assert await written(conn, session_env.outbox) == 1
         item = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
         assert (item["session_id"], item["vm_id"], item["runtime_ms"]) == (first, vm, 4000)
         assert (item["cpus"], item["memory_mib"], item["disk_gib"]) == (cpus, memory, 15 * cpus)  # ADR-1085 D3
@@ -190,11 +203,12 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         session_env.desired = {"billing": {"api": 3, "active": False, "orgs": {}}}
         context = SimpleNamespace(config=SimpleNamespace(vm_class="M5"))
         assert await meter.tick(context, service) == 0  # first sight
-        assert await meter.tick(context, service) == 1
+        assert await meter.tick(context, service) == 0
         await pk.set_state(first, "suspended")  # nobody holds the VM now: its workgroup bears it
-        assert await meter.tick(context, service) == 1
+        assert await meter.tick(context, service) == 1  # what the session had
         session_env.desired = {"billing": {"api": 2, "active": False, "orgs": {}}}
-        assert await meter.tick(context, service) == 0  # an older hub: a VM no session holds is not recorded
+        # an older hub: a VM no session holds is not recorded; what the workgroup had is written
+        assert await meter.tick(context, service) == 1
         held, idle = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-2:]
         assert (held["session_id"], held["bearer_kind"], held["vm_class"]) == (first, "session", "M5")
         assert not {"wg_id", "device_id", "mac_id"} & set(held)
@@ -208,11 +222,13 @@ def test_towards_a_hub_of_bearers_every_consumed_capacity_is_recorded_with_its_b
         session_env.device_id = DEVICE
         times = iter([1_700_000_020.0, 1_700_000_023.0])
         session_env.wall = lambda: next(times)
-        assert await meter.tick(context, service) == 1  # from where the older hub's pass left the row (12 s)
-        assert await meter.tick(context, service) == 1
+        assert await meter.tick(context, service) == 0  # from where the older hub's pass left the row (8 s)
+        assert await meter.tick(context, service) == 0  # 3 s more
+        async with session_env.transaction() as conn:
+            assert await written(conn, session_env.outbox) == 1
         warm = [body for kind, body in await pk.kit.outbox() if kind == "runtime"][-1]
         assert (warm["bearer_kind"], warm["device_id"], warm["vm_id"]) == ("device", DEVICE, vm)
-        assert (warm["vm_kind"], warm["runtime_ms"]) == ("session", 3000)
+        assert (warm["vm_kind"], warm["runtime_ms"]) == ("session", 11_000)
 
     run(rig, body)
 
@@ -315,7 +331,8 @@ def test_a_share_of_zero_milliseconds_is_not_sent(rig: Rig) -> None:
         recorder = Recorder()
         async with env.pool.connection() as conn, conn.transaction():
             await meter.measure(env.context, conn, recorder, T0)
-            assert await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=2)) == 2
+            await meter.measure(env.context, conn, recorder, T0 + timedelta(milliseconds=2))
+            assert await written(conn, recorder) == 2
         assert [item["runtime_ms"] for item in recorder.items] == [1, 1]
 
     run(rig, body)

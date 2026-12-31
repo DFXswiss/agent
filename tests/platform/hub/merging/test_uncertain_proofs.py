@@ -43,12 +43,16 @@ approving holds the audit lock when its order reaches the rows of merge requests
 
 The follow-up of #4464 added three tests, each red at c250e541: one valid approval allows exactly one rollout, whatever
 text asks - a third text was ordered beside a valid text that referred to the merge -, the database refuses the same
-write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts."""
+write of the previous hub code, and it refuses the second record of a merge that a rollout of that code inserts.
+
+Review 2 of #4614 added one test, red at 6557536f: where an older hub left two records of one merge, a valid text of
+the newer record holds a new rollout, in the approval and in the database, as it holds on the page."""
 
 from __future__ import annotations
 
 import ast
 import base64
+import secrets
 import struct
 import threading
 import time
@@ -69,7 +73,7 @@ from agent_hub.merging import executor, requests
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
 from agent_hub.merging.policy import Pinned
 from agent_hub.personacts import settle
-from agent_hub.release import gate
+from agent_hub.release import approvals, gate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import Engine, merged_in_facts, requests_path
@@ -491,6 +495,47 @@ def test_an_approval_the_previous_hub_writes_keeps_its_gesture(checkpoints: Chec
     assert (_rows(release), release.rows("release_approval"), release.rows("release_approval_again")) == before
 
 
+@pytest.mark.parametrize("unread", [approvals.UNPARSED_BOUND, approvals.UNPARSED_BOUND + 1])
+def test_unread_signatures_of_a_key_count_up_to_their_bound(checkpoints: Checkpoints, unread: int) -> None:
+    """Point 5 of the second analysis, through `POST release-approvals` (Review 2 of #4464, finding 2): the approval
+    reads the stored signatures of the key the database could not read itself, at most `approvals.UNPARSED_BOUND` (16).
+    With 16 of them a new gesture orders; with 17 the key counts as used, refused `key_used`, and nothing is written."""
+    release = Release(checkpoints)
+    _stopped(release)
+    _refused_order(release, _signature(release))
+    [(org, wg, fingerprint)] = release.desk.rows("SELECT org_id, wg_id, fingerprint FROM hub.release_approval")
+    for _ in range(unread):
+        release.desk.execute(
+            "INSERT INTO hub.release_gesture (fingerprint, gesture, approval_id, org_id, wg_id, at, parsed)"
+            " VALUES (%s, %s, %s, %s, %s, now(), false)",
+            fingerprint,
+            secrets.token_bytes(32),
+            uuid4(),
+            org,
+            wg,
+        )
+    gestures = "SELECT count(*) FROM hub.release_gesture"
+    before = (
+        _rows(release),
+        release.rows("release_approval"),
+        release.rows("release_approval_again"),
+        release.desk.rows(gestures),
+    )
+    answer = release.approve(*release.own()["conditions"], sealed=release.sealed(), signature=_signature(release))
+    if unread <= approvals.UNPARSED_BOUND:
+        status, body = answer
+        assert (status, body["state"], body["merge_request"]["state"]) == (200, "ordered", "queued"), body
+        return
+    assert reason(answer) == (409, "conflict", "key_used")
+    after = (
+        _rows(release),
+        release.rows("release_approval"),
+        release.rows("release_approval_again"),
+        release.desk.rows(gestures),
+    )
+    assert after == before
+
+
 def _waits_for_a_lock(release: Release, backend: int) -> bool:
     found = release.desk.rows("SELECT wait_event_type FROM pg_catalog.pg_stat_activity WHERE pid = %s", backend)
     return found == [("Lock",)]
@@ -714,6 +759,34 @@ def test_the_page_offers_the_rollout_again_once_the_text_that_ordered_it_expired
     assert release.own()["refusal"] == "request_ordered"  # while B is valid
 
 
+def test_the_page_offers_the_rollout_again_also_two_days_after_the_merge(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4464 (ADR-1660 note 14): GitHub merged the release at T and its row did not change since; a text
+    issued at T+29h, valid 24 hours, rolls the merge out. At T+49h the release is older than `offers.RECENT`, its text
+    still valid: the page names `request_ordered`. From T+53h the approval may roll the merge out again, and the page
+    offers it again. Red on develop: the job `personacts.offers` stopped working the release out two days after
+    GitHub's row last changed (`offers.LIVE`), and the page kept `request_ordered` for ever."""
+    release = Release(checkpoints)
+    release.merged_on_github()
+    merged_at = release.hub.clock()
+    release.desk.execute("UPDATE hub.core_pull SET updated_at = %s WHERE number = %s", merged_at, NUMBER)
+    assert release.own()["refusal"] is None
+    _later(release, 29)
+    _proposed(release, hours=24)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["merge_request"]["state"]) == (200, "merged"), body
+    mine = body["merge_request"]["id"]
+    assert release.own()["refusal"] == "request_ordered"
+    _later(release, 20)  # T+49h: GitHub's row is older than RECENT, the text valid until T+53h
+    assert release.desk.rows("SELECT updated_at FROM hub.core_pull WHERE number = %s", NUMBER) == [(merged_at,)]
+    assert release.own()["refusal"] == "request_ordered"
+    _later(release, 5)  # T+54h: every text that ordered the rollout expired
+    assert release.own()["refusal"] is None
+    _proposed(release)
+    status, body = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+    assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
 _ORDERED_WITH = "SELECT merge_request_id::text, merge_owner FROM hub.release_request ORDER BY created_at, id"
 
 
@@ -771,6 +844,11 @@ _REFERS = (
 )
 """The write by which the previous hub code orders a text that refers to a recorded merge (`approvals._order` of
 c250e541, which read the owner alone)."""
+_OWNS = (
+    "UPDATE hub.release_request SET state = 'ordered', merge_request_id = %s, merge_owner = true, updated_at = %s"
+    " WHERE id = %s"
+)
+"""The write by which a text's own approval orders the merge request it creates and owns (`approvals._order`)."""
 _COPY = (
     "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
     " proposal_sig, issued, not_after, state, created_by, created_at, updated_at)"
@@ -783,8 +861,8 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     """Follow-up of #4464, the rolling start and the way back: a hub that still reads the owner alone writes the order
     of a third text C that refers to the merge while the referring text B is valid. The trigger
     `release_request_one_rollout` refuses that write with a `check_violation`, and C stays open; once B expired the same
-    write passes. A text that owns its own record is left to the unique index. Red at c250e541: the write passed, and
-    C held a second valid rollout of the merge."""
+    write passes. A text that would own the record is held alike, and then left to the unique index. Red at c250e541:
+    the write passed, and C held a second valid rollout of the merge."""
     release = Release(checkpoints)
     mine = _rolled_out_then_expired(release)
     _proposed(release, hours=1)
@@ -796,8 +874,20 @@ def test_the_database_refuses_a_second_valid_rollout_the_previous_hub_orders(che
     with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
         release.desk.execute(_REFERS, mine, now, third)
     assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
+    # an owner's write beside the valid referring text B is refused by the trigger as well, which runs before the row is
+    # written; once B expired it passes the trigger, and the unique index `release_request_merge` refuses it as a second
+    # owner of A's record (Review 2 of the follow-up)
+    fourth, later = uuid4(), now + timedelta(seconds=1)  # created after C, so it is listed after C
+    release.desk.execute(_COPY, fourth, "f" * 64, now + timedelta(hours=12), later, later, second)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_OWNS, mine, now, fourth)
+    with pytest.raises(psycopg.errors.UniqueViolation) as refused:
+        release.desk.execute(_OWNS, mine, now + timedelta(hours=2), fourth)
+    assert refused.value.diag.constraint_name == "release_request_merge"
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", fourth) == [("open",)]
     release.desk.execute(_REFERS, mine, now + timedelta(hours=2), third)  # B expired by then
-    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False)]
+    # the refused fourth text stays open without a merge request (`merge_owner` keeps its default)
+    assert release.desk.rows(_ORDERED_WITH) == [(mine, True), (mine, False), (mine, False), (None, True)]
 
 
 _ROLLOUT_RECORD = (
@@ -827,6 +917,105 @@ def test_the_database_refuses_a_second_rollout_record_the_previous_hub_writes(ch
     with pytest.raises(psycopg.errors.UniqueViolation, match="has a record or a live request"):
         release.desk.execute(_ROLLOUT_RECORD, uuid4(), f"old-{uuid4()}", MERGED, mine)
     assert _merged_records(release) == [(mine, HEAD, MERGED)]
+
+
+_RESTORED_RECORD = (
+    "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin,"
+    " grant_id, idempotency_key, state, merge_sha, created_at, updated_at, ended_at, person_act)"
+    " SELECT %s, org_id, wg_id, coalesce(%s, repo), number, base, coalesce(%s, head_sha), actor_kind, actor_id, origin,"
+    " grant_id, %s, 'merged', merge_sha, created_at + interval '1 second', updated_at, ended_at, person_act"
+    " FROM hub.merge_request WHERE id = %s"
+)
+_RESTORED_OWNER = (
+    "INSERT INTO hub.release_request (id, request_id, org_id, wg_id, number, base, head, tree, target, seq, text,"
+    " proposal_sig, issued, not_after, state, merge_request_id, merge_owner, created_by, created_at, updated_at)"
+    " SELECT %s, %s, org_id, wg_id, number, base, coalesce(%s, head), tree, target, seq + 1000, text, proposal_sig,"
+    " issued, %s, 'ordered', %s, true, created_by, created_at, updated_at FROM hub.release_request"
+    " WHERE merge_request_id = %s AND merge_owner"
+)
+"""A restore of rows an older hub wrote (`agent_hub.restoring`): a second `merged` record of the merge, one second newer
+than the first, and the text that owns it, valid until the time given."""
+
+
+def _restored_pair(release: Release, mine: str, valid: bool, *, repo: str | None, head: str | None) -> str:
+    """The second record of `mine`'s merge an older hub left (or one of another repository or head), owned by a text
+    that is valid or expired now; that text."""
+    record, text, now = str(uuid4()), uuid4(), release.hub.clock()
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_RESTORED_RECORD, (record, repo, head, f"restored-{uuid4()}", mine))
+        until = now + (timedelta(hours=12) if valid else -timedelta(minutes=1))
+        restoring.execute(_RESTORED_OWNER, (text, uuid4().hex * 2, head, until, record, mine))
+    return str(text)
+
+
+@pytest.mark.parametrize(
+    ("pair", "valid", "holds"),
+    [
+        ("same", True, True),
+        ("same", False, False),
+        ("none", True, False),
+        ("head", True, False),
+        ("repo", True, False),
+    ],
+    ids=["pair, newer valid", "pair, both expired", "one record", "another head", "another repository"],
+)
+def test_a_rollout_is_held_by_a_valid_text_of_every_record_of_the_merge(
+    checkpoints: Checkpoints, pair: str, valid: bool, holds: bool
+) -> None:
+    """Review 2 of #4614: an older hub left two records of one merge, the older owned by text A, which expired, the
+    newer by text B, restored as it was. While B is valid a fresh rollout approval with text C is refused
+    `request_ordered` and writes nothing, as the page says, and the database refuses the same write of the previous hub
+    code; once B expired too, C is ordered and refers to the oldest record. One record behaves as before, and a record
+    of another head or repository holds nothing. Red at 6557536f: the approval read the texts of the oldest record
+    alone, which `requests._MERGED_AT` answers, and ordered C beside the valid B."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    other = {"same": (None, None), "head": (None, OTHER), "repo": ("dfxswiss/elsewhere", None)}
+    newer = None
+    if pair != "none":
+        repo, head = other[pair]
+        newer = _restored_pair(release, mine, valid, repo=repo, head=head)
+    _proposed(release)
+    before = (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval"))
+    answer = release.approve("merged_on_github", rollout=True, signature=release.key.approve(release.text))
+    if not holds:
+        status, body = answer
+        assert (status, body["state"], body["merge_request"]["id"]) == (200, "ordered", mine), body
+        [(owner,)] = release.desk.rows("SELECT merge_owner FROM hub.release_request ORDER BY created_at DESC LIMIT 1")
+        assert owner is False  # C refers to the oldest record without owning it
+        return
+    assert reason(answer) == (409, "conflict", "request_ordered")
+    assert release.own()["refusal"] == "request_ordered"  # the page says the same
+    assert (_rows(release), release.desk.rows(_ORDERED_WITH), release.rows("release_approval")) == before
+    third, now = uuid4(), release.hub.clock()  # the previous hub code orders an open text of the same head
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_REFERS, mine, now, third)
+    release.desk.execute(_REFERS, mine, now + timedelta(hours=13), third)  # B expired by then
+
+
+def test_a_text_becomes_the_owner_of_a_record_only_while_no_text_of_the_merge_is_valid(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 1 and Review 2 of #4730: an older hub left two records of one merge, one that no release text owns and one
+    owned by the valid text B. The previous hub code reads the owner of the first record alone, finds none and makes a
+    text C its owner. The trigger refuses that write while B is valid and passes it once B expired. Red at 86fb9845: the
+    trigger let every owner's write pass, and the merge had two valid rollouts."""
+    release = Release(checkpoints)
+    mine = _rolled_out_then_expired(release)
+    newer = _restored_pair(release, mine, True, repo=None, head=None)
+    unowned, third, now = str(uuid4()), uuid4(), release.hub.clock()
+    with transaction(release.hub.pool) as restoring:
+        restoring.execute("SELECT pg_catalog.set_config('agent_hub.restoring', 'on', true)")
+        restoring.execute(_RESTORED_RECORD, (unowned, None, None, f"restored-{uuid4()}", mine))
+    release.desk.execute(_COPY, third, uuid4().hex * 2, now + timedelta(hours=12), now, now, newer)
+    with pytest.raises(psycopg.errors.CheckViolation, match="another valid release text"):
+        release.desk.execute(_OWNS, unowned, now, third)
+    assert release.desk.rows("SELECT state FROM hub.release_request WHERE id = %s", third) == [("open",)]
+    release.desk.execute(_OWNS, unowned, now + timedelta(hours=13), third)  # B expired by then
+    owned = "SELECT merge_request_id::text, merge_owner FROM hub.release_request WHERE id = %s"
+    assert release.desk.rows(owned, third) == [(unowned, True)]
 
 
 @pytest.mark.parametrize("ending", ["proof", "window"])

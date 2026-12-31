@@ -74,6 +74,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import age as pull_age
 from agent_hub.pulls import core_repos, device_pull, device_reviews, linked, tasks
 from agent_hub.pulls import routes as pull_routes
+from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.records import contained, device_local_ci, outside
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.scheduler import signals as scheduler_signals
@@ -265,6 +266,12 @@ class PullRef(BaseModel):
     """The head of a pull request outside the core repositories, for `created`, `adopted`, `pushed` and `rebased` only
     (another role is refused at `/pull/head_sha`), while the hub publishes `all_repositories`
     (`agent_hub.records.outside`; with the switch off again the route drops such a `pull`)."""
+    id: int | None = Field(default=None, ge=1, le=MAX_SAFE)
+    """GitHub's ID of the pull request a creation or adoption created or took over (`result.id` of
+    `github.create_pull_request`), for `created` and `adopted` only (another role is refused at `/pull/id`): kept with
+    the task link of a core repository, so a later incarnation of the repository under the same name does not inherit
+    the creation by that ID, apart from the gaps the addendum names (`agent_hub.automerge.admins.creation_counts`,
+    ADR-695 addendum of 2026-12-31); absent from an older device."""
 
 
 class InvolvementRequest(BaseModel):
@@ -994,10 +1001,13 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     aliases = _tags(body.aliases, "/aliases", epoch=body.epoch)
     pull = None if body.pull is None else (body.pull.repo, body.pull.number)
     head = None if body.pull is None else body.pull.head_sha
+    pull_id = None if body.pull is None else body.pull.id
     if head is not None and body.role not in outside.NOTED:
         raise HubError("request_invalid", detail={"pointers": ["/pull/head_sha"]})
+    if pull_id is not None and body.role not in tasks.CREATION_ROLES:
+        raise HubError("request_invalid", detail={"pointers": ["/pull/id"]})
     if head is not None and not outside.on(context.config.features):
-        pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
+        pull = head = pull_id = None  # switched off since the device read `all_repositories`: the row stays opaque
     counted = contained.on(context.config.features)
     replayed = await _device_work(
         context,
@@ -1019,11 +1029,14 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             aliases=aliases,
             head=head,
             count_contained=counted,
+            pull_id=pull_id,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
     if not replayed:
         linkstates.wake()  # the row may have made a link or named its pull request
+        if body.role in created_pulls.ROLES:
+            created_pulls.wake()  # the hub keeps the state of a pull request the platform created, in every repository
     return {"replayed": replayed}
 
 

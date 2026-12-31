@@ -81,8 +81,10 @@ What no delivery carries stays a request: whether GitHub can merge the pull requ
 approver's permission.
 
 `Mirrored.proven_at` says until when the ledger proves the rows, `PROVEN_S` before its newest compared delivery: facts
-kept again without a build are of that time, not of now (`agent_hub.automerge.unchanged`). The statements run in the
-reader's jobs, never in a request of the Agent API (ADR-1191).
+kept again without a build are of that time, not of now (`agent_hub.automerge.unchanged`). The facts of a build keep it
+too (`hub.core_pull_facts.proven_at`): a walk of the ledger over several passes, as after a long outage, ends long after
+the newest delivery it compared, so no fixed time before the build proves that a run does not exist. The statements run
+in the reader's jobs, never in a request of the Agent API (ADR-1191).
 """
 
 from __future__ import annotations

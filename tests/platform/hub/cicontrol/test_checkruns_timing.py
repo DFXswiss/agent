@@ -2,7 +2,8 @@
 call, on a real PostgreSQL, at the volume `test_cistatus_timing._seed` makes, a multiple of the real one.
 
 Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CLOSED` closed pull requests, with
-`CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, and one read takes `HEADS` of them.
+`CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, one read takes `HEADS` of them, and
+each of their checks waits in the queue with a reason for each of `DEVICES` devices.
 The mirror holds every one of those check runs, `WAITING` entries of the light checks that wait for good, and `LEFT`
 check runs a device's controller left unfinished on heads that are over.
 
@@ -16,6 +17,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.cicontrol import checkruns, statuses
 from agent_hub.dfx_app import ci_checks, display
@@ -28,9 +30,17 @@ HEADS = statuses.HEADS
 CHECKS, REPORTS = 2, 3
 WAITING = 50_000
 LEFT = 200
+DEVICES = 50
 NAMES = ("agent/check-1", "agent/check-2", "agent/ci")
 HEAD_ID = "('01940000-0000-7000-8000-' || lpad(to_hex({}), 12, '0'))::uuid"
-CI_TABLES = ("hub.ci_head", "hub.ci_check", "hub.ci_report", "hub.core_check", "hub.gh_check_run")
+CI_TABLES = (
+    "hub.ci_head",
+    "hub.ci_check",
+    "hub.ci_placement",
+    "hub.ci_report",
+    "hub.core_check",
+    "hub.gh_check_run",
+)
 
 
 def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -> None:
@@ -61,6 +71,19 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
         " 'check-' || k, k, 'make check', '.', 1, 600, 1, 1, false, 'passed', %s, 1000, %s, %s"
         " FROM generate_series(1, %s::integer) AS n, generate_series(1, %s::integer) AS k",
         (ORG, now, now, now, total, CHECKS),
+    )
+    # each check of the open heads with a request that waits and the reasons of `DEVICES` devices
+    waits = {
+        "why": "room",
+        "devices": {str(UUID(int=index)): "memory" for index in range(DEVICES)},
+        "since": now.isoformat(),
+        "judged": now.isoformat(),
+    }
+    owner.execute(
+        "INSERT INTO hub.ci_placement (id, check_id, session_id, wg_id, cpus, priority, state, created_at, waits)"
+        " SELECT gen_random_uuid(), c.id, h.session_id, h.wg_id, c.cpus, 2, 'requested', %s, %s"
+        " FROM hub.ci_check c JOIN hub.ci_head h ON h.id = c.head_id WHERE h.state = 'open'",
+        (now, Jsonb(waits)),
     )
     # the check runs of each name: the newest is unfinished on the open heads, the ones before it ended
     ident = "100000000 + n * 100 + k * 10 + r"
@@ -125,6 +148,8 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     later = {row[0] for row in fetched(statuses._DUE, behind)}
     assert (len(later), later & set(heads)) == (HEADS, set())
     _each_call("the heads behind the first page", lambda: fetched(statuses._DUE, behind))
+    said = {"why": "room", "since": now.isoformat(), "judged": now.isoformat()}  # read without the devices
+    assert all(row[-1] == said for row in fetched(statuses._CHECKS, (heads,)))
     over = [row[0] for row in fetched("SELECT id FROM hub.ci_head WHERE reason = 'definition'", ())]
     timed.clear()
     timed.add(statuses._DUE)

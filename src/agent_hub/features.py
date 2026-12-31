@@ -136,7 +136,8 @@ COORDINATOR_REVIEW_CARRY = "coordinator_review_carry"
 """The carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468, `agent_hub.coordinator.carry`):
 the hub judges whether a new head of a pull request of a task in the mode has the same own diff as the head of its last
 clean review, records the judgement in the mode's driver state, and the machine counts a carried review as the head's.
-While it is off the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
+While it is off, or while `records_decide` is on (then only the record of `agent_hub.pulls.review_carry` carries a
+review, ADR-2930), the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
 judgement recorded while it was on stays in the driver state and keeps counting for the merge obligation of the head it
 names (ADR-1153)."""
 COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
@@ -517,10 +518,11 @@ is merged: until then no record is written, while the reader already stops parsi
 stops, so no review would count. Off, every path is as before: the comments decide."""
 PULL_RECORDS_CLOSING = "pull_records_closing"
 """The start of the kind `closing` (docs/platform/pull-request-records.md, "Closing and notice records";
-`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that orders the closing job
-stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment (the job names
-`agent_hub.coordinator.texts.RECORDED_CLOSING`). Off, no closing record is stored and the closing comment is as
-before, whatever the other switches say."""
+`agent_hub.records.hub_records`): with `pull_records` on as well, the coordinator's step that closes a finished head
+stores the hub's closing record, and with `records_decide` on too nobody posts the closing comment: a closing job names
+`agent_hub.coordinator.texts.RECORDED_CLOSING`, and while the hub leads the head is closed without that job unless its
+Ready is left to the session (ADR-3371 point 7). Off, no closing record is stored and the closing comment is as before,
+whatever the other switches say."""
 PULL_RECORDS_NOTICE = "pull_records_notice"
 """The start of the kind `notice` (docs/platform/pull-request-records.md, "Closing and notice records";
 `agent_hub.records.hub_records`): with `pull_records` on as well, the guard of open pull requests stores a notice

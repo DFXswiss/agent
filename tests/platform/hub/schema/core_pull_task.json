@@ -9,7 +9,8 @@
     ["operation_id", "uuid"],
     ["role", "text"],
     ["source", "text"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["pull_id", "bigint"]
   ],
   "plaintext_allowed": [
     "repo_id"
@@ -33,6 +34,11 @@
     ["core_pull_task_link_pull", "O", ["row", "insert"], "pr_link_auto_merge_pull"]
   ],
   "notes": {
+    "columns": [
+      "`pull_id`: GitHub's ID of the pull request a creation or adoption named, so a later incarnation of the repository",
+      "under the same name does not inherit it by that ID, apart from the gaps the addendum names",
+      "(ADR-695, addendum of 2026-12-31, migration 20261231054500_core_pull_task_pull_id)"
+    ],
     "append_only_sample": [
       "every change of a core pull request and every task link of one (ADR-1137 section 4, migration",
       "20261214110324_core_pulls); `repo_id` is set by `_insert` (foreign key)"

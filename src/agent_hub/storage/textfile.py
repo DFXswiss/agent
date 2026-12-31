@@ -24,6 +24,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_device_start_failures` | gauge | `device` (failed starts there in the window, `scheduler.health`) |
 | `agent_hub_device_prompts_waiting` | gauge | `device` (prompts over 10 s late, waiting or delivered, worst of 4 min) |
 | `agent_hub_device_prompt_wait_seconds` | gauge | `device` (how long the oldest of them waited) |
+| `agent_hub_device_operations_waiting` | gauge | `device` (accepted over 2 min ago, no start reported) |
+| `agent_hub_device_operation_wait_seconds` | gauge | `device` (how long the oldest of them waits) |
 | `agent_hub_github_budget_limit`, `_remaining` | gauge | `identity`, `resource` (the view of ADR-1051) |
 | `agent_hub_github_budget_reset_timestamp_seconds` | gauge | `identity`, `resource` |
 | `agent_hub_github_budget_floor` | gauge | `identity`, `resource`, `lane` (`read`, `background`: it waits below) |
@@ -71,8 +73,13 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_github_reconciled_age_seconds` | gauge | `repository` (`agent_hub.mirror.figures`, ADR-4716) |
+| `agent_hub_github_budget_report_age_seconds` | gauge | - (the oldest executor report no fold took) |
+| `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
+| `agent_hub_coordinator_pass_seconds` | histogram | `job` (the time of a pass, `agent_hub.coordinator.passes`) |
+| `agent_hub_coordinator_pass_tasks_total`, `_pulls_total` | counter | `job` (what these passes decided and read) |
 
 `agent_hub_github_requests_total`, `agent_hub_github_request_count_failures_total` and
 `agent_hub_github_delivery_bytes_total` are kept in the hub process (`agent_hub.github_calls`,
@@ -97,6 +104,14 @@ arrived (`expired`) or an import was asked for instead (`import`) within the las
 `agent-hub-github-redelivery-refused` fires when GitHub refused a redelivery of the hub (`refused`, `unauthorized`,
 `forbidden`, `rate_limited`, `server_error`) within the last hour, `agent-hub-github-redelivery-failing` when one got
 no answer of GitHub (`no_answer`, `unrecorded`, `not_sent`, `error`).
+
+The counters kept in the process show what this process did: a job the mirror process runs (`agent_hub.mirror.server`,
+ADR-4716) counts in that process, which writes them into `agent_hub_mirror.prom` beside this file, each with the label
+`process="mirror"`. The rules sum or name the series of both. The ages of its work come from the database and stand
+here: `agent-hub-mirror-projector-late` fires while the projector's lag is above 30 seconds outside a rebuild,
+`agent-hub-mirror-reconciliation-late` while a repository's newest reconciliation is older than 120 seconds,
+`agent-hub-github-reports-unfolded` while a report has waited more than a minute for its fold, and
+`agent-hub-mirror-process-gone` while the hub runs the jobs although a mirror process ran them within the last day.
 
 The three lines of the hub's own starts come from the memory of the process (`agent_hub.health.restarts.STATE`, no
 statement): none before the start is recorded, and no line of `memory.events` where the file is not read. The alert
@@ -144,6 +159,10 @@ device: the runner there is delayed, whatever the load of the machine. The two l
 process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst of the last 4 minutes, so a delay
 between two writes of this file still reaches the rule, which needs two minutes.
 
+The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
+minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
+or it does not run them. The rows of the device lists show the same count and age (`operations_waiting`).
+
 The alert rule `agent-hub-database-per-task` (`deploy/monitoring/alerting/agent-platform.yaml`) fires while
 `agent_hub_database_bytes_per_active_task` stays above 50 MiB for 30 minutes: what a task really needs - its
 conversation, one small checkpoint, its audit rows - is far below that, so the growth of a table without a working
@@ -182,7 +201,6 @@ from agent_hub.webhooks.store import SKIP_REASONS, Measure
 from agent_hub.webhooks.store import measure as webhook_measure
 
 FILE_NAME = "agent_hub.prom"
-TEMP_PREFIX = ".agent_hub.prom."
 FILE_MODE = 0o644
 
 
@@ -411,6 +429,7 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     prompt_waits: Mapping[str, delivery.Waits] | None = None,
+    operations_waiting: Sequence[str] = (),
     budgets: Sequence[view.View] = (),
     quota_waits: Sequence[tuple[str, str, str, int]] = (),
     apps: Sequence[tuple[str, list[str]]] = (),
@@ -422,13 +441,16 @@ def render(
     starts: Sequence[str] = (),
     mirror: Sequence[str] = (),
     pushes: Sequence[str] = (),
+    passes: Sequence[str] = (),
+    lanes: Sequence[str] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device, GitHub budgets, the reads of the core pull requests, the durations of requests and
     statements, the holds of the urgency rule, the in-process GitHub counters of ADR-2032 S0 (`github_counts`) and the
     hub's own starts and memory events (`starts`, `agent_hub.health.restarts`), the figures of the mirror of
-    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`) and the parts of the outbox pushes (`pushes`,
-    `agent_hub.outbox.parts`) at Unix time `wall`."""
+    ADR-2032 S3 (`mirror`, `agent_hub.ghmirror.figures`), the parts of the outbox pushes (`pushes`,
+    `agent_hub.outbox.parts`), the passes of the coordinator (`passes`, `agent_hub.coordinator.passes`) and the ages of
+    the lane jobs' work (`lanes`, `agent_hub.mirror.figures`) at Unix time `wall`."""
     lines = [
         "# HELP agent_hub_textfile_timestamp_seconds Unix time this file was written.",
         "# TYPE agent_hub_textfile_timestamp_seconds gauge",
@@ -449,6 +471,7 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *delivery.lines(prompt_waits or {}),
+        *operations_waiting,
         *_budgets(budgets),
         *(_quota_waits(quota_waits) if quota_waits else []),
         *_webhook_alarms(apps, owners),
@@ -456,17 +479,19 @@ def render(
         *(timing.prom_lines(timings) if timings is not None else []),
         *github_counts,
         *mirror,
+        *lanes,
         *pushes,
+        *passes,
         *_holds(holds),
         *starts,
     ]
     return "\n".join(lines) + "\n"
 
 
-def write_atomic(directory: Path, text: str) -> Path:
-    """Write `text` to `<directory>/agent_hub.prom` atomically (module docstring); returns the target path."""
-    target = directory / FILE_NAME
-    descriptor, temporary = tempfile.mkstemp(prefix=TEMP_PREFIX, dir=directory)
+def write_atomic(directory: Path, text: str, *, name: str = FILE_NAME) -> Path:
+    """Write `text` to `<directory>/<name>` atomically (module docstring); returns the target path."""
+    target = directory / name
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{name}.", dir=directory)
     data = text.encode("utf-8")
     try:
         try:
@@ -498,7 +523,10 @@ def write(
     starts the next interval, which the next file shows once this one was written, and a failed write keeps them for
     the next one (`agent_hub.http.timing.Timings.written`)."""
     from agent_hub import github_calls, github_echo  # noqa: PLC0415 - the counters of ADR-2032 S0 and S1b, as below
+    from agent_hub.coordinator import passes as coordinator_passes  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
+    from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
     from agent_hub.outbox import parts  # noqa: PLC0415 - as above
     from agent_hub.pulls import etag_figures, github_app  # noqa: PLC0415 - as above
     from agent_hub.webhooks import sizes  # noqa: PLC0415 - as above
@@ -516,6 +544,7 @@ def write(
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
             prompt_waits=delivery.STATE.worst(now),
+            operations_waiting=waiting.lines(waiting.by_device(connection, now)),
             budgets=budgets,
             quota_waits=defects.totals(
                 connection, [*((item.identity, item.resource) for item in budgets), *hub_meter.METER.known()]
@@ -539,6 +568,8 @@ def write(
             starts=restarts.prom_lines(restarts.STATE, now),
             mirror=figures.lines(figures.measured(connection, now)),
             pushes=parts.PUSHES.lines(),
+            passes=coordinator_passes.PASSES.lines(),
+            lanes=lane_figures.lines(lane_figures.measure(connection, now)),
         ),
     )
     timing.TIMINGS.written()

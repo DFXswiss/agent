@@ -16,12 +16,15 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import linkstates, same
 from agent_hub.contexts.linkstates import rows_of
 from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls.covered import created
+from agent_hub.stream import publish
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts.support import (
@@ -56,8 +59,9 @@ from tests.platform.hub.operations.support import Ops
 
 @pytest.fixture(autouse=True)
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No link another test of this process left to the next pass."""
+    """No link and no page another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
 
 
 def remove(checkpoints: Checkpoints, link: str) -> None:
@@ -606,6 +610,19 @@ def test_a_pull_request_reported_as_opened_again_is_open_at_once(checkpoints: Ch
     assert agreed(checkpoints) == sorted([TAG, OTHER])
 
 
+def test_a_reported_outcome_wakes_the_job_of_the_pull_requests_the_platform_created(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a repository the hub cannot read the outcome ends the kept pull request (ADR-4675); one that changed nothing
+    wakes nobody."""
+    session = two_reported_links(checkpoints)
+    woken: list[str] = []
+    monkeypatch.setattr(created, "wake_job", woken.append)
+    for outcome, wakes in (("open", 0), ("closed", 1), ("closed", 1), ("open", 2), ("merged", 3)):
+        assert report(checkpoints, item(session, outcome))[0] == 200
+        assert woken == [created.JOB] * wakes, outcome
+
+
 def reported_ended(checkpoints: Checkpoints, count: int) -> tuple[str, list[str]]:
     """A session with `count` links, all of them reported as closed; the session and the links. The hub holds no pull
     request of them, so only the device says whether one goes on, and no row of the hub shows a pass the way back."""
@@ -704,6 +721,74 @@ def test_a_report_asks_the_pass_for_the_ended_links_and_not_for_those_worked_out
     assert linkstates.ASKED.take() == {}
     assert report(checkpoints, item(session, "open", tag=again), item(session, "closed", tag=going))[0] == 200
     assert linkstates.ASKED.take() == {UUID(checkpoints.scene.wg): [(1, going)]}
+
+
+def test_the_pages_are_told_once_per_organization_by_the_first_pass_that_ends(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A pass that finds another process at work, or that fails, leaves the frame to the next one."""
+    monkeypatch.setattr(linkstates, "wake_job", lambda _job: None)
+    hub, pages = checkpoints.outbox.hub, (UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg)))
+
+    def told() -> int:
+        return len([item for item in published.items() if item.frame == "pulls"])
+
+    before = told()
+    linkstates.wake()
+    link_pass(checkpoints)
+    assert told() == before  # a wake without an organization tells nobody
+    for _ in range(2):
+        linkstates.wake_to_tell([pages])
+    with hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        assert link_pass(checkpoints) == 0
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates, "_GONE", "SELECT 1 / 0")
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            link_pass(checkpoints)
+    assert told() == before
+    link_pass(checkpoints)
+    link_pass(checkpoints)
+    assert told() == before + 1
+
+
+@pytest.mark.parametrize("how", ["an error", "a link left to the next pass"])
+def test_the_pages_of_a_workgroup_whose_rows_are_not_stored_are_told_by_the_first_pass_that_stores_them(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch, how: str
+) -> None:
+    """Red before: the frame went out all the same and the organization was forgotten, so its pages read the old rows
+    and nobody told them of the new ones. A lasting failure sends no frame and wakes no pass; another organization
+    whose rows are stored is told at once."""
+    woken: list[str] = []
+    monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    task, _session = checkpoints.outbox.session()
+    linked(checkpoints, task, 1)
+    link_pass(checkpoints)
+    org, wg = UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg))
+    other = (uuid7(), uuid7())
+
+    def told() -> list[str]:
+        return [str(item.data["org_id"]) for item in published.items() if item.frame == "pulls"]
+
+    def failing(_connection: Any, each: UUID, keys: Any, *_values: Any) -> Any:
+        if how == "an error":
+            raise RuntimeError("invented")
+        linkstates.ASKED.add(each, keys)
+        return 0, {}
+
+    before = told()
+    linkstates.wake_to_tell([(org, wg), (UUID(str(other[0])), UUID(str(other[1])))])
+    woken.clear()
+    with monkeypatch.context() as broken:
+        broken.setattr(linkstates, "refresh", failing)
+        for _ in range(3):
+            assert link_pass(checkpoints) == 0
+            assert told() == [*before, str(other[0])]
+    link_pass(checkpoints)
+    assert told() == [*before, str(other[0]), str(org)]
+    link_pass(checkpoints)
+    assert (told(), woken) == ([*before, str(other[0]), str(org)], [])
 
 
 @pytest.mark.parametrize("grouped", [False, True], ids=["alone", "beside a link that goes on"])

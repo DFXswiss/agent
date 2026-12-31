@@ -49,9 +49,19 @@ them:
   second wait of `CI_WAIT_SECONDS` after the recovery was carried out records the question `ci_lost` (`ask`) instead of
   dispatching again; a recovery that is recorded but not carried out yet is waited for, never asked about. The same
   question follows at once when every attempt of the dispatch or of the recovery was lost (`TRIES`). An `ask` is a
-  record alone: no code sends it to a person.
+  record alone: no code sends it to a person; while the hub leads, the coordinator orders its job on that of `ci_lost`
+  (`coordinator.machine`).
+  A repository whose retries are a person's (`light.manual_retry`) gets that one recovery only while the records decide,
+  with the detail `NO_RUN`, and only once facts proven until `runs.KNOWN_AFTER` after the start
+  (`Assessment.proven_at`) show a light workflow without a run: nothing ran, so it is no retry, and it starts the
+  workflows without a run alone (`live._ran`). The question after it needs the same proof about the recovery. That wait
+  ends with the next build: facts older than `hubfacts.MAX_AGE_S` are no assessment, so while there is one, its time
+  passes the start. Without usable facts nothing is planned, and the job of the coordinator ends the wait of a head the
+  hub leads (`coordinator.machine.LIGHT_WAIT`). A run that ended with `startup_failure` ran no job and counts as none
+  (`automerge.rules.checks.not_run`).
   While the hub leads the pull request (`Done.leads`, the setting of its workgroup) and the records decide, a red head
-  that only the time limit of its light jobs ended (`Assessment.light_timed_out`) gets one `ci_recover` of its own, with
+  that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
+  (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
@@ -134,6 +144,7 @@ from agent_hub.coordinator import light
 
 from . import routes
 from .events import View
+from .runs import KNOWN_AFTER
 
 CONTEXT = "agent/hub"
 """The commit status context of the hub's explanation."""
@@ -207,7 +218,11 @@ RECORDS = "records"
 `ci_dispatch`, `ci_recover` and the `ask` of `ci_lost`, and the detail of the two writes (module docstring)."""
 TIME_LIMIT = "time_limit"
 """The detail `reason`, and a component of the attempt, of the `ci_recover` that starts a light run once more which only
-its time limit ended (module docstring); it is no recovery of a lost start (`Done.recovered`)."""
+its time limit or a proven failure of a runner or of GitHub ended (module docstring); it is no recovery of a lost start
+(`Done.recovered`)."""
+NO_RUN = "no_run"
+"""The detail of a `ci_recover` in a repository whose retries are a person's (`light.manual_retry`): `true`, planned
+only once the facts prove a light workflow without a run after the start (`Assessment.proven_at`)."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -261,7 +276,8 @@ class Assessment:
     """That check has no result the hub could read (`automerge.heavyrows`): it asks for no job, `light` is not `passed`
     meanwhile, and no Ready is set (`agent_hub.operations.readying.refusal_of`)."""
     light_timed_out: bool = False
-    """The light state is `failed` only because the time limit of its jobs ended them (`facts.time_limited`)."""
+    """The light state is `failed` only because the time limit of its jobs, or a proven failure of a runner or of
+    GitHub, ended them (`facts.time_limited`)."""
     fork_approval_allowed: bool = False
     """The held runs of the fork's head may be approved (`ci_approve`): the head is a fork's, the repository's trusted
     guard configuration enables `workflow_approval`, the local report gate holds and Review 1 and Review 2 of exactly
@@ -293,6 +309,10 @@ class Assessment:
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
+    proven_at: datetime | None = None
+    """Until when the facts of the head prove what GitHub did not show, a lost delivery included (`prflow.facts`); None
+    where the assessment is not of fresh facts, or of ones that name no such time. Only the recovery with `NO_RUN` and
+    the question after it ask it."""
 
     @property
     def review2_holds(self) -> bool:
@@ -666,7 +686,14 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
     if done.dispatched_at is not None:
         if now - done.dispatched_at < timedelta(seconds=CI_WAIT_SECONDS):
             return
-        kind = None if done.recovered or light.manual_retry(view.repo) else "ci_recover"
+        kind = None if done.recovered else "ci_recover"
+        if light.manual_retry(view.repo):
+            # no retry, since nothing ran: only on the proof of that, which facts from before the newest start are not
+            if not done.records:
+                kind = None
+            elif assessment.proven_at is None or assessment.proven_at < done.dispatched_at + KNOWN_AFTER:
+                return
+            marked[NO_RUN] = "true"
     if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:
         # nothing helped, or every attempt of the start or the recovery was lost (`TRIES`): no other one follows
         want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
