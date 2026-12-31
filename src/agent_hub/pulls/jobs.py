@@ -55,7 +55,7 @@ JOBS = (
     ),
     Job("pulls.read", PASS_SECONDS, read_pulls, initial_delay_seconds=PASS_SECONDS),
     ready.JOB,
-    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job),
+    Job("pulls.merge_obligations", OBLIGATION_INTERVAL_SECONDS, sweep_job, wakeable=True),
     Job(
         "pulls.sync_overview",
         OVERVIEW_INTERVAL_SECONDS,

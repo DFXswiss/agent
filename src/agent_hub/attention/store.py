@@ -667,6 +667,31 @@ def refresh(
     return bool(refresh_all(connection, [task_id], now, effects, pull_known=pull_known))
 
 
+def moved(
+    connection: Connection, task_ids: Sequence[UUID], now: datetime, *, pull_known: Mapping[UUID, str] | None = None
+) -> list[UUID]:
+    """The tasks of `task_ids` whose record `refresh_all` would change or make, read without any lock (ADR-4716
+    section 4), by ID. The answer is a look, not the decision: `refresh_all` derives everything again under the
+    locks."""
+    ids = sorted(set(task_ids))
+    if not ids:
+        return []
+    stored = {
+        cast(UUID, row[0]): Stored(*row[1:])
+        for row in connection.execute(
+            f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (ids,)
+        ).fetchall()
+    }
+    inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
+    reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
+    return [
+        task_id
+        for task_id in ids
+        if task_id not in stored
+        or _next(stored[task_id], False, derive(reads[task_id].inputs), reads[task_id], now) != stored[task_id]
+    ]
+
+
 _WRITE_ALL = (
     "UPDATE hub.task_attention a SET category = k.category, reason = k.reason, ref_kind = k.ref_kind,"
     " ref_id = k.ref_id, since = k.since, seq = k.seq, subagents_total = k.subagents_total,"

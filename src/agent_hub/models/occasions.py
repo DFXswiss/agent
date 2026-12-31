@@ -54,7 +54,8 @@ module names the sessions of each occasion:
   logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
-  organization that fails is logged and does not stop the others.
+  organization that fails is logged and does not stop the others. A step that finds a lock held longer than a moment is
+  left for a pass that follows soon (`agent_hub.jobs.turns`, ADR-4716 section 4).
 
 The worker and `review` bind the hub configuration the decision needs (`agent_hub.scheduler.settings.bind`: the
 platform root key and the model catalog), so an occasion decides in a hub process that placed no session yet. Every
@@ -76,6 +77,7 @@ import psycopg
 from agent_hub.config import HubConfig
 from agent_hub.credentials import records
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES
+from agent_hub.jobs import turns
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -99,6 +101,10 @@ PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
+REVIEWED: turns.Turns[UUID] = turns.Turns("models.access_review")
+"""The sessions of the review another transaction's lock left over (`agent_hub.jobs.turns`)."""
+TOLD: turns.Turns[UUID] = turns.Turns("models.access_review")
+"""The organizations whose notice of an outage another transaction's lock left over."""
 
 _ORDERED = (
     "SELECT s.id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
@@ -320,43 +326,66 @@ def review(context: Any) -> int:
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
-        for session in due:
-            effects, notices = Effects(), list[Notification]()
-            try:
-                with connection.transaction():
-                    # a look without locks first: a session whose order stays holds up no placement
-                    if not access.changes(connection, session, context.clock(), verified):
-                        continue
-                with connection.transaction():
-                    access.decide_again(
-                        connection,
-                        [session],
-                        context.clock(),
-                        trigger=access.TIMER,
-                        effects=effects,
-                        notices=notices,
-                        verified=verified,
-                        # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
-                        after_answer=True,
-                    )
-            except Exception as error:
-                LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
-                continue
-            effects.flush()
-            publish_rows(notices, context.pool)
+        with REVIEWED.round() as pass_:
+            for session in pass_.turns(due):
+                with pass_.step(session) as wait_ms:
+                    _review_session(context, connection, session, verified, wait_ms)
         with connection.transaction():
             orgs = waiting_orgs(connection)
-        for org in orgs:
-            # one short transaction per organization, as per session: a failure stops no other organization, and the
-            # locks of a notice are held only while that organization's admins are told
-            try:
-                with connection.transaction():
-                    told = outage(connection, org, context.clock(), verified)
-            except Exception as error:
-                LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
-                continue
-            publish_rows(told, context.pool)
+        with TOLD.round() as pass_:
+            for org in pass_.turns(orgs):
+                with pass_.step(org) as wait_ms:
+                    _review_outage(context, connection, org, verified, wait_ms)
     return len(due)
+
+
+def _review_session(
+    context: Any, connection: Connection, session: UUID, verified: access.Pass, wait_ms: int
+) -> None:
+    """Decide one session of the review again when its order would change; a failure is logged and stops no other
+    session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
+    effects, notices = Effects(), list[Notification]()
+    try:
+        with connection.transaction():
+            # a look without locks first: a session whose order stays holds up no placement
+            if not access.changes(connection, session, context.clock(), verified):
+                return
+        with connection.transaction():
+            turns.bound(connection, wait_ms)
+            access.decide_again(
+                connection,
+                [session],
+                context.clock(),
+                trigger=access.TIMER,
+                effects=effects,
+                notices=notices,
+                verified=verified,
+                # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
+                after_answer=True,
+            )
+    except turns.REFUSED:
+        raise
+    except Exception as error:
+        LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)
+        return
+    effects.flush()
+    publish_rows(notices, context.pool)
+
+
+def _review_outage(context: Any, connection: Connection, org: UUID, verified: access.Pass, wait_ms: int) -> None:
+    """Tell the admins of one organization of an outage (`outage`) in one short transaction, as per session: a failure
+    stops no other organization, and the locks of a notice are held only while that organization's admins are told; a
+    lock held longer than `wait_ms` is raised (`TOLD`)."""
+    try:
+        with connection.transaction():
+            turns.bound(connection, wait_ms)
+            told = outage(connection, org, context.clock(), verified)
+    except turns.REFUSED:
+        raise
+    except Exception as error:
+        LOG.warning("access.review_outage_failed org=%s error=%s", org, type(error).__name__)
+        return
+    publish_rows(told, context.pool)
 
 
 _WAITS_ORGS = (
