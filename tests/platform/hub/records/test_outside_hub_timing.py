@@ -46,7 +46,15 @@ from agent_hub.http import timing
 from agent_hub.merging import requests
 from agent_hub.operations import limits
 from agent_hub.prflow import live
-from agent_hub.records import outside, outside_light, outside_merge, outside_read, outside_ready, outside_write
+from agent_hub.records import (
+    outside,
+    outside_hold,
+    outside_light,
+    outside_merge,
+    outside_read,
+    outside_ready,
+    outside_write,
+)
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
@@ -390,11 +398,13 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, requests.OUTSIDE_PULL, pulled))
         assert found.fetchone() is not None
         took.setdefault("outside pull", []).append(ms)
-        head = {"id": row[0], "head": row[5], "failure": "held:review2"}
+        head = {"id": row[0], "head": row[5], "failure": "held:review2", "who": "hub"}
         _cursor, ms = _timed(partial(connection.execute, outside_merge.HOLD, head))
         took.setdefault("hold", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.ASKED, head))
         took.setdefault("asked", []).append(ms)
+        _orgs, ms = _timed(partial(outside_hold.moved, connection))
+        took.setdefault("hold moved", []).append(ms)
 
 
 OWNER_EVERY = 4

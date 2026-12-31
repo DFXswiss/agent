@@ -113,7 +113,7 @@ from agent_hub.mergepolicy.profile import Profile
 from agent_hub.merging import is_release, requests
 from agent_hub.merging.policy import FACTS_PENDING, Assessment, Pinned
 from agent_hub.pulls.github_app import GitHubAppError
-from agent_hub.records import outside, outside_read, outside_ready, store
+from agent_hub.records import outside, outside_hold, outside_read, outside_ready
 
 LOG = logging.getLogger("agent_hub.records")
 PER_PASS = 1
@@ -294,9 +294,10 @@ ASKED: LiteralString = (
 )
 """The head the merge executor was asked for, on the row by its primary key."""
 HOLD: LiteralString = (
-    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s WHERE id = %(id)s AND merge_head = %(head)s"
+    "UPDATE hub.pull_record_pull SET merge_failure = %(failure)s, merge_by = %(who)s"
+    " WHERE id = %(id)s AND merge_head = %(head)s"
 )
-"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`)."""
+"""Why the hub asks nothing for the build of the row's head, until its next build (`KEEP`), and who can merge it."""
 
 
 def _code(text: object) -> str:
@@ -451,15 +452,12 @@ def merger(row: Any, repo: str, hold: str) -> str:
     return "person" if only_a_person(hold) or _left_to_a_person(row, repo) else "hub"
 
 
-def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
-    """`merger` of the hold the page of `pull` shows (`ROW` by its key), None without a hold; a person for a write
-    GitHub refused the hub (`store.WRITE_REFUSED`), without a statement."""
-    if pull.hold is None:
-        return None
-    if pull.hold in store.WRITE_REFUSED:
-        return "person"
-    row = connection.execute(ROW, (org, pull.repo, pull.number)).fetchone()
-    return None if row is None else merger(row, pull.repo, pull.hold)
+def merger_at(connection: Any, org: UUID, repo: str, number: int, hold: str) -> str | None:
+    """`merger` of `hold` for the pull request `number` of `repo` (`ROW` by its key), None without its row. After a
+    write GitHub or the hub's writer refused (`held:ready_refused`, `held:light_refused`) a person does that one step,
+    and the hub merges like any other head it may merge."""
+    row = connection.execute(ROW, (org, repo, number)).fetchone()
+    return None if row is None else merger(row, repo, hold)
 
 
 def _withheld(found: merge_contract.Assessment) -> str:
@@ -580,7 +578,7 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
         if _in_scope(scope, row):  # a row out of scope reads nothing of GitHub, so it spends none of the budget
             budget.spend(now)
             built, failure = await _build(read, row, now)
-        with transaction(context.pool) as connection:
+        with outside_hold.announced(context.pool) as connection:
             previous = connection.execute(PREVIOUS, (row[0],)).fetchone()
             connection.execute(KEEP, keep_params(row, built, failure, context.clock()))
             if built is not None:
@@ -610,13 +608,13 @@ def _judge(connection: Any, row_id: Any, now: datetime, scope: Any, before: str 
 
 
 def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | None = None) -> None:
-    """Keep on the held `row` why the hub asks nothing for its build (`HOLD`), audited `pr.merge_held` with who can
-    merge it (`merger`, from the row by key) unless the hold is the one `before` the build."""
+    """Keep on the held `row` why the hub asks nothing for its build and who can merge it (`HOLD`; `merger`, from the
+    row by key), audited `pr.merge_held` with the same unless the hold is the one `before` the build."""
     held = _code(HELD_PREFIX + reason)
-    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held})
+    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
+    connection.execute(HOLD, {"id": row[0], "head": str(row[5]), "failure": held, "who": who})
     if held == before:
         return
-    who = merger(connection.execute(ROW, (row[1], row[3], row[4])).fetchone(), str(row[3]), held)
     append_audit(
         connection,
         AuditRow(
@@ -717,7 +715,7 @@ def _ask(connection: Any, row: Any, now: datetime, scope: Any) -> str:
 def _one(pool: Any, pending: Any, now: datetime, scope: Any) -> str:
     """Step 3 of the module docstring for one row; the name it is counted by."""
     try:
-        with transaction(pool) as connection:
+        with outside_hold.announced(pool) as connection:
             row = connection.execute(HELD, (pending[0],)).fetchone()
             return "locked" if row is None else _ask(connection, row, now, scope)
     except Exception:  # one row's failure is logged and never stops the others

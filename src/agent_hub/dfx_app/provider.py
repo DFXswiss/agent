@@ -126,8 +126,10 @@ the merge writer, the coordination writes and the approval check - takes its tok
   reading of the App's JWT limit (`hook_budget`) and never the guard's. Only the job `deliveryledger.compare` calls it,
   and only while the provider is verified (`agent_hub.deliveryledger.sources`). `hook_redeliver` (S1c) asks GitHub to
   send one listed attempt again (`POST /app/hook/deliveries/{id}/attempts`) and `hook_address` reads where the
-  webhook posts (`GET /app/hook/config`), sent the same way; `_send` admits each only under the provider's lock while
-  it is verified and no refusal stands (`_admit_verified`), so a source kept across a refusal sends nothing.
+  webhook posts (`GET /app/hook/config`), `hook_content` reads one attempt with its content
+  (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31), sent the same way; `_send` admits each only
+  under the provider's lock while it is verified and no refusal stands (`_admit_verified`), so a source kept across a
+  refusal sends nothing.
 
 Every failure is a `DfxAppError` with a `code`, GitHub's status and GitHub's own message at most; no body, header,
 key or token. Nothing runs inside an Agent API request: the provider is used by the hub's jobs only (ADR-1191).
@@ -144,8 +146,9 @@ import threading
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from types import MappingProxyType
-from typing import Any
+from typing import Any, NamedTuple, Self
 
 import httpx
 from cryptography.hazmat.primitives import serialization
@@ -393,6 +396,10 @@ class RepositoryFacts:
     private: bool | None
     archived: bool
     default_branch: str | None
+    asked_at: datetime | None = field(default=None, compare=False)
+    """When the ask of GitHub that said it began, by the hub's clock; None where the reader of the list keeps none. A
+    `repository` delivery the hub received later says the newer word of `archived`
+    (`agent_hub.pulls.covered.repos`, ADR-4518)."""
 
 
 def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
@@ -404,6 +411,34 @@ def _repository_facts(repo: Mapping[str, Any]) -> RepositoryFacts:
         repo.get("archived") is True,
         branch if kept else None,
     )
+
+
+class Listed(frozenset[str]):
+    """The repositories one ask of GitHub named for an installation (`DfxAppProvider._installed`), with what the same
+    answer said of each beside its name (`facts`, by the name in lower case). One value, made once and never changed:
+    whoever accepts the names of an ask has the facts of that ask and of no other."""
+
+    facts: Mapping[str, RepositoryFacts]
+
+    def __new__(cls, facts: Mapping[str, RepositoryFacts]) -> Self:
+        made = super().__new__(cls, facts)
+        made.facts = MappingProxyType(dict(facts))
+        return made
+
+
+def listed_facts(repos: frozenset[str]) -> Mapping[str, RepositoryFacts]:
+    """The facts that came with these names (`Listed`); none for a set that carries none, as one that was cut down
+    after its ask (`DfxAppProvider._take_further`): the facts of a repository then stay as they were last accepted."""
+    return dict(getattr(repos, "facts", {}))
+
+
+class Reached(NamedTuple):
+    """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
+    installation, and the facts of exactly these repositories, each from the ask that named it."""
+
+    repos: frozenset[str]
+    partial: bool
+    facts: Mapping[str, RepositoryFacts]
 
 
 HEAD_OPERATION = "heads.read"
@@ -506,10 +541,6 @@ def _repo_parts(repo: str) -> tuple[str, str]:
 
 class DfxAppProvider:
     """The provider of one hub process (module docstring). Thread-safe: the hub's jobs run in threads."""
-
-    _facts: Mapping[str, Mapping[str, RepositoryFacts]] = MappingProxyType({})
-    """What GitHub said of the repositories of each account, by the account's login in lower case (`repository_facts`).
-    Never changed in place: every answer puts a new mapping on the provider under the lock."""
 
     def __init__(
         self,
@@ -1105,13 +1136,23 @@ class DfxAppProvider:
         or GitHub gives no complete answer (the scope keeps its last answer and asks again). Used by the hub's jobs
         only, never in a request (ADR-1191).
         With them, the repositories of the verified further installations (`reach`)."""
-        found = self.reach()
-        return None if found is None else found[0]
+        found = self.reach_answer()
+        return None if found is None else found.repos
 
     def reach(self) -> tuple[frozenset[str], bool] | None:
-        """`installed_repositories` and whether it may lack the repositories of a further installation
-        (`further_pending`), both of one moment: a check that ends right after it never makes an answer without an
-        installation look complete.
+        """The names and the completeness of `reach_answer`, for a caller that takes no facts."""
+        found = self.reach_answer()
+        return None if found is None else (found.repos, found.partial)
+
+    def reach_answer(self) -> Reached | None:
+        """`installed_repositories`, whether it may lack the repositories of a further installation
+        (`further_pending`), and GitHub's facts of exactly these repositories, all of one moment and in one value: a
+        check that ends right after it never makes an answer without an installation look complete, and the provider
+        keeps no facts of its own beside it. The facts of the provider's own installation are those of this very ask
+        (`Listed`), those of a further installation the ones of its verification that is in force (`Further.repos`),
+        so an ask or a check that ends late and is not accepted leaves no fact behind: whoever accepts this answer
+        (`github_access.Scope`, by the number of its ask) takes the names and the facts together, and who drops it
+        drops both. The facts name what GitHub said of a repository and decide nothing about access.
         The further repositories are those their last verification read; an answer after a start or a refusal asks for
         these first (`verify_further`) until each has a definite result, so it does not leave them out. A failure of
         theirs never takes away this answer (module docstring, "Further installations"). None also when the provider's
@@ -1133,18 +1174,20 @@ class DfxAppProvider:
         with self._lock:
             if self._refusal is not None or self._verified is None:
                 return None
-            return own.union(*(found.repos for found in self._further.values())), self.further_pending()
-
-    def repository_facts(self) -> Mapping[str, RepositoryFacts]:
-        """What GitHub's last complete answers said of each reached repository beside its name (`_installed`), by its
-        name in lower case, from memory: for the set of covered repositories (`agent_hub.pulls.covered.repos`,
-        ADR-4518). It decides nothing about access: `reach` alone names what is reached."""
-        return {name: facts for found in self._facts.values() for name, facts in found.items()}
+            further = list(self._further.values())
+            facts: dict[str, RepositoryFacts] = {}
+            for found in further:
+                facts.update(listed_facts(found.repos))
+            facts.update(listed_facts(own))
+            repos = own.union(*(found.repos for found in further))
+            return Reached(repos, self.further_pending(), MappingProxyType(facts))
 
     def _installed(self, installation_id: int, login: str) -> frozenset[str] | None:
         """What installation `installation_id` reaches of the repositories of account `login`, as GitHub reports it
-        (`installed_repositories`); None for an answer that is not complete or a token that is not exactly the asked
-        one. A failed request raises its `DfxAppError`."""
+        (`installed_repositories`), with the facts of the same answer (`Listed`); None for an answer that is not
+        complete or a token that is not exactly the asked one. A failed request raises its `DfxAppError`. It keeps
+        nothing on the provider: the caller that takes the names takes the facts with them."""
+        began = datetime.fromtimestamp(self._clock(), UTC)  # of every fact of this ask (`RepositoryFacts.asked_at`)
         status, _headers, body = self._send(
             "POST",
             f"/app/installations/{installation_id}/access_tokens",
@@ -1167,7 +1210,6 @@ class DfxAppProvider:
         ):
             return None
         owner = login.lower()
-        found: set[str] = set()
         facts: dict[str, RepositoryFacts] = {}
         for page in range(1, MAX_INSTALLED // 100 + 1):
             status, _headers, body = self._send(
@@ -1184,14 +1226,11 @@ class DfxAppProvider:
             for repo in repos:
                 name = repo.get("full_name") if isinstance(repo, dict) else None
                 if isinstance(name, str) and name.lower().partition("/")[0] == owner:
-                    found.add(name.lower())
-                    facts[name.lower()] = _repository_facts(repo)
+                    facts[name.lower()] = replace(_repository_facts(repo), asked_at=began)
             if len(repos) < 100:
                 break
         del token
-        with self._lock:
-            self._facts = {**self._facts, owner: facts}
-        return frozenset(found)
+        return Listed(facts)
 
     # --- the App's own webhook (ADR-2032 S1) -----------------------------------------------------------------------
 
@@ -1234,6 +1273,25 @@ class DfxAppProvider:
                 return ledger_listing.Answered(failed.status, failed.named_at, True)
             raise
         return ledger_listing.answered(status, headers, self._clock())
+
+    def hook_content(self, attempt_id: int) -> tuple[ledger_listing.Answered, bytes]:
+        """GitHub's answer to the read of the App webhook's attempt `attempt_id` with its content and the body of that
+        answer (`GET /app/hook/deliveries/{id}`, ADR-2032, amendment of 2026-12-31) with the App's JWT, sent and
+        refused as `hook_redeliver`."""
+        try:
+            status, headers, body = self._send(
+                "GET",
+                ledger_listing.delivery_path(attempt_id),
+                f"Bearer {app_jwt(self._app, self._clock())}",
+                app=True,
+                ledger=True,
+                verified=True,
+            )
+        except DfxAppError as failed:
+            if failed.code == "rate_limited" and failed.status is not None:
+                return ledger_listing.Answered(failed.status, failed.named_at, True), b""
+            raise
+        return ledger_listing.answered(status, headers, self._clock()), body
 
     def hook_address(self) -> str | None:
         """The URL the App's own webhook posts to (`GET /app/hook/config`, ADR-2032 S1c) with the App's JWT, as
