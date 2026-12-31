@@ -413,7 +413,8 @@ CORRECTED = (
 
 def _corrected(stored: Mapping[str, Row], found: Collection[Row]) -> int:
     """Log every archive state of a known repository that this pass took from the list of the installations, of the
-    rows `found` it wrote (`KEEP`: a row a delivery wrote while the pass ran is none of them); how many. GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
+    rows `found` it wrote (`KEEP`: a row a delivery wrote while the pass ran is none of them); how many.
+    GitHub says it with a `repository` delivery (`delivery.repository_told`), and this comparison is only the
     safety net behind it: a state it has to correct is one no delivery told, a lost event, which is logged as a defect
     of the event path (CONTRIBUTING.md, the hard rule of events, point 6). A repository the hub sees for the first time
     is no correction: no delivery could have told its state before. By GitHub's ID, never by a name."""

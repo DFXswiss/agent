@@ -193,13 +193,14 @@ def test_more_stored_deliveries_than_one_pass_relays_are_all_handed_on_after_one
     signed delivery through the route is the one wake-up; the timed pass is off and nobody calls the relay. Red before:
     the first pass ended at `PASS_LIMIT`, and the last delivery's frame never came."""
     seed.covered_pull(seed.covered(TOOL), 1)
-    hook = {"id": uuid4(), "owner": "example-org", "secret": SECRET, "created_by": uuid4(), "kind": "owner"}
+    hook_id = uuid4()
+    hook = {"id": hook_id, "owner": "example-org", "secret": SECRET, "created_by": uuid4(), "kind": "owner"}
     seed.insert("github_hook", {**hook, "created_at": seed.now - timedelta(days=9)})
     count(desk)
     outside_pass(desk)
     waiting = relay.PASS_LIMIT + 60
     for seq in range(1, waiting + 1):
-        repository_delivery(desk, seed, hook["id"], f"example-org/other-{seq}", "edited", seq=seq)
+        repository_delivery(desk, seed, hook_id, f"example-org/other-{seq}", "edited", seq=seq)
     position = "SELECT seq FROM hub.github_delivery_relay"
     assert desk.fleet.rows(position) == [(0,)]  # stored, and nothing began a pass
     published.clear()
