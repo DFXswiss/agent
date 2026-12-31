@@ -6,11 +6,15 @@ pool all that time, so a few such jobs left no thread for the others. A job that
 
 - Every step runs in a transaction of its own that first bounds each of its lock waits (`bound`, PostgreSQL's
   `lock_timeout` for that transaction alone). A step that finds a lock held longer is rolled back whole.
-- A pass ends after `REFUSALS` such steps, so it holds its thread and connection for less than a second of waiting. The
-  job then runs again after `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
+- A pass ends after `REFUSALS` such steps, or once its refused steps waited `PASS_WAIT_MS` together (`Round.over`), so
+  it holds its thread and connection for less than `PASS_WAIT_MS` and one longest wait. The job then runs again after
+  `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
 - The steps left over come first in the next pass, in the order they were refused, and each refusal lengthens the wait
-  of that step's next try (`WAITS_MS`). PostgreSQL grants a lock in the order of the waits, so a step whose wait grows
-  gets its turn also while the lock is never free.
+  of that step's next try (`WAITS_MS`). PostgreSQL grants a lock in the order of the waits, and a refused wait loses its
+  place, so a step gets its turn once its wait outlasts the holds of the writers that queue before it: up to the longest
+  of `WAITS_MS` together.
+- Only the global audit lock is waited for longer than `HOLDING_MS`, and only as the first lock of the transaction
+  (`bound`), so a step that waits long holds no row another transaction, and with it a request, could wait for.
 
 What is left over is kept in the process only and decides nothing but the order: each pass reads from the database what
 is due, so a restart loses the order and no work.
@@ -26,14 +30,18 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.audit.chain import BRIEF_WAIT, AuditHeld
+from agent_hub.audit.chain import BRIEF_WAIT, AuditHeld, wait_audit_lock
 from agent_hub.jobs.runner import wake
 
-WAITS_MS = (80, 80, 160, 320)
-"""The longest wait of a step for a lock by how often it was refused before, the last one for every further try: within
-the bound of a statement (ADR-1191)."""
+WAITS_MS = (80, 80, 160, 320, 640, 1280, 2560)
+"""The longest wait of a step for a lock by how often it was refused before, the last one for every further try. They
+double, so a step soon outlasts a queue of several writers, and end where one step would hold a thread too long."""
+HOLDING_MS = 320
+"""The longest wait for a lock of a step that may hold another one already (`bound`)."""
 REFUSALS = 3
 """The refused steps that end a pass."""
+PASS_WAIT_MS = 1000
+"""The waits of a pass's refused steps, added up, that end it before `REFUSALS`: steps with long waits end it sooner."""
 AGAIN_S = 1.0
 """The pause before the job runs again when a pass left steps over; it doubles with each such pass in a row."""
 AGAIN_MAX_S = 8.0
@@ -45,8 +53,14 @@ KEPT_MAX = 10_000
 
 
 def bound(connection: psycopg.Connection[Any], wait_ms: int) -> None:
-    """Bound every wait for a lock of the open transaction: a longer one raises `psycopg.errors.LockNotAvailable`."""
-    connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
+    """Bound every wait for a lock of the open transaction, as its first statement: a longer one raises
+    `psycopg.errors.LockNotAvailable`. A bound above `HOLDING_MS` belongs to a step that was refused several times: it
+    waits that long for the global audit lock, taken here before every other lock, and `HOLDING_MS` for the later
+    ones."""
+    if wait_ms > HOLDING_MS:
+        connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
+        wait_audit_lock(connection)
+    connection.execute(BRIEF_WAIT, (f"{min(wait_ms, HOLDING_MS)}ms",))
 
 
 class Turns[K: Hashable]:
@@ -105,12 +119,19 @@ class Round[K: Hashable]:
     def __init__(self, turns: Turns[K]) -> None:
         self._turns = turns
         self.refusals = 0
+        self.waited_ms = 0
+        """The bounds of the refused steps' waits, added up."""
         self.cut = False
         """Whether a step was refused or not reached."""
 
+    @property
+    def over(self) -> bool:
+        """Whether the pass begins no further step (`REFUSALS`, `PASS_WAIT_MS`)."""
+        return self.refusals >= REFUSALS or self.waited_ms >= PASS_WAIT_MS
+
     def turns(self, keys: Iterable[K], *, whole: bool = True) -> Iterator[K]:
-        """`keys` with the left-over ones first, until `REFUSALS` steps of the pass were refused. With `whole` they are
-        everything that is due now, so the place of any other step is forgotten: it is no longer due."""
+        """`keys` with the left-over ones first, until the pass is `over`. With `whole` they are everything that is due
+        now, so the place of any other step is forgotten: it is no longer due."""
         due = list(dict.fromkeys(keys))
         left = self._turns.left()
         known = set(due)
@@ -120,7 +141,7 @@ class Round[K: Hashable]:
                     self._turns._done(key)
         ordered = [*(key for key in left if key in known), *(key for key in due if key not in left)]
         for index, key in enumerate(ordered):
-            if self.refusals >= REFUSALS:
+            if self.over:
                 self.cut = True
                 self._turns._passed_over(ordered[index:])
                 return
@@ -132,10 +153,12 @@ class Round[K: Hashable]:
         (`bound`). A lock held longer ends the step here, after its transaction was rolled back, and it is left over;
         every other failure is raised, and the step is not left over: the job's next pass finds what is due."""
         tries = self._turns.left().get(key, 0)
+        wait_ms = WAITS_MS[min(tries, len(WAITS_MS) - 1)]
         try:
-            yield WAITS_MS[min(tries, len(WAITS_MS) - 1)]
+            yield wait_ms
         except REFUSED:
             self.refusals += 1
+            self.waited_ms += wait_ms
             self.cut = True
             self._turns._refused(key)
         else:

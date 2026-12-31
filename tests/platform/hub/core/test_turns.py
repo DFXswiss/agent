@@ -10,13 +10,16 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.audit.chain import AuditHeld
+from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld
 from agent_hub.jobs import turns
-from agent_hub.jobs.turns import AGAIN_MAX_S, AGAIN_S, REFUSALS, WAITS_MS, Turns, bound
-from tests.platform.hub.held_lock import brief, held
+from agent_hub.jobs.turns import AGAIN_MAX_S, AGAIN_S, HOLDING_MS, PASS_WAIT_MS, REFUSALS, WAITS_MS, Turns, bound
+from tests.platform.hub.held_lock import TAKE, brief, held
 
 KEY = 4_716_000_001
-TAKE = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
+HOLDS = (
+    "SELECT count(*) FROM pg_catalog.pg_locks WHERE locktype = 'advisory' AND granted AND pid = pg_backend_pid()"
+    " AND classid = 0 AND objid = %s"
+)
 
 
 @pytest.fixture
@@ -67,10 +70,41 @@ def test_a_pass_ends_after_its_refusals_and_what_is_left_comes_first(woken: list
     seen = one_pass(found, [0, 1, 2, 3, 4, 5], {1})
     assert seen == [(1, WAITS_MS[1]), (2, WAITS_MS[1]), (3, WAITS_MS[1]), (4, WAITS_MS[0]), (5, WAITS_MS[0]), (0, 80)]
     assert found.left() == {1: 2}
-    for tries in range(2, 6):
+    for tries in range(2, 9):
         assert one_pass(found, [1], {1}) == [(1, WAITS_MS[min(tries, len(WAITS_MS) - 1)])]
     assert one_pass(found, [1], set())[0][0] == 1
     assert found.left() == {}
+
+
+def test_long_waits_end_a_pass_before_its_third_refusal(woken: list[float]) -> None:
+    """Steps that were refused often wait longer, so fewer of them fit into a pass: it ends once their waits reach
+    `PASS_WAIT_MS` together."""
+    found: Turns[int] = Turns("test.turns")
+    due, sizes = [1, 2, 3], []
+    for _ in range(9):
+        waits = [wait_ms for _key, wait_ms in one_pass(found, due, set(due))]
+        assert sum(waits[:-1]) < PASS_WAIT_MS
+        assert len(waits) == REFUSALS or sum(waits) >= PASS_WAIT_MS
+        sizes.append(len(waits))
+    assert sizes[:4] == [3, 3, 3, 3]
+    assert sizes[4] == 2  # 640 ms each
+    assert sizes[-1] == 1
+    assert set(found.left()) == set(due)
+
+
+def test_only_the_audit_lock_is_waited_for_long_and_first(hub_pool: Any) -> None:
+    """A step refused several times takes the global audit lock before every other lock; its later waits are short
+    again, so it holds no row for long while it waits."""
+    timeout = "SHOW lock_timeout"
+    with hub_pool.connection() as connection:
+        with connection.transaction():
+            bound(connection, HOLDING_MS)
+            assert connection.execute(timeout).fetchone() == (f"{HOLDING_MS}ms",)
+            assert connection.execute(HOLDS, (AUDIT_LOCK,)).fetchone() == (0,)
+        with connection.transaction():
+            bound(connection, WAITS_MS[-1])
+            assert connection.execute(timeout).fetchone() == (f"{HOLDING_MS}ms",)
+            assert connection.execute(HOLDS, (AUDIT_LOCK,)).fetchone() == (1,)
 
 
 def test_the_job_runs_again_soon_while_steps_are_left(woken: list[float]) -> None:

@@ -18,7 +18,7 @@ from agent_hub.monitor import jobs, routes, rules, store
 from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -666,6 +666,25 @@ def test_a_held_audit_lock_neither_holds_the_sweep_nor_loses_a_run(ops: Ops) -> 
     assert _sweep(ops, _now(ops)) == 1
     assert jobs.SWEPT.left() == {}
     assert ops.desk.rows(runs, task) == [(1,)]
+
+
+def test_the_sweep_orders_every_run_while_writers_queue_for_the_audit_lock(ops: Ops) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; every due run is ordered all
+    the same, each once."""
+    tasks = [_on(ops)[0] for _ in range(3)]
+    for task in tasks:
+        _checked(ops, task)
+    now = _now(ops)
+
+    def ordered() -> list[tuple[Any, ...]]:
+        return ops.desk.rows("SELECT task_id::text FROM hub.monitor_run ORDER BY 1")
+
+    wanted = [(task,) for task in sorted(tasks)]
+    with queued(ops.hub.config.database):
+        passes_until(lambda: ordered() == wanted, lambda: _sweep(ops, now))
+    assert _sweep(ops, now) == 0
+    assert ordered() == wanted
+    assert jobs.SWEPT.left() == {}
 
 
 def test_a_failed_run_degrades_once_and_a_success_recovers(ops: Ops) -> None:

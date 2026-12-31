@@ -105,7 +105,7 @@ A pass folded once a second and at most three reports of production's shape, and
 
 - A pass repeats its steps until no report is left, for at most 5 seconds.
   Each step stays as small as before, one transaction with the audit rows last, so it holds the audit lock no longer than before.
-- A step waits for a lock at most 80 to 320 ms, and a pass ends after three refused steps (section 7).
+- A step waits for a lock at most 80 to 2,560 ms, longer after each refusal, and a pass ends after three refused steps or a second of such waits (section 7).
 - The backlog of 40,000 reports needs more than 11.1 reports a second beside the 1.2 that arrive.
   Section 8 names what was measured.
 
@@ -141,12 +141,18 @@ This is read from the code and from the sum of the waits; who held the lock in a
    A step takes the lock only when a read before it says that it would write; what it then writes it decides again under the lock.
    So a pass over many tasks without a change takes no lock, which is also what shortens the queue for everybody else.
 2. **Wait briefly.**
-   Each step is a transaction whose waits for a lock are bounded to 80 ms, 160 and 320 after refusals (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`).
+   Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
+   Above 320 ms only the audit lock is waited for, and as the first lock of the transaction, so a step that waits long holds no row a request could wait for.
 3. **End early, come back soon.**
-   A pass ends after three refused steps and runs again after 1 second, doubled up to 8 while passes in a row leave something over.
+   A pass ends after three refused steps, or once its refused steps waited a second together, so it holds its thread and connection for less than 3.6 seconds of waiting.
+   It runs again after 1 second, doubled up to 8 while passes in a row leave something over.
 4. **Nobody starves, nothing is lost.**
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
+   A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
+   Up to 11 sessions waited at once in production; the longest wait is enough while they hold the lock for less than 230 ms each.
+   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the five jobs now run each of them beside such a queue until all of its work is done, each part once.
+   A queue that holds the lock for more than 2.5 seconds together still keeps the steps out: they stay due and are tried again every 8 seconds, and the metrics of the lock waits show it.
    The order is kept in memory alone; what is due every pass reads from the database, so a restart loses no work.
 
 The hold of the other writers is not shortened here.

@@ -27,7 +27,7 @@ from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.conftest import real_decisions
-from tests.platform.hub.held_lock import brief, held
+from tests.platform.hub.held_lock import brief, held, passes_until, queued
 from tests.platform.hub.models.pending_support import drained, left, open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _log
@@ -236,6 +236,26 @@ def test_a_held_audit_lock_neither_holds_the_job_nor_counts_as_a_failure(
     assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
     assert child in _starts(keys)
     assert _hinted(keys, published, child) == 1
+
+
+def test_the_job_decides_every_session_of_a_row_while_writers_queue_for_the_audit_lock(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, published: publish.MemoryPublisher
+) -> None:
+    """ADR-4716 section 7: the audit lock is never free and several writers wait for it; the rows are decided all the
+    same, the child's start is announced once and no row counts a failed attempt."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.owner(connection, Effects(), UUID(writer), _now(keys))
+    assert open_count(keys) == 2
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    with queued(keys.hub.config.database):
+        passes_until(lambda: open_count(keys) == 0, lambda: pending.left_over(keys.hub))
+    assert (_me(keys), pending.LEFT.left(), pending._PART) == (ME_NONE, {}, {})
+    assert child in _starts(keys)
+    assert _hinted(keys, published, child) == 1
+    assert _current(keys, child)[0] == 1
+    assert keys.rows("SELECT max(attempts) FROM hub.access_pending") == [(0,)]
 
 
 def test_a_row_left_over_goes_on_with_the_sessions_it_did_not_decide(

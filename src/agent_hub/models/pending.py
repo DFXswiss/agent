@@ -24,7 +24,9 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
    device leaves the child out while the row is open (`agent_hub.device.state.LIVE_SQL`);
 3. one statement closes the row's version (`pos`): a request that made the row open again meanwhile keeps it open.
 
-The rows are decided in the order they were opened (`pos`), so the facts of one push are decided in their order.
+The rows are decided in the order they were opened (`pos`), so the facts of one push are decided in their order. The
+job alone may leave that order: a row it left over because of a lock is decided after later ones of the same pass, and
+a failed row after those of its wait. Each decision reads the facts as they stand then, so the last one holds.
 
 A failure to find the sessions or to decide one of them is logged and stops no other session; the row then stays open
 with one more failed attempt (`attempts`) and the time of its next try (`retry_at`, `RETRY_SECONDS` doubled per
