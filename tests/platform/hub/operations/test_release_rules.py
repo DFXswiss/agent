@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_hub.personacts import rights, rulesops
@@ -82,7 +83,9 @@ def test_no_other_session_releases_anything(ops: Ops, acts: Acts) -> None:
     assert ops.desk.rows(ROWS) == []
 
 
-def test_a_refused_release_names_its_reason_and_stores_nothing(ops: Ops, acts: Acts) -> None:
+def test_a_refused_release_names_its_reason_and_stores_nothing(
+    ops: Ops, acts: Acts, owner: psycopg.Connection[Any]
+) -> None:
     session, checkpoints = orchestrator(ops), acts.checkpoints
 
     def refused(**changed: Any) -> str:
@@ -96,7 +99,8 @@ def test_a_refused_release_names_its_reason_and_stores_nothing(ops: Ops, acts: A
     for role in ("read", "write", "maintain"):
         right(checkpoints, role, name=NAME)
         assert refused() == rights.MISSING, role
-    ops.desk.execute("DELETE FROM hub.github_right WHERE account_id = %s", ACCOUNT)
+    # the hub's own role may not delete a right, so the database's owner makes it one that was never read
+    owner.execute("DELETE FROM hub.github_right WHERE account_id = %s", (ACCOUNT,))
     assert refused() == rights.UNREAD
     right(checkpoints, "admin", name=NAME)
     facts = "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', %s::text)"
