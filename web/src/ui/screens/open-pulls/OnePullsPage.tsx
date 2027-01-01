@@ -16,7 +16,7 @@
 //    figure (`Unreadable`);
 // 6. the pull requests linked to tasks of the chosen workgroup (`Linked`), with the tabs of the workgroups: a different
 //    set, the only one with auto-merge, notices and obligations, and the ones whose state the hub does not know, with
-//    the reasons; its figures are read again whenever those of the setting are (`linkFigures.ts`). Those of no
+//    the reasons; its figures are read again whenever the hub stored a change of them (`useLinkQuery`). Those of no
 //    responsible person this reader may know are linked to none of its tasks, which one sentence says then. A workgroup
 //    of the address that the organization's log does not confirm reaches no read;
 // 7. "Who worked on a pull request?" (`InvolvedLookup`), closed until asked for: it starts from an address and belongs to
@@ -54,6 +54,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { InvolvedLookup } from '../../pulls/Involved';
 import { LinkError } from '../../pulls/LinkList';
+import { useLinkQuery } from '../../pulls/useLinkQuery';
 import { useAppEnv } from '../../shell/context';
 import { Unlocking } from '../../unlock/Unlocking';
 import { BUTTON } from '../members/ActionDialog';
@@ -64,7 +65,6 @@ import { EVERY_FILTER_KEYS, EVERY_KEYS, everyOpenPath, KIND_KEY, STATE_TONE } fr
 import { PageDefaults, useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 import { type FormerList, formerState } from './FormerLists';
 import { LINK_FILTER_KEYS } from './LinkedPulls';
-import { useLinkFigures } from './linkFigures';
 import { onePageAddress, type Section, sectionOf, WG_KEY } from './onePage';
 import {
   allReposPath,
@@ -444,7 +444,7 @@ function CountCard({
   );
 }
 
-/** The figures of the open pull requests of the setting's repositories (module comment, parts 3 to 5), all of one answer
+/** The figures of the open pull requests of the counted repositories (module comment, parts 3 to 5), all of one answer
  *  of the hub for exactly the set filter. */
 function Figures({
   org,
@@ -624,7 +624,7 @@ function Linked({
   // a link of this workgroup has a responsible person this reader may know, so none is of the two groups without one
   const none = isGroup(choice);
   // only the hub's figures are wanted: one row of the open list, which the page does not show, and one of the persons
-  const links = useLinkFigures(org, wg, locked || !ready || none ? null : { person, age, limit: 1, people: 1 });
+  const links = useLinkQuery(org, wg, locked || !ready || none ? null : { person, age, limit: 1, people: 1 }, false);
   const { counts, openPeopleTotal } = links.list;
   const title = t('pulls.every.linked.title', { wg: scope.wgName(wg) });
   const choices = { [PERSON_KEY]: named.person, [AGE_KEY]: named.age };

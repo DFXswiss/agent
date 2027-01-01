@@ -46,6 +46,8 @@ export const UNSEEDABLE: Readonly<Record<string, string>> = {
     'a check waits for a device only while the hub itself runs the checks of a pull request, and the volume hub runs none',
   'list:billing.prices':
     'a price list in force switches the billing of the whole volume hub on, so the data set holds none',
+  'list:platform.ops-sources':
+    'an operations source is an address outside the hub that it probes (ADR-4755), so the volume hub registers none',
 };
 
 /** The known gap of `key` in the running test's project, if listed. */

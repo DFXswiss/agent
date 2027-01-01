@@ -4864,12 +4864,21 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
     return True
 
 
+def _decide_again(key: tuple[UUID, int]) -> None:
+    """After the commit of the facts of `key`, kept or failed: the job `evaluation.decide` decides it at once, so the
+    page shows what they say by this event and not by the job's interval (KONZEPT E-105). Memory only."""
+    from agent_hub.evaluation import decide  # noqa: PLC0415 - the decision imports this module
+
+    decide.again(*key)
+
+
 def _renewed(state: _Pass, key: tuple[UUID, int], *, waited: bool, finished: bool) -> None:
     """Count the facts kept without a build; `waited`: a live merge request waited for them."""
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
     if waited:
         wake(requests.EXECUTE_JOB)
+    _decide_again(key)
     state.kept += 1
     state.renewed += 1
     buildhours.ended(buildhours.RENEWED)
@@ -5089,6 +5098,7 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
         if not _keep(connection, job, built, failure, used):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
+    _decide_again((pull.repo_id, pull.number))
     finished = built is not None and hubdecide.finished_of(built, records=records)
     unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
     # the hub's own base merge is proven before the head is decided (`takenin`)

@@ -241,13 +241,16 @@ async def get_summary(
     repo: str | None = None,
     sort: str | None = None,
     limit: str | None = None,
+    evidence: str | None = None,
 ) -> dict[str, Any]:
-    """The query parameters pick the repositories (`read.Choice`, contracts/changes/LISTS-REPOSITORIES.md)."""
+    """The query parameters pick the repositories (`read.Choice`, contracts/changes/LISTS-REPOSITORIES.md) and how much
+    the verdict on a red branch names (`evidence`, contracts/changes/ADR-4679.md)."""
     choice = read.Choice(
         show=_choice("show", show, read.SHOWS),
         repo=_repo(repo),
         sort=_choice("sort", sort, read.SORTS),
         limit=_limit(limit, read.ROWS_MAX),
+        evidence=_choice("evidence", evidence, read.EVIDENCE) is not None,
     )
     decides, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
     return await _read(
