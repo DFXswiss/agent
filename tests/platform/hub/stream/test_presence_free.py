@@ -157,8 +157,8 @@ def test_a_measurement_of_an_ended_connection_has_a_free_figure_only_beside_its_
     stored = figures(100 * GIB, 0, at + timedelta(seconds=stored_s))
     with hub.pool.connection() as connection, connection.transaction():
         connection.execute(
-            "UPDATE hub.device SET capacity = %s, updated_at = %s WHERE id = %s",
-            (Jsonb({**CAPACITY, **stored}), at, device),
+            "UPDATE hub.device SET capacity = %s, updated_at = %s, owner_org = %s WHERE id = %s",
+            (Jsonb({**CAPACITY, **stored}), at, scene.org, device),
         )
         beat = presence.heartbeat(
             connection,

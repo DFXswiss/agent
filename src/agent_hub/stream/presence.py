@@ -19,8 +19,8 @@ WebSocket (`agent_hub.stream.ws`) writes the rows:
   connection, the connection has not ended and the device is still usable (otherwise the connection was superseded by
   a newer one, expired, or the device was decertified or removed, and the socket closes); of a heartbeat recorded
   after its connection ended the load measurement alone is stored, its free figure only beside the disk figures of the
-  stored capacity. The states of the sessions it names go to `reported_states` (session ID to state and the hub's time of the frame): they do
-  not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
+  stored capacity. The states of the sessions it names go to `reported_states` (session ID to state and the hub's time
+  of the frame): they do not pass the outbox, so the watchdog sees by them that a session moved on whose report is late
   (`agent_hub.failover.watchdog`), and nothing else reads them. Every frame adds its share, because a heartbeat may be
   split into several, and an entry goes once a complete heartbeat left the session out (`WHOLE`). A connect
   keeps the entries apart, as the words of an earlier connection (`BEFORE`). Beside them stand the time of the newest
@@ -61,8 +61,8 @@ Every change of the online state or of the capacity is announced after the commi
 `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through `agent_hub.signals`; the
 scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose measurement gives the
 device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the heartbeat is recorded)
-announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A heartbeat that clears an offline time
-its connect had left (a connect through a hub process of an older release) announces no `device.presence`: the online
+announces `device.capacity` as well, also when the capacity did not change: the device became eligible by it. A
+heartbeat that clears an offline time its connect had left (a connect through a hub process of an older release) announces no `device.presence`: the online
 state of the device did not change by it, and a heartbeat alone moves no task (ADR-4581, section 1). The
 hub never queues hints for offline
 devices (they reconcile on connect).

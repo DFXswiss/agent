@@ -336,8 +336,9 @@ def test_a_late_measurement_tells_once_that_the_score_is_fresh_again(
     ],
 )
 def test_a_score_that_expires_while_the_next_heartbeat_waits_is_told_as_fresh_again(
-    hub: HubHarness, live: LiveHub, scene: Moves, waited: int, told: bool, current: bool
+    live: LiveHub, scene: Moves, waited: int, told: bool, current: bool
 ) -> None:
+    hub = scene.desk.hub
     device = uuid.UUID(scene.short.id)
     _device(live, scene, scene.short)
     connected_at = live.service.devices[device].connected_at
