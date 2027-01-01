@@ -88,7 +88,8 @@ idle until a person wrote again, although the instruction was not done.
   `align` starts the turn earlier, right after the gateway of the session got another credential (`_login`, the rule of
   `revocation.renewed`), spread over the sessions that waited for the same sign-in. The hub gets no time for it
   (`_timed`): it is a wait for the person who can sign in, whom the hub tells (`agent_hub.models.refused_login`), not
-  one that ends by itself. A hub without the schedule is told the time like after a rate limit.
+  one that ends by itself. The provider's `not_before` does not hold it either: it says nothing about the sign-in. A
+  hub without the schedule is told the time like after a rate limit, and `not_before` holds as it does there.
 - `align(conn, session_id, until)` (`model.fallback`, every run, for a subagent, which is never paused): while the
   session's access order waits its continuation waits until the end `until` the hub names, and it follows an end
   that moves; once the order waits no more it is due at its own backoff time again. An order that waits because no
@@ -231,17 +232,19 @@ class Failed(NamedTuple):
     continued_at: datetime | None
     undecided: bool
     """The hub's schedule was not known when the login was refused (`_follow_first_state`)."""
+    not_before: datetime | None
+    """The provider's earliest time (`note`)."""
     counts: Counts
 
 
 async def _row(conn: AsyncConnection[Any], session_id: str) -> Failed | None:
     cursor = await conn.execute(
-        "SELECT stop_error, failed_at, continued_at, undecided, attempts, login_attempts, attempts_before"
+        "SELECT stop_error, failed_at, continued_at, undecided, not_before, attempts, login_attempts, attempts_before"
         " FROM runner.turn_retry WHERE session_id = %s FOR UPDATE",
         (session_id,),
     )
     found = await cursor.fetchone()
-    return None if found is None else Failed(*found[:4], Counts(*found[4:]))
+    return None if found is None else Failed(*found[:5], Counts(*found[5:]))
 
 
 waiting = queue.continuation_due
@@ -323,14 +326,23 @@ def _login(env: Any, session_id: str, failed_at: datetime) -> datetime | None:
 
 
 def _login_due(
-    env: Any, session_id: str, failed_at: datetime, wait: tuple[float, float], until: float | None
+    env: Any,
+    session_id: str,
+    failed_at: datetime,
+    wait: tuple[float, float],
+    until: float | None,
+    not_before: datetime | None,
 ) -> datetime:
     """When a turn a refused sign-in ended is continued: at its own `wait` after the refusal, by the hub's schedule
-    already at the first wait after the gateway got another credential; not before the end `until` the order names."""
+    already at the first wait after the gateway got another credential; not before the end `until` the order names.
+    The provider's `not_before` holds only towards a hub without the schedule: a time the provider names for its limits
+    says nothing about the sign-in."""
     due = failed_at + timedelta(seconds=wait[0] + wait[1])
     given, renewed_at = policy.continuations(env.desired), _login(env, session_id, failed_at)
     apart = timedelta(0)
-    if given is not None:
+    if given is None:
+        due = _due(failed_at, wait[0], not_before)  # such a hub orders no spread
+    else:
         after, spread = given.waits[0]
         apart = timedelta(seconds=round(spread * _fraction(session_id, failed_at), 3))
         if renewed_at is not None:
@@ -434,7 +446,7 @@ async def align(
         due = datetime.fromtimestamp(until, UTC)
     due += timedelta(seconds=spread)
     if found[0] == LOGIN_REFUSED:
-        due = _login_due(env, session_id, found[2], wait, until)
+        due = _login_due(env, session_id, found[2], wait, until, not_before)
     if due != found[4]:
         await conn.execute("UPDATE runner.turn_retry SET due_at = %s WHERE session_id = %s", (due, session_id))
     if not _timed(env, found[0]):
@@ -555,10 +567,11 @@ async def observe(journal: Any, conn: AsyncConnection[Any], session: LocalSessio
     not_before = None if provider is None else datetime.fromtimestamp(provider[0], UTC)
     observed_seq = None if provider is None else provider[1]
     if error == LOGIN_REFUSED:
-        not_before = observed_seq = None  # a time the provider names for its limits says nothing about the sign-in
         refused = revocation.Refusal(env.clock(), _stamp(env, session.id), LOGIN_REFUSED, now)
         _login_waits(env)[session.id] = _LoginWait(refused)
-    due = _due(now, wait[0], not_before) + timedelta(seconds=wait[1])
+    # the provider's time is kept, but a refused login follows it only towards a hub without the schedule (`_login_due`)
+    holds = None if undecided or not _timed(env, error) else not_before
+    due = _due(now, wait[0], holds) + timedelta(seconds=wait[1])
     await conn.execute(
         "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at, not_before, not_before_seq,"
         " undecided, attempts, login_attempts, attempts_before) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -686,7 +699,7 @@ async def _follow_first_state(env: SessionEnv, session_id: str) -> None:
         if wait is None:
             await _give_up(env, conn, session, LOGIN_REFUSED, used)
             return
-        due = _login_due(env, session_id, found.failed_at, wait, None)
+        due = _login_due(env, session_id, found.failed_at, wait, None, found.not_before)
         await conn.execute(
             "UPDATE runner.turn_retry SET due_at = %s, undecided = false WHERE session_id = %s", (due, session_id)
         )

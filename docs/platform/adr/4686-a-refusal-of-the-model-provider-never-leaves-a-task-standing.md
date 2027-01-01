@@ -88,7 +88,8 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
   This decision extends it in two points, both ordered by the schedule of section 1, which then takes the place of `model_fallback.child_login`: the schedule goes on every 15 to 30 minutes at the cost of one refused request each, and the turn starts already 10 to 70 seconds after the gateway of the session got another credential.
   The hub's count for the class `authentication_failed` bounds it at 8 days; then the turn ends and the subagent fails as before.
   The hub gets no time for such a turn, because it waits for the person who can sign in.
-  Towards a hub that sends no schedule the mechanism is unchanged: the waits of `model_fallback.child_login`, whose times the hub gets, and without that order the turn ends.
+  The provider's `Retry-After` does not hold it either, because it says nothing about the sign-in.
+  Towards a hub that sends no schedule the mechanism is unchanged: the waits of `model_fallback.child_login`, never before the provider's `Retry-After` while the order of the refusal holds, whose times the hub gets, and without that order the turn ends.
   The hub still sends `child_login` for the runners that do not know the schedule.
 - The unit of a subagent runs 8 hours at most, and its end would lose the turn and the queued instructions.
   A subagent that waits for its next try is therefore suspended after 7 of these hours and resumed in a new unit once the try is due (`agent_runner.subagents.turns.Turns.rest_waiting`, `wake_child`).

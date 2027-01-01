@@ -536,6 +536,7 @@
 - decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
   dropped when a person's prompt waits.
   A subagent is continued after `authentication_failed` as well, as often and after the waits the hub orders (`model_fallback.retry`, from a hub that sends none `model_fallback.child_login`), never without such an order; which access it continues on is the hub's order too.
+  The provider's `Retry-After` holds that continuation only towards a hub that sends no `model_fallback.retry`.
   Towards a hub with `model_fallback.api` 6 the waits, the spread and the counts are the hub's for every class (`model_fallback.retry`, ADR-4686), and the runner only carries them out; its own values hold towards an older hub alone.
 - inputs: the guest's `session.state` records, the provider's `Retry-After` of the turn's last refusal (the guest's `usage.retry_after`, forgotten at a later answered request, kept as `runner.turn_retry.not_before`), `runner.turn_retry`, the wall clock.
 - hub knows today: since 2026-12-11 the time of each scheduled continuation (`session_wait` with the cause `model_retry`, `hub.session.retry_wait_until`), only to show it in the task (`blocked/model_retry`); since ADR-4686 it decides the schedule.

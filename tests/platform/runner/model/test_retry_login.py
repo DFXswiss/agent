@@ -105,6 +105,53 @@ def test_a_login_refused_before_the_first_device_state_follows_the_schedule(stor
     run(store_dsn, body)
 
 
+async def look_under(found: FKit, sid: str, seq: int) -> Any:
+    """Like `look`, while the session's access order is `seq`."""
+    async with found.env.pool.connection() as conn:
+        await retry.align(found.kit.session_env, conn, sid, None, seq)
+    return (await row(found, sid) or ())[2]
+
+
+@pytest.mark.parametrize("undecided", [False, True])
+def test_the_hubs_schedule_ignores_the_providers_time_after_a_refused_login(store_dsn: str, undecided: bool) -> None:
+    """The provider's `Retry-After` is about its limits and says nothing about the sign-in: the schedule alone decides,
+    whether the login was refused after the first device state or before it, and under the same order."""
+
+    async def body(found: FKit) -> None:
+        child = await child_of(found)
+        env = found.kit.session_env
+        hub_sends(found, RETRY)
+        scheduled = env.desired
+        env.desired = None if undecided else scheduled
+        retry.note(env, child, 7200, 4)
+        await failed(found, child, LOGIN)
+        env.desired = scheduled
+        await retry.run_once(found.deliverer)
+        assert await row(found, child) == (LOGIN, 0, due(child, T0, 0), None)
+        for seq in (4, 5):
+            assert await look_under(found, child, seq) == due(child, T0, 0)
+        found.wall.now = due(child, T0, 0).timestamp()
+        await retry.run_once(found.deliverer)
+        assert found.guest.texts() == [retry.LOGIN_CONTINUATION]
+
+    run(store_dsn, body)
+
+
+def test_without_the_schedule_the_providers_time_holds_until_a_newer_order(store_dsn: str) -> None:
+    """Towards a hub that sends `child_login` alone the mechanism is unchanged: the time holds from the refusal on."""
+
+    async def body(found: FKit) -> None:
+        orders_login(found)
+        child = await child_of(found)
+        retry.note(found.kit.session_env, child, 7200, 4)
+        await failed(found, child, LOGIN)
+        assert await row(found, child) == (LOGIN, 0, at(T0 + 7200), None)
+        assert await look_under(found, child, 4) == at(T0 + 7200)
+        assert await look_under(found, child, 5) == at(T0 + LOGIN_WAITS[0])
+
+    run(store_dsn, body)
+
+
 def test_a_hub_without_the_schedule_hears_the_time(store_dsn: str) -> None:
     """Only a hub with the schedule shows the wait for the person who can sign in; an older one is told when the turn
     goes on, also when the order moves it."""

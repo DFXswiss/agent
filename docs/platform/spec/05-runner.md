@@ -4823,6 +4823,7 @@ what the runner does: it carries the order out and reports facts.
   Without either order the runner continues no such turn and logs `decision_missing field=model_fallback.child_login`.
   With the hub's schedule the waits go on at the longest one up to the attempts of the class, and `retry.align` starts the turn already at the first wait after the gateway of the session got another credential (`revocation.renewed`, ADR-4686).
   No time goes to such a hub, which tells the person who can sign in; a hub without the schedule gets the time.
+  The provider's `Retry-After` holds such a turn only towards a hub without the schedule, because it says nothing about the sign-in.
   Before the first device state after a start of the runner the turn stays open undecided (`runner.turn_retry.undecided`); once that state is there it is scheduled or ended.
   These continuations are counted apart from those after the other errors, both until a turn ends normally, so errors that alternate end as well (runner migrations `20261231100500_turn_retry_login` and `20261231193500_turn_retry_login_attempts`).
   The continuation follows a wait of its order, and after the last one the subagent fails as before.
