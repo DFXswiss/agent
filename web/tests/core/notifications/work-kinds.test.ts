@@ -7,8 +7,9 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
-import { notificationMessage, type Names } from '../../../src/core/notifications/text';
+import { notificationMessage, notificationNames, type Names } from '../../../src/core/notifications/text';
 import { fieldsOf, PREFERENCES, preferencesOf, WORK_KINDS } from '../../../src/core/notifications/work-kinds';
+import { createStore } from '../../../src/core/store';
 import { NOTIFICATION_KINDS, type NotificationRow } from '../../../src/core/store/slices/notifications';
 
 const ROOT = join(import.meta.dirname, '../../../..');
@@ -249,8 +250,11 @@ describe('the notification kinds of the hub in the web client', () => {
     const said = { params: { branch: 'develop', repo: 'acme/app' }, fields: words };
     for (const kind of ['branch.red', 'branch.green']) {
       const key = `notifications.text.${kind}`;
-      // also while the hub has work management off
-      for (const names of [NAMES, { ...NAMES, off: true }]) {
+      // also while the hub has work management off, as in a store without the hub's configuration, where a kind new with
+      // work management is an unknown one
+      const off = (name: string) => notificationNames(createStore().getState(), row(name, detail));
+      expect(off('task.assigned').off).toBe(true);
+      for (const names of [NAMES, off(kind)]) {
         expect(notificationMessage(row(kind, detail), names, NAMES)).toEqual({ key: `${key}.causes`, ...said });
       }
       for (const change of [{ causes: ['code', 'future'] }, { causes: [] }, { causes: 'code' }, { repo: 3 }, null]) {
