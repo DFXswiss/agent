@@ -431,6 +431,45 @@ def test_a_closed_head_without_its_number_gets_no_second_closing_comment() -> No
         assert not machine.rebuilt(value, recorded, NOW).closed_head
 
 
+def test_a_write_given_back_to_no_session_is_given_back_again_after_a_state_nobody_can_read() -> None:
+    """Hint of Review 1 of #4856: red before, `machine.rebuilt` dropped the job `write_back` while its write still
+    counted as given back, so nobody was asked for it again. A job a session got stays given."""
+    found = facts(review1=clean(1), hub_writes=True)
+    labelled = delivered(step(found, State()))
+    [label] = labelled.writes
+    failed = replace(labelled, writes=(replace(label, claimed_at=NOW, outcome="refused:http_404"),))
+    given = step(found, failed)
+    assert given.order is not None
+    assert (given.order.kind, given.writes[0].back) == (machine.WRITE_BACK, True)
+
+    def rebuilt(state: State) -> State:
+        value = {key: item for key, item in state.json(NOW).items() if key != "since"}
+        return machine.rebuilt(value, found, NOW)
+
+    again = step(found, rebuilt(given))
+    assert again.order is not None
+    assert (again.order.kind, again.order.reason) == (machine.WRITE_BACK, machine.LABEL_CI)
+    assert rebuilt(delivered(given)).writes == given.writes
+
+
+def test_light_checks_nobody_could_read_hold_review_2_and_are_no_held_checks() -> None:
+    """ADR-1468, amendment of 2026-12-31: red before, Review 2 was ordered. The checks look held, but the next build
+    may read them, so the question of `LIGHT_WAIT` for held checks does not come; `CHECKS_WAIT` still ends the wait."""
+    held = facts(leads=True, records=True, helpers_read=True, review1=clean(1), ci="pending", light_ran=True)
+    held = replace(held, wait=(machine.CHECKS_HELD, None, ()))
+    unread = replace(held, light_unread=True)
+    waiting = step(unread, State())
+    assert (waiting.step, waiting.order) == (machine.CHECKS, None)
+    later = step(unread, waiting, machine.LIGHT_WAIT * 2)
+    assert (later.step, later.order) == (machine.CHECKS, None)
+    asked = step(unread, later, machine.CHECKS_WAIT + timedelta(minutes=1))
+    assert asked.order is not None
+    assert (asked.order.kind, asked.order.reason) == (machine.ASK, machine.CHECKS_REASON)
+    read = step(held, State())  # checks that are held do not hold Review 2 (module docstring)
+    assert read.order is not None
+    assert read.order.kind == "review_2"
+
+
 def test_an_unconfirmed_job_counts_its_result_or_becomes_overdue_once() -> None:
     """The second live test of the mode (2026-12-21): a job the device never confirmed holds the machine only for
     `DELIVERY_BOUND`; then a review comment of its run posted after the job counts as its delivery, else it is

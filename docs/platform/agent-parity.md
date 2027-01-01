@@ -1053,6 +1053,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off (the opt-out) or by default, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
   - Command: `pr auto-merge --task --pr --approvals --check --quiet-minutes`, `pr show` (its links' field auto_merge)
   - State: done
+- Action: merge-release
+  - Screen: screens/github-pull, screens/task (the card "Merge after Review 1" of one pull request and of one task: by whose word Review 2 follows the merge, who released it and when; an admin releases or takes back, everybody else reads; ADR-1153, amendment of 2026-12-30)
+  - Command: `pr merge-after --pr --org`, `task merge-after --task`, `pr show` (its field merge_release)
+  - State: done
 - Action: pr-auto-fix
   - Screen: screens/pulls, screens/task (the automatic fix of merge conflicts of a linked pull request: the line "Conflict auto-fix: <state>" as the hub decided it and, for a person with write access or an admin of the organization while the workgroup is not archived, its switch on or off, ADR-1088 sections 7 and 10)
   - Command: `pr auto-fix --wg`, `pr show` (its links' field auto_fix)
@@ -2380,6 +2384,14 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: pr-auto-fix
 - Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix`
   - Actions: pr-auto-fix
+- Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`
+  - Actions: merge-release
+- Route: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release`
+  - Actions: merge-release
+- Route: `GET /v1/tasks/{task}/merge-release`
+  - Actions: merge-release
+- Route: `PUT /v1/tasks/{task}/merge-release`
+  - Actions: merge-release
 - Route: `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`
   - Actions: pr-rules-release
 - Route: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee`

@@ -18,6 +18,7 @@ from agent_platform import account as account_module
 from agent_platform import claude, diagnose, orgs, subscriptions, window
 from agent_platform.account import Account
 from agent_platform.batch import build_batch
+from agent_platform.diagnose import decisions_late
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
 from agent_runner.crypto import invite as invite_format
@@ -953,6 +954,109 @@ def test_diagnose_task(tool: Tool, hub: HubFake, account: User, task: dict[str, 
     assert "<script>" not in json.dumps(findings)
 
 
+REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+RETRY_AT = "2026-12-31T12:10:00.000Z"
+
+
+@pytest.mark.parametrize(
+    ("stop", "child", "record", "reason", "cause", "step"),
+    [
+        # the next try is planned: the task waits and does not work
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_rate_limit",
+            "continues it by itself",
+        ),
+        # nothing continues it: a person has the next step, by the cause
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
+        ),
+        (
+            "model_overloaded",
+            None,
+            {"category": "needs_decision", "reason": "model_refused"},
+            "task_needs_person",
+            "model_overloaded",
+            "write to the task",
+        ),
+        # a subagent's turn was refused: the record says it, the task's own row does not
+        (
+            None,
+            "model_overloaded",
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_overloaded",
+            "continues it by itself",
+        ),
+        # its credential was deleted afterwards: the missing access holds it, not the refusal before
+        (
+            "model_rate_limit",
+            "model_rate_limit",
+            {"category": "blocked", "reason": "model_access_missing"},
+            "task_needs_person",
+            "model_access_unavailable",
+            "No model access serves",
+        ),
+        # its computer is silent: unknown whether the turn goes on, so no person is asked to continue it
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "pulls_unheard"},
+            "pulls_unheard",
+            None,
+            "Unknown whether",
+        ),
+        # an idle task that no refusal ended, and a record of another task, change nothing
+        (None, None, {"category": "done", "reason": "idle"}, "task_running", None, "nothing to do"),
+        (None, None, {"task_id": "other", "reason": "model_refused"}, "task_running", None, "nothing to do"),
+    ],
+)
+def test_diagnose_a_task_the_model_provider_refused(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    stop: str | None,
+    child: str | None,
+    record: dict[str, Any],
+    reason: str,
+    cause: str | None,
+    step: str,
+) -> None:
+    """ADR-4686, KONZEPT E-106: a wait is never presented as work, so diagnose names the cause and the next step."""
+    main = {"state": "idle", "created_at": "2026-12-31T10:00:00.000Z", "state_reason": stop}
+    children = [{**main, "created_at": "2026-12-31T11:00:00.000Z", "state_reason": child}] if child else []
+    hub.tasks[REFUSED_TASK] = {
+        "task": {"task_id": REFUSED_TASK, "state": "idle", "state_reason": stop},
+        "attention": {"task_id": REFUSED_TASK, **record},
+        "sessions": [{"session": session, "transitions": []} for session in [main, *children]],
+        "transitions": [],
+    }
+    document = tool.run("diagnose", "--task", REFUSED_TASK)[1]
+    found = document["findings"][-1]
+    assert (found["reason"], found.get("cause")) == (reason, cause)
+    assert step in found["next"]
+    assert found.get("retry_at") == (RETRY_AT if reason == "task_continues" else None)
+    if reason != "task_running":
+        assert document["healthy"] is False
+
+
 def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
     user = hub.add_user(private_org=False)
     pair_user(tool, hub, user)
@@ -1149,6 +1253,58 @@ def test_diagnose_a_session_that_does_not_come_back(
     if reason == "session_resume_stuck":
         assert "agent-platform session stop" in found["next"]
         assert document["healthy"] is False
+
+
+def _requested(created: _Ago, device: str | None = "d", **extra: Any) -> dict[str, Any]:
+    row = {"state": "requested", "created_at": created, "device_id": device, "parent_session_id": None, **extra}
+    return {"session": row, "usage": None, "transitions": []}
+
+
+@pytest.mark.parametrize(
+    ("task", "sessions", "reason"),
+    [
+        # a child on an online device whose start nobody decided, while its parent works
+        ({"state": "working"}, [_requested(_at(40), parent_session_id="p")], "session_start_undecided"),
+        ({"state": "working"}, [_requested(_at(10), parent_session_id="p")], "task_running"),
+        # its device is offline: the check of the devices names it
+        ({"state": "working"}, [_requested(_at(40), "gone", parent_session_id="p")], "task_running"),
+        # a child without a device waits for one and names why itself
+        ({"state": "working"}, [_requested(_at(40), None, parent_session_id="p")], "task_running"),
+        # a main session nobody has judged, and one that waits for a named reason or a later attempt
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(40), None)], "session_start_undecided"),
+        ({"state": "scheduling", "state_reason": None}, [_requested(_at(10), None)], "task_waiting"),
+        ({"state": "scheduling", "state_reason": "keys_pending"}, [_requested(_at(40), None)], "keys_pending"),
+        (
+            {"state": "scheduling", "state_reason": None},
+            [_requested(_at(40), None, recovery_not_before=_at(-60))],
+            "task_waiting",
+        ),
+        ({"state": "closed"}, [_requested(_at(40))], "task_closed"),
+    ],
+)
+def test_diagnose_a_start_without_a_decision(  # noqa: PLR0917 - the fixtures and the case
+    tool: Tool, hub: HubFake, account: User, task: dict[str, Any], sessions: Any, reason: str
+) -> None:
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    hub.devices[account.id] = [{"device_id": "d", "online": True}, {"device_id": "gone", "online": False}]
+    hub.tasks[task_id] = {"task": task, "sessions": _resolved(sessions), "transitions": []}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    assert document["healthy"] is False or reason == "task_running"
+
+
+@pytest.mark.parametrize(
+    ("decisions", "late"),
+    [
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(90)}, True),
+        ({"pending": 3, "failed": 0, "oldest_requested_at": _at(20)}, False),
+        ({"pending": 2, "failed": 2, "oldest_requested_at": _at(90)}, False),
+        ({"pending": 0, "failed": 0, "oldest_requested_at": None}, False),
+        ("x", False),
+    ],
+)
+def test_the_access_decisions_that_are_late(*, decisions: Any, late: bool) -> None:
+    assert decisions_late({"access_decisions": _resolved(decisions)}, datetime.now(UTC)) is late
 
 
 _IDLE = "01a1ee56-5e00-7242-9e24-f87629ad2979"

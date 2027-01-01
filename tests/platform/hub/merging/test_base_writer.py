@@ -13,13 +13,13 @@ import pytest
 
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.merging import base_writer
-from agent_hub.merging.basetake import REFUSED, UNSENT, UNWRITABLE, Call
+from agent_hub.merging.basetake import MOVED, REFUSED, UNSENT, UNWRITABLE, Call
 from agent_hub.merging.policy import ProofLost
 
 REPO = "invented-org/invented-core"
 ORG = "0197a2ce-0000-7000-8000-000000000001"
 HEAD, TIP = "a" * 40, "b" * 40
-CALL = Call(UUID(ORG), ORG, REPO, 41, HEAD, TIP, 1, datetime(2026, 12, 31, tzinfo=UTC))
+CALL = Call(UUID(ORG), ORG, REPO, 41, HEAD, TIP, 1, datetime(2026, 12, 31, tzinfo=UTC), UUID(ORG))
 
 
 class Provider:
@@ -27,6 +27,7 @@ class Provider:
 
     def __init__(self, answer: int | DfxAppError = 202, refuse: DfxAppError | None = None) -> None:
         self.answer, self.refuse = answer, refuse
+        self.message: str | None = None
         self.sent: list[tuple[Any, ...]] = []
 
     def role(self, role: str) -> Any:
@@ -43,7 +44,7 @@ class Provider:
         self.sent.append((method, path, json))
         if isinstance(self.answer, DfxAppError):
             raise self.answer
-        return SimpleNamespace(status=self.answer)
+        return SimpleNamespace(status=self.answer, message=self.message)
 
 
 def _holds() -> None:
@@ -88,6 +89,20 @@ def test_the_one_call_pins_the_judged_head() -> None:
 )
 def test_what_githubs_answer_says(status: int, said: str | None) -> None:
     assert _send(Provider(status)) == said
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "said"),
+    [
+        (422, "expected head sha didn't match current head ref.", MOVED),
+        (422, "merge conflict between base and head", REFUSED),
+        (403, "expected head sha didn't match current head ref.", UNWRITABLE),
+    ],
+)
+def test_a_head_that_moved_is_told_from_a_conflict_by_githubs_message(status: int, message: str, said: str) -> None:
+    provider = Provider(status)
+    provider.message = message
+    assert _send(provider) == said
 
 
 @pytest.mark.parametrize(

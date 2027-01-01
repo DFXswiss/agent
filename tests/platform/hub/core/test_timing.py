@@ -1686,7 +1686,6 @@ SIGNAL_SHAPE = "SELECT %s::text AS signal"
         ("scheduler", "signal scheduler"),
         ("scheduler.retired", "signal scheduler"),
         ("notifications", "signal notifications"),
-        ("access-children", "signal access-children"),
         ("access-decisions", "signal access-decisions"),
         ("device", "signal device"),
         ("modes", "signal modes"),

@@ -31,6 +31,7 @@ The decision, as the task's order states it: from round 2 on, Review 1 gets its 
 - The option is the switch `coordinator_review1_scope` of `src/agent_hub/features.json`; it acts only for tasks with the working mode `coordinator`, in public and private repositories the hub's reader reads.
 - The last reviewed head is the head of the newest clean Review 1 comment of the pull request's author on another head of the pull request (`agent_hub.coordinator.carry.candidates`).
 - The hub computes the scope in its pull reader's pass, after the carry-over of ADR-1468, at most every 30 seconds and five tasks at a time (`agent_hub.coordinator.scope.judge_due`).
+  Since 2026-12-31 a pass reads the driver states of at most 200 tasks (`carry.LOOKED`, [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)), and the next pass goes on behind them.
 - It reads three comparisons with its read-only App: the interdiff (`compare/{reviewed}...{head}`) and the own diff of each head against the base branch (`compare/{base}...{sha}`, which names its merge base).
 - The touched files are the files of the interdiff that the pull request's own diff changes at the new head or changed at the reviewed head (a name or a former name of a rename), so a file the new head reverted to the base is touched too.
 - What came in only with a merge of the moved base is no change of the pull request: the scope names both merge bases and leaves such files out, as ADR-1193 separates a merge of the base.

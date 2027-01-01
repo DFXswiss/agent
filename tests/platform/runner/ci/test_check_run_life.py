@@ -93,9 +93,9 @@ class Scene:
             raise httpx.ReadError("the connection broke")
         return httpx.Response(status, headers=headers, content=body)
 
-    def start(self, reports: str = "check_runs") -> None:
-        """A new process of the controller."""
-        entry = {**config_data()["repositories"][0], "reports": reports}
+    def start(self, reports: str = "check_runs", **changes: Any) -> None:
+        """A new process of the controller; `changes` of the repository's entry in its configuration."""
+        entry = {**config_data()["repositories"][0], "reports": reports, **changes}
         control, _link, _github, clock, logs = _controller(self.tmp_path, repositories=[entry])
 
         async def sleep(_seconds: float) -> None:

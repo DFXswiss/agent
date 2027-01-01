@@ -11,8 +11,9 @@ pass judges none; what is said of records below is the form such a scope has in 
   with the mode on whose state is at the pull request's current head (not `done` or `closed`), with no scope yet, no
   Review 1 comment of the head, and an earlier head with a clean Review 1 of the pull request's author
   (`carry.candidates`: the last reviewed head). A head whose Review 1 the hub carried over is scoped too: when its light
-  checks do not start, it gets its own Review 1 (`machine.State.own_review1`), and that job names the scope. Each pass
-  goes on after the last task it looked at.
+  checks do not start, it gets its own Review 1 (`machine.State.own_review1`), and that job names the scope. A pass
+  reads the driver states of at most `carry.LOOKED` tasks, also when all of them have their scope already. Each pass
+  goes on after the last task the pass before looked at, so every task is looked at in turn.
 - **Findings** (`findings`): the review comments with defects on other heads of the pull request since that Review 1,
   newest first, at most `FINDINGS_MAX` - a Review 2 that found defects, or a record a person posted; Review 1 posts only
   clean records, so its findings went to the session in the review job and are fixed in the head. Only rows with a
@@ -74,8 +75,9 @@ REASONS = (CUT, WIDE, UNREAD)
 _DUE = (
     carry.TASK_PULL + " AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND coalesce(tm.driver_state->'scope', 'null'::jsonb) = 'null'::jsonb"
-    " ORDER BY tm.task_id LIMIT %s"
+    " AND tm.task_id = ANY(%s) ORDER BY tm.task_id LIMIT %s"
 )
+"""The tasks of `due` among those of the pass (`carry.LOOKED`), in turn by their IDs after the last one looked at."""
 _FINDINGS = (
     "SELECT comment_id FROM hub.core_review WHERE repo_id = %s AND number = %s AND result = 'defects'"
     " AND comment_id IS NOT NULL AND head_sha IS DISTINCT FROM %s AND at >= %s"
@@ -127,10 +129,12 @@ def due(
     connection: Connection, limit: int = carry.PER_PASS, after: UUID = store.FIRST, *, records: bool = False
 ) -> tuple[list[Due], UUID]:
     """The due tasks among at most `limit` tasks from the one after `after` on (module docstring, "Due"), and where the
-    next pass goes on: after the last task looked at when `limit` were looked at, else from the first. With `records`
-    (the switch `records_decide`) the reviewed head and the findings come from the review records."""
+    next pass goes on: after the last task looked at when `limit` were looked at, else after the last of the
+    `carry.LOOKED` tasks of the pass, and from the first when no more follow. With `records` (the switch
+    `records_decide`) the reviewed head and the findings come from the review records."""
     found: list[Due] = []
-    rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
+    looked = store.following(connection, carry.LOOKED, after)
+    rows = connection.execute(_DUE, (store.MODE, after, looked, limit)).fetchall() if looked else []
     for row in rows:
         task_id, _state, repo, repo_id, number, head, base, author, org_id = row
         own = {int(run[0]) for run in connection.execute(carry.OWN[records], (repo_id, number, head)).fetchall()}
@@ -141,7 +145,9 @@ def due(
         noted = () if records else findings(connection, repo_id, number, head, since)
         kept = record_findings(connection, repo_id, number, head, since) if records else ()
         found.append(Due(cast(UUID, task_id), str(repo), int(number), str(base), head, reviewed, noted, org_id, kept))
-    return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
+    if len(rows) == limit:
+        return found, cast(UUID, rows[-1][0])
+    return found, looked[-1] if len(looked) == carry.LOOKED else store.FIRST
 
 
 def _scope(item: Due, outcome: str, at: Any, **kept: Any) -> Scope:

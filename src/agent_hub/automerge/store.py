@@ -2726,9 +2726,17 @@ _TAKE_BACK_NAMED = (
     + held.TIED.format(wg="%(wg)s", root="(r.epoch, r.tag)", pull="pull.org_id, pull.repo, pull.number").replace(
         "{newest}", merge_requests.NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
     )
-    + " IS FALSE)"
+    # or, while the link is no pull request for certain, with links tied to more than one
+    + " IS FALSE UNION SELECT r.epoch, r.tag FROM roots r WHERE NOT EXISTS (SELECT 1 FROM pull) AND "
+    + held.TIED_APART.format(wg="%(wg)s", root="(r.epoch, r.tag)").replace(
+        "{newest}", merge_requests.NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
+    )
+    + ")"
     " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM (SELECT epoch, tag FROM named UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"
+    " FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
+    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo JOIN hub.pr_link_auto_merge tl ON tl.repo_id = tr.id"
+    " AND tl.number = pull.number AND tl.setting = 'off' AND tl.wg_id = %(wg)s"
+    " UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"
     " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
     " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
@@ -2740,10 +2748,11 @@ _TAKE_BACK_NAMED = (
 """`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
 exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
 named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
-agree on (`merging.requests.LINK_PULL`) - and the unnamed ones marked same with the link or with one of those
-(`pr_link_root`). Where the names of a group marked same contradict each other, or the hub's own records tie the group
-to another pull request, the word for the link reaches no other pull request: a link without a name then names none,
-and the unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
+agree on (`merging.requests.LINK_PULL`) -, those tied to it from that time, with or without a name
+(`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`). Where
+the names of a group marked same contradict each other, or the hub's own records tie the group to another pull request
+or to more than one, the word for the link reaches no other pull request: a link without a name then names none, and the
+unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
 keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets that link
 itself, or names it first."""
 
@@ -2789,8 +2798,10 @@ def set_link(
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
     (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
-    the same transaction (`merging.requests.RELEASE`); the caller announces it (`records.outside_hold`). It ends the
-    wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when the setting stays as it is.
+    the same transaction (`merging.requests.RELEASE`); where it ends none, who can merge one held for another reason
+    follows a changed setting there (`records.outside_follow.FOLLOW`). The caller announces either and wakes the job
+    that writes the rest at once (`records.outside_hold`). It ends the wait of the pull request for a person as well
+    (`agent_hub.personwaits.end`), also when the setting stays as it is.
     The changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
     when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
@@ -2836,8 +2847,15 @@ def set_link(
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
-    if not session and setting != OFF:  # outside the core list the hold it ends goes with it, before any build
-        connection.execute(merge_requests.RELEASE, {"org": rights.wg_org(connection, wg)})
+    freed = not session and setting != OFF
+    if freed or changed:
+        org = rights.wg_org(connection, wg)
+        # outside the core list the hold it ends goes with it, before any build
+        ended = freed and connection.execute(merge_requests.RELEASE, {"org": org}).rowcount
+        if not ended:  # and who can merge one held for another reason, else by the job the ended hold wakes
+            from agent_hub.records import outside_follow  # noqa: PLC0415 - it imports the merging area, which has this
+
+            outside_follow.follow(connection, org)
     # a person's `on` or `inherit` is the word that ends the wait for a person as well (`agent_hub.personwaits`)
     woken = (
         not session and setting != OFF and personwaits.end(connection, wg=wg, epoch=epoch, tag=tag, user=user, now=now)

@@ -34,6 +34,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'assigned',
     // its own pull requests are finished and wait for a person's merge (HOT-53); the entry names them (`PullLine`)
     'merge',
+    // the model provider refused the request that ended the agent's last turn and the platform does not go on (ADR-4581,
+    // ADR-4686): a person signs in again or writes; the "since" line names the time of the stop
+    'model_refused',
   ],
   blocked: [
     'session_failed',
@@ -59,9 +62,6 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
     // platform's one wake did not finish it (ADR-1490): a person looks at the task
     'pulls_unfinished',
-    // the model provider refused the request that ended the agent's last turn and the platform continues nothing by
-    // itself (ADR-4581): a person looks at the task; the "since" line names the time of the stop
-    'model_refused',
     // a step the task waited for ended and the platform could not wake its agent for it (ADR-4685): a person looks at
     // the task; the next prompt starts the next turn
     'wake_undelivered',
@@ -73,6 +73,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // section 10): whether the agent still works is unknown; the "since" line reads "Unknown for" and counts from the
     // beginning of the computer's silence
     'pulls_unheard',
+    // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
+    // (KONZEPT E-106), so it is no "In progress"
+    'model_retry',
     // the early-stop check found that a turn ended with a question, an announced step or open work, and no turn
     // finished that work since (ADR-4681): the hub does not close the task
     'ended_early',
@@ -86,9 +89,8 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'files_unknown',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and is checked again at a time, when it goes on
-  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21);
-  // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)
-  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait', 'model_retry'],
+  // by itself or is held again (HOT-52, ADR-1051 addendum of 2026-12-21)
+  working: ['queued', 'starting', 'working', 'operation', 'subagents', 'github_wait'],
   // `unstarted`: nobody started an agent on the task (HOT-53); `pull_*`: what the own pull request furthest from its
   // merge lacks when it does not wait for a person's merge (`agent_hub.attention.pulls`)
   done: ['idle', 'closed', 'unstarted', ...PULL_LACKS],
