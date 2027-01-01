@@ -18,7 +18,8 @@
   keeps it (`bare_commit`), unless GitHub could not check the signature yet (`unsettled`): that state is `unread`.
 - **Kept** (`with_state`): under `KEY` in the facts of the head (`hub.core_pull_facts.facts`). Paths, SHAs and counts
   are no copy of code (E-67). Auto-merge decides nothing on it and the key of the facts leaves it out
-  (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself.
+  (`hubfacts.UNKEYED`), so a base that moves orders nothing again by itself. Facts built before the rule reached the
+  pull request have none: they are built once more instead of renewed (`owed`, `hubfacts._renew`).
 - **Taken** (`known`): by the merge executor alone (`agent_hub.merging.basetake`), from the hub's own row: it reads
   nothing at GitHub (KONZEPT E-93).
 """
@@ -66,6 +67,13 @@ no name in the code (CONTRIBUTING.md, "A rule about a repository, branch or pers
 Every other author keeps the rules of before. The keys `core_pull_task_created`, those of `admins.creation_counts` and
 `owners.AUTHOR` and the primary key of the setting."""
 _ONE: LiteralString = "SELECT " + COVERED + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+_OWED: LiteralString = (
+    "SELECT CASE WHEN f.facts -> '" + KEY + "' IS NULL THEN " + COVERED + " ELSE false END FROM hub.core_pull p"
+    " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
+    " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+)
+"""The rule reaches the pull request, but its kept facts are of a build from before it did, so they have no state. The
+unique keys of both rows, and those of `COVERED` only for facts without a state."""
 KEPT = 20
 """The common paths kept and named at most; `total` counts all."""
 PATHS = 300
@@ -281,6 +289,12 @@ async def with_state(context: Any, read: Any, pull: Any, built: Built) -> Built:
             return built
     found = await state(read, pull.full_name, pull.number, built.head_sha, built.base_ref)
     return replace(built, facts={**built.facts, KEY: found})
+
+
+def owed(connection: Any, repo_id: UUID, number: int) -> bool:
+    """Whether the kept facts of the pull request lack a state the rule asks for by now (`_OWED`)."""
+    found = connection.execute(_OWED, {"repo": repo_id, "number": number, "app": list(APP)}).fetchone()
+    return found is not None and found[0] is True
 
 
 def unread(facts: Mapping[str, Any]) -> bool:

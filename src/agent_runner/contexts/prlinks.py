@@ -10,7 +10,8 @@ with `adopted` true: the task still learns its link, but no reader takes the ses
 registered `store.ADOPTED_WAIT_S` after the operation at the earliest, so the link of a creating session of the same
 task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). Within that time a
 find that another session of this device may have opened becomes the creation it is once that session is excluded
-(`operations.creations.settle`, asked first in every round), and its link is sealed as created. An
+(`operations.creations.settle`, when the other operation ends and first in every round), and its link is sealed as
+created; decided later than that, it is registered again. An
 operation that found open a pull request its own session created is no adoption: it is settled `done` without a
 registration (`store.settle_own_adoptions`), so the creation's link stays sealed as created. Such a
 registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body
@@ -167,6 +168,9 @@ async def _state(
     env: ContextEnv, pull: PullRequest, state: str, line: str, *, link: tuple[int, str] | None = None
 ) -> str:
     async with env.sessions.transaction() as conn:
+        if state == "done" and pull.adopted and not await store.still_adopted(conn, pull.operation_id):
+            state = "pending"  # decided meanwhile (`operations.creations`): sealed again as the creation it is
+            env.wake.set()
         await store.pr_link_state(conn, pull.operation_id, state, link=link)
     env.line(f"{line} operation_id={pull.operation_id}")
     return state

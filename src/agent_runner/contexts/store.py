@@ -876,8 +876,9 @@ class Touch:
 
 async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int = 50) -> list[Touch]:
     """Succeeded operations of the `INVOLVEMENT_TYPES` not registered yet (and due), oldest first - also those stored
-    before ADR-650 (the back-fill). A pull request found while another session may have opened it waits
-    `ADOPTED_WAIT_S` for the decision (`operations.creations`), as its link does (`pr_link_work`)."""
+    before ADR-650 (the back-fill). A pull request found while another session may have opened it is due at once, as
+    adopted, so the hub knows who works on it; the decision who opened it makes it due again
+    (`operations.creations.settle`)."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         "SELECT o.id::text AS operation_id, o.session_id::text AS session_id, o.task_id::text AS task_id,"
@@ -887,9 +888,8 @@ async def involvement_work(conn: AsyncConnection[Any], at: datetime, limit: int 
         " FROM runner.operation o LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
         " WHERE o.type = ANY(%s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
         " AND (i.operation_id IS NULL OR (i.state = 'pending' AND (i.next_at IS NULL OR i.next_at <= %s)))"
-        " AND NOT COALESCE(o.type = 'github.create_pull_request' AND o.result ? 'undecided_at'"
-        " AND o.updated_at > %s, false) ORDER BY o.created_at, o.id LIMIT %s",
-        (list(INVOLVEMENT_TYPES), at, at - timedelta(seconds=ADOPTED_WAIT_S), limit),
+        " ORDER BY o.created_at, o.id LIMIT %s",
+        (list(INVOLVEMENT_TYPES), at, limit),
     )
     return [Touch(**row) for row in await cursor.fetchall()]
 
@@ -1606,6 +1606,18 @@ async def own_creation(conn: AsyncConnection[Any], operation_id: str) -> bool:
     such an adoption is no involvement of its own, the creation's `created` row says it (`contexts.involvement`)."""
     cur = await conn.execute(f"SELECT 1 FROM runner.operation o WHERE o.id = %s AND {OWN_CREATION}", (operation_id,))
     return await cur.fetchone() is not None
+
+
+async def still_adopted(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation a round registered as adopted is an adoption still; False once
+    `operations.creations.settle` made it its session's creation while the registration was on its way.
+    The row's share lock, held until the caller's transaction stored the registration's state, orders the two: `settle`
+    then finds that state and makes it due again, or this read finds what it decided."""
+    cur = await conn.execute(
+        f"SELECT {ADOPTED} FROM runner.operation o WHERE o.id = %s FOR SHARE OF o", (operation_id,)
+    )
+    row = await cur.fetchone()
+    return row is None or bool(row[0])
 
 
 async def involvement_state(
