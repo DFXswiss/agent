@@ -24,8 +24,10 @@ The rule (`held`, None when it holds) reads the hub's own rows only. The task is
 7. no to-do of it is open, whatever the switch `task_todos` says: work kept on its list while the switch was on is not
    lost to a close after it was turned off, and without a to-do the count is 0;
 8. the early-stop check (`agent_hub.earlystop`) does not say the work was broken off: that turn end has no case, or one
-   decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so does a
-   turn whose end nobody checked (`agent_hub.tasks.pending.end_unchecked_sql`), since no case proves nothing then.
+   decided `legitimate`; an undecided or continued case and every other decision keep the task open, and so do an early
+   stop of an earlier turn nothing settled since (`agent_hub.tasks.pending.ended_early_sql`: the answer to a mere
+   question settles none) and a turn whose end nobody checked (`agent_hub.tasks.pending.end_unchecked_sql`), since no
+   case proves nothing then.
    The attention record names the reason (section 7 of the decision);
 9. no wake for what that turn left at work may still come (`agent_hub.tasks.pending.unread_sql`): the agent has not
    read the result of an operation or a subagent that ended since. Once the wake is lost (`pending.WAKE_BOUND`) this
@@ -70,7 +72,7 @@ import psycopg
 
 from agent_hub.agents.hosted_rows import ROWS as HOSTED_ROWS
 from agent_hub.attention import store as attention
-from agent_hub.attention.derive import RESTS, UNPROVEN
+from agent_hub.attention.derive import ENDED_EARLY, RESTS, UNPROVEN
 from agent_hub.crypto.encoding import format_time
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -219,6 +221,8 @@ def held(connection: Connection, task_id: UUID, now: datetime) -> Held:  # noqa:
         return Held("works")
     if found.stopped or found.interrupted:
         return Held("stopped")
+    if found.attention == ENDED_EARLY:  # an earlier turn: the last one has no case
+        return Held(completion.EARLY)
     if found.attention != ("done", completion.IDLE):
         # points 8 to 10: the record derived now names what is not proven
         return Held(found.attention[1] if found.attention[1] in UNPROVEN else "attention")

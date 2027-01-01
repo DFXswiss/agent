@@ -27,8 +27,8 @@ from .kit import context_json
 from .test_restore import TS, forge, start
 from .test_restore_wait import ckit_with_forge, follow_up
 
-FAILED = "continued on a VM of another device because the device it ran on failed"
-RESTARTED = "continued on this device after it was restarted following a failure"
+FAILED = "continued on a VM of another device because the device it ran on failed or its runner was too old"
+RESTARTED = "continued on this device after it was restarted following a failure or its runner was updated"
 
 
 def test_a_successor_after_a_device_failure_restores_the_pinned_checkpoint_without_waiting(rig: Rig) -> None:

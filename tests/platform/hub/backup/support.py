@@ -624,6 +624,12 @@ class Estate:
                 (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
             ),
             (
+                # the notice of that red phase (ADR-4979)
+                "INSERT INTO hub.core_branch_notice (red_id, side, org_id, at, ref, told, state, attempts, tried_at)"
+                " VALUES (%s, 'red', %s, %s, %s, '{}', 'none', 0, NULL)",
+                (core_red, org, now, f"{core_red}:code:dfxswiss/agent:develop"),
+            ),
+            (
                 # its list of response times on that branch with one ignored row (ADR-2784)
                 "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha,"
                 " written_at) VALUES (%s, %s, 'develop', 'response-times', 'docs/response-times.csv', %s, %s, %s, %s)",
