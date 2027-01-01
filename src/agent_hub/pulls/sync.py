@@ -246,8 +246,9 @@ def end_apart(
 
     With the runs `answered` that GitHub's answer names (the reader), a check that passed stays apart and unfinished
     where the answer leaves it out, its start was written after `now` and its workflow is not known: nothing says
-    whether it is the newer run of a check that GitHub names as failed. Every read that asked before that start and
-    whose answer leaves the run out finds the row alike, and the first one that asked after it ends the run."""
+    whether it is the newer run of a check that GitHub names as failed. The first read that asked after that start
+    ends the run; one that asked before it and is written after that read finds both rows with one `read_at`
+    (`agent_hub.pulls.store._later`)."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     rows: list[UUID] = []

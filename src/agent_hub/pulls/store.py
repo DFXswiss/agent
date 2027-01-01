@@ -298,8 +298,9 @@ def _write_checks(
     whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
     one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
     apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
-    rows, so each read that asked at one time decides alike. A row of an earlier read that the answer leaves out for no
-    such reason counts no more. For the pull request `number` what a heavy check left does not count (`_heavy`)."""
+    rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
+    later one counted. A row of an earlier read that the answer leaves out for no such reason counts no more. For the
+    pull request `number` what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     names = {check.github_id: check.name for check in answered}
@@ -349,19 +350,9 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
-    # row gets one beside it, which nothing would end once the later run loses its proof. One of a known workflow is not
-    # among them where an older run of the name, as the answer or a delivery since calls it, has none at GitHub
-    later = {
-        row[6]
-        for row, _ in unnamed
-        if row[10] > now
-        and not any(
-            check.github_id < row[6] and row[3] in (check.name, names[check.github_id])
-            for check in answered
-            if row[2] and not check.workflow
-        )
-    }
+    # no older run of the answer takes the row of a later one, and none without a row gets one beside it, which nothing
+    # would end once the later run loses its proof
+    later = _later([row for row, _ in unnamed if row[10] > now], ran, answered, names)
     past = {
         check.github_id
         for row, places in unnamed
@@ -432,6 +423,23 @@ def _write_checks(
     # the displaced runs count like checks of the answer, so they supersede none that GitHub names
     named += derive.newest(row for row in runs if row.github_id in left)
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
+
+
+def _later(written: Sequence[Any], ran: Sequence[Any], answered: Sequence[Check], names: dict[int, str]) -> set[int]:
+    """Which of the runs of the rows `written` after GitHub was asked supersede the older runs of the answer. None does
+    that has an older run of its name beside it, as the answer or a delivery since (`names`) calls that one, which
+    either has no workflow at GitHub where the workflow of the newer one is known, or whose row has the same `read_at`:
+    then one read that asked later wrote the rows of both (`ran`), so it counted both."""
+    at_once = {(row[6], row[10]) for row in ran}
+    return {
+        row[6]
+        for row in written
+        if not any(
+            (row[2] and not check.workflow) or (check.github_id, row[10]) in at_once
+            for check in answered
+            if check.github_id < row[6] and row[3] in (check.name, names[check.github_id])
+        )
+    }
 
 
 def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:

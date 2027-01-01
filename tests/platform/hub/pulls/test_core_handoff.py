@@ -763,10 +763,12 @@ def read_head(
     conclusion: str = "success",
     also: tuple[graphql.Check, ...] = (),
     named: tuple[graphql.Check, ...] | None = None,
+    now: datetime = FIXED_NOW,
 ) -> None:
-    """The reader writes the head as a pull request or as a listed branch: run `ident` of the workflow `CI` ended with
-    `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it names no other run of the
-    name in that workflow; `also` are its other checks. `named` are all of its checks instead."""
+    """The reader, which asked at `now`, writes the head as a pull request or as a listed branch: run `ident` of the
+    workflow `CI` ended with `conclusion` (at `ended_at`), or 41 runs since `open_since`. As GitHub's list does, it
+    names no other run of the name in that workflow; `also` are its other checks. `named` are all of its checks
+    instead."""
     kept = pull_store.Repo(repo, UUID(ORG), "invented-org/core", None, "develop", None, "ok", None, None, ("develop",))
     run = graphql.Check("check_run", "build", "CI", "completed", conclusion, ident, None, ended_at)
     if open_since is not None:
@@ -776,7 +778,7 @@ def read_head(
         branch = graphql.Branch("develop", HEAD, None, answer)
         with connection.transaction():
             pull_store.lock_branches(connection, kept, (branch,))
-            pull_store.write_branch(connection, kept, branch, FIXED_NOW)
+            pull_store.write_branch(connection, kept, branch, now)
         return
     pull = graphql.Pull(
         number=12,
@@ -804,7 +806,7 @@ def read_head(
         checks_cursor=None,
     )
     with connection.transaction():
-        pull_store.write_pull(connection, kept, pull, pull_store.Context(), cause="read", now=FIXED_NOW)
+        pull_store.write_pull(connection, kept, pull, pull_store.Context(), cause="read", now=now)
 
 
 def test_a_start_that_comes_after_the_reader_reopens_no_ended_run(writer: Connection) -> None:
@@ -1269,6 +1271,20 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
     read_head(writer, repo, kind, ident=40, conclusion="failure")
     assert stored_ci(writer, kind) == ("failure", {"failure": 1, "success": 1})
     assert ("", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
+@pytest.mark.parametrize(("first", "last"), [("pull", "branch"), ("branch", "pull")])
+def test_an_earlier_read_that_is_written_last_hides_no_failure(writer: Connection, first: str, last: str) -> None:
+    """Review 1 of #4974: a read that asked after the start of run 41 ended it beside the failed 40; then one that had
+    asked before the start found 41 written after it asked, and its pull request or branch turned green."""
+    repo = branch_too(writer)
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    both = ("failure", {"failure": 1, "success": 1})
+    read_head(writer, repo, first, ident=40, conclusion="failure", now=FIXED_NOW + timedelta(seconds=5))
+    assert stored_ci(writer, first) == both
+    read_head(writer, repo, last, ident=40, conclusion="failure")
+    assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
 
 
 @pytest.mark.parametrize("kind", ["pull", "branch"])
