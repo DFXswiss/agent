@@ -1674,7 +1674,7 @@ A person merges that pull request: until then `measure list` names each such row
 A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
 Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
 The VMs of a run for rows that are soon too old go before every other measuring VM and, on one device per repository at a time, before a `test.run` that waits, but never before a check of a pull request.
-They still need room beside the free share; when no device took one for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying.
+They still need room beside the free share; when one is not there for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying, or with `no_room` or `too_late` once it gave that VM up.
 One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
