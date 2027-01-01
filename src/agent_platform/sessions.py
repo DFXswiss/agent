@@ -425,7 +425,7 @@ WG_MAX = 100
 COUNTING_REASONS = ("building", "marked")
 """Why the hub answers `counting` instead of figures (`task_counts_counting`, KEPT-COUNTS): its kept counts of the
 workgroups are still being built, or more tasks changed than one request may fold, and the present read does not fit
-into the request's 100 ms; the tool passes `{"counting": {"reason": ...}}` on as the web client shows it."""
+into the request's maximum; the tool passes `{"counting": {"reason": ...}}` on as the web client shows it."""
 
 
 def _counts(

@@ -2007,9 +2007,11 @@ Neither is one a request only found already
 open (its result `existing`), and such a request never takes it over.
 The lookup is the runner's own record of the
 operation - of several operations of the runner that opened one, the newest counts (a repository name reused after a
-deletion or a rename numbers its pull requests anew) - and only without one the hub's opaque link of a pull request
-created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the runner's own record goes
-before the hub's link.
+deletion or a rename numbers its pull requests anew), and one whose result names another GitHub ID of the pull request
+than the controller's `pull_id` opened another pull request and is skipped - and only without one the hub's opaque
+link of a pull request created on another device (04-crypto.md section 4.11a), as §18.6 decided and built; the
+runner's own record goes before the hub's link, and the link of a session whose own record was skipped for its ID does
+not count either.
 A job that is not taken is not acquired and stays at GitHub.
 
 ### 17.4 VM, capacity and runner process
@@ -2576,7 +2578,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    A row a device claimed stays as it is and is followed.
    Without a clear answer the area asks again, until the check's time limit and 15 minutes have passed, or 15 minutes after a cancel; then the check ends `error` (`vm_lost`), or `cancelled`, and never runs a second time.
    A hub that does not know this form is asked with the order again, and its row is followed.
-   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within 100 ms): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
+   No route takes or waits for the global audit lock (ADR-1191, the owner's rule that every request answers within the maximum of its endpoint): the decisions are the job's, and the routes' write log rows wait for their place in the audit chain instead (`agent_hub.audit.readwait`).
    The job takes the global audit lock nowhere either, since a decision appends no audit row: it waits at most 50 ms in the queue of the placement lock alone (`occupancy.lock_alone`, [ADR-2964](../adr/2964-a-placement-never-waits-for-the-audit-lock.md)) and leaves a step to the next round while another placement holds that lock.
 3. **Run**: The device it is placed on reads it in `ci_placements` of its desired state, opens it, checks that its link points to GitHub's codeload host, and runs the check in a fresh CI VM of scope `ci` exactly as step 5 does on the controller's device.
    The one difference: the CI VM downloads the head from that link itself, from inside the VM with the network it has for everything else (`curl` over HTTPS only, no redirect followed, at most 2 GiB; the link on the VM's stdin, `area.FETCH_SCRIPT`).
@@ -2613,6 +2615,8 @@ An administrator starts a run by hand; the hub of production also starts one per
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
+Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are placed, bounded and entered like those of every other run, and a row gets at most three such runs per expiry.
+From 04:45 on the night ends such a run and measures its rows with its own.
 
 1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
@@ -2656,7 +2660,8 @@ A pass starts the runs first and records the nights afterwards, so a record that
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
    Every command gets the kind of the VM as `$KIND` and the measured commit as `$HEAD`; a `setup` whose runs compare files with the history fetches that itself, since the download holds none.
-   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above `over`).
+   It also names how a line with a result begins (`line`) and what in it says that the result is bad (`fail`, or `milliseconds` above the maximum).
+   That maximum is the one the endpoint's row names in the list (`max_ms`), else the one the line names (`maximum`), else the default of 500 ms (ADR-4525).
    A row without such a line has no result, and nothing runs twice.
    Around every endpoint the program times a fixed piece of work of its own.
    When that took more than twice its fastest, something else was at work on the device, and the value is left out as not finished.
@@ -2915,7 +2920,8 @@ Before, both lookups of the controller's runner read only that device's
   - Verdict: not chosen: no creating session, so D-12 and D-13 break
 
 **Attribution** (`ci/links.py`, `Area.pull`): the runner's own record first - a succeeded `github.create_pull_request`
-that did not adopt a pull request open already (`result.existing`); else, for every workgroup of the repository's
+that did not adopt a pull request open already (`result.existing`) and names no other GitHub ID of the pull request
+than the controller's `pull_id`, where both name one; else, for every workgroup of the repository's
 organization (named by the controller from its configuration) that the device is assigned to and every epoch of it
 whose key the device holds (newest first), the tag of `(repo, number)` and `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`
 (`device:wg`, read audit `read.device.pr_link`; another workgroup names nothing).
@@ -2926,6 +2932,8 @@ authenticates no task), the body opens with that epoch's key under the origin `d
 names exactly this repository and number, and is not sealed as adopted (04-crypto.md §4.11a: the registering runner
 seals a pull request its session adopted as such, so a person's pull request a session adopted is never checked or
 billed to that session, D-12).
+A link names repository and number only, so the link of a session of this device whose creation names another ID of the
+pull request does not count: it was registered for the old pull request of a repository made anew under the name.
 A session that asks again for a pull request it created itself (`existing` with a
 succeeded creation of the same session, repository and number, where the two do not name differing pull request IDs or
 differing head repository IDs: `contexts.store.OWN_CREATION`, so a repository made anew under the same name is never
@@ -2935,13 +2943,26 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
 GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
-have sent the `POST` without getting its answer, each end widened by `github.pulls.OWN_SKEW_S` (30 s): this operation
+have sent the `POST` without getting its answer, each end widened by `operations.creations.OWN_SKEW_S` (30 s): this operation
 from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
 pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
 request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
 as `timeout` after a restart) from its `created_at` to its `updated_at`.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
+The account does not tell two sessions apart, so such a find is undecided while an operation of another session of this
+device for the same repository, head and base may have opened the pull request (`operations.creations`): it runs, or it
+succeeded or failed with a span that holds GitHub's `created_at`, and its result does not exclude it.
+A result excludes it when it found the pull request open without having opened it itself, or names another number or ID;
+an undecided find excludes nothing.
+The undecided result is `existing` to everybody, and this device's `result` column alone keeps GitHub's time
+(`undecided_at`).
+`creations.settle`, asked before the controller's question and before every round of registrations, takes both away once
+every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
+involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
+Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
+Such a find is judged again with every question, by two indexes of its own (`20270101080000_operation_creation`,
+`tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its
 operation at the earliest: the hub keeps the first link of a tag, and only the registering session may seal its body

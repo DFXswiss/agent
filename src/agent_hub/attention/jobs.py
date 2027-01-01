@@ -27,10 +27,13 @@ of tasks that never had a session: a release before HOT-53 stage 2 derived `done
 check, a conflict or the hub's decision changes what they lack (`agent_hub.attention.pulls`) without a write to the
 task. It reads that for every idle task with an open link whose record rule 6 made, `PULLED` tasks per statement and
 every link of each of them, page by page, and re-derives only the tasks whose record names something else, so a pass
-without a change takes no lock and writes nothing, and a record is at most one pass behind the hub's state. A refresh
-reads a bounded number of links, so the job hands it what it found. Last it books the tasks whose agent reported them
-done while something was still open, once nothing is (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late
-pull-request link, a captured task a person completed.
+without a change takes no lock and writes nothing. A refresh reads a bounded number of links, so the job hands it what
+it found. These records follow the events (`follow`, called by the job `openpulls.step`, ADR-1517 section 12): a change,
+the close or the merge of a pull request. What `recheck` still corrects of them is what no event brought, so it logs
+their tasks as a defect of the event path, except in its first pass of a process. Without an event are the pull requests
+outside the core repositories. Last it books the tasks whose agent reported them done while something was still open,
+once nothing is (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a
+person completed.
 
 Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
@@ -38,8 +41,8 @@ section 7). A task whose look or refresh fails is logged and holds back no other
 
 The job is the safety net of the events: a device that comes, goes or is assigned, a placed test that queues, begins or
 ends, and the end of a wait's time refresh the records at once (`agent_hub.attention.signals`, KONZEPT E-105). Each
-record it still had to correct is a lost event, which it logs (`corrected`); only the pull requests are its regular work
-and are not among them.
+record it still had to correct is a lost event, which it logs (`corrected`); the records of the pull requests are not
+among them and have the log line of their own event path.
 
 `attention.waits` derives the records whose `wait_until` has passed. It is woken when a record begins to wait and begins
 again when the next time passes, so its interval only finds what a restart of the hub lost
@@ -51,7 +54,7 @@ again when the next time passes, so its interval only finds what a restart of th
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -71,7 +74,8 @@ from agent_hub.attention.derive import (
 )
 from agent_hub.attention.standstill import alone
 from agent_hub.jobs import Job
-from agent_hub.jobs.turns import Turns, bound
+from agent_hub.jobs.turns import REFUSED, Turns, bound
+from agent_hub.openpulls import noted
 from agent_hub.openpulls.wakes import limited, silent
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
@@ -89,6 +93,10 @@ RECORDS: Turns[UUID] = Turns("attention.recheck")
 """The records whose refresh another transaction's lock left over."""
 REPORTS: Turns[UUID] = Turns("attention.recheck")
 """The reported tasks whose booking another transaction's lock left over."""
+FOLLOWED: Turns[UUID] = Turns(noted.JOB)
+"""The records whose refresh after an event (`follow`) another transaction's lock left over."""
+_caught_up = [False]
+"""Whether `recheck` ran once in this process: its first pass corrects what changed while no hub ran."""
 
 
 def _batch(context: Any) -> int:
@@ -115,35 +123,36 @@ def backfill(context: Any) -> int:
 
 
 _RECHECK = (
-    "SELECT t.id FROM hub.task t WHERE t.state = 'scheduling'"
+    "SELECT t.id, false FROM hub.task t WHERE t.state = 'scheduling'"
     # each part is a query of its own: joined by OR the planner asks the records and sessions of every task there is
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.category = 'done'"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.category = 'done'"
     " AND a.reason = 'idle' AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id)"
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.reason <> ALL(%(told)s)"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.reason <> ALL(%(told)s)"
     " AND (a.hub_next IN ('continues', 'unknown') OR (a.category = 'working' AND a.reason = 'operation')"
     " OR (a.hub_next = 'works' AND EXISTS (SELECT 1 FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = a.task_id AND s.state NOT IN ('stopped', 'failed')"
     " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL))))"
     # something works beside what the record names (a question, a refused operation, a wait): it may have gone silent
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NULL"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NULL"
     " AND a.hub_next <> 'works'"
     # and beside a record that says that nothing works a test may have begun, or a device with a turn come back
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
     f" AND a.task_id IN (SELECT o.task_id FROM hub.operation o WHERE o.state IN ({store.RUNNING_LIST}))"
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
     " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id AND s.state = 'working'"
     " AND s.state NOT IN ('stopped', 'failed'))"
     # stored by a release before ADR-4686 moved the reason to `needs_decision`
-    " UNION SELECT a.task_id FROM hub.task_attention a WHERE a.category = 'blocked' AND a.reason = 'model_refused'"
-    f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
+    " UNION SELECT a.task_id, false FROM hub.task_attention a"
+    " WHERE a.category = 'blocked' AND a.reason = 'model_refused'"
+    f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
-    f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
+    f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
-"""The records time alone moves (module docstring), and those stored as `blocked/model_refused` before that stop became
-a wait for a person (ADR-4686).
+"""The tasks, each with whether an event should have brought the change before (module docstring): the records time
+alone moves, and those stored as `blocked/model_refused` before that stop became a wait for a person (ADR-4686).
 
 Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
 moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
@@ -162,13 +171,15 @@ _PULLED = (
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
 _HOLDING = (PULLS_UNFINISHED[1], PULLS_UNHEARD[1])
 """The reasons of rule 6 that come before what a pull request lacks."""
+PULL_REASONS = (MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS)
+"""The reasons of rule 6: what the status of an idle task says of its pull requests, or that it names none (`RESTS`)."""
 
 
 def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, (list(PULL_REASONS),)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
@@ -197,30 +208,29 @@ def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
     has passed, of the tasks whose next step a device decides and of the tasks whose pull requests moved (module
     docstring); how many were looked at."""
-    corrected: list[UUID] = []
     with context.pool.connection() as connection:
         with connection.transaction():
             params = {"timed": signals.TIMED_REASONS, "now": context.clock()}
             timed = [task_id for (task_id,) in connection.execute(signals.TIMES_PASSED, params).fetchall()]
-            others = [task_id for (task_id,) in connection.execute(_RECHECK, {"told": list(TOLD)}).fetchall()]
+            rows = connection.execute(_RECHECK, {"told": list(TOLD)}).fetchall()
         lacking = _moved(connection, context.clock())
-        found = [*lacking, *(task_id for task_id in dict.fromkeys([*timed, *others]) if task_id not in lacking)]
+        late = {task_id for task_id, by_event in rows if by_event} | set(lacking)
+        others = dict.fromkeys([*timed, *(task_id for task_id, _by_event in rows)])
+        found = [*lacking, *(task_id for task_id in others if task_id not in lacking)]
         due: list[UUID] = []
         for start in range(0, len(found), BATCH):
             due += _due(connection, found[start : start + BATCH], context, lacking)
-        with RECORDS.round() as pass_:
-            for task_id in pass_.turns(due):
-                effects = Effects()
-                with alone(connection, RECORDS.job, "record", task_id), pass_.step(task_id) as wait_ms:
-                    with connection.transaction():
-                        bound(connection, wait_ms)
-                        changed = store.refresh(connection, task_id, context.clock(), effects, pull_known=lacking)
-                    if changed and task_id not in lacking:
-                        corrected.append(task_id)
-                    effects.flush()
+        changed = _refreshed(context, connection, RECORDS, due, lacking)
+    corrected = [task_id for task_id in changed if task_id not in late]
     if corrected:
         named = ",".join(str(task_id) for task_id in corrected[:NAMED])
         LOG.info("%s corrected=%d tasks=%s", RECORDS.job, len(corrected), named)
+    caught = sorted(str(task_id) for task_id in late.intersection(due))
+    if caught and _caught_up[0]:
+        LOG.warning(
+            "attention.recheck caught what no event brought (a defect of the event path): %s", ", ".join(caught)
+        )
+    _caught_up[0] = True
     return len(found) + _reports(context)
 
 
@@ -239,6 +249,48 @@ def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID
         with alone(connection, RECORDS.job, "look", task_id), connection.transaction():
             found += store.moved(connection, [task_id], context.clock(), pull_known=lacking)
     return found
+
+
+def _refreshed(
+    context: Any, connection: Any, left: Turns[UUID], tasks: Sequence[UUID], known: Mapping[UUID, str]
+) -> list[UUID]:
+    """Derive the records of `tasks` anew, each in a transaction of its own with bounded waits (module docstring); those
+    that changed. One that fails is logged and stops no other."""
+    changed: list[UUID] = []
+    with left.round() as pass_:
+        for task_id in pass_.turns(tasks):
+            effects = Effects()
+            with pass_.step(task_id) as wait_ms:
+                try:
+                    with connection.transaction():
+                        bound(connection, wait_ms)
+                        written = store.refresh(connection, task_id, context.clock(), effects, pull_known=known)
+                    if written:
+                        changed.append(task_id)
+                    effects.flush()
+                except REFUSED:
+                    raise
+                except Exception:
+                    if connection.broken:
+                        raise
+                    LOG.exception("%s refresh of task %s failed", left.job, task_id)
+    return changed
+
+
+def follow(context: Any, tasks: Collection[UUID]) -> int:
+    """Bring the records of `tasks`, whose pull requests changed just now, up to them (module docstring), with those a
+    lock left over before; how many would change. The look takes no lock, and a record that says what it should costs
+    no more. Of a task with more links than a refresh reads, `recheck` corrects what this one cannot see."""
+    ids = sorted({*tasks, *FOLLOWED.left()})
+    if not ids:
+        return 0
+    due: list[UUID] = []
+    with context.pool.connection() as connection:
+        for start in range(0, len(ids), PULLED):
+            with connection.transaction():
+                due += store.moved(connection, ids[start : start + PULLED], context.clock())
+        _refreshed(context, connection, FOLLOWED, due, {})
+    return len(due)
 
 
 def _reports(context: Any) -> int:

@@ -3,8 +3,8 @@ query, measured through its route over the large workgroup of `query_cost_scene`
 
 The trees are the worst ones of `test_query_cost.py`, which judges their answers in every test run; here each is asked
 as a list, after the orders without a query with the filters of `ORDERED` (#4177). Every single request, the first one
-too, stays below 100 ms, measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2). In a file of its
-own and marked `timing` (`tests/platform/pytest.ini`), so `scripts/measure_response_time.py` picks this test for the
+too, stays below the maximum, measured around the hub app's whole ASGI stack (`Timer`, ADR-1191 section 2). In a file of
+its own and marked `timing` (`tests/platform/pytest.ini`), so `scripts/measure_response_time.py` picks this test for the
 route: it takes every test of a file with that mark for a measurement. The script enters the newest answer, the page of
 200 tasks with the tree of `situation`; an earlier request over the bound fails the test and so the measuring run, which
 names it.
@@ -46,7 +46,7 @@ keeps none, for which an order read from its index passes every task."""
 
 
 @pytest.mark.timing
-def test_every_page_of_the_worst_trees_answers_within_100_ms(
+def test_every_page_of_the_worst_trees_answers_within_the_maximum(
     seeded: tuple[Desk, large.Large],  # noqa: F811
     migrated_db: HubDatabase,
     monkeypatch: pytest.MonkeyPatch,

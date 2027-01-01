@@ -93,6 +93,10 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
   the target's workgroup, once per request and person (`agent_hub.deploy.attention`), `ref` =
   `deploy:<target>:<request ID>`, no task; written in the transaction that inserts the person's attention record and
   sent after its commit (also as a push notification).
+- `workgroup.merge_constraints` (`agent_hub.notifications.constraints`, ADR-1316 D-7): to every admin of the
+  organization when the hub cannot merge for a workgroup because it keeps no current merge constraints of the newest
+  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup and settings event, no task; written and
+  sent by the notification worker.
 - `measuring.standstill` (`standstill_rule`, ADR-2852): to the assignee, else the owner, of the task the measuring
   runs of an organization belong to when one of its runs stands still, only while that person reads the task's
   workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes

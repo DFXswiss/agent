@@ -12,12 +12,12 @@ of the person in the workgroup (ADR-1516 section 13).
 Measured, every single one through the hub app as a member's signed request on a real PostgreSQL: `CALLS` requests
 each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person, in a workgroup and over
 every workgroup the reader reads, and `open-counts` with the bar of every person. Every request and every
-statement the hub records under these routes (`agent_hub.http.timing`) stays below 100 ms - no percentile, no second
-round (ADR-1191 section 2). Then each kind of write that maintains the stored task, as single statements of the hub's
-writer: a link, a changed title (also with the claim locks of `tasks.lock_claims`, the prefix's lock among them), a
-new task (its audit lock and prefix lock; also one whose prefix a title names), a task with 4,500 links closed and
+statement the hub records under these routes (`agent_hub.http.timing`) stays below the maximum - no percentile, no
+second round (ADR-1191 section 2). Then each kind of write that maintains the stored task, as single statements of the
+hub's writer: a link, a changed title (also with the claim locks of `tasks.lock_claims`, the prefix's lock among them),
+a new task (its audit lock and prefix lock; also one whose prefix a title names), a task with 4,500 links closed and
 opened again, a repository of 1,000 pull requests no longer and again coordinated, and the sync's locks of all 50
-repositories before it changes `coordinated` (all its statements together) - each below 100 ms,
+repositories before it changes `coordinated` (all its statements together) - each below the maximum,
 and the answer the same afterwards. The test prints the slowest, p99 and median, the figures of the hub call inventory.
 Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -34,7 +34,7 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import every as every_open
 from agent_hub.pulls import sync
 from agent_hub.pulls import tasks as pull_tasks
@@ -56,7 +56,7 @@ CALLS = 100
 WRITES = 30
 """The writes of each kind of maintenance (a close and a reopen: `FLIPS` each)."""
 FLIPS = 3
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 ROUTES = (
     "GET /v1/orgs/{org}/pulls/open-counts",
     "GET /v1/orgs/{org}/pulls/open-list",
@@ -181,7 +181,7 @@ def maintain(desk: Desk, tasks: dict[str, str]) -> dict[str, list[float]]:
 
 
 @pytest.mark.timing
-def test_every_request_and_maintenance_of_the_person_read_stays_below_100_ms(
+def test_every_request_and_maintenance_of_the_person_read_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", CALLS * 10)

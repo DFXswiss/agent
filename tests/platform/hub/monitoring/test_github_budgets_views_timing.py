@@ -25,6 +25,7 @@ from typing import Any
 import pytest
 
 from agent_hub.github_budgets import routes
+from agent_hub.http import maximum
 from agent_hub.http.timing import LOGGER
 from agent_hub.webhooks.deliveries import EVENTS
 from tests.platform.hub.conftest import HubDatabase
@@ -64,7 +65,7 @@ def _case(
     print(
         f"POST {PATH} {name}: budgets={len(body['budgets'])} minutes={volume.COUNT_BUDGETS * volume.COUNT_DAYS * 1440}"
         f" runs={len(ordered)} statements={max(statements)} p50_ms={statistics.median(ordered) * 1000:.2f}"
-        f" max_ms={ordered[-1] * 1000:.2f} over_100_ms={len(volume.over(seconds))}"
+        f" max_ms={ordered[-1] * 1000:.2f} over_maximum={len(volume.over(seconds))}"
     )
     return seconds
 
@@ -86,10 +87,11 @@ def test_every_report_holds_the_bound_with_its_views_read_set_based(
         with as_it_was(monkeypatch):
             _case("before", watch, hub_time, caplog, body)
         over += [f"budgets={count} {found}" for found in volume.over(_case("now", watch, hub_time, caplog, body))]
-    assert not over, f"POST {PATH}: requests over 100 ms: {over}"
+    assert not over, f"POST {PATH}: requests over the maximum: {over}"
     # the operator's view reads the same `store.views` over every budget the reports above stored, at the same volume
     viewed = _view(watch, caplog)
-    assert not [ms for ms, _statements in viewed if ms >= 100.0], f"GET {VIEW}: requests over 100 ms: {viewed}"
+    over_view = [ms for ms, _statements in viewed if ms >= maximum.of_ms(f"GET {VIEW}")]
+    assert not over_view, f"GET {VIEW}: requests over the maximum: {viewed}"
 
 
 VIEW = "/v1/platform/github-budgets"

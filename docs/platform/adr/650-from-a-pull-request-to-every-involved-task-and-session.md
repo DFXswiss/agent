@@ -328,7 +328,12 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   device names another ID does not count either, and a link of a session on another device is taken as before.
   A creation found again after a lost answer is the session's own only by the author and time window of
   `github.pulls._own`, and since the follow-up of #4598 only while no operation of another session of this device for
-  the same repository, head and base may have opened it (`_other_span`); only an operation that ran counts there
-  (executing, succeeded or failed), since one the hub answered as a duplicate, denied or rejected, or that expired
+  the same repository, head and base may have opened it (`operations.creations.OTHER`); only one that is executing,
+  succeeded or failed counts there, since one the hub answered as a duplicate, denied or rejected, or that expired
   before its start, sent nothing to GitHub.
+  A failed one counts also where it failed before its start: its row does not tell, and it leaves the find undecided.
+  Since the follow-up of #4875 such a find is undecided instead of an adoption for good (`operations.creations`): it
+  becomes the session's creation once the other operation is excluded, its involvement waits for that as long as an
+  adopted link waits (`store.ADOPTED_WAIT_S`), and an undecided find proves nothing for the other session.
+  Otherwise two sessions racing on one head could both end as adopters, or one could claim the creation of the other.
   A session of the same GitHub account on another device is not seen there.

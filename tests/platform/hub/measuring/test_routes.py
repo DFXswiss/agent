@@ -296,8 +296,8 @@ def test_a_run_that_waits_for_its_lists_holds_no_other(desk: Desk, seed: Seed) -
     assert desk.fleet.rows("SELECT cores, seconds FROM hub.measuring_job") == [(1, 0.0)]
 
 
-BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24}
-"""The bounds of a setting nobody gave other ones."""
+BOUNDS = {"device_vms": 2, "device_cores": 4, "total_vms": 8, "total_cores": 24, "renew_hours": 24}
+"""The bounds and the lead time of a setting nobody gave other ones."""
 
 
 def setting(
@@ -351,7 +351,7 @@ def test_the_bounds_have_a_default_and_keep_what_is_not_named(desk: Desk, seed: 
     details = desk.fleet.rows("SELECT detail FROM hub.audit WHERE action = 'measuring_setting.set' ORDER BY seq")
     assert [(detail["free_percent"], detail["total_vms"]) for (detail,) in details] == [(50, 8), (50, 7), (20, 7)]
     limits = {"device_vms": (0, 5), "device_cores": (0, 7), "total_vms": (0, 33), "total_cores": (15, 65)}
-    for name, refused in {**limits, "free_percent": (-1, 91)}.items():
+    for name, refused in {**limits, "free_percent": (-1, 91), "renew_hours": (3, 49)}.items():
         for value in (*refused, None):  # null names no value: only an absent name keeps the one there is
             pointed = setting(desk, task, status=400, **{name: value})
             assert (pointed["error"], pointed["detail"]) == ("request_invalid", {"pointers": [f"/{name}"]})
@@ -428,7 +428,8 @@ def test_the_runs_are_paged_the_newest_first(desk: Desk, seed: Seed, monkeypatch
 
 
 def test_a_full_page_of_whole_nights_is_counted(desk: Desk, seed: Seed) -> None:
-    """Every run with 2,000 rows, more than the largest repository has; a statement over 100 ms fails every hub test."""
+    """Every run with 2,000 rows, more than the largest repository has; a statement over the maximum fails every hub
+    test."""
     made = []
     for _ in range(read.PAGE + 1):
         run, job = start(desk, CORE)["runs"][0]["id"], seed.id()

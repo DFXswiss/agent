@@ -1,5 +1,5 @@
 """E-87 (ADR-4550, ADR-1191): the read of a CI controller from the hub's mirror (`agent_hub.ghmirror.cireports`) answers
-every single call within 100 ms in the hub's process, and its statement stays within 100 ms, on a real PostgreSQL.
+every single call within the maximum in the hub's process, and its statement stays within it, on a real PostgreSQL.
 
 Measured as `test_mirror_session_checks_timing` does, over its tables (`VOLUME`: the checks of a large organization's
 other commits and 100,000 deliveries the hub never stored). The commit read has more check runs and statuses of the App

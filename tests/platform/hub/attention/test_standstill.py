@@ -362,7 +362,7 @@ def test_a_task_whose_recheck_fails_holds_back_no_other(
         patched.setattr(store, step, failing)
         jobs.recheck(context)
     assert [_stored(situation, task) for task in tasks] == ["continues", "works", "works"]
-    assert f"task={broken} failed" in caplog.text
+    assert (f"look task={broken} failed" if step == "moved" else f"refresh of task {broken} failed") in caplog.text
     jobs.recheck(context)
     assert _stored(situation, broken) == "works"
 

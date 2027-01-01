@@ -1111,7 +1111,7 @@ def test_a_report_that_meets_a_poll_of_its_ticket_waits_for_it_and_never_deadloc
             (pid,),
         )
         reporter.start()
-        reporter.join(0.03)  # the report now waits for the ticket (briefly: its statement keeps within 100 ms)
+        reporter.join(0.03)  # the report now waits for the ticket (briefly: its statement keeps within the maximum)
         assert answers == []
         # ... then the attempt: free, since the report waits before it takes the attempt
         connection.execute("SELECT 1 FROM hub.run_placement WHERE id = %s FOR UPDATE", (pid,))

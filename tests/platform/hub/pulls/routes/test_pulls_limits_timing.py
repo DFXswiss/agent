@@ -1,10 +1,10 @@
-"""The short pages of the repositories and of their pull requests answer within 100 ms (KONZEPT E-87, ADR-1191 section
-6; contracts/changes/LISTS-REPOSITORIES.md): `GET /v1/orgs/{org}/pulls/summary` with `show`, `repo`, `sort` and `limit`
-and `GET /v1/orgs/{org}/pulls` with `limit` and `total`, at the volume of `test_pulls_read_timing` (50 repositories of
-1,000 open pull requests each with their task links, a reader who ignores 500 of them), with every open pull request of
-half the repositories merged in the second part and a history of 100,000 merged ones in all, written in random order,
-and with the planner's statistics gone in the third: a page and its count must not depend on a plan that only fresh
-statistics bring about.
+"""The short pages of the repositories and of their pull requests answer within the maximum (KONZEPT E-87, ADR-1191
+section 6; contracts/changes/LISTS-REPOSITORIES.md): `GET /v1/orgs/{org}/pulls/summary` with `show`, `repo`, `sort` and
+`limit` and `GET /v1/orgs/{org}/pulls` with `limit` and `total`, at the volume of `test_pulls_read_timing` (50
+repositories of 1,000 open pull requests each with their task links, a reader who ignores 500 of them), with every open
+pull request of half the repositories merged in the second part and a history of 100,000 merged ones in all, written in
+random order, and with the planner's statistics gone in the third: a page and its count must not depend on a plan that
+only fresh statistics bring about.
 
 Measured `ROUNDS` times each: the first page of every filter of the page, over every repository and over one - the
 count meets its end (`read.TOTAL_MAX`) or reads the whole filter; every filter but the one of nobody has rows in every
@@ -26,7 +26,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.pulls import read
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -36,7 +36,7 @@ from tests.platform.hub.pulls.routes.test_pulls_read_timing import PULLS, REPOS,
 from tests.platform.hub.quiet import quiet
 
 ROUNDS = 10
-BOUND_MS = 100.0
+BOUND_MS = maximum.DEFAULT_MS
 PAGE = 50
 """Rows per page of a list page."""
 RARE, RARE_ROWS = "rare", 3
@@ -189,7 +189,7 @@ def _hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
 
 
 @pytest.mark.timing
-def test_every_short_page_answers_within_100_ms(
+def test_every_short_page_answers_within_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the reads are measured, not the rate limit of one browser session within the fixed test clock

@@ -1,6 +1,6 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6): the calls and statements the minimum runner version
 (KONZEPT E-89, ADR-1299) adds or changes, measured each single one at a volume like production's; those the rule
-decides answer within 100 ms (`BOUNDED`).
+decides answer within the maximum (`BOUNDED`).
 
 The estate: `DEVICES` devices of the scene's organization, all assigned to its workgroup and online, `TASKS` tasks and
 `SESSIONS` ended main sessions spread over the devices, and `RESTING` resting main sessions of which the old device
@@ -48,6 +48,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device import runner_version
 from agent_hub.events import store as events
 from agent_hub.failover import sweep as failover_sweep
+from agent_hub.http import maximum
 from agent_hub.scheduler import load
 from agent_hub.sessions import rows
 from tests.platform.hub.conftest import HubDatabase, admin_params
@@ -61,8 +62,8 @@ from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
 """Measure a hub from before the rule (module docstring)."""
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 BOUNDED = frozenset(
     {
@@ -404,7 +405,7 @@ def _rollout_figures(desk: Desk, now: Any, online: int, figures: dict[str, list[
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
+def test_the_minimum_runner_version_answers_within_the_maximum_at_production_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

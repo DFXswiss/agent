@@ -1,9 +1,10 @@
 """U-HUB-subscriptions (timing, ADR-1191, ADR-2721): `GET /v1/me/subscriptions/summary` with
-the course of each range of the page - 24 hours, 7, 30 and 90 days, with the page's lead step - answers within 100 ms
-on every single request, and every statement of it within 100 ms, for 80 and for 200 subscriptions of another owner
-shared with the caller's organization, each measured every 15 minutes over the retention of 90 days. The course comes
-whole from an order (SUB-SUMMARY-ORDER, ADR-2721 point 10): the request that leaves it and every one that asks for its
-answer are timed and bounded on their own, and so is every statement of the hub's thread that makes the answer.
+the course of each range of the page - 24 hours, 7, 30 and 90 days, with the page's lead step - answers within the
+maximum on every single request, and every statement of it within the maximum, for 80 and for 200 subscriptions of
+another owner shared with the caller's organization, each measured every 15 minutes over the retention of 90 days. The
+course comes whole from an order (SUB-SUMMARY-ORDER, ADR-2721 point 10): the request that leaves it and every one that
+asks for its answer are timed and bounded on their own, and so is every statement of the hub's thread that makes the
+answer.
 
 The volume: the records of the reader (`hub.credential`, signed as the hub stores them) shared with the organization
 (`hub.subscription_use`), their samples (`hub.subscription_sample`, 8,640 each: 1.7 million rows for 200), and the steps
@@ -46,7 +47,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import pool as db_pool
 from agent_hub.db.pool import transaction
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.subscriptions import coursepages, history, stepcourse, steps, summary
 from agent_hub.subscriptions.rehearsal import Rehearsal
@@ -61,8 +62,8 @@ from tests.platform.hub.usage.support import window
 
 COLD = os.environ.get("AGENT_HUB_COLD_COMMAND")
 """The command that makes the server cold (module docstring); never set in CI, where each request is measured warm."""
-BOUND = timing.BUDGET_SECONDS
-"""ADR-1191 section 1: every request and every statement within 100 ms, each single one."""
+BOUND = maximum.of_seconds("GET /v1/me/subscriptions/summary")
+"""ADR-1191 section 1: every request and every statement within the maximum, each single one."""
 RANGES = ((86_400, 300), (604_800, 1800), (2_592_000, 7200), (7_776_000, 21_600))
 """The ranges of the page this change reads from the steps (length and step in seconds); the page's 1 and 5 hours
 are steps of 300 s like 24 hours, a part of the same rows."""
@@ -119,9 +120,9 @@ def captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[tuple[str, float
         found["requests"].append((f"{method} {route}", seconds))
         request(method, route, kind, seconds)
 
-    def on_statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def on_statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found["statements"].append((f"{owner} {shape.digest} {shape.text[:90]}", seconds))
-        statement(owner, shape, seconds)
+        statement(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "request", on_request)
     monkeypatch.setattr(timing.TIMINGS, "statement", on_statement)
@@ -267,7 +268,7 @@ def _settled(pools: list[Any]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(3600)
-def test_the_course_of_every_range_answers_within_100_ms_for_shared_subscriptions_over_90_days(
+def test_the_course_of_every_range_answers_within_the_maximum_for_shared_subscriptions_over_90_days(
     keys: Keys,
     migrated_db: HubDatabase,
     volume: list[str],
