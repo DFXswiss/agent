@@ -136,6 +136,8 @@ The orders for open pull requests start from pull requests alone, and the note a
   A row that failed later beside an open cause therefore names every pull request since the last commit on which the check of its list passed, once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.
   A list the hub reads first on a later head counts its rows as having come with the cause, although a commit in between may have brought one of them.
+  The first head says only that the check of the list failed, so nothing stored tells the rows apart; the cause names every pull request since the last good commit instead.
+  Telling them apart would take the lists of every head, read from GitHub and kept: more reads and a further table for a case that needs a failed read of the list.
 - The heads before this release have no recorded order, so a branch that is red at the first pass has no last good commit.
 - A pushed head that merged several pull requests at once names only the one whose merge commit it is.
 - No route changes `hub.core_branch_rule` yet; a repository with other check names needs a migration until there is one.
