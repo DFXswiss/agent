@@ -1,7 +1,7 @@
 """The screen of a sandbox by VNC when a process needs a human (ADR-106; rule E-39 of the client: "ich
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
-`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S]`:
+`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S] [--trace FILE]`:
 
 1. The agent of a person opens the screen for its user (ADR-106 section 3b, the owner's decision of 2026-12-27): after
    the command the screen stands in front of the person, connected. The person does nothing before that. The tool signs
@@ -33,6 +33,8 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    (`authenticate`) and only then tells the viewer that it was accepted; no further local connection is accepted. The
    command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's
    time ran out; the result names the device's reason, or the step `waiting` when the device sent none in time.
+6. Only with `--trace` it writes type, size and time of every message of the joined connection to that file, for a
+   diagnosis and never a content (`agent_platform.vnctrace`).
 
 `take_over` is the same for a login the tool follows itself (`subscriptions add|login --vnc`): when the device answers
 `needs_human` with `vnc_available`, the tool opens the connection on its own and then follows the login again.
@@ -73,6 +75,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.sessions import session_row
+from agent_platform.vnctrace import Trace, create
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.vnc.tunnel import (
@@ -506,13 +509,15 @@ async def bridge(
     accept_seconds: float = ACCEPT_SECONDS,
     pair_seconds: float = PAIR_SECONDS,
     retry_seconds: float = RETRY_SECONDS,
+    trace: Trace | None = None,
 ) -> tuple[str, Failed | None]:
     """Listen on the loopback, open the viewer, join the hub's tunnel at once (the device waits there while the viewer
     starts) and join the connection that answers the one-time password with it (module docstring point
     5). Why it ended locally: `unpaired` (the device did not join), `not_opened` (nothing connected in time),
     `handshake_failed` (something connected, but no connection answered the password), `refused` (the device's VNC
     server did not accept the tool's handshake, or its stream ended or did not open before or during it), or the end of
-    `splice`; with it the failed handshake of a local connection (`Viewers.failure`) when none was joined."""
+    `splice`; with it the failed handshake of a local connection (`Viewers.failure`) when none was joined. `trace`
+    notes the messages of the joined connection (`agent_platform.vnctrace`)."""
     viewers = Viewers(lambda viewer: admit(viewer, password), retry_seconds=retry_seconds)
     port = await viewers.listen()
     try:
@@ -535,8 +540,7 @@ async def bridge(
                 except (Refused, SocketClosed, TunnelBroken, TimeoutError):
                     viewer.refuse(UNREACHABLE)  # the viewer's answer was right; the device's screen is the cause
                     return "refused", None
-                viewer.writer.write(ACCEPTED + device.buffer)
-                return await splice(viewer.reader, viewer.writer, socket, device.tunnel), None
+                return await _spliced(viewer, device, trace), None
             finally:
                 device.stop()
     finally:
@@ -598,10 +602,23 @@ async def _answered(
             viewers.note(failure)
             viewer.refuse()
             return "password", failure
-        viewer.writer.write(ACCEPTED + device.buffer)
-        return await splice(viewer.reader, viewer.writer, device.socket, device.tunnel), None
+        return await _spliced(viewer, device), None
     finally:
         await viewers.close()
+
+
+async def _spliced(viewer: Viewer, device: DeviceStream, trace: Trace | None = None) -> str:
+    """Accept the viewer and join it with the device until one side ends (`splice`), with `trace` its messages noted."""
+    viewer.writer.write(ACCEPTED + device.buffer)
+    if trace is None:
+        return await splice(viewer.reader, viewer.writer, device.socket, device.tunnel)
+    reader, writer = trace.join(viewer.reader, viewer.writer, device.buffer)
+    local = "broken"
+    try:
+        local = await splice(reader, writer, device.socket, device.tunnel)
+        return local
+    finally:
+        trace.end(local)
 
 
 async def join(
@@ -671,13 +688,14 @@ def connect_offered(
     *,
     opener: Callable[..., str | None],
     connect: Connect,
+    trace: Trace | None = None,
 ) -> tuple[str, Failed | None]:
     """Bridge the offered connection (step `vnc`) and return why it ended locally (`bridge`); `opener` is `open_viewer`
     or its double and gets the one-time password."""
     url, headers = account.upgrade(f"/v1/vnc/{segment(prepared['id'])}")
     key, password = b64u_decode(offered["key"], 32), offered["password"]
     start = partial(opener, password=password)
-    return asyncio.run(bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect))
+    return asyncio.run(bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect, trace=trace))
 
 
 def take_over(
@@ -691,10 +709,12 @@ def take_over(
     opener: Callable[..., str | None] | None = None,
     connect: Connect | None = None,
     org: str | None = None,
+    trace: Trace | None = None,
 ) -> dict[str, Any]:
     """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring); `org`:
-    the login of that organization's subscription (`request`). A device answers `forbidden` only while its runner is
-    older than ADR-106 section 3b and gives no agent a screen: `no_device` `device_outdated`."""
+    the login of that organization's subscription (`request`); `trace`: as in `bridge`. A device answers
+    `forbidden` only while its runner is older than ADR-106 section 3b and gives no agent a screen: `no_device`
+    `device_outdated`."""
     prepared = request(account, device, keys, kind, target, org=org)
     found = wait(account, prepared, seconds, STEPS)
     if found == {"step": "failed", "code": "forbidden"}:
@@ -702,7 +722,9 @@ def take_over(
     if found["step"] != "vnc":
         return finish(prepared, found)
     joined = connect or websocket_connect
-    local, failure = connect_offered(account, prepared, found, opener=opener or open_viewer, connect=joined)
+    local, failure = connect_offered(
+        account, prepared, found, opener=opener or open_viewer, connect=joined, trace=trace
+    )
     after = wait(account, prepared, seconds, FINAL)
     # without a final response in time the newest one is still the offer, whose key and password are no result
     ended = finish(prepared, after if after["step"] in FINAL else {"step": "waiting"})
@@ -759,7 +781,15 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
-    return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
+    path = getattr(args, "trace", None)
+    if path is None:
+        return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
+    descriptor = create(path)
+    try:
+        traced = take_over(account, kind, target, device, keys, seconds=args.wait, org=org, trace=Trace(descriptor))
+    finally:
+        os.close(descriptor)
+    return {**traced, "trace": path}
 
 
 def register(tree: Tree) -> None:
@@ -780,3 +810,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
     sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")
+    sub.add_argument(
+        "--trace",
+        metavar="FILE",
+        help="for a diagnosis: write type, size and time of every message of the connection to FILE, never its content",
+    )

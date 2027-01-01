@@ -11,8 +11,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import select
 import shutil
 import signal
+import socket
 import struct
 import subprocess
 import time
@@ -22,6 +24,8 @@ from typing import NoReturn
 
 import pytest
 
+from agent_platform.vnc import vnc_response
+from agent_platform.vnctrace import Stream, Trace
 from agent_runner.login import container, pages
 from agent_runner.login.sandbox import Picture, ProcessSandbox
 
@@ -128,9 +132,9 @@ def display() -> Iterator[str]:
         stderr=subprocess.DEVNULL,
     )
     try:
-        socket = Path(f"/tmp/.X11-unix/X{TEST_DISPLAY[1:]}")
+        listens = Path(f"/tmp/.X11-unix/X{TEST_DISPLAY[1:]}")
         for _ in range(50):
-            if socket.exists():
+            if listens.exists():
                 break
             time.sleep(0.1)
         yield TEST_DISPLAY
@@ -186,6 +190,7 @@ def test_the_helper_starts_the_server_for_one_password_and_stops_it(tmp_path: Pa
             assert password not in argv
             assert "-localhost" in argv.split()
             assert f"-display {TEST_DISPLAY}" in argv
+            assert "-seldir recv" in argv
             assert (tmp_path / "vnc").stat().st_mode & 0o077 == 0
             pids.append(int((tmp_path / "vnc" / "server.pid").read_text(encoding="utf-8")))
         assert not running(pids[0])
@@ -258,6 +263,40 @@ def test_the_real_server_of_the_image_answers_a_viewer_on_the_display(tmp_path: 
             viewer.wait(10)
     finally:
         helper(tmp_path, "stop")
+
+
+def test_the_real_server_sends_a_viewer_of_a_still_picture_no_clipboard(tmp_path: Path, display: str) -> None:
+    """ADR-106 section 4c: x11vnc sent an empty clipboard 15 to 17 s after its first viewer, when nothing on the screen
+    changed; macOS Screen Sharing left at that moment. A viewer that looks for 19 s gets pictures only."""
+    if not Path("/usr/bin/x11vnc").is_file():
+        _unavailable("x11vnc is not installed (apt-get install x11vnc)")
+    got: list[str] = []
+    started = helper(tmp_path, "start", "Ab3dEf7h\n")
+    try:
+        assert started.stdout == '{"ok":true}\n', started.stderr
+        with socket.create_connection(("127.0.0.1", VNC_PORT), timeout=10) as viewer, viewer.makefile("rb") as server:
+            assert server.read(12) == b"RFB 003.008\n"
+            viewer.sendall(b"RFB 003.008\n")
+            assert server.read(2) == b"\x01\x02"
+            viewer.sendall(b"\x02")
+            viewer.sendall(vnc_response("Ab3dEf7h", server.read(16)))
+            assert server.read(4) == bytes(4)
+            viewer.sendall(b"\x01")
+            viewer.sendall(struct.pack(">BxHi", 2, 1, 0) + struct.pack(">BBHHHH", 3, 0, 0, 0, 1360, 1024))
+            viewer.sendall(struct.pack(">BBHHHH", 3, 1, 0, 0, 1360, 1024))  # then only what changes
+            trace = Trace(os.open(os.devnull, os.O_WRONLY))
+            stream = Stream(lambda began, name, size: got.append(name), trace._screen)
+            until = time.monotonic() + 19
+            while (left := until - time.monotonic()) > 0:
+                if select.select([viewer], [], [], left)[0]:
+                    chunk = viewer.recv(65536)
+                    assert chunk, "the server closed the connection"
+                    stream.passed(chunk, 0.0)
+            os.close(trace.descriptor)
+    finally:
+        helper(tmp_path, "stop")
+    assert got[:2] == ["ServerInit", "FramebufferUpdate"]
+    assert set(got[2:]) <= {"FramebufferUpdate"}
 
 
 def test_on_the_display_the_browser_is_no_headless_one_and_has_a_window(display: str) -> None:

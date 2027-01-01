@@ -1,0 +1,156 @@
+"""The diagnosis of a screen connection (`agent_platform.vnctrace`, ADR-106 section 4c): every message of both
+directions with its type, size and time, however the bytes arrive; nothing of a content; a message it cannot read ends
+only the reading, and a file it cannot write changes nothing for the viewer."""
+
+from __future__ import annotations
+
+import json
+import os
+import struct
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_platform.errors import PlatformError
+from agent_platform.vnctrace import SCREEN, VIEWER, Trace, create
+
+SECRET = b"s3cret-text"
+INIT = struct.pack(">HH", 20, 10) + bytes([32, 24, 0, 1]) + bytes(12) + struct.pack(">I", 4) + b"desk"
+
+
+def _rectangle(width: int, height: int, encoding: int, data: bytes = b"") -> bytes:
+    return struct.pack(">HHHHi", 0, 0, width, height, encoding) + data
+
+
+def _update(*rectangles: bytes, count: int | None = None) -> bytes:
+    return struct.pack(">BxH", 0, len(rectangles) if count is None else count) + b"".join(rectangles)
+
+
+class Traced:
+    """A trace into a file of the test with a clock the test sets."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path / "trace"
+        self.now = 100.0
+        self.descriptor = create(str(self.path))
+        self.trace = Trace(self.descriptor, clock=lambda: self.now)
+
+    def lines(self) -> list[dict[str, Any]]:
+        return [json.loads(line) for line in self.path.read_text(encoding="utf-8").splitlines()]
+
+    def messages(self, source: str) -> list[tuple[str, int]]:
+        return [(line["type"], line["size"]) for line in self.lines() if line["from"] == source]
+
+
+@pytest.fixture
+def traced(tmp_path: Path) -> Traced:
+    return Traced(tmp_path)
+
+
+SCREEN_SAYS = [
+    (INIT, "ServerInit"),
+    (_update(_rectangle(2, 3, 0, bytes(24)), _rectangle(5, 5, 1, bytes(4))), "FramebufferUpdate"),
+    (_update(_rectangle(9, 9, 6, struct.pack(">I", 7) + bytes(7))), "FramebufferUpdate"),
+    (_update(_rectangle(9, 9, 16, struct.pack(">I", 0))), "FramebufferUpdate"),
+    (_update(_rectangle(9, 2, -239, bytes(9 * 2 * 4 + 2 * 2))), "FramebufferUpdate"),
+    (_update(_rectangle(9, 2, -240, bytes(6 + 2 * 2 * 2)), _rectangle(0, 0, -240)), "FramebufferUpdate"),
+    (_update(_rectangle(20, 10, -223), _rectangle(0, 0, -232)), "FramebufferUpdate"),
+    (_update(_rectangle(0, 0, -224), count=0xFFFF), "FramebufferUpdate"),
+    (_update(), "FramebufferUpdate"),
+    (struct.pack(">BxHH", 1, 0, 2) + bytes(12), "SetColourMapEntries"),
+    (b"\x02", "Bell"),
+    (struct.pack(">BxxxI", 3, 0), "ServerCutText"),  # the empty clipboard of x11vnc
+    (struct.pack(">BxxxI", 3, len(SECRET)) + SECRET, "ServerCutText"),
+]
+VIEWER_SAYS = [
+    (b"\x01", "ClientInit"),
+    (b"\x00" + bytes(3) + bytes([16]) + bytes(15), "SetPixelFormat"),
+    (struct.pack(">BxHii", 2, 2, 0, 1), "SetEncodings"),
+    (struct.pack(">BxH", 2, 0), "SetEncodings"),
+    (struct.pack(">BBHHHH", 3, 1, 0, 0, 20, 10), "FramebufferUpdateRequest"),
+    (struct.pack(">BBxxI", 4, 1, 0x73), "KeyEvent"),
+    (struct.pack(">BBHH", 5, 0, 3, 4), "PointerEvent"),
+    (struct.pack(">BxxxI", 6, len(SECRET)) + SECRET, "ClientCutText"),
+    (struct.pack(">Bxxxi", 6, -len(SECRET)) + SECRET, "ClientCutText"),  # the extended form
+]
+
+
+@pytest.mark.parametrize("piece", [1, 5, 10_000])
+@pytest.mark.parametrize(("source", "said"), [(SCREEN, SCREEN_SAYS), (VIEWER, VIEWER_SAYS)])
+def test_every_message_is_one_line_with_its_type_and_size(
+    source: str, said: list[tuple[bytes, str]], piece: int, traced: Traced
+) -> None:
+    stream = traced.trace.screen if source == SCREEN else traced.trace.viewer
+    whole = b"".join(message for message, _name in said)
+    for start in range(0, len(whole), piece):
+        stream.passed(whole[start : start + piece], traced.now)
+    traced.trace.end("local_closed")
+    assert traced.messages(source) == [(name, len(message)) for message, name in said]
+    assert traced.lines()[-1] == {"ms": 0, "from": "tool", "type": "local_closed", "size": 0}
+
+
+def test_nothing_of_a_content_is_written_and_only_its_user_reads_the_file(traced: Traced) -> None:
+    for stream, said in ((traced.trace.screen, SCREEN_SAYS), (traced.trace.viewer, VIEWER_SAYS)):
+        for message, _name in said:
+            stream.passed(message, traced.now)
+    text = traced.path.read_text(encoding="utf-8")
+    assert SECRET.decode() not in text
+    assert "desk" not in text
+    assert all(set(line) == {"ms", "from", "type", "size"} for line in traced.lines())
+    assert traced.path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_picture_is_measured_in_the_pixels_the_viewer_asked_for(traced: Traced) -> None:
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.viewer.passed(VIEWER_SAYS[0][0] + VIEWER_SAYS[1][0], traced.now)  # 16 bits
+    traced.trace.screen.passed(_update(_rectangle(2, 3, 0, bytes(12))) + b"\x02", traced.now)
+    assert traced.messages(SCREEN)[1:] == [("FramebufferUpdate", 28), ("Bell", 1)]
+
+
+def test_a_message_is_dated_by_its_first_byte(traced: Traced) -> None:
+    traced.trace.screen.passed(INIT, 100.0)
+    traced.trace.screen.passed(b"\x03", 115.44)
+    traced.trace.screen.passed(bytes(7), 115.5)
+    assert traced.lines()[1] == {"ms": 15440, "from": "screen", "type": "ServerCutText", "size": 8}
+
+
+@pytest.mark.parametrize(
+    ("source", "first", "strange", "name"),
+    [
+        (SCREEN, INIT, b"\x99", "type 153"),
+        (SCREEN, INIT, _update(_rectangle(9, 9, 7)), "FramebufferUpdate, encoding 7"),
+        (VIEWER, b"\x01", b"\x0a", "type 10"),
+    ],
+)
+def test_after_a_message_it_does_not_know_only_the_chunks_are_noted(
+    source: str, first: bytes, strange: bytes, name: str, traced: Traced
+) -> None:
+    stream = traced.trace.screen if source == SCREEN else traced.trace.viewer
+    stream.passed(first + strange + SECRET, traced.now)
+    stream.passed(b"\x03" + bytes(7), traced.now)
+    traced.trace.end("peer_closed")
+    assert traced.messages(source)[1:] == [(name, len(strange)), ("unread", len(SECRET)), ("unread", 8)]
+
+
+def test_a_message_the_end_cuts_off_is_named(traced: Traced) -> None:
+    traced.trace.screen.passed(INIT + b"\x03\x00", traced.now)
+    traced.trace.end("local_closed")
+    assert traced.messages(SCREEN) == [("ServerInit", len(INIT)), ("incomplete", 2)]
+
+
+def test_a_line_that_cannot_be_written_is_left_out(traced: Traced) -> None:
+    os.close(traced.descriptor)
+    traced.trace.screen.passed(INIT, traced.now)
+    traced.trace.end("local_closed")
+    assert traced.lines() == []
+
+
+def test_a_file_that_cannot_be_made_is_refused_by_name(tmp_path: Path) -> None:
+    link = tmp_path / "link"
+    link.symlink_to(tmp_path / "other")
+    for path in (tmp_path / "none" / "trace", link):
+        with pytest.raises(PlatformError) as refused:
+            create(str(path))
+        assert refused.value.code == "invalid_argument"
+        assert refused.value.fields == {"reason": "output_unwritable", "file": str(path)}

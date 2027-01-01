@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import os
 import shutil
 import socket
@@ -31,10 +32,11 @@ from agent_platform import devicereq, subscriptions, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
 from agent_platform.vnc import vnc_response
+from agent_platform.vnctrace import Trace, create
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.crypto.ids import uuid7
-from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, new_key
+from agent_runner.vnc.tunnel import DEVICE, SocketClosed, Tunnel, TunnelBroken, new_key
 
 from .conftest import Tool
 from .fakes.programs import BOTH, Program, runs_both
@@ -297,7 +299,8 @@ def test_exactly_one_target_and_a_wait_in_range(tool: Tool, hub: HubFake, accoun
 
 def _args(**given: Any) -> SimpleNamespace:
     """The options of `agent-platform vnc`: the ones `given`, the others as the command line leaves them."""
-    return SimpleNamespace(**{"login": None, "session": None, "task": None, "mac": None, "wait": 5, **given})
+    left = {"login": None, "session": None, "task": None, "mac": None, "wait": 5, "trace": None}
+    return SimpleNamespace(**{**left, **given})
 
 
 PAIRED_AGENT = SimpleNamespace(
@@ -340,6 +343,47 @@ def test_the_paired_agent_of_a_person_opens_the_screen_connected(option: str, mo
     assert device.authenticated
     assert [(kind, body) for _account, kind, body, _named in sent] == [("vnc.open", {"kind": kind, "id": target})]
     assert PASSWORD not in repr(taken)
+
+
+def test_with_a_trace_the_messages_of_the_connection_are_noted_in_the_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-106 section 4c: on request the command writes type, size and time of each message, also of what the screen
+    said with its security result; the viewer gets every byte as without it."""
+    init = struct.pack(">HH", 20, 10) + bytes([32]) + bytes(15) + struct.pack(">I", 0)
+    empty_clipboard = struct.pack(">BxxxI", 3, 0)
+    seen: list[bytes] = []
+    device = Device(ok_tail=init[:5], after=init[5:] + empty_clipboard)
+    _answers(monkeypatch, OFFER, {"step": "done", "reason": "ended"})
+    monkeypatch.setattr(vnc, "open_viewer", viewer(seen))
+    monkeypatch.setattr(vnc, "websocket_connect", device.connect)
+    path = tmp_path / "trace"
+    taken = vnc.command(cast(Any, PAIRED_AGENT), _args(session=uuid7(), trace=str(path)), cast(Any, None))
+    assert (taken["reason"], taken["local"], taken["trace"]) == ("ended", "peer_closed", str(path))
+    assert seen == [OK + init + empty_clipboard]
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [(line["from"], line["type"], line["size"]) for line in lines] == [
+        ("viewer", "ClientInit", 1),
+        ("screen", "ServerInit", 24),
+        ("screen", "ServerCutText", 8),
+        ("tool", "peer_closed", 0),
+    ]
+    _no_secret(path.read_text(encoding="utf-8"))
+
+
+def test_a_trace_ends_named_when_the_tunnel_breaks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def breaks(*ends: Any) -> str:
+        raise TunnelBroken("record_invalid")
+
+    monkeypatch.setattr(vnc, "splice", breaks)
+    path = tmp_path / "trace"
+    descriptor = create(str(path))
+    try:
+        with pytest.raises(TunnelBroken):
+            _bridge(Device().connect, viewer([]), trace=Trace(descriptor))
+    finally:
+        os.close(descriptor)
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[-1])["type"] == "broken"
 
 
 def _no_secret(result: object) -> None:

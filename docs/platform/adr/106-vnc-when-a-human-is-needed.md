@@ -12,7 +12,7 @@ Until the pull request that opens it lands, the code still behaves as described 
 - Deviates from DESIGN.md: no
 - Summary: Remote control by VNC when a process needs a human: a real RFB connection to the screen of the login or browser VM (Chromium with a window on Xvfb, `x11vnc` on the VM's loopback, one-time password), only for the owner and, since 2026-12-27, the owner's own paired agent, which opens it for its user (section 3b);
   `vnc.open` and a tunnel through the hub's signed WebSockets, encrypted end to end per direction;
-  `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or after idle; audit without content
+  `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or the request's time is over; audit without content
 
 ## Context
 - The client (2026-11-26): "ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann
@@ -98,8 +98,8 @@ Until the pull request that opens it lands, the code still behaves as described 
   ends – and the VNC server is stopped on every path – when:
   - the process goes on or ends (`ended`): the check passed or was given up, the login ended, the browser session
     closed or lost its VM;
-  - nothing came from the viewer for `idle_seconds` (120 s; a VNC viewer sends nothing while nobody works on a screen
-    that does not change: `idle`);
+  - nothing came from the viewer for `idle_seconds` (`idle`; a VNC viewer sends nothing while nobody works on a screen
+    that does not change, so since section 4c this is the request's whole time instead of 120 s);
   - the viewer or the server closed it (`closed`), no client joined in time (`unpaired`), the request's 15 minutes
     ran out (`timeout`), a record did not open (`broken`), the hub was unreachable (`unreachable`).
     The final response `{step: "done", reason}` names it.
@@ -199,7 +199,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   - an action of the session that already runs ends first, then every action answers `ok: false` with a sentence that a person has the screen, and the record keeps the attempt, a typed text masked because no one looked at its field;
   - `browser.close` of the session, and its `browser.open` with a `url`, fail with the same sentence.
 - The end of the session, of its task or of the organization's credit still closes the browser; the person then sees `ended`.
-- The hold ends by itself with the connection: after 120 s without a viewer or without input, and after 15 minutes at the latest (section 3).
+- The hold ends by itself with the connection: after 120 s without a viewer, when the viewer leaves, and after 15 minutes at the latest (section 3; until section 4c also after 120 s without input).
 
 ### 4b. The viewer's version and a failed handshake (amendment of 2027-01-01)
 - The tool's handshake with the local viewer holds for the command (section 3b) and for the button (section 3a) alike.
@@ -218,6 +218,23 @@ Until the pull request that opens it lands, the code still behaves as described 
 - After a viewer the tool started itself was refused, the tool waits 15 s more for another connection instead of the rest of its 120 s.
   A viewer that closed its connection itself shortens nothing, and neither does a refusal where the person starts the viewer.
 - A connection that does not say its version within 10 s is closed.
+
+### 4c. A still picture stays open (amendment of 2027-01-01)
+- **What happened**: macOS Screen Sharing connected, showed the whole screen and left 15.0 s and 14.3 s later, in both attempts on a real Mac; the picture was still and nobody typed.
+- **What was measured** with the sandbox's `x11vnc` 0.9.16 and its options on a still display: pictures until 0.3 s, then nothing, then one message at 15.4 s, a clipboard text (`ServerCutText`) of length 0.
+  Its source says why: 15 s after a viewer came it sends the old X cut buffer once, also an empty one, unless a program owns the selection.
+- **What is not proven**: that Screen Sharing leaves because of that message; only a Mac can show it.
+  It is the only thing the screen sends at that moment.
+- **The screen sends no clipboard**: both helpers start `x11vnc` with `-seldir recv`.
+  A text the person copies on the own computer still reaches the sandbox; a text copied in the sandbox no longer reaches the person's clipboard, which a page in the sandbox could fill before.
+- **Silence ends nothing**: `idle_seconds` is 900 s, the request's whole time, instead of 120 s, because a person who only looks at a still picture sends nothing.
+  The price: a viewer left open holds the session's browser (section 4a) for up to 15 minutes instead of 2; closing the viewer frees it at once.
+- **The diagnosis**: `agent-platform vnc --trace FILE` writes one JSON line per message of both directions with its time, type and size, and at the end who ended the connection.
+  It never writes a content: no picture, no key, no pointer position, no clipboard text, and it begins after the handshake, so neither the password nor its answer.
+  It is an option of the command only; without it nothing is recorded.
+- **Not built: a viewer that connects again to the same port.**
+  A request, its key and its password serve one connection (section 3b), and the hub and the device end the tunnel with it; a second viewer would need a new message between the tool and the device and a one-time password that is valid twice.
+  The command run again gives a new screen with a new password.
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).
