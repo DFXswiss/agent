@@ -11,7 +11,7 @@ from typing import Any
 
 from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.backup.support import fresh_database
-from tests.platform.hub.conftest import HubDatabase, copy_template, migrated_template
+from tests.platform.hub.conftest import HubDatabase, admin_params, copy_template, migrated_template, template_copy
 
 # Every role an object of the database depends on (owner, privileges, policies), and every privilege list of the
 # database, its relations, columns, schemas, functions, types and default privileges.
@@ -54,15 +54,19 @@ def fingerprint(database: HubDatabase) -> list[tuple[str, str]]:
     return sorted((label(key), label(value)) for key, value in rows)
 
 
-def test_migrated_db_equals_a_migrated_database_with_the_templates_roles(
-    hub_db: HubDatabase, migrated_db: HubDatabase
-) -> None:
+def test_migrated_db_equals_a_migrated_database(hub_db: HubDatabase, migrated_db: HubDatabase) -> None:
     line, code = run_migrate(hub_db.migrate_env())
     assert code == 0, line
-    template = migrated_template(hub_db.admin_params)
-    assert (migrated_db.owner_role, migrated_db.writer_role) == (template.owner_role, template.writer_role)
     assert fingerprint(migrated_db) == fingerprint(hub_db)
     assert run_migrate(migrated_db.migrate_env())[0].startswith("unchanged ")
+
+
+def test_every_copy_is_a_database_of_its_own_with_the_templates_roles() -> None:
+    template = migrated_template(admin_params())
+    with template_copy() as one, template_copy() as other:
+        assert len({template.name, one.name, other.name}) == 3
+        for copy in (one, other):
+            assert (copy.owner_role, copy.writer_role) == (template.owner_role, template.writer_role)
 
 
 def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) -> None:
