@@ -26,6 +26,8 @@ _PUSH = "push to the same branch"
 _REVIEWS = {machine.REVIEW_1: 1, machine.REVIEW_2: 2}
 _STOPPED = "The coordinator stopped at this head: "
 _HELD = "one thing keeps it from its merge: "
+_UNFIT = "This head cannot be merged as it is: "
+"""How the job for migrations begins that comes before a review of the head (ADR-4700)."""
 
 
 @dataclass(frozen=True)
@@ -64,7 +66,9 @@ def _asked(order: machine.Order) -> tuple[str, ...]:
     if order.reason == machine.NOT_MERGED:
         return (_HELD, "it was not marked ready or merged")
     if order.reason == machine.MIGRATIONS:
-        return (_HELD, "its migrations do not fit")
+        fits = "its migrations do not fit"
+        later = f"orders Review {order.run} only for the new head"
+        return (_HELD, fits) if order.run is None else (_UNFIT, fits, later)
     if order.reason == machine.MERGE_RING:
         ring = "name each other as the earlier one"
         return (_HELD, ring, "correct the line of this one with github.update_pull_request")
@@ -114,7 +118,7 @@ def _faults(told: Told, order: machine.Order, repo: str | None, number: int | No
     for words in _action(order, repo or "", number or 0):
         if words not in told.text:
             yield f"the text lacks {words.strip()[:60]!r}"
-    if order.kind == machine.ASK and _STOPPED not in told.text and _HELD not in told.text:
+    if order.kind == machine.ASK and not any(words in told.text for words in (_STOPPED, _HELD, _UNFIT)):
         yield "the text names no reason of the question"
     if order.kind == machine.RERUN and not _reruns(told, order):
         yield f"the text asks for the runs {list(told.runs)}"

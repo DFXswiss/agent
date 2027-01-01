@@ -809,6 +809,7 @@ Its rows come from what the runners report with each operation from RA-02 on, fo
 - `hub.merge_operation`: the history of the merge path, to which rows are only added; it follows item 11.
 - `hub.release_canary`, `hub.release_review_run`: part of the release process; they follow item 13.
 - `hub.core_pull_next`, since #4386 `hub.core_pull_shown`: the next step of a pull request, computed by the hub; the column `wgs` hides details from readers of other workgroups, and the filter of Part 3 comes before it.
+- `hub.core_pull_wait` (#4684): what the next step of an own open pull request waits for and since when, worked out by the hub for its guard; no route shows it.
 - `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window` (#4386): what the page of the open pull requests shows, worked out by the hub from rows examined here.
   Their scopes are the setting, a workgroup and a person in it; the figures per reach of Part 3 become one more scope.
 - `hub.covered_repo`, `hub.covered_pull`, `hub.covered_cursor` ([ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md)): per organization and repository, for display only.
@@ -1051,7 +1052,7 @@ Closed by RA-07.
 | `GET /tasks/{task}/todos` | `records/routes.py:223` | repository, number and head | Task |
 | `GET /tasks/{task}/operations` | `operations/routes.py:109` | kinds of GitHub operations and results, content sealed | none, own work |
 | `GET /operations/{id}` | `operations/routes.py:124` | the same for one | none, own work |
-| `GET /tasks/{task}/ci-runs` | `contexts/routes.py:608` | number and time of check runs, content sealed | none, own work |
+| `GET /tasks/{task}/ci-runs` | `contexts/routes.py:608` | number and time of check runs, content sealed; repository, pull request, commit and name of checks waiting for a device | none, own work |
 | `GET /tasks/{task}/rule-runs` | `automation/routes.py:269` | that a pull request was opened or merged | Task |
 | `GET /sessions/{session}/terminal/{request}` | `terminal/routes.py:100`, WebSocket | that a release review runs | none, own work |
 
@@ -1079,13 +1080,14 @@ The two routes with the filter Platform name no repository and stay as they are.
 
 | Route | Handler in `H/` | Reveals | Filter |
 |---|---|---|---|
-| `GET /device/github-mirror/{pull}` (as `pulls/{number}`) | `ghmirror/routes.py:251` | text and state of a pull request | Device |
-| `GET /device/github-mirror/{owner}/{name}/issues/{number}/comments` | `ghmirror/routes.py:274` | comments | Device |
-| `GET /device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | `ghmirror/routes.py:305` | reviews | Device |
-| `GET /device/github-mirror/{owner}/{name}/checks` | `ghmirror/routes.py:357` | checks of a commit | Device |
-| `GET /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:375` | names and results of the App's own checks of a commit | Device |
-| `GET /device/github-mirror/{owner}/{name}/actions/runs` | `ghmirror/routes.py:397` | workflow runs | Device |
-| `GET /device/github-mirror/{owner}/{name}/pulls` | `ghmirror/routes.py:438` | list of pull requests | Device |
+| `GET /device/github-mirror/{pull}` (as `pulls/{number}`) | `ghmirror/routes.py:296` | text and state of a pull request | Device |
+| `GET /device/github-mirror/{owner}/{name}/issues/{number}/comments` | `ghmirror/routes.py:319` | comments | Device |
+| `GET /device/github-mirror/{owner}/{name}/pulls/{number}/reviews` | `ghmirror/routes.py:350` | reviews | Device |
+| `GET /device/github-mirror/{owner}/{name}/checks` | `ghmirror/routes.py:402` | checks of a commit | Device |
+| `GET /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:420` | names and results of the App's own checks of a commit | Device |
+| `POST /device/github-mirror/{owner}/{name}/ci-reports` | `ghmirror/routes.py:439` | the same, and what becomes of the device's own creations there | Device |
+| `GET /device/github-mirror/{owner}/{name}/actions/runs` | `ghmirror/routes.py:475` | workflow runs | Device |
+| `GET /device/github-mirror/{owner}/{name}/pulls` | `ghmirror/routes.py:516` | list of pull requests | Device |
 | `GET /device/core-repos` | `contexts/routes.py:995` | names of all coordinated and all installed repositories | Device |
 | `GET /device/core-pulls/{pull}` | `contexts/routes.py:1047` | title, branches, checks | Device |
 | `GET /device/core-reviews/{owner}/{name}/{head}` | `contexts/routes.py:1088` | reviews of a head | Device |
@@ -1137,7 +1139,8 @@ RA-06 closes them, except where the table names another package.
 | `POST /orgs/{org}/measuring-runs` | `measuring/routes.py:162` | whether a repository is measured, to admins | none |
 | `POST /orgs/{org}/workflow-run-requests` | `workflowruns/routes.py:72` | whether a repository and a run exist | RA-06 |
 | `POST /orgs/{org}/person-acts` | `personacts/routes.py:77` | whether a pull request or run exists, and its open conditions | RA-06 |
-| `PUT /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:106` | whether another organization has the owner, to admins | RA-07 |
+| `POST /orgs/{org}/pulls/{pull}/rules-release` | `personacts/routes.py:205` | whether a pull request exists, whether it changes rules documents, and the caller's own right | RA-06 |
+| `PUT /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:151` | whether another organization has the owner, to admins | RA-07 |
 | `POST /workgroups/{wg}/merge-requests` | `merging/routes.py:201` | state of a linked pull request | RA-06 |
 | `POST /workgroups/{wg}/ci-starts` | `cistart/routes.py:136` | state of a linked pull request | RA-06 |
 | `POST /workgroups/{wg}/pr-links/pulls` | `contexts/routes.py:945` | whether a link names a given pull request | RA-06 |
@@ -1173,8 +1176,8 @@ These write routes answer with the stored object, which names a repository or sh
 | `PUT /workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | `automerge/routes.py:261` | `wg:write` or `org:admin` | checks, conditions and merge order | Task | RA-06 |
 | `PUT /workgroups/{wg}/merge-constraints` | `mergepolicy/routes.py:59` | `wg:write` | protected branches, merge criteria | ends with item 7 | RA-10 |
 | `POST /tasks/{task}/todos` | `records/routes.py:282` | `task:write` | repository, number and head | Task | RA-07 |
-| `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:135` | admin or operator | the owner | none | none |
-| `POST /platform/github-owners/{owner}/confirm` | `ghmirror/routes.py:121` | `platform:operator` | owner and organization | Platform | RA-07 |
+| `DELETE /orgs/{org}/github-owners/{owner}` | `ghmirror/routes.py:180` | admin or operator | the owner | none | none |
+| `POST /platform/github-owners/{owner}/confirm` | `ghmirror/routes.py:166` | `platform:operator` | owner and organization | Platform | RA-07 |
 | `POST /platform/github-hooks` | `webhooks/routes.py:293` | `platform:operator` | the owner | Platform | none |
 | `POST /platform/image-builds` | `images/routes.py:175` | `root` | commit of the platform's images | Platform | none |
 

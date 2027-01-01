@@ -14,6 +14,8 @@ In this order, before you write the first file:
 
 - The base is the repository's working branch, for example `develop`, or its default branch where it has none.
 - Read `mergeable` again after every push.
+- A change of rules documents (`rules/`, root `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) is a pull request of its own,
+  never mixed with other files.
 - Ten minutes after the first change of a checkout, a task without a pull request is shown as "no PR" to the
   workgroup.
   Bringing files from the work VM into a checkout counts as a change.

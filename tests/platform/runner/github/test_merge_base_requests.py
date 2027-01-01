@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
-from agent_runner.github import merge_base, precheck
+from agent_runner.github import merge_base, precheck, reach
 from agent_runner.github.client import GitHubError, GitHubOptions
 from agent_runner.operations import pipeline
 from agent_runner.operations.extensions import CheckFailed
@@ -118,6 +118,20 @@ def test_a_404_keeps_its_own_refusal(store_dsn: str, tmp_path: Path, key: str, c
             assert op.held_reason == "github_access"  # held for the owner's next step, as before
             return
         assert refused(op) == code
+
+    run10(store_dsn, MockDouble(), tmp_path, body)
+
+
+def test_a_renamed_repository_is_named_as_renamed(store_dsn: str, tmp_path: Path) -> None:
+    """GitHub redirects the former name: the refusal of `reach.renamed`, at once, not a request that failed."""
+
+    async def body(r: R10) -> None:
+        r.ok.env.context.github_options = GitHubOptions(transport=known_user(failing("repo", "301")))
+        sid = await r.session()
+        op = await r.run(sid, "github.merge_base", {"repo": REPO, "number": 1})
+        assert refused(op) == "repo_not_accessible"
+        assert op.answer is not None
+        assert op.answer["error"]["message"] == reach.RENAMED.format(repo=REPO)
 
     run10(store_dsn, MockDouble(), tmp_path, body)
 

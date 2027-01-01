@@ -285,22 +285,76 @@ def test_a_child_waits_for_no_decision_made_again(keys: Keys, monkeypatch: pytes
     assert model_signals.SUBSCRIBERS[pending.CHILD_SIGNAL] == [pending.on_pending_child]
 
 
-def test_a_login_stored_before_a_child_counts_for_its_first_decision(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("later", [False, True], ids=["before the request", "after the request"])
+def test_a_login_stored_until_a_childs_first_decision_counts_for_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, later: bool
 ) -> None:
     """A stored own login ends the blocks of the one before. The child's lane does not wait for that row, so it ends
-    them itself before it decides the child; the row stays open for the live sessions."""
+    them itself before it decides the child, whether the login was stored before or after the child was requested, and
+    at no time before the store; the row stays open for the live sessions."""
     child, _answer = _elsewhere(keys, monkeypatch)
     writer, kind = keys.bill.scene.writer.id, "openai_subscription"
     key = limits.own_key(writer, "openai")
     _mark(keys, key, "blocked", child)
+    keys.hub.clock.advance(1)
     with keys.hub.pool.connection() as connection, connection.transaction():
         pending.credential(connection, Effects(), UUID(writer), kind, _now(keys))
-        pending.sessions(connection, Effects(), [UUID(child)], access.CHILD, _now(keys))  # requested after the store
+        if not later:
+            pending.sessions(connection, Effects(), [UUID(child)], access.CHILD, _now(keys))
     pending.children_after_answer(keys.hub)
-    assert keys.rows("SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL", key) == [(0,)]
+    assert keys.rows("SELECT ended_at FROM hub.access_limit WHERE access_key = %s", key) == [(_now(keys),)]
     assert _current(keys, child)[1:3] == ("subscription", "own")
     assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
+@pytest.mark.parametrize("lasting", [False, True])
+def test_a_stored_login_that_cannot_be_looked_at_holds_a_child_for_one_try(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, lasting: bool
+) -> None:
+    """Review 2 of #4843: the child was decided by the block of the former login although the look at the new one had
+    failed. It is tried once more; a failure that lasts does not keep it from its first decision."""
+    child, _answer = _elsewhere(keys, monkeypatch)
+    writer = keys.bill.scene.writer.id
+    _mark(keys, limits.own_key(writer, "openai"), "blocked", child)
+    keys.hub.clock.advance(1)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), "openai_subscription", _now(keys))
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    decided = "SELECT 1 FROM hub.session_access WHERE session_id = %s"
+    with monkeypatch.context() as patch:
+        patch.setattr(occasions, "credential_sessions", refused)
+        pending.children_after_answer(keys.hub)
+        assert keys.rows(decided, child) == []
+        assert (_me(keys)["children"]["pending"], _me(keys)["failed"]) == (1, 1)
+        keys.hub.clock.advance(pending.RETRY_SECONDS)
+        if lasting:
+            pending.children_after_answer(keys.hub)
+    if not lasting:
+        pending.children_after_answer(keys.hub)
+        assert _current(keys, child)[1:3] == ("subscription", "own")
+    assert keys.rows(decided, child) == [(1,)]
+    assert keys.rows("SELECT occasion FROM hub.access_pending WHERE decided_at IS NULL") == [("credential",)]
+
+
+def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys) -> None:
+    """A row of a stored login ends blocks itself, so what the same read of rows saw before it no longer holds: a
+    session looked at for an earlier row, without an access because of the block, is decided for the login."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "subscription")
+    session = _session(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    assert pending.drain(keys.hub) == 2
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+    assert _log(keys, session)[-1][1] == access.STORED
 
 
 def test_no_row_is_decided_by_two_drains(keys: Keys) -> None:

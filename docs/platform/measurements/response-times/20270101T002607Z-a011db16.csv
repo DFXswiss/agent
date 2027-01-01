@@ -1,0 +1,2 @@
+a011db16,2027-01-01T00:21:42.049Z,9.1,,GET /v1/device/github-mirror/{owner}/{name}/ci-reports
+a011db16,2027-01-01T00:21:37.140Z,9.4,,POST /v1/device/github-mirror/{owner}/{name}/ci-reports

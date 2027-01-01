@@ -1,0 +1,7 @@
+{
+  "state": "accepted",
+  "rules_release": {
+    "error": "params_invalid",
+    "reason": "right_missing"
+  }
+}

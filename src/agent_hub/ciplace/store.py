@@ -13,9 +13,10 @@ of the queue for `HOLDS_FOR`, so a smaller check never takes the room it waits f
 the state, the reason, times and counts, never a line of the output.
 
 **Why one of them waits** (`waits`, migration `20261231140000_ci_placement_waits`): the job keeps it with the row, and
-its check run says it without the devices, since it is public (`agent_hub.cicontrol.texts`). `room`: every device was
-judged and none may take it, with the first point each one fails on (`Judged.short`). `queue`: it stands behind an
-earlier check and was not judged. `busy`: no step of the job got its locks (the placement lock, or a row another
+its check run says it without the devices, since it is public (`agent_hub.cicontrol.texts`); the CI tab of its task
+shows them to the readers of the workgroup (`agent_hub.cicontrol.waits`). `room`: every device was judged and none may
+take it, with the first point each one fails on (`Judged.short`). `queue`: it stands behind an earlier check and was not
+judged. `busy`: no step of the job got its locks (the placement lock, or a row another
 transaction holds), so no judgement of the devices was kept either. Null: no round kept a reason yet. Only `room` says
 anything about the devices. A placement keeps a `room` judgement with its time and drops the others: a device that
 refuses the check again and again would otherwise change the words of its check run with every turn.
@@ -590,20 +591,20 @@ def _no_room(before: Mapping[str, Any] | None, short: Mapping[str, str], now: da
     return {**before, "judged": now.isoformat()}, False
 
 
-def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> int:
+def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> list[str]:
     """Keep that the `requested` checks `idents` of the hub's own queue were not judged in this round: `QUEUE` behind an
     earlier one, or `BUSY`. A judgement without room stands before `BUSY` while it was renewed within `KNOWN_FOR`, and
     before `QUEUE` for `TOLD_EVERY`: its words name their time, and a check behind one that a device refuses again and
-    again would else change them with every turn. The number of rows that say something new. A row another transaction
-    holds is left to the next round."""
+    again would else change them with every turn. The rows that say something new. A row another transaction holds is
+    left to the next round."""
     if not idents:
-        return 0
+        return []
     mark, stands = ("judged", KNOWN_FOR) if why == BUSY else ("since", TOLD_EVERY)
-    return db.execute(
+    changed = db.execute(
         "UPDATE hub.ci_placement SET waits = %(waits)s WHERE id IN (SELECT p.id FROM hub.ci_placement p"
         " WHERE p.id = ANY(%(ids)s::uuid[]) AND p.state = 'requested' AND p.check_id IS NOT NULL"
         " AND p.waits->>'why' IS DISTINCT FROM %(why)s AND NOT COALESCE(p.waits->>'why' = 'room'"
-        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED)",
+        " AND (p.waits->>%(mark)s::text)::timestamptz > %(after)s, false) FOR UPDATE SKIP LOCKED) RETURNING id::text",
         {
             "waits": Jsonb({"why": why, "since": now.isoformat()}),
             "ids": list(idents),
@@ -611,7 +612,8 @@ def unjudged(db: Connection, idents: Sequence[str], why: str, now: datetime) -> 
             "mark": mark,
             "after": now - stands,
         },
-    ).rowcount
+    ).fetchall()
+    return [str(ident) for (ident,) in changed]
 
 
 def decide(  # noqa: PLR0911 - one answer per state of the row
