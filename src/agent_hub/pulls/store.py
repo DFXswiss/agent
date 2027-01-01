@@ -636,7 +636,9 @@ def write_branch(
     kept head and chain as they were (`delivered_pushes`), or another read's head - and the answer names another head
     than the row, or no branch, it may be the state before that move: it writes nothing, so it never sets the head back
     (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731, #4777 and #4838). A branch `known`
-    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved. No time
+    has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved. Beside a
+    hub of the version before the count, which neither counts nor compares it, a push that leaves the head and the
+    chain as they were is missed until the branch is read next (ADR-695; follow-up of #5025). No time
     decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
     delivery was lost such checks would have refused each answer that names the new head. An answer that names the
     stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
@@ -865,9 +867,10 @@ class Seen:
     def moved(self, now: Seen, base: str) -> bool:
         """Whether the base may have moved between this and `now`, read under the locks of the write. Of an unlisted
         base any change of the pull request counts, and so does one the hub did not know, whose pushes left no trace:
-        the read is repeated, never trusted."""
-        if base in self.branches and base in now.branches:
-            return self.branches[base] != now.branches[base]
+        the read is repeated, never trusted. So is the read of a base listed or unlisted in between: a push after that
+        may have changed only what this did not see (follow-up of #5025)."""
+        if base in self.branches or base in now.branches:
+            return self.branches.get(base) != now.branches.get(base)
         return self.pull is None or self.pull != now.pull
 
 
