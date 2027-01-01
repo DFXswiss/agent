@@ -16,14 +16,15 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 **Events begin the passes** (KONZEPT E-105, `agent_hub.jobs.wake`). The report of a device that a check began or ended
 (`agent_hub.ciplace.routes`) wakes `cicontrol.statuses` after its commit; that pass takes the state of the placements
 into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
-`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`). A plan tells the open pages of a
-task whose waiting checks changed (`waits.tell`) right after the commit of that change, and wakes `cicontrol.statuses`
-at its end, also at one by a failure: that job takes the lock of the heads, so a wake in between could make the plan
-leave its next change to a later pass. It wakes `cicontrol.statuses` once more `statuses.ROOM_AFTER` after checks came
-into the queue, when the check run of one that still waits begins to say why. Checks that came into the queue also wake
-`pulls.ready`, which reads their merge base and then wakes `cicontrol.links` (`agent_hub.pulls.mergebase`). The
-intervals are only the net for an event that was lost, as with a restart. The wake lives in the process that took the
-event, which runs these jobs itself."""
+`cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`). While a pull request without a task
+is too young to count as one no task leads, a plan wakes the next one for the moment it does (`store.settles`). A plan
+tells the open pages of a task whose waiting checks changed (`waits.tell`) right after the commit of that change, and
+wakes `cicontrol.statuses` at its end, also at one by a failure: that job takes the lock of the heads, so a wake in
+between could make the plan leave its next change to a later pass. It wakes `cicontrol.statuses` once more
+`statuses.ROOM_AFTER` after checks came into the queue, when the check run of one that still waits begins to say why.
+Checks that came into the queue also wake `pulls.ready`, which reads their merge base and then wakes `cicontrol.links`
+(`agent_hub.pulls.mergebase`). The intervals are only the net for an event that was lost, as with a restart. The wake
+lives in the process that took the event, which runs these jobs itself."""
 
 from __future__ import annotations
 
@@ -145,7 +146,7 @@ class Pass:
             if reason is not None:
                 self._change(store.end_head, head.id, reason, now, of=head.key, waiting={head.id})
             elif self.pulls[head.key].cleared:
-                self._change(store.clear, head.id, of=head.key)
+                self._change(store.clear, head.id, of=head.key, new=self.pulls[head.key].waived)
         if not led:
             return
         taken = self._standing()
@@ -190,9 +191,10 @@ class Pass:
     ) -> None:
         """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
         process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
-        or start is taken only while the hub still leads (`lead.holds`): a device's controller may have come back since
-        this pass began. A failure is logged and never stops the other heads. Once it is committed the pages of the
-        heads `waiting`, whose waiting checks it changed, are told at once: what comes later in the pass may fail."""
+        or start is taken, and a head without a Review 1 let go, only while the hub still leads (`lead.holds`): a
+        device's controller may have come back since this pass began. A failure is logged and never stops the other
+        heads. Once it is committed the pages of the heads `waiting`, whose waiting checks it changed, are told at once:
+        what comes later in the pass may fail."""
         try:
             with transaction(self.context.pool) as connection:
                 if not store.locked(connection) or (new and not lead.holds(connection)):
@@ -217,6 +219,9 @@ def plan(context: Any) -> int:
     with transaction(context.pool) as connection:
         led = lead.look(connection, context.clock())
         idle = not led and not store.open_heads(connection)
+        settles = store.settles(connection) if led else None
+    if settles is not None:
+        wake(PLAN_JOB, after=settles)
     if idle:
         return 0
     found = Pass(context)

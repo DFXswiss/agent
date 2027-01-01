@@ -266,7 +266,7 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
         ({"wording": False}, "pr_text"),
         ({"criteria": False}, "merge_criteria"),
         ({"rules_files": "mixed"}, "rules_mixed"),  # ADR-4767: no owner lifts the rules documents
-        ({"rules_files": None}, "rules_mixed"),
+        ({"rules_files": None}, "files_unread"),
         ({"rules_files": "only"}, "rules_release"),
         ({"merge_methods": ()}, "merge_method"),
     ],

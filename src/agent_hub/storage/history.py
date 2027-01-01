@@ -1474,6 +1474,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
             " in notification, what was taken up again in merge_request",
         ),
+        "community_reader": (
+            "3c",
+            "the community figures of each reader, written by the triggers of community_member and community_message"
+            " from the two (20270101140428_community_reader)",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"

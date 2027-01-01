@@ -1,6 +1,7 @@
 """The scene of the tests of the course of the open pull requests (ADR-1516 section 17): pull requests of a core and of
-a covered repository with every end and reopening, as GitHub names them and as far as the hub keeps them itself, and a
-count of them over time that knows neither the stored times nor the stored lines."""
+a covered repository with every end and reopening, as GitHub names them and as far as the hub keeps them itself, and two
+counts of them over time: one of what the test invented, which knows neither the stored times nor the stored lines
+(`Story.expected`), and one of the times, the tasks and the repositories as they are stored (`Stored`)."""
 
 from __future__ import annotations
 
@@ -241,6 +242,46 @@ class Story:
 
     def expected(self, at: datetime, who: str | None, age: str | None, wgs: Iterable[str]) -> int:
         return sum(past.was_open(at, age) and who in (None, past.bar(wgs)) for past in self.pasts)
+
+
+TIMES = """
+SELECT l.repo_id::text, l.opened, l.closed, coalesce(p.platform, false), t.wg_id::text,
+  coalesce(t.assignee_id, t.owner_id)::text
+FROM hub.pull_life l
+LEFT JOIN hub.core_pull c ON c.repo_id = l.repo_id AND c.number = l.number
+LEFT JOIN hub.covered_pull p ON p.repo_id = l.repo_id AND p.number = l.number
+LEFT JOIN hub.task t ON t.id = CASE WHEN c.id IS NOT NULL THEN c.responsible_task
+  WHEN p.id IS NOT NULL THEN p.responsible_task ELSE l.task_id END
+WHERE l.org_id = %s
+"""
+
+
+class Stored:
+    """The pull requests open at a time, counted one by one from the rows of the hub: the stored times, the task each
+    belongs to now with its workgroup and person, and the repositories the page counts now. It knows neither the
+    invented pull requests nor the stored lines, and shares no code with either."""
+
+    def __init__(self, story: Story) -> None:
+        rows = story.desk.fleet.rows("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", story.seed.org)
+        whole = {one["id"] for (repos,) in rows for one in repos if one["current"] and not one.get("only_created")}
+        found = story.desk.fleet.rows(TIMES, story.seed.org)
+        self.rows = [row[1:3] + row[4:] for row in found if row[0] in whole or row[3]]
+        self.counts: dict[tuple[datetime, str | None, str | None, tuple[str, ...]], int] = {}
+
+    def count(self, at: datetime, who: str | None, age: str | None, wgs: Iterable[str]) -> int:
+        key = (at, who, age, tuple(sorted(wgs)))
+        if key not in self.counts:
+            self.counts[key] = sum(self._counts(row, *key) for row in self.rows)
+        return self.counts[key]
+
+    @staticmethod
+    def _counts(row: tuple[Any, ...], at: datetime, who: str | None, age: str | None, wgs: tuple[str, ...]) -> bool:
+        opened, closed, wg, person = row
+        begun = sum(time <= at for time in opened) - sum(time <= at for time in closed)
+        if begun != 1 or (age is not None and not (at - opened[0]).total_seconds() > HOURS[age] * 3600):
+            return False
+        bar = "none" if wg is None else person if wg in wgs else "hidden"
+        return who is None or who == bar
 
 
 def tell(desk: Desk, seed: CoveredSeed, key: rsa.RSAPrivateKey) -> Story:

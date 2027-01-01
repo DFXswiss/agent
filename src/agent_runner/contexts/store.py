@@ -13,7 +13,7 @@
   2026-12-12 none is sealed or sent, `Checkpointer.upload` refuses them; `objects_of_task` lists only checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
-  (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
+  (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
 A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
 `mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
@@ -1616,6 +1616,36 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
             touch.created_at,
             touch.operation_id,
         ),
+    )
+    return await cur.fetchone() is not None
+
+
+UNREPORTED_ROWS = 1000
+"""The newest operations of a task `unreported` looks at: it bounds the read for a task of any age."""
+
+
+async def unreported(conn: AsyncConnection[Any], task_id: str, repo: str, number: int, *, since: datetime) -> bool:
+    """Whether a succeeded operation of the task on this device that names the pull request by its number (every one of
+    `INVOLVEMENT_TYPES` but a push and a rebase, which name a branch) had not been registered at the hub at `since`: it
+    has no registration yet, a `pending` one, or one that was `done` only after it. The hub then knew no link of the
+    task by it, and a further read would not bring one sooner (a session's first read counts). One range of the index
+    `operation_task`, at most `UNREPORTED_ROWS` rows, each with its registration by key; an older one is not seen."""
+    cur = await conn.execute(
+        "SELECT 1 FROM (SELECT id, type, state, org_id, params, result FROM runner.operation WHERE task_id = %(task)s"
+        " ORDER BY created_at DESC LIMIT %(rows)s) o"
+        " LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
+        " WHERE o.type = ANY(%(types)s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        f" AND lower(params->>'repo') = lower(%(repo)s) AND ({NUMBER_OF}) = %(number)s"
+        " AND (i.operation_id IS NULL OR i.state = 'pending' OR (i.state = 'done' AND i.updated_at >= %(since)s))"
+        " LIMIT 1",
+        {
+            "task": task_id,
+            "rows": UNREPORTED_ROWS,
+            "types": list(INVOLVEMENT_TYPES),
+            "repo": repo,
+            "number": str(number),
+            "since": since,
+        },
     )
     return await cur.fetchone() is not None
 

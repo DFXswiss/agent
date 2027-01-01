@@ -11,6 +11,12 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
   state names it (`hub.wg_merge_constraints_state.newest_seq`, `newest_ts`, `newest_id`; migration
   `20270101120000_merge_constraints_selected_event`), and every statement here reads it from there (`NEWEST`,
   `SELECTED`), so the hub never keeps or applies the constraints of another event than the one every member reads.
+  The trigger of the kept row holds the stored state to that for every write of the row, also one of the hub code of
+  the release before or of a restore (migration `20270101170500_merge_constraints_kept_follow_selected`): kept
+  constraints of another event than the selected one make the workgroup `stale` at once and leave the selected event
+  as it is, so its admins are told and its constraints are published again; while no event is selected only the
+  constraints of no event (`scope_seq` 0) are `current`. The check reads the same (`SELECTED`): without a selected
+  event it takes only kept constraints of `scope_seq` 0.
 - **Publish** (`publish`): a person with `wg:write` who holds the workgroup key, never a session, publishes the
   constraints of the settings they saved, with the `scope_seq` and the ID of the settings event they mirror
   (`PUT /v1/workgroups/{wg}/merge-constraints`, the web client and `agent-platform wg settings` after every save, both
@@ -162,9 +168,14 @@ NEWEST = (
 )
 """The selected settings event of a workgroup scope, its author and its signed `ref`: the one the stored state names
 (`SELECTED`), by two primary keys."""
-SELECTED = "(SELECT s.newest_seq FROM hub.wg_merge_constraints_state s WHERE s.wg_id = {wg})"
-"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"), NULL without a
-stored state: the primary key of `hub.wg_merge_constraints_state`."""
+SELECTED = (
+    "(SELECT CASE WHEN s.newest_id IS NULL THEN 0 ELSE s.newest_seq END FROM hub.wg_merge_constraints_state s"
+    " WHERE s.wg_id = {wg})"
+)
+"""The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"): 0 while the
+stored state names no selected event, whatever number it holds, and NULL without a stored state. So the check and
+`JUDGED` take kept constraints of an event with a number only for exactly the selected event. The primary key of
+`hub.wg_merge_constraints_state`."""
 OWN_AGENT = (
     "SELECT 1 FROM hub.agent a WHERE a.id = %s AND a.user_id = %s AND (a.session_id IS NULL OR EXISTS (SELECT 1"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"

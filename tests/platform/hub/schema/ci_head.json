@@ -19,7 +19,8 @@
     ["settled_at", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"],
     ["ended_at", "timestamp with time zone"],
-    ["base_sha", "text"]
+    ["base_sha", "text"],
+    ["basis", "text"]
   ],
   "indexes": [
     "(task_id) WHERE (state = 'open'::text)"

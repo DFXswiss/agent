@@ -53,12 +53,20 @@ OWN = (
 )
 """Whether the head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub, which
 has it before the first facts are built. An unknown one counts as a fork's."""
+UNLED = (
+    f"{unled.IS_ONE} AND NOT EXISTS (SELECT 1 FROM hub.task rt WHERE rt.id = p.responsible_task"
+    " AND rt.state <> 'closed') AND coalesce(p.base = r.default_branch, false)"
+    f" AND {OWN}"
+)
+"""Whether the checks of the pull request wait for no Review 1, because no task leads it. Narrower than `unled.IS_ONE`:
+an open task responsible for it without a link that drives it orders the review too, and the definition of the checks
+comes from the base, which only the default branch proves to be reviewed."""
 PULLS = {
     records: (
         "SELECT r.org_id, r.id, r.full_name, p.number, p.head_sha, p.base, p.head, p.title, p.labels, p.draft,"
         " p.responsible_task, b.head_sha,"
         f" coalesce(p.review1_result = 'no_defect' AND {review_source.held(1, records)}, false), {starts.RELEASE},"
-        f" {unled.IS_ONE} AND {OWN}"
+        f" {UNLED}"
         " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
         " JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
         " LEFT JOIN hub.core_branch o ON o.repo_id = r.id AND o.name = p.head AND o.unlisted_at IS NULL"
@@ -68,9 +76,16 @@ PULLS = {
     for records in (False, True)
 }
 """The open pull requests of the repositories whose checks the platform runs, by the switch `records_decide`. The last
-column says whether no task leads one from a branch of the repository itself (`prflow.unled`, `OWN`)."""
+column is `UNLED`."""
 OF_ONE = " AND r.id = %s AND p.number = %s"
 """`PULLS` for one pull request."""
+SETTLES = (
+    f"SELECT extract(epoch FROM min(p.created_at) + interval '{unled.SETTLE.total_seconds():.0f} seconds' - now())"
+    "::float8 FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
+    " WHERE r.full_name = ANY(%s::text[]) AND r.unlisted_at IS NULL AND r.coordinated"
+    f" AND p.created_at > now() - interval '{unled.SETTLE.total_seconds():.0f} seconds' AND {unled.NO_TASK}"
+)
+"""The seconds until the next pull request without a task is old enough to count as one no task leads."""
 
 
 @dataclass(frozen=True)
@@ -102,6 +117,17 @@ class Pull:
         if self.release:
             return not self.draft or CI_LABEL in self.labels
         return self.reviewed or self.unled
+
+    @property
+    def waived(self) -> bool:
+        """Its checks may run only because no task leads it. That holds while the hub leads the checks, never while a
+        device's controller does, which keeps the Review 1 hold (point 6 of the amendment)."""
+        return self.cleared and not self.release and not self.reviewed
+
+    @property
+    def basis(self) -> str:
+        """On what ground the checks of a head taken now are booked, in the words of the audit."""
+        return "repository_task" if self.release or self.task is None else "pull_request"
 
     @property
     def priority(self) -> int:
@@ -156,6 +182,11 @@ def pull(connection: Connection, records: bool, key: tuple[UUID, int]) -> Pull |
     return None if row is None else _pull(row)
 
 
+def settles(connection: Connection) -> float | None:
+    """In how many seconds the next pull request may turn into one no task leads; None when none is that young."""
+    return cast(tuple[float | None], connection.execute(SETTLES, (list(light.PLATFORM),)).fetchone())[0]
+
+
 def open_heads(connection: Connection) -> list[Head]:
     rows = connection.execute(
         "SELECT id, repo_id, number, head_sha, base, digest, wg_id FROM hub.ci_head WHERE state = 'open' ORDER BY id"
@@ -190,16 +221,18 @@ def bearers(connection: Connection, found: Iterable[Pull]) -> dict[tuple[UUID, i
 
 
 def _audit(connection: Connection, head: UUID, now: datetime, detail: Mapping[str, Any], check: UUID | None) -> None:
-    """One `ci.job` row; its target is the opaque ID of the head, or of a check of it."""
+    """One `ci.job` row; its target is the opaque ID of the head, or of a check of it. Its basis is the one the head was
+    taken on, whoever is responsible for the pull request by now; only a head from before the column
+    (`20270101171500_ci_head_basis`) is judged by the pull request as it stands."""
     row = connection.execute(
-        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, h.priority = %s OR p.responsible_task IS NULL"
+        "SELECT h.org_id, h.wg_id, h.task_id, h.session_id, coalesce(h.basis, CASE WHEN h.priority = %s"
+        " OR p.responsible_task IS NULL THEN 'repository_task' ELSE 'pull_request' END)"
         " FROM hub.ci_head h LEFT JOIN hub.core_pull p ON p.repo_id = h.repo_id AND p.number = h.number"
         " WHERE h.id = %s",
         (RELEASE, head),
     ).fetchone()
-    org, wg, task, session, fixed = cast(tuple[Any, ...], row)
+    org, wg, task, session, basis = cast(tuple[Any, ...], row)
     target = f"ci:{head.hex[-24:]}" + ("" if check is None else f":{check.hex[-8:]}")
-    basis = "repository_task" if fixed else "pull_request"
     append_audit(
         connection,
         AuditRow(
@@ -266,8 +299,8 @@ def open_head(
     ident = UUID(uuid7(int(now.timestamp() * 1000)))
     made = connection.execute(
         "INSERT INTO hub.ci_head (id, org_id, repo_id, number, head_sha, base, digest, wg_id, task_id, session_id,"
-        " priority, invalid, state, post_after, created_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s)"
+        " priority, basis, invalid, state, post_after, created_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'open', %s, %s)"
         " ON CONFLICT (repo_id, number) WHERE state = 'open' DO NOTHING",
         (
             ident,
@@ -281,6 +314,7 @@ def open_head(
             bearer.task,
             bearer.session,
             pull.priority,
+            pull.basis,
             definition.invalid and definition.invalid[:140],
             now,
             now,
@@ -337,7 +371,7 @@ def end_head(connection: Connection, head: UUID, reason: str, now: datetime) -> 
 
 
 def clear(connection: Connection, head: UUID) -> list[str] | None:
-    """The Review 1 of the head is there: its checks wait for it no longer."""
+    """The Review 1 of the head is there, or it needs none (`Pull.cleared`): its checks wait for it no longer."""
     done = connection.execute("UPDATE hub.ci_check SET held = false WHERE head_id = %s AND held", (head,))
     return [] if done.rowcount else None
 
