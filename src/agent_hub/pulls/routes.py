@@ -468,9 +468,7 @@ async def get_open_counts(
         scope = _scoped(connection, org_id, user, who=who, wg=group, person=wanted)
         admin = rights.can(connection, user, rights.ORG_ADMIN, org_id=org_id)
         reader = overview.reader(connection, org_id, user) if scope == shown.WHOLE else None
-        return overview.counts(
-            connection, org_id, scope, older, limit=size, names=admin, reader=reader, uncounted=only
-        )
+        return overview.counts(connection, org_id, scope, older, limit=size, names=admin, reader=reader, uncounted=only)
 
     # one state of the database for every statement: the figures, the rows and the setting are of the same moment
     return await _read(context, principal, org, "open_counts", work, one_state=True)

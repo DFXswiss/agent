@@ -1522,6 +1522,7 @@ describe('the repositories of the setting (switch on)', () => {
     const every = ['a', 'b', 'c', 'd', 'e'].map((name) => ({ repo: `example-org/${name}`, open: null }));
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => ({
       repos: queryIn(target).get('show') === 'uncounted' ? [every[1], every[3]] : every,
+      ...(queryIn(target).has('limit') && { repos_total: every.length }),
       total: 9,
       uncounted: 2,
       figures: FIGURES,
@@ -1558,7 +1559,9 @@ describe('the repositories of the setting (switch on)', () => {
     fireEvent.click(all);
     await waitFor(() => expect(screen.getAllByTestId('open-pulls.all.row')).toHaveLength(7));
     expect(countReads(t).at(-1)).toEqual({});
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('All repositories with their open pull requests');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+      'All repositories with their open pull requests',
+    );
   });
 });
 
