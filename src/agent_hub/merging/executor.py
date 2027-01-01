@@ -123,7 +123,9 @@
   freeze (whose organization's enqueued requests are still looked at, and claimed only to take them out), lost
   authority, a moved head, a
   new policy - the writer first takes it out of the merge queue, and it is settled only once GitHub no longer holds it
-  there and has not merged it; while that is not known it stays enqueued. Missing facts of a release
+  there and has not merged it; while that is not known it stays enqueued. Where GitHub no longer held it before the
+  writer took it out (`policy.GONE`), its queue may have merged it: that counts an attempt, so the request hides a
+  merge as above ("One write"), whichever check stopped it. Missing facts of a release
   (`release_gate.FACTS_MISSING`) take it out as well, since nothing may be written without them, but refuse nothing
   before their limit (`_facts_limit`): out of the queue it waits for them as above (`facts_pending`).
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
@@ -138,10 +140,11 @@ What stays open between the second check and the write (a revoke, a freeze or a 
 is not honoured but for what the write rests on, asked again right before every send (`_proof`), nor is a push of the
 base the hub has not heard of when the write is sent, nor one while the request waits in GitHub's merge queue; GitHub's
 expected head still refuses a moved head. A cancel in that moment is honoured where a check still follows: for a request
-of the hub's own paths in the core repositories the check of the base reads it, and nothing is written (`_based`). The
-check right before the send (`_proof`) does not read it; where that check stops the write for another reason, the send
-never goes out, and the cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that
-comes after the last of these checks is not honoured for that write. Nothing here
+of the hub's own paths in the core repositories, and not into a release base (`basetake.applies`), the check of the
+base reads it, and nothing is written (`_based`); every other request has no such check. The check right before the send
+(`_proof`) does not read it; where that check stops the write for another reason, the send never goes out, and the
+cancel ends the request, or after an attempt leaves it to the hub's facts (`_settle`). One that comes after the last of
+these checks is not honoured for that write. Nothing here
 runs inside a request; every statement is keyed by an index (`20261218170000_merge_requests`).
 """
 
@@ -252,7 +255,8 @@ MERGED_BY_QUEUE = frozenset({"not_open"})
 """The checks a look at an enqueued request fails when GitHub's merge queue merged it (`_look`, `_out_of_queue`): the
 reader's row of the pull request is no longer open. GitHub's read of the pull request may lag behind its queue's merge,
 so after a sent enqueue such a refusal may hide a merge even without an attempt, and the hub's facts settle it
-(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`."""
+(ADR-1660 section 4; Review 1 of #4418, to-do 1). Before, the first enqueue ended `refused` `not_open`. An entry the
+writer found gone counts an attempt and so waits for the facts after every check (`policy.GONE`, `_out_of_queue`)."""
 _MERGED_KNOWN = (
     "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
@@ -1544,10 +1548,14 @@ def _out_of_queue(
     """Settle an enqueued request a check stopped (`reason`), once GitHub no longer holds it in the merge queue and has
     not merged it (`_look`); `FAILED` names what the head is held for (`held`, `_head_held`). A release whose facts are
     missing waits for them within `_facts_limit`, as one never enqueued does (`_release_held`), and is assessed and
-    written again once they are kept."""
+    written again once they are kept. Where GitHub no longer held it and this call did not take it out (`policy.GONE`),
+    the queue dropped it or merged it, and GitHub's read of the pull request may not show that merge yet: it counts an
+    attempt as in `_left_queue`, so a refusal or a cancel waits for the hub's facts (`_hides`) and a request put back
+    reads GitHub before any further write (`_retried`), whichever check stopped it (review of #5035)."""
     request = pinned(row)
     try:
-        if not writer.dequeue(request):
+        left = writer.dequeue(request)
+        if left is None:
             return _wait_in_queue(pool, clock, row)  # not known to be out: never settled while GitHub may merge it
         sha = writer.merged_at(request)
     except WriterError as error:
@@ -1560,7 +1568,8 @@ def _out_of_queue(
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
+        gone = ", attempts = least(attempts + 1, 10)" if left == policy.GONE else ""
+        out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL" + gone, ()))
         now = clock()
         if (
             reason == release_gate.FACTS_MISSING
@@ -1924,10 +1933,11 @@ def _released(row: tuple[Any, ...]) -> bool:
 def _hides(row: tuple[Any, ...], code: str | None = None, *, sent: bool = False) -> bool:
     """Whether a refusal of the request may hide a merge (module docstring, "One write"): an earlier write of it may
     still have merged (an attempt before, `attempts`: an unclear answer, a lease that ran out, an enqueue GitHub
-    dropped), it waits for the hub's facts already (`UNCONFIRMED_WAITING`), the answer to the enqueue it just sent
-    was unclear and the writer's read no longer found the entry (`UNSETTLED_CODES`), or its enqueue was sent and the
-    check that stopped it is one GitHub's merge of that entry causes itself (`sent`, `MERGED_BY_QUEUE`). The first
-    write's definite refusal, and a refusal before any write, hide none."""
+    dropped or no longer held when a check stopped it, `_out_of_queue`), it waits for the hub's facts already
+    (`UNCONFIRMED_WAITING`), the answer to the enqueue it just sent was unclear and the writer's read no longer found
+    the entry (`UNSETTLED_CODES`), or its enqueue was sent and the check that stopped it is one GitHub's merge of that
+    entry causes itself (`sent`, `MERGED_BY_QUEUE`). The first write's definite refusal, and a refusal before any
+    write, hide none."""
     return sent or int(row[ATTEMPTS]) > 0 or row[REASON] in UNCONFIRMED_WAITING or code in UNSETTLED_CODES
 
 

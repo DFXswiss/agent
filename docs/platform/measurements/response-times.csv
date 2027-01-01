@@ -1825,6 +1825,8 @@ WORK merge_owners.attention_follows,0,0,,500,
 
 WORK merge_owners.decide_row,0,0,,500,
 
+WORK merge_owners.deep_proofs,0,0,,500,
+
 WORK merge_owners.default_pushed,0,0,,500,
 
 WORK merge_owners.device_reviews,0,0,,500,
