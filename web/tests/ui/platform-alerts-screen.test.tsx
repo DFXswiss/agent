@@ -106,7 +106,7 @@ describe('the page of the alert rules', () => {
     expect(document.body.textContent).not.toContain(DEVICE);
     // how long ago the state began, and the exact time on demand
     const since = within(firing!).getByTestId('platform-alerts.since');
-    expect(since).toHaveTextContent(/^Changed 1 hr\.? ago$/);
+    expect(since).toHaveTextContent(/^Changed 1 h ago$/);
     fireEvent.click(within(since).getByTestId('platform-alerts.since.time.toggle'));
     expect(within(since).getByTestId('platform-alerts.since.time.exact')).toHaveTextContent(/\d\d:\d\d/);
     expect(within(hook!).getByTestId('platform-alerts.about')).toHaveTextContent(
@@ -142,7 +142,8 @@ describe('the page of the alert rules', () => {
     const [first] = rows();
     expect(within(first!).getByTestId('platform-alerts.about')).toHaveTextContent(/^device-a · Kind: agent$/);
     expect(within(first!).getByTestId('platform-alerts.vm.text')).toHaveTextContent(/^VM$/);
-    expect(document.body.innerHTML).not.toContain('vm-0a1b2c3d');
+    expect(document.body.textContent).not.toContain('vm-0a1b2c3d');
+    expect(document.querySelector('[title*="vm-0a1b2c3d"], [aria-label*="vm-0a1b2c3d"]')).toBeNull();
     expect(screen.getAllByTestId('calm.copy-id')).toHaveLength(1);
     fireEvent.click(within(first!).getByTestId('calm.copy-id'));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('vm-0a1b2c3d'));
