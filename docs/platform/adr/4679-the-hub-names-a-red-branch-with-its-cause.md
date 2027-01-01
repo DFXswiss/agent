@@ -90,6 +90,7 @@ The orders for open pull requests start from pull requests alone, and the note a
    | their list was not read and its check did not pass | goes on with them, and the head proves nothing about any other row |
    | the check of their list passed after they failed | is over |
    | the check of their list has no result, and the list was read | is over once none of them fails there |
+   | a broken one is renewed, and only rows that expired by their age are left | goes on; the origin is looked up again and blames no commit, unless a row had expired before the last good one |
    | none of them is left, and a late row may still fail | is over; the late row begins a cause of its own |
    | no commit brought them, and a row fails beside them that did not expire | is over, because a commit brought that one |
    | the check of a list named it, and the hub knows no row of that list | goes on until this check passes, also when the rows of the other list are renewed |
@@ -132,6 +133,7 @@ The orders for open pull requests start from pull requests alone, and the note a
 - The hub keeps the rows of the newest head alone.
   A row that failed later beside an open cause therefore names every pull request since the last commit on which the check of its list passed, once that cause is over.
   A row that expired and that a later pull request then enters as failed counts as the same row.
+  A list the hub reads first on a later head counts its rows as having come with the cause, although a commit in between may have brought one of them.
 - The heads before this release have no recorded order, so a branch that is red at the first pass has no last good commit.
 - A pushed head that merged several pull requests at once names only the one whose merge commit it is.
 - No route changes `hub.core_branch_rule` yet; a repository with other check names needs a migration until there is one.

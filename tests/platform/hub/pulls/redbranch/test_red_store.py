@@ -572,6 +572,63 @@ def test_a_row_a_pull_request_turns_red_beside_an_expired_one_names_that_pull_re
     assert world.written() == before
 
 
+@pytest.mark.parametrize("new_head", [True, False])
+def test_an_expired_row_that_began_a_cause_beside_a_broken_one_blames_no_commit_once_it_is_alone(
+    world: World, new_head: bool
+) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    # the row expires while `a` stands, and the hub sees it first on the commit that breaks another one
+    world.clock.advance(15 * 60)
+    world.push("b", "a", pull=13)
+    world.runs(broken=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    assert (first.entries_total, first.came) == (2, Origin(sha("b"), sha("a"), pulls=(13,)))
+    if new_head:
+        world.push("c", "b", pull=14)
+    world.runs(broken=MINUTE)
+    if new_head:
+        world.light_checks("c", runs="failure")
+    assert world.step(60)
+    left = world.causes()["rows"]
+    assert (left.id, [row["entry"] for row in left.entries]) == (first.id, [RUN])
+    assert left.came == Origin(None, sha("a"), pulls=())
+    before = world.written()
+    assert not world.step(60)
+    assert world.written() == before
+    # a row that the next commit breaks is a cause of that commit
+    world.push("d", "c" if new_head else "b", pull=15)
+    world.runs(other=None)
+    world.light_checks("d", runs="failure")
+    assert world.step(60)
+    assert world.causes()["rows"].came.first_red_sha == sha("d")
+
+
+def test_a_broken_row_that_is_left_beside_a_renewed_one_keeps_its_commit(world: World) -> None:
+    world.rule()
+    world.push("a")
+    world.light_checks("a")
+    world.runs(**{RUN: MAX_AGE - 10 * MINUTE})
+    assert world.step(60)
+    world.clock.advance(15 * 60)
+    world.push("b", "a", pull=13)
+    world.runs(broken=None)
+    world.light_checks("b", runs="failure")
+    assert world.step(60)
+    first = world.causes()["rows"]
+    world.push("c", "b", pull=14)
+    world.runs(**{RUN: MINUTE})
+    world.light_checks("c", runs="failure")
+    assert world.step(60)
+    left = world.causes()["rows"]
+    assert (left.id, left.came) == (first.id, first.came)
+
+
 def test_rows_that_follow_other_failing_rows_have_an_origin_of_their_own(world: World) -> None:
     world.rule()
     world.push("a")

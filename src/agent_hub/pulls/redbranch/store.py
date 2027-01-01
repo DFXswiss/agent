@@ -595,13 +595,24 @@ def _came(cause: Cause) -> set[tuple[str, str]]:
     return {(row["list"], row["entry"]) for row in cause.entries if not row.get("late")}
 
 
+def _aged(one: Standing, cause: Cause) -> bool:
+    """Whether all that is left of what came with this cause of the rows are rows that expired by their age."""
+    came = _came(cause)
+    if not came or cause.entries_total > len(cause.entries):
+        return False
+    if (one.facts.rule or rules.Rule()).unread(cause.held(here=True)):
+        return False
+    return came <= {row.key for row in one.facts.entries if row.expired_at is not None}
+
+
 def _settled(
     connection: Any, one: Standing, red: Episode, stay: list[tuple[Cause, Cause]]
 ) -> list[tuple[Cause, Cause]]:
     """The causes that stay open with their origin looked up again from this head where the stored one no longer holds:
     the way back from a new head does not reach its first commit - a forced push took it from the branch, or the hub
     does not know the way -, the statuses of the lists came after the checks, or the hub reads the rows by which the
-    cause goes on for the first time, which this head may have brought."""
+    cause goes on for the first time, which this head may have brought. Where a commit brought a cause and only rows
+    that expired are left of it (`_aged`), the lookup takes the blame from that commit, or leaves the origin."""
     way = None if red.head_sha == one.head else origin.way(connection, one.id, one.head)
     found = []
     for old, new in stay:
@@ -611,6 +622,10 @@ def _settled(
         read = bool(came) and not came & _came(old)
         if gone or read or old.before_lists != new.before_lists:
             settled = replace(new, came=_origin(connection, one.id, one.head, one.facts, new.held(here=True)))
+        elif first is not None and _aged(one, new):
+            without = new.came.last_good_sha
+            aged = _origin(connection, one.id, one.head, one.facts, new.held(here=True), without=without)
+            settled = replace(new, came=aged) if aged.first_red_sha is None else new
         found.append((old, settled))
     return found
 
