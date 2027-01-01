@@ -406,7 +406,7 @@ The hub is operated as exactly one process
 - Endpoint: `DELETE /v1/me/registration`
   - Right: user
   - Request → Response: → `{}`; withdraws the signed-in user's **unfinished** registration (invitation unused, no org membership, no platform role, no task):
-    deletes everything the user stored, as the 24 h orphan job does (the rows stay in `row_history` without their sealed key material, and the plaintext mirror row of a `telegram_bot` record in `hub.telegram_bot_use` stays, marked removed, ADR-706, E-66), and frees the invitation at once; otherwise `403 forbidden`.
+    deletes everything the user stored, as the 24 h orphan job does (the rows stay in `row_history` without their sealed key material, and the plaintext mirror row of a `telegram_bot` record in `hub.telegram_bot_use` stays, marked removed, ADR-706), and frees the invitation at once; otherwise `403 forbidden`.
     Audited `invite.release` (actor `user`).
     Used when the new passkey gives no PRF output (KOR-22, ADR-055)
 - Endpoint: `PUT /v1/me/settings`
@@ -797,7 +797,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `{q, sort?, outcome?, before?, limit?}` → one page of the read without `total`: the log queries whose LogQL text holds `q` (§1, contracts/changes/LISTS-VIEWS.md)
 - Endpoint: `PUT /v1/workgroups/{wg}/host` **(ADR-904 stage S4a, decision 13)**
   - Right: wg:write (the person or the user's personal agent; the agent of a platform session `403 personal_agent_only`, stage S4b)
-  - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, E-66; audit `host.release {enabled}`).
+  - Request → Response: `{enabled}` → `{wg_id, enabled, set_at}`: the caller releases the own laptop bridge to the workgroup or takes it back (`hub.host_release`, the row stays, a choice of this design; audit `host.release {enabled}`).
     A release needs a workgroup of the caller's private organization in which the caller is the only member with write access and no write release to support is active (`agent_hub.vault.store.owner_only`; `403 forbidden`, `detail.reason` `not_owner_only`); the hub checks the same rule again at every use.
     Taking it back is always possible
 - Endpoint: `GET /v1/workgroups/{wg}/auto-merge` / `PUT …/auto-merge` **(ADR-695 §10)**
@@ -3945,7 +3945,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     kind `kas` while both switches `org_kas` and `org_subscriptions` are on: `403 forbidden` with `detail.reason` `org_owned` (the KAS login is the organization's, `PUT /v1/orgs/{org}/kas`; a stored own record stays readable, deletable and rotated, ADR-418 as amended on 2026-12-23)
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
   - Right: user
-  - Request → Response: → `{}`; the live row is deleted, its metadata stays in `row_history` without `ct` (E-66); hint `credentials` to all eligible devices (they purge caches); for `telegram_bot` the row of `hub.telegram_bot_use` is not deleted but marked `removed_at` and unclaimed (E-66, ADR-706)
+  - Request → Response: → `{}`; the live row is deleted, its metadata stays in `row_history` without `ct` (E-66); hint `credentials` to all eligible devices (they purge caches); for `telegram_bot` the row of `hub.telegram_bot_use` is not deleted but marked `removed_at` and unclaimed (ADR-706)
 - Endpoint: `PUT /v1/me/github-account` **(new, ADR-3726, ADR-3819)**
   - Right: user; a session `403 mode_needs_instruction`
   - Request → Response: `{account_id}` → `{}`: the caller's client names the GitHub account of the caller's own `github` record, which the hub cannot open (`hub.github_account`); the same account again changes nothing.
@@ -6070,7 +6070,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     When the open request is not `request_id` (the verified one ended, and another may have taken its place), `409 conflict` and nothing is confirmed.
 - Method and path: `DELETE /v1/orgs/{org}/github-owners/{owner}` **(new, ADR-2032 S3b; feature `github_owner_map`)**
   - Auth, right: browser, `user`: an active admin of the organization or a platform operator, else `403 forbidden`
-  - Answer: `{id, owner, org_id, confirmed, ended: true}`: the open request or mapping of the owner by the organization ends, audited `github_owner.end`; its row stays (E-66) and the owner may be asked for again; without one `404 not_found`.
+  - Answer: `{id, owner, org_id, confirmed, ended: true}`: the open request or mapping of the owner by the organization ends, audited `github_owner.end`; its row stays (a choice of this design) and the owner may be asked for again; without one `404 not_found`.
   - Off, the three routes do not exist (`404 not_found`); each is one transaction and makes no request to GitHub.
     Its statements are the right, the locked open row by `gh_owner_map_open`, one insert or update by the primary key and the audit row in three statements (the audit lock, the chain's head, the insert): at most six for the request and the confirmation, seven for an admin's end, which reads the operator's role and the member's role.
 - Method and path: `GET /v1/platform/github-capacity?hours=<1-168>` **(new, ADR-1914)**
