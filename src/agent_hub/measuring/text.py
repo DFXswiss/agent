@@ -54,8 +54,8 @@ class Facts:
     """In order before this run, and not any more."""
     unfinished: Sequence[Row]
     kept: Sequence[Row]
-    """Over 100 ms in production or in the volume scenes and not slower in the test VM: the slow value stays. The hub
-    does not know which of the two it is, so the text names neither."""
+    """Over its maximum in production or in the volume scenes and not slower in the test VM: the slow value stays. The
+    hub does not know which of the two it is, so the text names neither."""
     earlier: int
     """The rows of earlier runs of the same pull request that this run did not renew."""
 
@@ -95,12 +95,13 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
         "EN:",
         f"The platform ran {tests} heavy test runs and measured {endpoints} endpoints or pages of develop"
         " and enters the results.",
-        f"{red} test runs are red, {slow} values are over 100 ms and {unfinished} rows were not finished.",
+        f"{red} test runs are red, {slow} values are over their maximum and {unfinished} rows were not finished.",
         "",
         "DE:",
         f"Die Plattform hat {tests} schwere Testläufe von develop ausgeführt und {endpoints} Endpunkte oder Seiten"
         " gemessen und trägt die Ergebnisse ein.",
-        f"{red} Testläufe sind rot, {slow} Werte liegen über 100 ms und {unfinished} Zeilen wurden nicht fertig.",
+        f"{red} Testläufe sind rot, {slow} Werte liegen über ihrem Höchstwert und {unfinished} Zeilen wurden nicht"
+        " fertig.",
         "",
         "## Production impact",
         "",
@@ -122,16 +123,16 @@ def body(facts: Facts, newer: Sequence[str]) -> str:
         f"- Measured commit: {facts.head}",
         f"- Start: {facts.started_at:%Y-%m-%d %H:%M} UTC, end: {facts.ended_at:%Y-%m-%d %H:%M} UTC",
         f"- Test runs: {facts.green} green, {red} red",
-        f"- Endpoints and pages: {facts.fast} within 100 ms, {slow} over 100 ms",
+        f"- Endpoints and pages: {facts.fast} within their maximum, {slow} over it",
         f"- Not finished: {unfinished}",
         f"- Rows of earlier runs in this pull request that this run did not renew: {facts.earlier}",
         *_table("From good to bad", "In order before this run, and not any more.", facts.worse),
         *_table("Red test runs", "Entered as red; the run repairs and repeats nothing.", facts.red),
-        *_table("Over 100 ms", "Entered as measured.", facts.slow),
+        *_table("Over the maximum", "Entered as measured.", facts.slow),
         *_table(
             "Slow value kept",
-            "The list holds a value over 100 ms of production or of the volume scenes, or a row nobody measured takes"
-            " one of production back, and the test VM was not slower: the value and its ignore stay.",
+            "The list holds a value over the maximum of production or of the volume scenes, or a row nobody measured"
+            " takes one of production back, and the test VM was not slower: the value and its ignore stay.",
             facts.kept,
         ),
         *_table(

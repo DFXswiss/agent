@@ -24,6 +24,7 @@ Amended on 2026-12-27 by [ADR-3370](3370-a-job-no-session-takes-starts-a-session
 Amended on 2026-12-27 by [ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md): the step `done` reads what holds the finished pull request, orders a job for what a session can remove, names a person's step `person_merge` and gives the hub one hour for its own.
 Amended on 2026-12-27 by [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md): while the hub leads, a hand-back ends once the hub can lead the pull request and is ordered again until then, and the wait for a person holds only Ready and the merge.
 Amended by the addendum of 2026-12-28 ("Whether the hub leads is a setting of the workgroup"): whether the hub leads is a setting of each workgroup, off by default, in place of the switch `hub_leads_pulls`.
+Amended on 2026-12-31 by [ADR-4718](4718-every-round-of-a-pull-request-counts.md): while the hub leads, a head after a review with defects counts a round in a total that survives the job `ask`, and from ten rounds in all on Review 1 waits longer each time.
 Amended by the addendum of 2026-12-31 ("One failing pull request stops no other"): each pull request of a task is decided in a savepoint of its own, and a decision that keeps failing is shown and audited.
 Amended by the addendum of 2026-12-31 ("The figures of named tasks"): one read-only command shows how the pull requests of named tasks went, with the mode or without it.
 
@@ -74,8 +75,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 ### 2. Where it runs: only on the hub
 
-- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
-  It takes at most 500 tasks a pass, each pass going on after the last task of the one before, so none starves.
+- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides the tasks with the mode on, at most 500 in a pass, 60 seconds after its last pass ended, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+  With more than 500 tasks each pass goes on after the last task of the one before, and a new process starts at the first one.
   Amended on 2026-12-27 ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)): the tasks of a pull request that changed are decided right after the hub built its facts, without waiting for that minute.
 - It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
@@ -120,6 +121,7 @@ The steps, in the order of today's process:
 - Step: `checks`
   - The hub: both reviews of the head are clean - since ADR-3478 Review 1 alone - and its checks are pending or not started; after `CHECKS_WAIT` it asks the person (`checks`).
     While the hub leads, that question ends once the checks of the head ended, also with rows of its heavy runs still open.
+    Amended on 2026-12-31 (#4696): while the hub leads, `CHECKS_WAIT` counts once per head, and the job comes after 15 minutes where nothing makes the checks green by itself (addendum "The hub leads every pull request").
     The checks of the head are those auto-merge judges (`hub.core_pull_facts`, ADR-1316 P5), taken only while auto-merge itself may decide on them (`hubfacts.fresh`).
     `fix_checks` comes only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run (`light_missing` false); everything else waits.
     The raw rollup `hub.core_pull.ci`, which counts the cancellers' skipped runs, never decides.
@@ -135,6 +137,7 @@ The steps, in the order of today's process:
   - The hub: the pull request is merged or closed; reopened, the machine starts over.
 
 A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking the session.
+Amended by [ADR-4718](4718-every-round-of-a-pull-request-counts.md): while the hub leads, the total of the rounds goes on after that job.
 Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
 With the switch `coordinator_review_carry` on, a run the hub carried over to the head - its own diff proved unchanged against the head of a clean review - needs no review job ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
 While the review records decide, only the record of [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) carries a review (ADR-1468, amended on 2026-12-31).
@@ -188,7 +191,7 @@ The session does not decide the next step; it ends its turn after each job.
   (David May, 21.12.2026).
   - **Credential.**
     The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
-    The merge executor itself sends only the merge ([E-93](../KONZEPT.md#e-93) point 7); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
+    The merge executor itself sends only the merge and, before it, the merge of the base into the checked head ([E-93](../KONZEPT.md#e-93) point 7, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
     Like the merge writer it writes only for the task's organization and only in its scope ([ADR-1778](1778-github-access-is-the-organizations-decision.md)), the scope the merge executor reads and refreshes, so it reads nothing at GitHub itself ([E-93](../KONZEPT.md#e-93)).
     Outside that scope a write is refused `not_found`; while it is not known, the hub makes none of these writes and the jobs stay as section 5 describes them.
   - **What it writes.**
@@ -203,6 +206,7 @@ The session does not decide the next step; it ends its turn after each job.
     A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
   - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
     Until it is merged, the closing job keeps the session's Ready step of section 5.
+    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711, while the hub leads and its closing record alone counts, the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
   - **Review comments.**
     The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
     so the review comment the hub posts is the A38 record of a run without any defect, built from facts.
@@ -538,14 +542,14 @@ Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed t
 - **An interrupted job changed its kind on recovery** (test (c): 41 minutes, and `fix_checks` instead of the interrupted step).
   When the session of a delivered job ended (`store.gone`) before the job was answered, the same job is offered again to the next session as a new order of the same kind, at most `REOFFERS` times (`machine._interrupted`); the driver's next sweep finds it.
   A `review_1` job offered again names no light checks: they were dispatched on the head with the first job (ADR-1478, `State.lit`).
-- **A defect fixed only in the pull request's text left the head unchanged**, so no review of a new head followed: the review and fix texts now tell the session to give the same subagent the run once more.
+- **A defect fixed only in the pull request's text left the head unchanged**, so no review of a new head followed: the review and fix texts now tell the session to give the same subagent the run once more, or a new one when the hub ended it after its verdict (ADR-4700 point 5).
 - **`fix_checks` for a check that is red on the base too**: the job text compares with the base branch's checks first, waits once for a red base, and merges a green base before it fixes what remains.
 - No new refusal or gate; the switch `coordinator_default` is unchanged.
 
 ## Addendum 2026-12-24: The hub leads every pull request
 
 The owner's order of 2026-12-24: the hub itself leads every pull request from publishing to merge, and no person and no orchestrator asks for a step.
-The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, nobody started the checks, and the pull request stood still for hours.
+The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, its light checks had not been started, and the pull request stood still for hours.
 The machine of this ADR is extended; there is no second one.
 Everything below holds only where the hub leads: since 2026-12-28 for the tasks and pull requests of a workgroup whose setting `hub_leads` is on (addendum "Whether the hub leads is a setting of the workgroup"), before that while the switch `hub_leads_pulls` was on; off, every decision is the one of the sections above.
 
@@ -661,6 +665,11 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   The hub starts no light checks for the head of a fork or for a draft a person holds until a newer Review 1 of the head ends the hold, so none is late there (`store.light_absent`).
   `LATE_AFTER` is the delivery bound of 15 minutes (`DELIVERY_BOUND`): every wait the machine takes on purpose before a start (`MERGE_WAIT`, `LIGHT_WAIT`, `CARRY_WAIT`) ends by then, so a longer one is a defect and never a plan.
   The hub logs it as an error, writes one audit row `task.mode_driver` with the reason `review_late` or `light_late`, names the cause in the merge conditions of the pull request (`driver_late_<cause>`) and lists the pull request on the task's attention with the same cause (`pull_late_<cause>`).
+  Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
+  It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
+  The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
+  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once, although the mode of the task stays on.
+  One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
 - **Review 2 and the light checks.**
@@ -791,7 +800,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   Each reader reads the setting of the workgroup of the task or the pull request it decides:
   - the coordinator's step, which reads it once per decision with the mode's row (`agent_hub.coordinator.store.STEP_ROW`), in the sweep (`coordinator.sweep`) and in the step an event asks for (`coordinator.step`, ADR-3487 point 5);
   - its enrolment (`coordinator.enrol`), which takes only tasks of a workgroup whose setting is on and reads nothing more while no workgroup has it on;
-  - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
+  - the flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) for the second start of a light run that only its time limit or, since #4696, a proven failure of a runner or of GitHub ended, by the workgroup of the pull request's responsible task; a pull request without a responsible task counts as not led;
   - auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)), which leaves a conflict to the coordinator where the setting of the workgroup of the pull request's responsible task is on (`coordinator.store.leading`); a pull request without a responsible task gets no such check, so auto-fix orders it as before.
     A conflict the coordinator ordered on this very head while the setting was on stays the coordinator's after the setting goes off (`State.conflict_given`, a conflict job with `leads`, `machine.conflict_ordered_led`), so it is never ordered a second time.
     Every new conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led, is auto-fix's, as before.
@@ -822,7 +831,13 @@ This amends the addendum "The hub leads every pull request": what it says for th
   The waits of the whole hub for the budget of GitHub count every identity and organization, so only a platform admin sees them.
   They are never stored with the figures, which every reader of the workgroup gets and the export of its organization holds; each answer to an admin reads them anew.
 - **Errors and what is allowed stand apart.**
-  A job or review that came again on purpose is `repeated` and not `doubled`; a merge a rule of the repository allows before a review is `permitted` and not `skipped`.
+  A job, review or start of checks that came again on purpose is `repeated` and not `doubled`; a merge a rule of the repository allows before a review is `permitted` and not `skipped`.
+- **A merge is judged by what stood when it was merged.**
+  `hub.core_check` keeps one row per name, so a run after the merge hides the one that counted; the figures then read the mirror of GitHub, which keeps every run under its own ID.
+  The history of the rows (`hub.row_history`) has no index by row, so a read there would pass every later change of every check of the hub.
+  Where neither holds how a check stood, the merge is `not_stored` and never guessed.
+- **The audit row names the cause of a job.**
+  A job `fix_checks` or `write_back` can come again on one head for another cause, which is no double; `task.mode_driver` therefore names it as a code (`cause`), with a digest for refused rows and never a name.
 - **The command asks again until its answer is there, and that is no path of an event** (rule [E-105](../KONZEPT.md#e-105)).
   - The rule is about news: whatever alters what a user sees has to appear in the open app within a second, without a timer on the way.
   - Here nothing happened that a user waits to be told: a caller asks a question about the past, and the command waits for the answer to exactly that question.
@@ -842,36 +857,65 @@ This amends the addendum "The hub leads every pull request": what it says for th
 - **Isolation.**
   The mode's row is still held once per decision, and the state is written once.
   Within it every part that belongs to one pull request runs in a savepoint (`agent_hub.coordinator.failing.Failures.each`).
-  These parts are its facts and its decision, the hand-backs, the end of a kept one, whether the turn of its delivered job began, its closing record and the start of a session for its job.
+  These parts are its facts and its decision, what is read for its hand-back alone, the end of a kept one, whether the turn of its delivered job began, its closing record and the start of a session for its job.
   The pull requests share one savepoint for each part first, and only where one raises does each run again in its own; the log names the error of the shared run too.
+  What all hand-backs of the task share, for example which places they have, is one part of its own: when it fails, all of them wait for the next pass.
 - **What it costs.**
   A pass without a failure costs two statements for each part that has something to do, however many pull requests the task has: two parts always, the turns once a job was delivered, the others only when they apply.
   The start of a session is tried for one job after the other, so each job that waits for its delivery costs two statements more.
+  While the hub leads, the search for the reviews to end is one part more, and their end another where there are any.
 - **What a failing one keeps.**
   It keeps its state exactly as it is stored and gets no new job; the others go on.
   Its job still counts for a new `hand_back`, which waits while that job is undelivered or its turn may still run, and also while the state or the turn cannot be read.
   A job whose start of a session fails stays ordered, and the next pass tries the start again.
-  That failure ends the starts of the pass, because the start for another job of the task would mostly fail for the same reason; the next pass begins with the job whose start failed least often.
+  That failure ends the starts of the pass, because the start for another job of the task would mostly fail for the same reason; the next pass begins with the job whose start failed least often, and of several that failed equally often with the one tried longest ago (`tried_at`).
+  So a start that works again gets its turn, also when the count of every job stands at three.
   A closing job whose record cannot be written is not kept, because the job names the record.
+  While the hub leads, it also keeps its turn for the heavy runs of the task (ADR-3486), for at most six hours after the order of that job, so no second pull request gets one beside it.
+- **What belongs to no pull request.**
+  The end of the reviews that gave their verdict (ADR-4700) is a part of its own: its failure is counted by itself, undoes nothing else and is audited, but shown on no pull request.
+  Whether the turn of the main session hangs is read for all pull requests, so a failure of that read is one of the whole decision.
 - **The way back for a state the machine cannot read.**
-  Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after its first failure (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
+  Such a state does not recover by itself, so it stays as it is stored only for 15 minutes after the first pass that could not read it (`failing.UNREAD_WAIT`), in which a repaired hub finds it whole.
+  Failures of another kind before that pass, for example statements that ran into their time limit, use up nothing of this wait.
   Then an open pull request goes on without it (`machine.rebuilt`) as if the job of the next missing review had just been delivered, because that review may be running.
   A result the hub holds moves it on at once, and a review is started again only once the run has ended or its longest wait passed, so no review is ordered twice.
-  What reads by itself stays: the rounds, and for the same head its carried reviews, its scope and its closing step.
+  After a clean Review 1 that review is Review 2, also while a light check runs again, when the unreadable state names a Review 2 of the head or a review of the pull request runs that started after the result of Review 1.
+  Without either sign Review 2 waits for the light checks as always.
+  A head without a change is observed again (`observe`) and gets no review.
+  So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
+  What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and the time it waited for a red base.
+  A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
+  Where the hub posts the closing comment itself, the job comes again only with the kept write of that comment for the head; where that write does not read or is missing, the job stays lost, because a second comment could follow.
+  A closing comment the hub recorded stays the hub's also while it cannot write, so the session is not told to post it as well.
+  What belongs to the head stays only where the state names the same repository, number and head, because two pull requests may have one head.
+  A state without a readable repository or number passes on neither its reviews nor its scope nor its writes.
+  It may still be of this pull request, so a review of its head counts as one that may be running, and none is ordered twice.
+  A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
+  A job `write_back` no session got comes again as well: its write counts as not given back yet.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
-  A hand-back is given once more, because nothing else continues that pull request.
+  A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
   Known limit: a session may get a job to fix the head or its conflict a second time.
+- **A malformed key.**
+  A state kept in `others` under a key that names no pull request (`store.pull_of`) costs that entry alone.
+  It is counted and shown like a state that cannot be read, stays as it is stored for the same 15 minutes, and is dropped then.
+  Its pull request, if it is still open, is decided as one the hub sees for the first time.
 - **Counting and showing.**
-  The driver state keeps under `failed` the failures in a row per pull request, with the class of the error and since when, never the error's text, which may hold data.
+  The driver state keeps under `failed` the failures in a row per pull request, with the class of the error, since when, and for a state that cannot be read since when that is so (`unreadable_since`), never the error's text, which may hold data.
   From the third on, the next step of the pull request is `step_failed` with that class, and one audit row `task.mode_driver` with that reason is written.
   The count stops at three, so a failure that stays writes nothing more, and the first decision that works removes the entry.
+  The one exception is the start of a session while several jobs of the task wait for one: each failed try writes its time, at most one write per pass.
+  Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` (addendum "A review needs no fresh read") also reads these entries as the cause `step_failed`, because the kept state of a failing pull request does not show the failure.
+  Each entry that reached three counts once, also the one of the whole task; a pull request that has another cause as well counts for each.
 - **The whole decision.**
   A failure of what all pull requests of the task share is rolled back, counted in a transaction of its own (`store.failed`) and shown on every pull request the hub leads for the task.
   This holds in both jobs that take the step, `coordinator.sweep` and `coordinator.step` (ADR-3487 point 5).
   An outage of the database is no failure of a task: it is logged and counted on none.
 - **Other readers of the states.**
   The list of the jobs, the report of a delivery, the next steps of the open pull requests, the carry-over and the scope of a review leave out a state they cannot read and go on with the others.
-  A report of a delivery that names no readable job is answered `503`, so the device sends it again.
+  When the judgement of a carry-over or the scope of a review cannot be kept for one task, the reader's pass logs it with the task's ID and goes on with the next task (`failing.apart`); an outage of the database ends the pass.
+  A report of a delivery that names the job of an unreadable state is answered `503`, so the device sends it again.
+  What it says of the other jobs is kept at once: such a job would otherwise stay listed, now without the unreadable one, and be handed over a second time as another prompt.
 - **Limits.**
   Several statements of one pass that each run into their time limit add up; no limit of the whole pass is set, because the pass of the next task starts after it in any case.
 - The contract change is in contracts/changes/ADR-1417.md.
@@ -885,7 +929,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
 
 One line each, for separate tasks after the comparison with established systems:
 
-- Done on 2026-12-21 (section 6): the hub writes the label `ci`, the closing comment and the review comments itself; Ready follows with #1939.
+- Done on 2026-12-21 (section 6): the hub writes the label `ci`, the closing comment and the review comments itself; Ready followed with #1939 on 2026-12-23.
 - The hub keeps whether a repository's guard owns Ready (`lifecycle.auto_ready`) as a fact, so the closing job names the Ready step only where it applies.
 - The hub starts the review subagents itself instead of the session.
 - Review 1 and Review 2 in parallel where the rules allow it.
@@ -906,5 +950,5 @@ One line each, for separate tasks after the comparison with established systems:
 - **The driver of ADR-840 on the device**: refused by E-76 and E-88.
 - **A new table for the machine's state**: `hub.task_mode.driver_state` exists for exactly this, with its history; a table of its own would add a migration and nothing else.
 - **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; the hub writes with DFX Agent's one App through its shared credential provider (D-1 for merges, settled on 2026-12-19, extended to the process writes on 2026-12-21, section 6).
-- **The merge executor's writer makes the process writes too** (2026-12-21): refused, because the merge executor sends only the approved merge of the checked head ([E-93](../KONZEPT.md#e-93) point 7); the coordination executor writes them on the same credential path.
+- **The merge executor's writer makes the process writes too** (2026-12-21): refused, because the merge executor sends only the approved merge of the checked head and the merge of the base into it ([E-93](../KONZEPT.md#e-93) point 7); the coordination executor writes them on the same credential path.
 - **The hub posts the reviewer's own text** (2026-12-21): refused, because the text reaches the hub only in the sealed parameters of the reviewer's operations and the hub keeps no text (E-67); the hub posts the record of a clean run from its facts instead (section 6).

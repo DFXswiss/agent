@@ -94,7 +94,7 @@ _OF_PULL = (
     "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
     " ORDER BY created_at DESC, id DESC LIMIT %s"
 )
-_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable"
+_HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable, l.maximum"
 _DEVELOP = (
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
     " AND l.gone_at IS NULL"
@@ -141,12 +141,29 @@ class Run:
     conflict: bool = False
 
 
+def _limit(row: lists.Row) -> float:
+    """The maximum in ms the row is judged by (`rules.limit`, whose default is `list_entries.DEFAULT_MAX_MS`)."""
+    return rules.limit(row)
+
+
+def _over(row: lists.Row | None) -> float | None:
+    """The duration of the row when it is over its maximum, else None."""
+    if row is None or row.duration is None:
+        return None
+    return row.duration if row.duration > _limit(row) else None
+
+
+def _good(row: lists.Row | None) -> bool:
+    """`rules.good`, the one judgement `rows.carry` uses as well."""
+    return rules.good(row)
+
+
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
     """The row of develop's list from the columns `_HELD`, None when the hub has none."""
-    state, at, duration, result, until, unreadable = held
+    state, at, duration, result, until, unreadable, limit = held
     if state is None:
         return None
-    return lists.Row(entry, state, at, duration, None, result, until, unreadable)
+    return lists.Row(entry, state, at, duration, None, result, until, unreadable, limit)
 
 
 def _before(row: lists.Row, now: lists.Row | None) -> bool:
@@ -187,8 +204,8 @@ def _set_meanwhile(before: lists.Row, after: lists.Row, develop: lists.Row) -> b
 
 
 def _faster(verdict: str | None, milliseconds: float | None, value: float) -> bool:
-    """Whether the VM was not slower than `value`, a duration over the bound: by the duration it reported, and only by
-    its verdict when it reported none."""
+    """Whether the VM was not slower than `value`, a duration over the maximum of its row: by the duration it reported,
+    and only by its verdict when it reported none."""
     return verdict == "pass" if milliseconds is None else milliseconds <= value
 
 
@@ -203,16 +220,16 @@ def returned(
     does before it enters a result the VM measured faster. Nobody measured a row whose line in the file holds no run, or
     whose row in develop's list with its entries (`develop`) holds none: the line of a row that left the list and came
     back may still have its run from before (ADR-3245 point 3). The hub reads no values of production here and knows the
-    line by what no result of the run can be: a duration over the bound from before the run began (`begun`), with a VM
+    line by what no result of the run can be: a duration over its maximum from before the run began (`begun`), with a VM
     that was not slower. Such a line only makes a row worse than its VM found it, so it hides nothing."""
     if change.list != lists.TIMES:
         return False
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
-    if before is None or after is None or after.at is None or after.duration is None:
+    if before is None or after is None or after.at is None or (value := _over(after)) is None:
         return False
     if lists.NEVER not in (before.state, None if develop is None else develop.state):
         return False
-    return after.duration > rules.BOUND_MS and after.at < begun and _faster(verdict, milliseconds, after.duration)
+    return after.at < begun and _faster(verdict, milliseconds, value)
 
 
 def _fixed(name: str, line: str) -> tuple[str, ...] | None:
@@ -290,8 +307,8 @@ def facts(
             continue
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
-            value = holds.duration if holds is not None and name == lists.TIMES else None
-            if entered and value is not None and value > rules.BOUND_MS and _faster(verdict, milliseconds, value):
+            value = _over(holds) if name == lists.TIMES else None
+            if entered and value is not None and _faster(verdict, milliseconds, value):
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names

@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the overview page of a GitHub owner (ADR-2895): `GET /v1/orgs/{org}/github/{owner}` and
 `GET /v1/orgs/{org}/github/{owner}/entries` with each kind of filter, at its first page and one from the end, within
-100 ms, each single request by the hub's own clock and not rounded (ADR-1191 section 2, `agent_hub.http.timing`), and
-each statement. The client's times are printed beside them, by the filter.
+the maximum, each single request by the hub's own clock and not rounded (ADR-1191 section 2, `agent_hub.http.timing`),
+and each statement. The client's times are printed beside them, by the filter.
 
 The volume, seeded as marked fixture setup: `REPOS` repositories of the owner with both lists on both branches (`ROWS`
 rows each, 4,800 of one branch together, where production holds about 1,350, and as many rows that are gone), an
@@ -116,7 +116,7 @@ def volume(desk: Desk) -> Seed:
 
 
 @pytest.mark.timing
-def test_the_page_and_its_lists_answer_within_100_ms_at_volume(
+def test_the_page_and_its_lists_answer_within_the_maximum_at_volume(
     desk: Desk, volume: Seed, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, *TABLES)  # the seed's checkpoints and autovacuum before the timed calls

@@ -20,9 +20,10 @@ organization that is not private the person who created it, while that person is
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person
-  confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time of
-  the present pull request (`AUTHOR`): the author of an older pull request of the same number, from before the
-  repository was replaced under the same name, says nothing (ADR-695, addendum of 2026-12-31). So a pull request the
+  confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time and
+  author's login of the present pull request (`AUTHOR`): the author of an older pull request of the same number, from
+  before the repository was replaced under the same name, says nothing (ADR-695, addendum of 2026-12-31). So a pull
+  request the
   owner opened from their own account on github.com, without a task, is theirs while a recorded push of their task
   published its present head (below).
 - **Written by somebody else**: in both ways no row of a writing role (`WRITES`: created, adopted, pushed, rebased,
@@ -35,8 +36,9 @@ organization that is not private the person who created it, while that person is
   reachable from the head and not in the default branch was made by a task of such a person: the recorded push of the
   head names its boundary commits (`hub.core_head_write`, `agent_hub.automerge.heads`), each of them is itself such a
   proven head (`hub.core_head_chain`), and no task of anybody else wrote to the branch since `RESOLVE_WINDOW` before it
-  was opened. The absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever
-  it sits, whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
+  was opened. The hub records its own merge of the base itself, once it proved it (`agent_hub.automerge.takenin`). The
+  absence of a record of somebody else proves nothing; a commit of anybody else stops the proof wherever it sits,
+  whatever the branch's heads were in between. The merge is written for exactly the head decided (`sha` of
   GitHub's merge), so a head that moves meanwhile is never merged under the proof of the one before.
 - **Outside the core repositories** it never holds (`OUTSIDE`): the hub keeps no record of the heads a branch had there,
   so it cannot prove that nobody else committed below the present head.
@@ -95,7 +97,7 @@ _TASK: LiteralString = (
 AUTHOR: LiteralString = (
     "EXISTS (SELECT 1 FROM hub.core_pull ac JOIN hub.core_repo rr ON rr.id = ac.repo_id JOIN hub.gh_pull g"
     " ON g.repository_id = rr.github_id AND g.number = ac.number AND g.owner = lower(split_part(rr.full_name, '/', 1))"
-    " AND g.created_at = ac.created_at"
+    " AND g.created_at = ac.created_at AND lower(g.author_login) = lower(ac.author)"
     " JOIN hub.github_account a ON a.account_id = g.author_id AND a.confirmed_at IS NOT NULL"
     " JOIN hub.org_merge_owner mo ON mo.org_id = p.org_id AND mo.person_id = a.user_id"
     " JOIN hub.org_member om ON om.org_id = mo.org_id AND om.principal_id = mo.person_id"
@@ -109,12 +111,16 @@ caller's narrower projection of the row serves, the repository by its key, the m
 `(repository_id, number, owner)`, the accounts by `github_account_number`, the setting and the membership by their keys.
 
 The mirror's row is the present pull request only when GitHub's creation time in it is the reader's
-(`hub.core_pull.created_at`), as `admins.creation_counts` asks it: after the repository was replaced under the same
-name a delivery moves the reader's row at once, `hub.core_repo.github_id` only at the next read of the repository, so
-until then the mirror's row under the old GitHub ID is the old pull request, whose author says nothing about the new
-one. Without such a row the author is unknown and gives no exemption until the next read. Of the gaps ADR-695 names
-(addendum of 2026-12-31) one concerns the author: an old pull request GitHub created in the same second as the present
-one passes the comparison while the repository's GitHub ID is stale.
+(`hub.core_pull.created_at`), as `admins.creation_counts` asks it, and when it names the reader's author
+(`hub.core_pull.author`, case-insensitively; both keep a GitHub App's login with its suffix `[bot]`, as the webhook
+payloads carry it and `graphql._login` adds it). After the repository was replaced under the same name a delivery
+moves the reader's row at once, `hub.core_repo.github_id` only at the next successful read of the repository, so until
+then the mirror's row under the old GitHub ID is the old pull request, whose author says nothing about the new one; an
+old pull request GitHub created in the same second as the present one passes the comparison of the times, and the
+comparison of the logins refuses it unless the same account opened both (follow-up of #4777, to-do 208). The mirror
+holds only what its projection of a delivery wrote (`agent_hub.ghmirror.projector`): a read of the repository moves
+its GitHub ID but writes no mirror row, so without a projected delivery of the present pull request the author is
+unknown and gives no exemption, however often the repository is read.
 
 The guard of open pull requests reads it as well, for whose pull requests its limit holds
 (`agent_hub.openpulls.store`, "Own pull requests")."""
@@ -247,14 +253,24 @@ _LIVE_OUTSIDE: LiteralString = (
 """The same of a pull request outside the core repositories (`OUTSIDE`), by `pull_record_pull_key`."""
 
 
-def holds(connection: Connection, *, org: UUID, repo: str, number: int, now: datetime, outside: bool = False) -> bool:
+def holds(
+    connection: Connection,
+    *,
+    org: UUID,
+    repo: str,
+    number: int,
+    now: datetime,
+    marked: list[UUID],
+    outside: bool = False,
+) -> bool:
     """Whether the pull request is such a person's at this statement (`CORE`, `OUTSIDE` outside the core repositories):
     the merge executor asks it right before it writes a merge whose assessment lifted the exemption, and at every look
     at such a merge in GitHub's merge queue (`agent_hub.merging.executor`); a pull request the hub does not keep is
     nobody's. First, in the same transaction and at the hub's time `now`, the sign of every newest kept read of the
     default branch older than `heads.MAX_AGE_S` (`heads.expire`), so the executor sees that age itself, whether the
-    reader runs or not (Review 2 of #4457, point 5)."""
-    heads.expire(connection, now)
+    reader runs or not (Review 2 of #4457, point 5); the repositories it marked go into `marked`, whose stored answers
+    the caller asks for after its commit (`asked.after_commit`)."""
+    marked.extend(heads.expire(connection, now))
     statement = _LIVE_OUTSIDE if outside else _LIVE
     found = connection.execute(statement, {"org": org, "repo": repo, "number": number}).fetchone()
     return found is not None and found[0] is True

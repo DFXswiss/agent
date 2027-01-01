@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.rest.json",
+  "title": "audit detail session.rest",
+  "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it. Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
+  "type": "object",
+  "properties": {
+    "workspace": {
+      "type": "string",
+      "enum": [
+        "git",
+        "git_unsaved",
+        "unknown"
+      ]
+    },
+    "terminal": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "workspace",
+    "terminal"
+  ],
+  "additionalProperties": false
+}

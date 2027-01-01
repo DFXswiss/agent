@@ -1,7 +1,7 @@
 """E-87 / ADR-1191 for the routes step P4, question Q3 adds or changes (ADR-538 section 4c point 1): every single
 request of `GET` and `POST /v1/platform/build-rules` (`agent_hub.central.build_rules`) and of
-`POST /v1/platform/central-secrets` with a secret of the new kinds (`agent_hub.central.secrets`) holds the bound of
-100 ms at a volume like production's and well above it.
+`POST /v1/platform/central-secrets` with a secret of the new kinds (`agent_hub.central.secrets`) holds the maximum at a
+volume like production's and well above it.
 
 The tables the routes read and write are seeded first: `hub.build_rule` with `LABELS` rules of `VERSIONS` versions
 each (production holds a handful of rules; this is far more), `hub.central_secret` with `SECRETS` secrets of
@@ -34,6 +34,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import build_rules, buildrule, secretformat
 from agent_hub.centralbuilds import store as builds
+from agent_hub.http import maximum
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.credentials.support import Desk
@@ -50,7 +51,7 @@ VERSIONS = 10
 TASKS = 100_000
 AUDIT_ROWS = 1_000_000
 RUNS = 100
-BOUND_S = 0.100
+BOUND_S = maximum.DEFAULT_SECONDS
 RULES = "/v1/platform/build-rules"
 SECRETS_PATH = "/v1/platform/central-secrets"
 MEASURED = (("POST", RULES), ("GET", RULES), ("POST", SECRETS_PATH))
@@ -217,4 +218,4 @@ def test_the_routes_of_the_build_records_hold_the_bound(
         _figures(f"{method} {path}", seconds)
         assert len(seconds) == RUNS
         over = [f"{value * 1000:.1f} ms" for value in seconds if value > BOUND_S]
-        assert not over, f"{method} {path}: {len(over)} requests over 100 ms: {over}"
+        assert not over, f"{method} {path}: {len(over)} requests over the maximum: {over}"

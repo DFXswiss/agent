@@ -83,7 +83,16 @@ BY_RECORD = {
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
     "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
-    "blocked/model_refused": "failed",  # ADR-4581: the model provider refused the request and nothing continues it
+    "blocked/model_retry": "paused",  # ADR-4686: it stands still until the platform continues its turn
+    "needs_decision/model_refused": "question",  # ADR-4686: nothing continues it by itself, a person has the next step
+    "blocked/ended_early": "failed",  # ADR-4681: the last turn stopped early and nothing continued it
+    # ADR-4681: the hub cannot prove the end of the work, or that a close loses nothing: no result and no failure
+    "blocked/end_unchecked": "unknown",
+    "blocked/result_unread": "unknown",
+    "blocked/pull_missing": "unknown",
+    "blocked/terminal_open": "unknown",
+    "blocked/files_unsaved": "unknown",
+    "blocked/files_unknown": "unknown",
     "blocked/pulls_unheard": "unknown",  # ADR-1517 section 10: a silent device, so nobody knows that the agent failed
     "blocked/wake_undelivered": "failed",  # ADR-4685: a step ended, but the hub could not wake the agent for it
     "blocked/wake_pending": "paused",  # KONZEPT E-106: a step ended, the agent is being woken - no work and no end
@@ -94,7 +103,6 @@ BY_RECORD = {
     "working/operation": "working",
     "working/subagents": "working",
     "working/github_wait": "working",
-    "working/model_retry": "paused",  # P1 of 2026-12-22: it stands still until the platform continues its turn
     "done/idle": "result",
     "done/closed": "closed",
     "done/unstarted": "none",
@@ -105,6 +113,8 @@ BY_RECORD = {
     "done/pull_late_carry_pending": "pull",
     "done/pull_late_light_missing": "pull",
     "done/pull_late_review2_unread": "pull",
+    "done/pull_many_rounds": "pull",
+    "done/pull_job_again": "pull",
     "done/pull_draft": "pull",
     "done/pull_conflict": "pull",
     "done/pull_checks_red": "pull",

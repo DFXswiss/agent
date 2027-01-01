@@ -30,13 +30,14 @@ import psycopg
 import pytest
 
 from agent_hub.automerge import heads, hubdecide, hubfacts, store, unlinked
+from agent_hub.coordinator import noted
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import handoff, told
 from agent_hub.pulls.queue import DirtyQueue, Key
-from tests.platform.hub.automerge.support import NUMBER, creation
+from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import (
     HEAD,
     NEW_HEAD,
@@ -70,7 +71,7 @@ from tests.platform.hub.automerge.test_selfmerge import AGENT
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import item, watched
-from tests.platform.hub.merging.support import freeze_path, manage
+from tests.platform.hub.merging.support import ask, freeze_path, grant, manage
 
 
 @pytest.fixture(autouse=True)
@@ -674,13 +675,20 @@ def test_a_refusal_and_the_next_order_of_the_hub_keep_the_notice_for_the_next_re
     assert untold(checkpoints) is None
 
 
-def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(checkpoints: Checkpoints) -> None:
+def test_a_stop_the_hub_takes_reaches_the_session_once_and_orders_nothing(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The third refusal of one head stops the link in the hub's own pass: the notice `stopped` reaches the session
-    with the next report once, and no later pass orders anything for the stopped link (ADR-695 section 7)."""
+    with the next report once, and no later pass orders anything for the stopped link (ADR-695 section 7). The
+    coordinator's step of the pull request is due at once (`noted`; red before: it waited for a sweep)."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
     ident = handed(checkpoints)
     checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET refusals = 2 WHERE tag = %s", TAG)
     end(checkpoints, ident, "refused", "github_refused")
+    assert notes.take()[0] == []  # an order is no end
     assert hub_pass(checkpoints) == 0
+    assert notes.take()[0] == [(repo_of(checkpoints), NUMBER)]
     assert state_of(checkpoints)[:2] == ("stopped", "stopped")
     assert untold(checkpoints)["event"] == "stopped"
     assert assignment(checkpoints) is not None  # assigned for the notice alone
@@ -886,6 +894,34 @@ def test_a_request_a_person_cancelled_is_not_ordered_again_by_the_hub(checkpoint
         hubdecide.WAITING.clear()
         assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 1
+
+
+@pytest.mark.parametrize(("state", "reason"), [("refused", "grant_revoked"), ("cancelled", "cancelled")])
+def test_a_link_whose_request_gave_way_is_ordered_again_once_the_persons_request_ended(
+    checkpoints: Checkpoints, state: str, reason: str
+) -> None:
+    """ADR-1660 section 4: a person's request takes the place of the hub's, then ends without the merge (its grant
+    ended, or the person cancelled it) on unchanged facts. While it lives the hub orders nothing beside it; afterwards
+    the next pass orders the head again, exactly once, and no round counts as a refusal, however many follow (red
+    before: the first one refused the head's facts for good)."""
+    handed(checkpoints)
+    writer = checkpoints.scene.writer
+    assert grant(checkpoints, writer.id)[0] == 200
+    for done in range(1, store.MAX_REFUSALS + 2):
+        status, body = ask(checkpoints, writer, NUMBER, head_sha=sha_of(HEAD))
+        assert status == 200, body
+        for _ in range(2):
+            hubdecide.WAITING.clear()
+            assert hub_pass(checkpoints) == 0
+            assert state_of(checkpoints)[:3] == ("waiting", "outdated", False)
+        assert requests(checkpoints) == 2 * done
+        end(checkpoints, body["id"], state, reason)
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 1
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        assert requests(checkpoints) == 2 * done + 1
+        assert refusals_of(checkpoints) == ("merging", 0)
 
 
 def refused_by_the_queue(checkpoints: Checkpoints) -> None:
@@ -1487,7 +1523,7 @@ def sweeps_until(monkeypatch: pytest.MonkeyPatch, reads: _Reads, before: Any) ->
 
     monkeypatch.setattr("agent_hub.db.pool.transaction", transaction)
     monkeypatch.setattr(policy, "hands_over", lambda: True)  # the module `hubdecide` imports as `merging_policy`
-    monkeypatch.setattr(heads, "expire", lambda *_args: None)  # the pass's own sign of age reads no `_Reads`
+    monkeypatch.setattr(heads, "expire", lambda *_args: [])  # the pass's own sign of age reads no `_Reads`
     monkeypatch.setattr(hubdecide, "_scan", lambda *_args, **_kwargs: {})
     monkeypatch.setattr(hubdecide, "_asked_live", lambda *_args: None)
     monkeypatch.setattr(hubdecide, "_unlinked", lambda *_args: ([], []))

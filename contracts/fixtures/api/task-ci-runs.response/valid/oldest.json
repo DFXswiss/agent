@@ -10,6 +10,8 @@
       "events_next_before": 17
     }
   ],
-  "next_before": "eyJhdCI6MCwiaWQiOiIwMTIzNDU2Nzg5YWJjZGVmfDAxOTMwMDQ0LTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDA0NCJ9",
-  "total": 12
+  "next_before": "eyJhdCI6MCwiaWQiOiJiZGZhZTE4YTQ1ZTFhYmM0fDAxOTMwMDQ0LTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDA0NCJ9",
+  "total": 12,
+  "waiting": [],
+  "waiting_next_before": null
 }

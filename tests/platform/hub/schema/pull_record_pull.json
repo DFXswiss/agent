@@ -38,7 +38,14 @@
     ["registered_at", "timestamp with time zone"],
     ["noted_by", "uuid"],
     ["head_observed", "text"],
-    ["head_observed_at", "timestamp with time zone"]
+    ["head_observed_at", "timestamp with time zone"],
+    ["hold", "text"],
+    ["hold_at", "timestamp with time zone"],
+    ["hold_by", "text"],
+    ["merge_by", "text"],
+    ["refused_by", "text"],
+    ["hold_moved_at", "timestamp with time zone"],
+    ["by_person", "boolean"]
   ],
   "unique": [
     "org_id, repo, number"
@@ -55,11 +62,15 @@
     "(updated_at, id) WHERE (ready_outcome = ANY (ARRAY['claimed'::text, 'reverting'::text]))",
     "(updated_at, id) WHERE (light_outcome = 'claimed'::text)",
     "(org_id, head_at)",
-    "(org_id, GREATEST(head_at, head_moved_at))"
+    "(org_id, GREATEST(head_at, head_moved_at))",
+    "(hold_moved_at) WHERE (hold_moved_at IS NOT NULL)",
+    "(org_id, id) WHERE ((state = 'open'::text) AND (merge_failure = 'held:opt_out'::text))",
+    "(org_id, id) WHERE ((hold IS NOT NULL) AND ((merge_by = 'hub'::text) OR (refused_by = 'hub'::text)))"
   ],
   "defaults": [
     ["open_blockers", "0"],
-    ["todos_left", "0"]
+    ["todos_left", "0"],
+    ["by_person", "false"]
   ],
   "plaintext_allowed": [
     "repo"
@@ -68,7 +79,8 @@
   "triggers": [
     ["pull_record_pull_left", "O", ["row", "before", "update"], "pull_record_pull_left"],
     ["pull_record_pull_observed", "O", ["row", "before", "update"], "pull_record_pull_observed"],
-    ["pull_record_pull_registered", "O", ["row", "before", "update"], "pull_record_pull_registered"]
+    ["pull_record_pull_registered", "O", ["row", "before", "update"], "pull_record_pull_registered"],
+    ["pull_record_pull_shown", "O", ["row", "before", "insert", "update"], "pull_record_pull_shown"]
   ],
   "notes": {
     "columns": [
@@ -87,7 +99,12 @@
       "read that moved it and the operation of the newest registration (head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by),",
       "the newest of those times the row lost with a head it left, which only orders the reads (left_read_at),",
       "the time of the newest registration while a session's read alone names the head (registered_at),",
-      "the head and time of the hub's newest read that showed one, kept when a later read empties facts (head_observed, head_observed_at), migration 20261229161742_pull_record_pull_head_read"
+      "the head and time of the hub's newest read that showed one, kept when a later read empties facts (head_observed, head_observed_at), migration 20261229161742_pull_record_pull_head_read;",
+      "why the hub does not merge it as the page shows it, since when and who can (hold, hold_at, hold_by), which the",
+      "trigger pull_record_pull_shown derives, who can merge the held build and after a refused write (merge_by,",
+      "refused_by) and the start of the transaction that changed the hold last (hold_moved_at), migration",
+      "20261231183000_pull_record_pull_hold; whether its links or its persons leave the merge to a person, written again",
+      "whenever one of them changes (by_person), migration 20270101014500_pull_record_pull_by_person"
     ],
     "indexes": [
       "the rows the reader pass reads, of one organization: not merged whose time named by the last read has come",
@@ -101,7 +118,13 @@
       "20261224160514_pull_record_pull_merge_built) and the rows with a build the job records.outside_merge",
       "may ask the merge executor for (pull_record_pull_merge_ready), both 20261224121328_pull_record_pull_merge;",
       "the Readies and the starts a stopped hub left claimed, which the jobs settle",
-      "(pull_record_pull_ready_claimed, pull_record_pull_light_claimed, 20261224133446_pull_record_pull_recheck)"
+      "(pull_record_pull_ready_claimed, pull_record_pull_light_claimed, 20261224133446_pull_record_pull_recheck);",
+      "the rows a transaction gave another hold, which its writer announces (pull_record_pull_hold_moved,",
+      "20261231183000_pull_record_pull_hold);",
+      "the open rows held for a link set off, whose holds a person's setting and the job end",
+      "(pull_record_pull_opt_out, 20270101005000_pull_record_pull_opt_out);",
+      "the rows with a shown hold after which the hub may merge, whose by_person a setting, a role and the job write again",
+      "(pull_record_pull_hub_merges, 20270101014500_pull_record_pull_by_person)"
     ],
     "plaintext_allowed": [
       "the repository as owner/name in lower case, in the clear by the owner's order of 2026-12-23: the last step of the",

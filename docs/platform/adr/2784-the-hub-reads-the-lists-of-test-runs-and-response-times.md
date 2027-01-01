@@ -42,7 +42,8 @@ Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a 
    A file, refused or taken over, is read again once it changes, or once a hub runs that reads by other rules: what the hub keeps of a read file is its ID together with `READER`, the mark of these rules (`mark`).
    So every list is read once more after a release that changes them, also after a rollback and the way forward again, where a migration would not run a second time; until then it is shown as waiting, never as current.
    `READER` is the digest of the code that turns GitHub's answer into rows or refuses it, also one GitHub cut, and a test computes it from the source: a change of that code without the new value fails, and the failure names the value to set.
-   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub reads past them and keeps neither.
+   The migration `20261230141308_core_list_maximum` clears the marks of the lists of response times once more, so that the lists the hub holds are read again with their maxima.
+   The list of response times may have the two columns `max_ms` and `max_reason` after `ignored_until`; the hub keeps the maximum of each row and not its reason (ADR-4525).
    A row with them below a header without them is unreadable.
 8. A failed read of the lists neither fails the reconciliation nor counts as a failed read of the repository, because no pull request rests on it.
    The next reconciliation names the files again.

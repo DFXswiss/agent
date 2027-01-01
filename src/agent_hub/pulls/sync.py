@@ -49,6 +49,7 @@ from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
 
+from agent_hub.automerge import asked
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -67,12 +68,14 @@ Pair = tuple[str | None, str | None]
 
 @dataclass(frozen=True)
 class SyncResult:
-    """What one pass changed: the keys of the entries (`CoreRepo.key`) and of the unlisted rows."""
+    """What one pass changed: the keys of the entries (`CoreRepo.key`) and of the unlisted rows, and of the kept rows
+    whose `coordinated` turned."""
 
     listed: tuple[str, ...] = ()
     relisted: tuple[str, ...] = ()
     unlisted: tuple[str, ...] = ()
     unmapped: tuple[str, ...] = ()
+    turned: tuple[str, ...] = ()
 
 
 def new_id(now: datetime) -> str:
@@ -138,18 +141,28 @@ def branch_ci(connection: Any, repo_id: UUID, head_sha: str) -> tuple[str, dict[
 
 END_APART = (
     "UPDATE hub.core_check k SET status = g.status, conclusion = g.conclusion, completed_at = g.as_of,"
-    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s)"
+    " updated_at = GREATEST(k.updated_at, g.as_of), read_at = GREATEST(k.read_at, %(now)s), name = g.name"
     " FROM hub.core_repo r JOIN hub.gh_check_run g ON g.repository_id = r.github_id"
     " AND g.owner = split_part(r.full_name, '/', 1) WHERE r.id = %(repo)s AND k.repo_id = r.id"
     " AND k.head_sha = %(sha)s AND k.kind = 'check_run' AND starts_with(k.workflow, %(apart)s)"
     " AND k.status <> 'completed' AND g.head_sha = k.head_sha AND g.id = k.github_id AND g.status = 'completed'"
     " AND k.github_id <> ALL(%(besides)s::bigint[]) AND (k.updated_at <= g.as_of OR"
     " ((k.updated_at IS NULL OR k.updated_at = k.started_at) AND g.written_at > k.read_at))"
-    " RETURNING k.id, g.app_id, g.app_slug, k.name, g.suite_id"
+    " RETURNING k.id, k.github_id, g.app_id, g.app_slug, g.name, g.suite_id"
 )
 """End the unfinished rows of a commit's runs that stand apart and that the mirror holds as ended, but those of the runs
 `besides`. An end from before GitHub opened the run again ends nothing: the row's time then lies after it (`Ended`).
-Where the row has no time but the start's, an end that came after the row was written counts, whatever its time."""
+Where the row has no time but the start's, an end that came after the row was written counts, whatever its time. The row
+takes the name the end gives the run; no other row can have that key after `SPARE`, since the workflow is the run's."""
+SPARE = (
+    "DELETE FROM hub.core_check k WHERE k.repo_id = %(repo)s AND k.head_sha = %(sha)s AND k.kind = 'check_run'"
+    " AND starts_with(k.workflow, %(apart)s) AND k.github_id <> ALL(%(besides)s::bigint[]) AND EXISTS (SELECT 1"
+    " FROM hub.core_check o WHERE o.repo_id = k.repo_id AND o.head_sha = k.head_sha AND o.kind = k.kind"
+    " AND o.workflow = k.workflow AND (o.status <> 'completed', COALESCE(o.updated_at, '-infinity'), o.id)"
+    " > (k.status <> 'completed', COALESCE(k.updated_at, '-infinity'), k.id)) RETURNING k.github_id"
+)
+"""Leave one row of each run that stands apart, where an earlier version of the hub left it a second one under an old
+name: an unfinished one, which its end in the mirror then ends, else the newest."""
 TICK = timedelta(microseconds=1)
 """How far the time of a run GitHub opened again lies after its last end: every later end is newer, that one is not."""
 ENDED = (
@@ -210,25 +223,30 @@ PROVE = (
 not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
 
 
-def end_apart(connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]) -> bool:
+def end_apart(
+    connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, besides: Collection[int]
+) -> dict[int, bool]:
     """End what stands apart on a commit (`derive.apart`) and has ended by the mirror of the deliveries
-    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; True where a row changed. GitHub's
-    lists may leave such a run out, and its start may be handed over after its end, so no answer and no delivery would
-    end it. The runs `besides` stay: the answer decides over them, and GitHub may open an ended run again, which then
-    ends by a later end alone (`END_APART`). The end decides what the run is: one that proves its App moves to the row
-    of a proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
+    (`hub.gh_check_run`), under `lock_head` and before GitHub's answer is written; the runs it changed, each with
+    whether its end proved it a check. A second row of a run goes first (`SPARE`). GitHub's lists may leave such a run
+    out, and its start may be handed over after its end, so no answer and no delivery would end it. The runs `besides`
+    stay: the answer decides over them, and GitHub may open an ended run again, which then ends by a later end alone
+    (`END_APART`). The end decides what the run is and what it is called: one that proves its App moves to the row of a
+    proven run (`PROVE`), and a display of the hub (`display.shown`) is no check and loses its row."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
-    ended = connection.execute(END_APART, asked).fetchall()
+    ended = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     gone = []
-    for row_id, app_id, slug, name, suite in ended:
+    for row_id, run, app_id, slug, name, suite in connection.execute(END_APART, asked).fetchall():
+        ended[run] = False
         if display.unproven(app_id, slug):
             continue
         if not display.shown(app_id, slug, name):
             connection.execute(PROVE, {"id": new_id(now), "row": row_id, "suite": suite})
+            ended[run] = True
         gone.append(row_id)
     if gone:
         connection.execute("DELETE FROM hub.core_check WHERE id = ANY(%s)", (gone,))
-    return bool(ended)
+    return ended
 
 
 def _row_key(pair: Pair) -> str:
@@ -284,14 +302,14 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
 def _list_repo(
     connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime, *, coordinated: bool
 ) -> tuple[str, str]:
-    """The listed row of `pair` (`id`, how it came): `kept`, `relisted` or `listed` (module docstring, step 3), with
-    `coordinated` as given."""
+    """The listed row of `pair` (`id`, how it came): `kept`, or `turned` where its `coordinated` was another,
+    `relisted` or `listed` (module docstring, step 3), with `coordinated` as given."""
     if pair in listed:
-        connection.execute(
+        turned = connection.execute(
             "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s AND coordinated <> %s",
             (coordinated, listed[pair], coordinated),
-        )
-        return listed[pair], "kept"
+        ).rowcount
+        return listed[pair], "turned" if turned else "kept"
     alias, full_name = pair
     again = connection.execute(
         "SELECT id FROM hub.core_repo WHERE org_id = %s AND alias IS NOT DISTINCT FROM %s"
@@ -407,17 +425,15 @@ def write_list(
                 "UPDATE hub.core_branch SET unlisted_at = %s WHERE repo_id = %s AND unlisted_at IS NULL", (now, row_id)
             )
             unlisted.append(_row_key(pair))
-    added: list[str] = []
-    relisted: list[str] = []
+    came: dict[str, list[str]] = {"listed": [], "relisted": [], "turned": [], "kept": []}
     for entry, pair in wanted:
         row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
-        if how == "listed":
-            added.append(entry.key)
-        elif how == "relisted":
-            relisted.append(entry.key)
+        came[how].append(entry.key)
         _list_branches(connection, org_id, row_id, entry.branches, now)
     unmapped = tuple(entry.key for entry, (_, full_name) in wanted if full_name is None)
-    return SyncResult(tuple(added), tuple(relisted), tuple(unlisted), unmapped)
+    return SyncResult(
+        tuple(came["listed"]), tuple(came["relisted"]), tuple(unlisted), unmapped, turned=tuple(came["turned"])
+    )
 
 
 def sync_repos(context: Any) -> SyncResult | None:
@@ -435,7 +451,7 @@ def sync_repos(context: Any) -> SyncResult | None:
             context.clock(),
             overview_names=_locked_setting(connection, org_id),
         )
-    _log(result)
+    _written(org_id, result)
     return result
 
 
@@ -495,7 +511,7 @@ def sync_overview(context: Any) -> SyncResult | None:
             context.clock(),
             overview_names=names,
         )
-    _log(result)
+    _written(org_id, result)
     return result
 
 
@@ -538,7 +554,11 @@ def answer(connection: Any, config: Any, org_id: UUID) -> dict[str, Any]:
     }
 
 
-def _log(result: SyncResult) -> None:
+def _written(org_id: UUID | str, result: SyncResult) -> None:
+    """After the commit of a pass: the log, and where a repository came to the core repositories or left them, what the
+    pages show of its pull requests is stored anew (`agent_hub.automerge.asked`)."""
+    if result.listed or result.relisted or result.unlisted or result.turned:
+        asked.org(org_id)
     if result.listed or result.relisted or result.unlisted:
         LOG.info(
             "pulls.sync listed=%d relisted=%d unlisted=%d",

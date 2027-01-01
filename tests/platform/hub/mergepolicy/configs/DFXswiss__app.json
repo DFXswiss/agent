@@ -32,8 +32,6 @@
     ],
     "ignored_workflows": [
       ".github/workflows/light-cancel-pr-ci.yml",
-      ".github/workflows/heavy-cancel-visual-update.yml",
-      ".github/workflows/visual-update.yml",
       ".github/workflows/release-gate-main.yml"
     ],
     "required_checks": {

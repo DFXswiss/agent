@@ -10,9 +10,9 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `working/github_wait` or `working/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
+record is `working/github_wait` or `blocked/model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment
 2026-12-11: a runner restarted during the wait never reports its end, and nothing else is written when the time
-passes; `store.read_inputs_all` takes such a time as none).
+passes; `store.read_inputs_all` takes such a time as none, that of a continuation after `RETRY_STARTS_S`).
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -48,6 +48,7 @@ from agent_hub.attention.derive import (
     PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
+    RESTS,
 )
 from agent_hub.jobs import Job
 from agent_hub.jobs.turns import Turns, bound
@@ -95,6 +96,7 @@ _RECHECK = (
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+    " OR category = 'blocked' AND reason = 'model_refused'"
     f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
@@ -102,7 +104,10 @@ _RECHECK = (
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
-"""Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
+"""The records time alone moves (module docstring), and those stored as `blocked/model_refused` before that stop became
+a wait for a person (ADR-4686).
+
+Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
 moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
 record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
 silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
@@ -122,7 +127,7 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *_HOLDING, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, ([MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS],)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
@@ -134,8 +139,10 @@ def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
 
 def _differs(reason: str, lack: str | None) -> bool:
     """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
-    agent has the next step any more (`NO_AGENT_STEP`)."""
-    return lack in NO_AGENT_STEP if reason in _HOLDING else (lack or IDLE) != reason
+    agent has the next step any more (`NO_AGENT_STEP`), and one of `RESTS` names no pull request, as `IDLE`."""
+    if reason in _HOLDING:
+        return lack in NO_AGENT_STEP
+    return (lack or IDLE) != (IDLE if reason in RESTS else reason)
 
 
 def recheck(context: Any) -> int:

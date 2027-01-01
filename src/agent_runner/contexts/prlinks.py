@@ -8,7 +8,9 @@ task and the origin `device:<session_id>` (04-crypto.md section 4.11a). Reposito
 in clear. A pull request the operation found open already (`result.existing`, adopted instead of created) is sealed
 with `adopted` true: the task still learns its link, but no reader takes the session for its creator (CI-02); it is
 registered `store.ADOPTED_WAIT_S` after the operation at the earliest, so the link of a creating session of the same
-task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). An
+task, maybe registered late from another device, reaches the hub first (spec 16 section 18.6). Within that time a
+find that another session of this device may have opened becomes the creation it is once that session is excluded
+(`operations.creations.settle`, asked first in every round), and its link is sealed as created. An
 operation that found open a pull request its own session created is no adoption: it is settled `done` without a
 registration (`store.settle_own_adoptions`), so the creation's link stays sealed as created. Such a
 registration is `done` only once the hub's device read (`GET /v1/device/pr-links/{wg}/{epoch}/{tag}`) answers the body
@@ -42,6 +44,7 @@ from agent_runner.contexts.env import ContextEnv
 from agent_runner.contexts.store import PullRequest
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.operations import creations
 from agent_runner.orgs import pull_tags
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -179,8 +182,11 @@ async def _retry(env: ContextEnv, pull: PullRequest, why: str) -> str:
 
 async def round(env: ContextEnv) -> int:
     async with env.sessions.transaction() as conn:
+        decided = await creations.settle(conn)
         settled = await store.settle_own_adoptions(conn)
         work = await store.pr_link_work(conn, env.now())
+    if decided:
+        env.line(f"pr_link_creations_decided count={decided}")
     if settled:
         env.line(f"pr_link_own_adoptions_settled count={settled}")
     for pull in work:

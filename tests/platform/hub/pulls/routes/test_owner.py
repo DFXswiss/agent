@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.http import maximum
 from agent_hub.pulls import lists, metrics, owner, read
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -279,9 +280,9 @@ def test_a_row_is_judged_as_the_checks_of_the_lists_judge_it(desk: Desk, seed: S
     entry(seed, one, "ignored too far", ignored_until=now + 30 * DAY + HOUR)
     entry(seed, one, "ignored badly", ignored_unreadable=True)
     entry(seed, one, "gone", result="fail", gone_at=now)
-    entry(seed, one, "GET /slow", lists.TIMES, duration=100.1)
-    entry(seed, one, "GET /bound", lists.TIMES, duration=100.0)
-    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=500.0, ignored_until=now + DAY)
+    entry(seed, one, "GET /slow", lists.TIMES, duration=500.1)
+    entry(seed, one, "GET /bound", lists.TIMES, duration=500.0)
+    entry(seed, one, "GET /slow ignored", lists.TIMES, duration=900.0, ignored_until=now + DAY)
     entry(seed, one, "GET /72 hours", lists.TIMES, at=now - 72 * HOUR)  # due only once it is older, unlike a run
     entry(seed, one, "GET /older", lists.TIMES, at=now - 72 * HOUR - timedelta(seconds=1))
     held_lists = get(desk)["repos"][0]["lists"]["develop"]
@@ -335,7 +336,26 @@ def test_the_limits_are_those_of_the_checks_of_the_lists(monkeypatch: pytest.Mon
     assert heavy_tests.load(SCRIPTS.parent).max_age_hours * HOUR == owner.MAX_AGE
     assert response_times_check.MAX_AGE_HOURS * HOUR == owner.MAX_AGE
     assert response_times.IGNORE_DAYS * DAY == owner.IGNORE_AHEAD
-    assert response_times.BOUND_MS == owner.BOUND_MS
+
+
+def test_a_row_is_slow_over_the_maximum_it_names_and_one_that_names_none_over_the_default(
+    desk: Desk, seed: Seed
+) -> None:
+    """Also an endpoint this hub has another maximum for: the row is that of another repository."""
+    one, default = repo(seed), maximum.DEFAULT_MS
+    held(seed, one, lists.TIMES)
+    cases = {
+        "GET /waits": (900.0, 900.0, False),
+        "GET /waits longer": (900.0, 900.1, True),
+        "GET /strict": (50.0, 50.1, True),
+        "GET /none": (None, default, False),
+        "GET /none slow": (None, default + 0.1, True),
+        "POST /v1/me/host/poll": (None, default + 0.1, True),
+    }
+    for name, (limit, duration, _slow) in cases.items():
+        entry(seed, one, name, lists.TIMES, duration=duration, maximum=limit)
+    rows = {row["entry"]: row["slow"] for row in get(desk, "/entries")["entries"]}
+    assert rows == {name: slow for name, (_limit, _duration, slow) in cases.items()}
 
 
 @pytest.mark.parametrize(
@@ -892,7 +912,7 @@ def rows(seed: Seed) -> datetime:
     entry(seed, one, "soon", at=now - 65 * HOUR)
     entry(seed, one, "ignored", ignored_until=now + 2 * HOUR)
     entry(seed, one, "badly", ignored_unreadable=True)
-    entry(seed, two, "GET /slow", lists.TIMES, duration=140.0)
+    entry(seed, two, "GET /slow", lists.TIMES, duration=640.0)
     entry(seed, one, "staged", branch="staging")
     return now
 

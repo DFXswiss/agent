@@ -430,7 +430,8 @@ def test_the_runs_are_paged_the_newest_first(desk: Desk, seed: Seed, monkeypatch
 
 
 def test_a_full_page_of_whole_nights_is_counted(desk: Desk, seed: Seed) -> None:
-    """Every run with 2,000 rows, more than the largest repository has; a statement over 100 ms fails every hub test."""
+    """Every run with 2,000 rows, more than the largest repository has; a statement over the maximum fails every hub
+    test."""
     made = []
     for _ in range(read.PAGE + 1):
         run, job = start(desk, CORE)["runs"][0]["id"], seed.id()

@@ -66,7 +66,7 @@ HEADERS: Mapping[str, tuple[str, ...]] = MappingProxyType(
     }
 )
 """The columns of each list; a file or a row from before its maxima (`Form.fixed`), or from before `ignored_until`, is
-read as well (ADR-2777 point 1; `_columns`). The hub keeps no maximum: it reads past those columns."""
+read as well (ADR-2777 point 1; `_columns`)."""
 READER = "8b9df3d1afe5"
 """The rules by which this hub reads a file, as a part of every `mark`: the digest of the code that turns GitHub's
 answer into rows or refuses it (`read`). `test_the_mark_of_the_reader_is_the_one_of_its_rules` computes it and fails
@@ -83,7 +83,8 @@ ADR-2778): a row with a longer name has none, but holds no other row of its file
 MAX_DURATION = 1e12
 MAX_CORES = 100_000
 BATCH = 100
-"""The rows one statement writes or marks as gone, so that each stays far below 100 ms: the history keeps every one."""
+"""The rows one statement writes or marks as gone, so that each stays far below its maximum: the history keeps every
+one."""
 BATCH_BYTES = 20 * 1024
 """The names one statement writes or marks as gone, in bytes: a row's name stands in its row, its key and its history,
 so 250 of the longest names wrote 1 MB of WAL in one statement where 250 of today's write a quarter of it (ADR-1191)."""
@@ -158,6 +159,8 @@ class Row:
     result: str | None = None
     ignored_until: datetime | None = None
     ignored_unreadable: bool = False
+    maximum: float | None = None
+    """The maximum response time in ms the row of an endpoint names, None for one that names none."""
 
 
 def _columns(name: str) -> tuple[tuple[str, ...], ...]:
@@ -258,7 +261,8 @@ def _row(name: str, fields: Sequence[str], columns: int) -> Row:
     values = fields[1 : width - 1]
     found = _test(entry, values) if name == TESTS else _measurement(entry, values)
     until, wrong = _ignored(fields[width - 1] if len(fields) >= width else "")
-    return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong)
+    limit = list_entries.maximum(fields[width]) if len(fields) > width else None
+    return Row(entry, found.state, found.at, found.duration, found.cores, found.result, until, wrong, limit)
 
 
 def _named(entry: str) -> bool:
@@ -392,11 +396,15 @@ def reserve(connection: Any, repo: Any, now: datetime, wait: timedelta) -> bool:
     return bool(kept.rowcount)
 
 
-_VALUES = ("state", "at", "duration", "cores", "result", "ignored_until", "ignored_unreadable", "gone_at")
+_VALUES = (
+    *("state", "at", "duration", "cores", "result"),
+    *("ignored_until", "ignored_unreadable", "maximum", "gone_at"),
+)
 _WRITE = (
     "INSERT INTO hub.core_list_row AS r (org_id, repo_id, branch, list, entry, state, at, duration, cores, result,"
-    " ignored_until, ignored_unreadable) SELECT %s, %s, %s, %s, n.* FROM unnest(%s::text[], %s::text[],"
-    " %s::timestamptz[], %s::double precision[], %s::integer[], %s::text[], %s::timestamptz[], %s::boolean[]) AS n"
+    " ignored_until, ignored_unreadable, maximum) SELECT %s, %s, %s, %s, n.* FROM unnest(%s::text[], %s::text[],"
+    " %s::timestamptz[], %s::double precision[], %s::integer[], %s::text[], %s::timestamptz[], %s::boolean[],"
+    " %s::double precision[]) AS n"
     " ON CONFLICT (repo_id, branch, list, entry) DO UPDATE SET "
     + ", ".join(f"{column} = EXCLUDED.{column}" for column in _VALUES)
     + " WHERE ("
@@ -448,6 +456,7 @@ def write(connection: Any, repo: Any, wanted: Wanted, rows: Sequence[Row], now: 
                 [row.result for row in part],
                 [row.ignored_until for row in part],
                 [row.ignored_unreadable for row in part],
+                [row.maximum for row in part],
             ),
         )
     held = connection.execute(

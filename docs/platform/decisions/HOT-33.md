@@ -81,25 +81,50 @@ An own primary identity that signs acts without a look at its right to write (AD
 The App was used only where a session named it as `github_identity`.
 
 11. **The fork is the last way.**
-    Before `fork.route` and `fork.pull_route`, `github.branch_home.writes_here` looks for another identity the task owner may act with that signs and writes the repository itself.
-    With one, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with it, by the rules of ADR-078 (addendum of 2026-12-31).
+    Before `fork.route` and `fork.pull_route`, a device whose acting identity may only read the repository asks the hub which account writes it (point 16).
+    With an account named, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with exactly that one, by the rules of ADR-078 (addendum of 2026-12-31).
     Without one, points 2 to 8 hold as before.
-    A failure of the moment at GitHub or the hub while it looks is no answer: the operation is not sent to a fork for it, and one GitHub did not answer is held and checked again (HOT-52).
-    So is one for which the credential key of the writing record is still on its way to the device; a hub that gives no answer is `upstream_error`.
-    A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch that is in the repository and not in the fork, which needs no fork.
+    A failure of the moment is no answer, and the operation is not sent to a fork for it: a hub that gives none is `upstream_error`, and an account check GitHub did not answer is held and repeated (HOT-52).
+    An operation is held as well while the credential key of the named record is still on its way to the device.
+    A named record this device may not use, or never opens, makes the operation `repo_read_only` with what is missing.
+    A chosen identity is never replaced: the operation is `repo_read_only` and names the writing identity, except for the pull request of a branch of the repository, which GitHub lets the chosen account open.
 12. **A branch that is in the fork already stays there.**
-    A pushed commit goes where the task made it.
-    A branch only the fork holds, or whose tip in the fork is a commit the task made there, gets its next commits and its pull request there.
+    A pushed commit goes where the task made it, and a branch the task's own operations moved in the fork last gets its next commits and its pull request there.
+    The device tells the hub where they wrote it last; where the session moved, this comes from the signed results of the other device.
+    After such a move only the pushes count, because the result of a new branch does not name its repository.
+    The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.
+    When that pull request is the task's own, only a later write of the task itself counts: a branch the task made again in the repository goes on there, also while its old pull request from the fork is open.
+    Outside the core repositories the hub keeps an open pull request and its author, but not whether it comes from a fork: the device then looks for the branch in the repository, and goes on in the fork where it is not there.
+    So a pull request there from a fork's branch whose name the repository has as well, such as `main`, gets a later task's commits in the repository.
+    Another account's pull request comes from another fork and decides nothing, also one the task took over.
     A fork copies the branches of its repository, so a branch of the same name alone says nothing.
     A new branch always goes to the repository.
+    So does the commit or the push of a branch nobody is known to have written: the write makes the branch in the repository, with every commit below it, also when a person pushed a branch of that name into the fork alone and no pull request the hub keeps is open for it.
+    A pull request outside the core repositories that neither the platform opened nor the hub has read yet is not kept.
+    Only a new pull request needs a head that exists.
+    When neither the hub nor the task knows where it is, the device looks for it in the repository first and then, as before, in the acting account's fork.
 13. **No silent dead end.**
     The results of `github.create_branch` and `github.create_pull_request` carry `fork_notice` beside `fork`: what will not run for the branch, and what helps.
     The hub marks the open pull request on its row (`fork: true`, `contracts/changes/PR-LINK-FORK.md`), which the page of the task shows, an open one at once.
 14. **Rights stay as they are.**
-    The identity taken is one the session could have named itself: a company record an admin enabled for the workgroup, or an own one.
+    The identity taken is one the session could have named itself: a company record an admin enabled for the workgroup.
+    The device still checks the record as it checks a named one.
     Whether the hub merges, and who may change protected paths, follows from the task, its owner and the changed files, never from the account that wrote the branch.
     The commit names the task owner as before (ADR-681).
 15. **The pull request goes on with the identity that opened it.**
     GitHub lets only the author of a pull request, or an account that may write the repository, change its title, text and draft state or close it.
-    So `github.update_pull_request` and the state change of `github.update_issue` act with the writing identity for a pull request it opened, by the rules of point 11 (`github.branch_home.changes_here`).
+    So `github.update_pull_request` and the state change of `github.update_issue` act with the GitHub App of the workgroup that opened the pull request, by the rules of point 11 (`github.branch_home.changes_here`).
+    The App is the author the hub keeps of the pull request, whatever other account may write the repository as well.
+    Until the hub keeps the author, the record counts with which the task's own operation on the device opened it.
+    In a repository the hub cannot read, a task that moved to another device therefore names the App as `github_identity` itself.
     A pull request anybody else opened, every issue and the labels stay with the identity resolved before.
+16. **The hub decides, the device carries it out.**
+    `GET /v1/device/core-writer/{owner}/{name}` (`agent_hub.pulls.device_writer`, `contracts/changes/CORE-WRITER.md`) names the account from the hub's database alone, by the rules of points 11, 12 and 15.
+    The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
+    First comes the platform's own App where its installation reaches the repository, as the hub keeps it.
+    The hub keeps no installation of another App or of another organization (E-93), so it names those records one after the other, in the order of their IDs, and says so (`installed` false).
+    The device then looks with exactly the named App whether it may write the repository, the look every write with an App needs, and passes one that may not.
+    The device decides nothing here (E-76): the hub names the accounts and their order.
+    The look for a head nobody knows (point 12) is the read `fork.pull_route` always made to open a pull request, with the repository before the fork.
+    The first form of points 11, 12 and 15 of the same day had the device look for an account, for the branch's tips and for the author at GitHub; it broke both rules and is replaced by this one.
+    A second own account of the task owner is no longer looked for: it can be named as `github_identity`.

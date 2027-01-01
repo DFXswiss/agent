@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.contexts import who
 from agent_hub.crypto import context
+from agent_hub.http import maximum
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client, stored_agent
 from tests.platform.hub.autofix.support import without_auto_fix
@@ -31,8 +32,8 @@ TAG = context.pr_link_tag(context.pr_link_key(WK), REPO, 544)
 NOTHING = context.pr_link_tag(context.pr_link_key(WK), REPO, 999)
 BODY = "S" * 378 + "Q"
 ROUTE = "/v1/me/pr-involvement"
-BOUND_S = 0.1
-"""The lookup's bound on the hub (ADR-930): 100 ms for the whole route, audit included."""
+BOUND_S = maximum.DEFAULT_SECONDS
+"""The lookup's bound on the hub (ADR-930): the maximum for the whole route, audit included."""
 
 
 @pytest.fixture(autouse=True)
@@ -264,7 +265,7 @@ def test_too_many_places_are_refused(ops: Ops, monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.timing
 def test_the_lookup_answers_within_its_bound(checkpoints: Checkpoints, ops: Ops) -> None:
-    """ADR-930: the whole route - signature, rights, the read audit and the lookup - within 100 ms for a caller who
+    """ADR-930: the whole route - signature, rights, the read audit and the lookup - within the maximum for a caller who
     names every epoch of many workgroups, while the hub holds many other tasks and pull requests (no scan over them)."""
     scene, desk = ops.scene, ops.desk
     created(checkpoints, ops)

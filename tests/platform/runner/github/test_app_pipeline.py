@@ -10,9 +10,10 @@ The App's key pair is generated per test session (a test-only key, never a real 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import io
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -230,6 +231,76 @@ def test_a_repository_the_app_is_not_installed_on_waits_for_its_installation(
         assert (op.state, op.held_reason, op.held_next) == ("received", "github_access", INSTALL), op
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+
+
+LISTED = [{"id": 41, "account": "octo-org"}]
+"""The record names the installation of `octo-org`, as a company record does: no lookup on the good path."""
+
+
+@pytest.mark.parametrize("installations", [LISTED, []], ids=["the record names it", "looked up"])
+def test_a_renamed_repository_is_refused_at_once_and_reached_under_its_new_name(
+    store_dsn: str, start_github: Any, tmp_path: Path, installations: list[dict[str, Any]]
+) -> None:
+    """GitHub mints no token for a former name and redirects it: never an App that is not installed, never held, for
+    the general pre-check (`precheck.repo_access`) and the one of a checkout (`access.client`) alike."""
+    github = start_github(world=app_world())
+    new = "octo-org/hello-new"
+    hello: Any = github.double.world.repo("octo-org", "hello")
+    github.double.world.rename(hello, "hello-new")
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=installations)
+        sid = await kit.started()
+        read = {"number": 1, "github_identity": company}
+        for op_type, params in (
+            ("github.get_pull_request", {"repo": REPO, **read}),
+            ("github.checkout", {"repo": REPO, "github_identity": company}),
+        ):
+            op = await r.run(sid, op_type, params)
+            assert refused(op) == "repo_not_accessible"
+            assert op.held_reason is None
+            assert op.answer is not None
+            assert op.answer["error"]["message"] == reach.RENAMED.format(repo=REPO)
+        found = await r.run(sid, "github.get_pull_request", {"repo": new, **read})
+        assert found.state == "succeeded", found.answer
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, new))
+
+
+def test_a_failed_read_of_the_installation_waits_and_never_asks_for_an_installation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub refuses the token and then does not answer where the App is installed: the operation is held as GitHub
+    that did not answer, without the step to install the App."""
+    github = start_github(world=app_world())
+    lookup = "GET /repos/{owner}/{repo}/installation"
+    github.faults({"route": lookup, "kind": "error", "status": 502, "times": 10})
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=LISTED)
+        sid = await kit.started()
+        op = await r.run(sid, "github.get_pull_request", {"repo": HIDDEN, "number": 1, "github_identity": company})
+        assert (op.state, op.held_reason, op.held_next) == ("received", "github_unavailable", None), op
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+
+
+def test_a_repository_outside_the_installation_the_record_names_waits_for_its_installation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=app_world())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=LISTED)
+        sid = await kit.started()
+        op = await r.run(sid, "github.get_pull_request", {"repo": HIDDEN, "number": 1, "github_identity": company})
+        assert (op.state, op.held_reason, op.held_next) == ("received", "github_access", INSTALL), op
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+    assert f"GET /repos/{HIDDEN}/installation" in github.paths()  # GitHub itself said so
 
 
 def test_the_app_as_default_and_as_the_preferred_signer(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -528,15 +599,171 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.message(INSTALL, HIDDEN))
 
 
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [("/issues", "repo_not_accessible"), ("/issues/1/comments", "upstream_error")],
+    ids=["renamed repository", "transferred issue"],
+)
+def test_an_executor_names_a_repository_renamed_after_its_pre_check(
+    start_github: Any, monkeypatch: pytest.MonkeyPatch, path: str, code: str
+) -> None:
+    """The executor's own request is redirected (renamed between the pre-check and the execution); the redirect of a
+    single issue GitHub transferred is no renamed repository."""
+    github = start_github(world=app_world())
+
+    async def redirected(_ctx: Any, _client: Any) -> dict[str, Any]:
+        async with mock_client(lambda _request: httpx.Response(307, json={})) as client:
+            await client.request("POST", f"/repos/{REPO}{path}", body={"title": "x"})
+        raise AssertionError  # never reached: the request is refused
+
+    @contextlib.asynccontextmanager
+    async def opened(*_args: Any) -> AsyncIterator[None]:
+        yield None
+
+    lines: list[str] = []
+    context = settings_of(github)
+    context.log = SimpleNamespace(write=lines.append)
+    operation = SimpleNamespace(id="op-1", type="github.comment")
+    ctx = SimpleNamespace(context=context, operation=operation, data={}, params={"repo": REPO})
+    monkeypatch.setattr(ops, "data_client", opened)
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(ops.executor(redirected)(ctx))  # type: ignore[arg-type]
+    assert failed.value.code == code
+    renamed = code == "repo_not_accessible"
+    assert (failed.value.message == reach.RENAMED.format(repo=REPO)) is renamed
+    assert any("status=307" in line for line in lines) is not renamed  # an ordinary refusal is logged with its status
+
+
+INSTALLED: tuple[int, dict[str, Any]] = (200, {"id": 41, "permissions": dict(app.READ)})
+
+
+def unseen_repository(located: tuple[int, dict[str, Any]], minted_tokens: list[str]) -> httpx.MockTransport:
+    """GitHub that names installation 41 and mints a token for the repository, then answers every read of the
+    repository `404`; `located` is its answer to the lookup of the installation after that read."""
+    asked = {"lookups": 0}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == f"/repos/{REPO}/installation":
+            asked["lookups"] += 1
+            status, data = INSTALLED if asked["lookups"] == 1 else located
+            return httpx.Response(status, json=data)
+        if request.method == "POST":
+            minted_tokens.append(f"ghs_{len(minted_tokens)}")
+            return httpx.Response(201, json={"token": minted_tokens[-1], "expires_at": "2099-01-01T00:00:00Z"})
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    return rest_only(answer)
+
+
+@pytest.mark.parametrize("path", ["", "/pulls"], ids=["the repository", "its pull requests"])
+@pytest.mark.parametrize(
+    ("located", "outcome"),
+    [
+        (INSTALLED, ("invalid_response", True, None)),
+        ((404, {"message": "Not Found"}), ("not_installed", REPO, SLUG)),
+        ((502, {}), ("server_error", True, None)),
+        ((301, {}), ("invalid_response", False, REPO)),
+    ],
+    ids=["GitHub names the installation", "GitHub names none", "the lookup fails", "renamed"],
+)
+def test_a_repository_hidden_from_a_minted_token_is_not_installed_only_when_github_names_no_installation(
+    path: str, located: tuple[int, dict[str, Any]], outcome: Any
+) -> None:
+    """`GET /repos/{r}` is `404` although GitHub minted the token for it: GitHub is asked for the installation, and both
+    tokens are dropped."""
+    found = app.app_of(app_body())
+    assert found is not None
+    made: list[str] = []
+    settings = GitHubSettings(
+        api_url="https://api.mock",
+        web_url=PUBLIC,
+        client_id=None,
+        wall=lambda: 1_800_000_000.0,
+        sleep=asyncio.sleep,
+        transport=unseen_repository(located, made),
+    )
+    context = SimpleNamespace(github_settings=settings)
+
+    async def main() -> Any:
+        try:
+            async with ops.app_client(context, found, app.Scope("github.get_pull_request", REPO)) as client:
+                await client.request("GET", f"/repos/{REPO}{path}")
+        except app.NotInstalled as missing:
+            return "not_installed", missing.repo, missing.slug
+        except GitHubError as error:
+            return error.kind, error.retryable, error.moved
+        raise AssertionError  # never reached: the read is refused
+
+    assert asyncio.run(main()) == outcome
+    assert len(made) == 2  # the operation's token and the read token
+    assert app.tokens_for(settings).tokens == {}
+
+
+def test_a_missing_part_or_another_repository_asks_for_no_installation() -> None:
+    """A `404` of a pull request, or of another repository than the client's, says nothing about the App's reach: it is
+    passed on and the tokens stay."""
+    found = app.app_of(app_body())
+    assert found is not None
+    settings = GitHubSettings(
+        api_url="https://api.mock",
+        web_url=PUBLIC,
+        client_id=None,
+        wall=lambda: 1_800_000_000.0,
+        sleep=asyncio.sleep,
+        transport=unseen_repository((500, {}), []),
+    )
+    context = SimpleNamespace(github_settings=settings)
+
+    async def read(path: str) -> None:
+        async with ops.app_client(context, found, app.Scope("github.get_pull_request", REPO)) as client:
+            await client.request("GET", path)
+
+    for path in (f"/repos/{REPO}/pulls/1", f"/repos/{HIDDEN}"):
+        with pytest.raises(GitHubError) as failed:
+            asyncio.run(read(path))
+        assert failed.value.kind == "not_found"
+        assert len(app.tokens_for(settings).tokens) == 2
+
+
+@pytest.mark.parametrize("op_type", ["github.get_pull_request", "github.checkout", "github.merge_base"])
+def test_a_repository_github_hides_from_its_installed_app_waits_without_the_step_to_install(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op_type: str
+) -> None:
+    """Through the pipeline, for the general pre-check and those of a checkout and a merge of the base: held as GitHub
+    that did not answer, never with the step to install the App."""
+    github = start_github(world=app_world())
+    asked = GitHubClient.request
+
+    async def request(client: GitHubClient, method: str, path: str, **fields: Any) -> Any:
+        if (method, path) == ("GET", f"/repos/{REPO}") and client.company_app is not None:
+            error = GitHubError("not_found", status=404)
+            error.missing = REPO
+            raise error
+        return await asked(client, method, path, **fields)
+
+    monkeypatch.setattr(GitHubClient, "request", request)
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company()
+        sid = await kit.started()
+        params = {"repo": REPO, "github_identity": company}
+        op = await r.run(sid, op_type, params if op_type == "github.checkout" else {**params, "number": 1})
+        assert (op.state, op.held_reason, op.held_next) == ("received", "github_unavailable", None), op
+
+    run10(store_dsn, github, tmp_path, body)
+
+
 def test_a_missing_installation_and_a_missing_permission_of_an_app_token_have_their_own_sentences() -> None:
-    """A `404` of a company account's App token is a missing installation; its `403 Resource not accessible by
-    integration` is a missing permission, with its own sentence: what the token lacks when the installation does not
-    grant it, else that the platform asked too few - never the step to install the App."""
+    """A `404` of a company account's App token alone is no missing installation (`ops.app_client` asks GitHub); its
+    `403 Resource not accessible by integration` is a missing permission, with its own sentence: what the token lacks
+    when the installation does not grant it, else that the platform asked too few - never the step to install the
+    App."""
 
     async def main() -> None:
         async with mock_client(lambda _request: httpx.Response(500)) as client:
             client.company_app = SLUG
-            assert reach.next_step(client, HIDDEN, GitHubError("not_found")) == INSTALL
+            assert reach.refusal(client, HIDDEN, GitHubError("not_found")) is None
             refusal = GitHubError("forbidden", message="Resource not accessible by integration")
             assert reach.next_step(client, HIDDEN, refusal) is None
             unasked = reach.refusal(client, HIDDEN, refusal)

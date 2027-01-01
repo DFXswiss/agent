@@ -2,10 +2,10 @@
 the fields route a rule's action goes through and a step of the job `automation.rules`, at a volume like production's
 - a topic of `TASKS` tasks, `RULES` rules of the organization (the most it keeps, the archived ones included), `RUNS`
 runs and `OFFERS` offers -, judged by the hub's own figures of every single request and statement
-(`agent_hub.http.timing`) against 100 ms: `WARM` warm requests per route after the first ones, the heap frozen as the
-served hub freezes it (`agent_hub.app.freeze_start_heap`), the seeded tables vacuumed and analysed first. A time over
-the bound is reported and fails nothing (ADR-3753, `overrun.py`); a failure of the hub's measurement and every check of
-what the software does still fail the test.
+(`agent_hub.http.timing`) against the maximum: `WARM` warm requests per route after the first ones, the heap frozen as
+the served hub freezes it (`agent_hub.app.freeze_start_heap`), the seeded tables vacuumed and analysed first. A time
+over the bound is reported and fails nothing (ADR-3753, `overrun.py`); a failure of the hub's measurement and every
+check of what the software does still fail the test.
 
 Heavy (it builds hundreds of thousands of rows): it runs only where `-m volume` names it, by hand with the other
 volume tests (`make platform-volume`; `tests/platform/conftest.py`, `deselect_volume`). Its figures are in
@@ -25,7 +25,7 @@ import pytest
 
 from agent_hub.app import freeze_start_heap
 from agent_hub.automation import engine
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub.automation.conftest import desk, discovered, fresh_state, published, world
 from tests.platform.hub.automation.support import capture, context, fields, ok, rule, spec
 from tests.platform.hub.orgs.support import new_id
@@ -41,7 +41,7 @@ LIVE = 200
 RUNS = 500_000
 OFFERS = 20_000
 WARM = 1000
-BOUND = timing.BUDGET_SECONDS
+BOUND = maximum.DEFAULT_SECONDS
 
 
 def _seed(desk: Desk, topic: str, saved: str, template: str) -> list[str]:
@@ -175,7 +175,7 @@ def _over(results: dict[str, tuple[float, int, list[str]]], more: list[str] | No
         for label, (longest, over, _lines) in results.items()
         if over
     ]
-    overrun.report("requests or statements over 100 ms", [*lines, *(more or [])])
+    overrun.report("requests or statements over the maximum", [*lines, *(more or [])])
 
 
 def test_every_call_holds_the_bound_at_volume(desk: Desk) -> None:
@@ -451,7 +451,7 @@ def test_a_run_at_the_catalogs_maxima_holds_the_locks_briefly(desk: Desk, monkey
     or out of it, sets three fields, assigns, adds a watch, tells every watcher, the assignee and the reporter, and
     offers an agent. Meanwhile another member changes another task `OTHER_WRITES` times. Measured: each run's
     transaction, the time it holds the audit lock and the task's row lock (from the end of its reads, `engine._plan`,
-    before its first write, to its commit, an upper bound), and the other member's requests - each over 100 ms is
+    before its first write, to its commit, an upper bound), and the other member's requests - each over the maximum is
     reported, never a failure (ADR-3753)."""
     scene = desk.scene
     story, other = _maxima(desk)
@@ -636,7 +636,7 @@ def test_the_reads_of_children_done_hold_the_bound_at_the_most_children(desk: De
     `CHILDREN_MAX` children is completed, every child with `CHILD_HISTORY` audit rows before; then `WINDOW` - 1 moves
     of `MOVERS` other sub-tasks follow in the organization before the job reads the completion, each moved task with
     `MOVER_HISTORY` rows whose newest move lies far back, and `OTHER_ROWS` rows of another organization. The job's
-    statements by the hub's own figures, and the reads timed alone - each over 100 ms is reported, never a failure
+    statements by the hub's own figures, and the reads timed alone - each over the maximum is reported, never a failure
     (ADR-3753); the parent fires once."""
     from tests.platform.hub.workitems.support import task_of  # noqa: PLC0415
 
@@ -671,14 +671,14 @@ def test_the_reads_of_children_done_hold_the_bound_at_the_most_children(desk: De
         f"children_done: the reads alone {', '.join(f'{value * 1000:.1f}' for value in alone)} ms; the job's longest"
         " statements "
         + "; ".join(f"{item.shape.text[:90]} {item.largest * 1000:.1f} ms" for item in worst)
-        + f"; over 100 ms {over}"
+        + f"; over the maximum {over}"
     )
     assert desk.rows("SELECT rule_id::text, outcome FROM hub.automation_run WHERE task_id = %s", parent) == [
         (saved, "done")
     ]
     slow = [f"the reads alone: longest {max(alone) * 1000:.1f} ms"] if max(alone) >= BOUND else []
     if over:
-        slow.append(f"the job's statements over 100 ms: {over}")
+        slow.append(f"the job's statements over the maximum: {over}")
     overrun.report("children_done", slow)
 
 
@@ -688,7 +688,7 @@ Figures = tuple[list[float], list[float], list[float]]
 def _report(desk: Desk, story: str, fired: int, figures: Figures) -> int:
     """Print the figures of the maxima's measurement and report each time over the bound, never a failure (ADR-3753,
     `overrun.py`): the longest run transaction, lock hold and other member's request, and the requests and statements
-    over 100 ms by the hub's own figures; the runs that acted."""
+    over the maximum by the hub's own figures; the runs that acted."""
     totals, holds, others = (sorted(times) for times in figures)
     found = timing.TIMINGS.snapshot()
     over = sum(item.over for item in found.routes) + sum(item.over for item in found.statements)
@@ -700,7 +700,7 @@ def _report(desk: Desk, story: str, fired: int, figures: Figures) -> int:
         f" {totals[-1] * 1000:.1f} ms, locks held longest {holds[-1] * 1000:.1f} ms (median"
         f" {holds[len(holds) // 2] * 1000:.1f}); other member's PUT fields {len(others)}: median"
         f" {others[len(others) // 2] * 1000:.1f}, p99 {others[int(len(others) * 0.99) - 1] * 1000:.1f}, slowest"
-        f" {others[-1] * 1000:.1f} ms; hub longest statement {longest_statement * 1000:.1f} ms, over 100 ms {over}"
+        f" {others[-1] * 1000:.1f} ms; hub longest statement {longest_statement * 1000:.1f} ms, over the maximum {over}"
     )
     names = ("run transaction", "locks held", "other member's PUT fields")
     slow = [
@@ -709,6 +709,6 @@ def _report(desk: Desk, story: str, fired: int, figures: Figures) -> int:
         if times[-1] >= BOUND
     ]
     if over:
-        slow.append(f"requests and statements over 100 ms by the hub's figures: {over}")
+        slow.append(f"requests and statements over the maximum by the hub's figures: {over}")
     overrun.report("maxima", slow)
     return int(done)

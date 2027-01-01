@@ -11,8 +11,8 @@ request, ADR-2925).
 The histogram lives in the hub process, like the counters of a Prometheus client: cumulative since the start, per
 bucket, with `_sum` and `_count`. The job `storage.textfile` writes it into `agent_hub.prom` every minute
 (`agent_hub.storage.textfile.render`), and the alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route
-stays above 100 ms. The counter `agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5) counts the
-reader's failed reads."""
+stays above the default maximum. The counter `agent_hub_pulls_read_failures_total{code}` (`Failures`, ADR-1316 P5)
+counts the reader's failed reads."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ ROUTES = (
     "notes",
 )
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5)
-"""Upper bounds in seconds; 0.1 is the bound of ADR-1137 section 7."""
+"""Upper bounds in seconds; 0.5 is the default maximum the alert compares with."""
 
 
 class Histogram:

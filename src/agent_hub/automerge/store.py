@@ -125,8 +125,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   audited when the head or the reason is new, and the link is decided again at its next report. The answer names no
   attempt, and the link's
   assignment neither an attempt nor a pending one (`Link.handed`). At the link's next report the executor's request is
-  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, or after attempts
-  GitHub gave no clear answer to; `refused`
+  its outcome (`_executed`): `merged`; `outdated` after a stop that refuses nothing about the head, after it gave
+  way to the merge a person asked for (`merging.requests.SUPERSEDED`), or after attempts GitHub gave no clear answer
+  to; `refused`
   (`rights_denied`) only for a refusal of exactly the head and a person's cancel; `outdated` counted as unclear for
   every other end of the hub's side; the end of a request the hub stopped is its own stop, `outdated`. A
   freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own that is
@@ -215,7 +216,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
-from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
+from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, append_audits, held_within, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
@@ -250,9 +251,11 @@ from agent_hub.merging import policy as merging_policy
 from agent_hub.merging import requests as merge_requests
 from agent_hub.operations.releases import RELEASE_BASES  # the branches never an auto-merge base (ADR-695 section 2)
 from agent_hub.orgs import rights
+from agent_hub.pulls import held
 
 if TYPE_CHECKING:
     from agent_hub.operations import readying
+    from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 Key = tuple[str, int, str]
@@ -554,21 +557,23 @@ PULL_OFF = (
     + merge_requests.NEWEST_ROW.format(alias="m", wg="{link}.wg_id", epoch="{link}.epoch", tag="{link}.tag")
     + ") mp WHERE "
     + merge_requests.off_at("q", "mp.repo_id", "mp.number")
-    + ") OR EXISTS (SELECT 1 FROM hub.pr_link_pull na JOIN hub.pr_link_pull nb ON nb.repo = na.repo"
-    " AND nb.number = na.number AND nb.org_id = na.org_id JOIN hub.pr_link_auto_merge ns ON ns.wg_id = nb.wg_id"
-    " AND ns.epoch = nb.epoch AND ns.tag = nb.tag AND ns.setting = 'off' JOIN hub.pr_link nl ON nl.wg_id = nb.wg_id"
-    " AND nl.epoch = nb.epoch AND nl.tag = nb.tag AND nl.outcome IS DISTINCT FROM 'merged'"
-    " WHERE na.wg_id = {link}.wg_id AND na.epoch = {link}.epoch AND na.tag = {link}.tag))"
+    + ") OR EXISTS (SELECT 1 FROM "
+    + merge_requests.LINK_PULL
+    + " p WHERE "
+    + merge_requests.LINKS_OFF
+    + "))"
 )
 """Whether any link of the pull request the `hub.pr_link` row aliased `{link}` names is set `off` (`_link`):
 the link's pull request (its newest involvement row with a task link among its `NEWEST_ROWS` newest,
 `merging.requests.NEWEST_ROW`), probed for a link not `merged` set `off` of any session, task and workgroup the hub
 keeps for the same core pull request, under every key epoch (`merging.requests.off_at`, the pull request's side of
-`merging.requests.PULL_OFF`), or a link named as the same pull request (`hub.pr_link_pull`, one range of
-`pr_link_pull_number`), which is how the links of a repository outside the core list are found
-(`merging.requests.OUTSIDE_OFF`); false for a link with neither a core pull request nor a name. An opt-out
-holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged under a
-merge order through an older session's link left `inherit` while the newest one was `off`)."""
+`merging.requests.PULL_OFF`), or, for the pull request the link or the links marked same with it name
+(`merging.requests.LINK_PULL`), a link named as it or an unnamed one marked same with such a link
+(`merging.requests.LINKS_OFF`), which is how the links of a repository outside the core list are found for the merge as
+well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that only shares a task: that one may be
+another pull request's, so no other link shows it); false for a link with neither a core pull request nor a name. An
+opt-out holds for the pull request, the strictest setting wins (incident of 2026-12-22: DFXswiss/app#1981 was merged
+under a merge order through an older session's link left `inherit` while the newest one was `off`)."""
 _LINKS = (
     "SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
@@ -1534,22 +1539,26 @@ def _current(connection: Connection, key: Key, prefetched: Prefetched, before: S
 
 
 _EXECUTED = (
-    "SELECT state, reason FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
+    "SELECT state, reason, cancel_requested FROM hub.merge_request WHERE wg_id = %s AND actor_kind = 'hub'"
     " AND origin IN ('auto_merge', 'merge_order') AND idempotency_key = %s"
 )
 """The executor's request of an attempt (`_executed`), by the unique key of the hub's requests
 (`merge_request_key_hub`)."""
 STOPPED_BY_HUB = frozenset({"switch_off", "order_ended", "opt_out"})
-"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again."""
+"""The ends of an executor's request that refuse nothing about the head: the attempt is outdated and decided again. One
+that gave way to the merge a person asked for (`merging.requests.SUPERSEDED`) is such an end too, unless a person had
+cancelled it before (`cancel_requested`, `_executed`)."""
 HEAD_REFUSALS = (
     frozenset({"github_refused", merging_policy.WORKFLOWS_REFUSED, "stale_head", "base_mismatch", "not_open"})
     | merging_policy.HEAD_CRITERIA
+    | merge_requests.BASE_ENDS
 )
 """The ends of an executor's request that refuse exactly the head, as a device's refusal does - GitHub's refusal of a
-workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) - and the
-workgroup's own criteria that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`,
-`checks_not_green`, `approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an
-approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
+workflow change for the missing permission `workflows` too, as `github_refused` before it (ADR-1759) -, the ends of a
+base merge the hub could not finish (`merging.requests.BASE_ENDS`, ADR-1660 section 4) and the workgroup's own criteria
+that refuse it on facts the hub read (`merging_policy.HEAD_CRITERIA`: `branch_protected`, `checks_not_green`,
+`approvals_missing`, ADR-1316 D-7): the facts stay and the hub orders again on new ones (an approval, a green check);
+every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
 decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.workflows`,
 `_against_head`; Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at 36cf67d7). Where the hub watches its grant
@@ -1574,18 +1583,21 @@ def _executed(
 ) -> Outcome | None:
     """The outcome of an attempt the hub's executor carries out (module docstring, "Executed by the hub"), None while
     its request waits or runs: `merged`; `outdated` after a stop that refuses nothing about the head (`STOPPED_BY_HUB`),
-    or after attempts GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate
-    limit); `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
+    after it gave way to the merge a person asked for (`merging.requests.SUPERSEDED`: while that request lives, `_held`
+    orders nothing beside it, and once it ended without the merge the same facts are ordered again), or after attempts
+    GitHub gave no clear answer to (`merging.requests.PASSING_ENDS`: a server error, a timeout, a rate limit);
+    `outdated` counted against the head after its attempts ran out otherwise or for another stop of the hub's
     side (`UNCLEAR`); `refused`
     (`rights_denied`, the code a device names for a rule the head broke) for a refusal of exactly the head
-    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel. A cancel while the attempt's ground
+    (`HEAD_REFUSALS`, the workgroup's criteria among them) and a person's cancel, also where a person's own merge then
+    ended the cancelled request `superseded` (`merging.requests._end_stopped`). A cancel while the attempt's ground
     went (`gone`, `_gone`) is the hub's own stop (`_stopped`) and `outdated` like it, and so is the executor's
     `assessment_failed` while the link's workgroup is no longer judged (`unjudged`, `_judged`): the executor refused the
     workgroup's own constraints, not the head. `known`: the report's read of the request (`Prefetched.executed_of`),
     used when it names this attempt."""
     attempt = cast(UUID, state.attempt)
     if known is not None and known[0] == attempt:
-        row: Sequence[Any] | None = known[1:3]
+        row: Sequence[Any] | None = known[1:4]
     else:
         row = connection.execute(_EXECUTED, (link.wg_id, _key_of(attempt))).fetchone()
     if row is None or row[0] in ("queued", "running"):
@@ -1593,7 +1605,8 @@ def _executed(
     ended, reason = str(row[0]), row[1]
     if ended == MERGED:
         return Outcome(attempt, MERGED, None)
-    if reason in STOPPED_BY_HUB or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
+    of_no_head = reason in STOPPED_BY_HUB or (reason == merge_requests.SUPERSEDED and not row[2])
+    if of_no_head or (ended == "cancelled" and gone) or (unjudged and reason == "assessment_failed"):
         return Outcome(attempt, "outdated", None)
     if ended == "failed" and reason in merge_requests.PASSING_ENDS:
         # GitHub did not answer: the executor waited between its writes, and the next request does so again
@@ -1653,15 +1666,16 @@ _HELD = (
     "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
     " AND state IN ('queued', 'running')"
     " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
-    " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " UNION ALL SELECT m.repo, m.number, m.wg_id, m.idempotency_key FROM hub.merge_request m WHERE org_id = %(org)s"
     " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
-    " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
+    " AND NOT " + merge_requests.GAVE_WAY + " AND (repo, number, head_sha) IN"
+    " (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
 """The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
 hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
 report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
 `merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
-no link."""
+no link, and neither does one that gave way to the merge a person asked for (`merging.requests.GAVE_WAY`)."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
@@ -2604,11 +2618,19 @@ def _merge_account(connection: Connection, identity_id: UUID, org: UUID, wg: UUI
 
 
 def set_release(
-    connection: Connection, user: UUID, wg: UUID, *, enabled: bool, identity_id: UUID | None, now: datetime
+    connection: Connection,
+    user: UUID,
+    wg: UUID,
+    *,
+    enabled: bool,
+    identity_id: UUID | None,
+    now: datetime,
+    effects: Effects | None = None,
 ) -> dict[str, Any]:
     """`PUT /v1/workgroups/{wg}/auto-merge` (an admin of the organization, not on an archived workgroup). What the lists
     show of the workgroup's links and the figures change in this transaction
-    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock."""
+    (`agent_hub.contexts.linkstates.renew_auto`), whose lock is taken before the audit lock; `effects` takes the frame
+    that says so (`linkstates.tell`), none for a request that changes nothing."""
     from agent_hub.contexts import linkstates  # noqa: PLC0415 - the job imports this module
 
     org = rights.wg_org(connection, wg)
@@ -2634,6 +2656,8 @@ def set_release(
     )
     linkstates.hold(connection, wg)
     linkstates.renew_auto(connection, wg)
+    if effects is not None:
+        linkstates.tell(connection, wg, effects)
     append_audit(
         connection,
         AuditRow(
@@ -2678,33 +2702,59 @@ held. An `off` of a link of another workgroup stays, also for an admin, who may 
 one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
 probe of the partial index `pr_link_auto_merge_off`."""
 _TAKE_BACK_NAMED = (
-    # `mine`: the links marked same with the link, itself among them
-    "WITH mine AS (SELECT g.wg_id, g.epoch, g.tag FROM hub.pr_link me JOIN hub.pr_link g ON g.wg_id = me.wg_id"
-    " AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
-    " = (coalesce(me.same_epoch, me.epoch), coalesce(me.same_tag, me.tag))"
-    " WHERE me.wg_id = %(wg)s AND me.epoch = %(epoch)s AND me.tag = %(tag)s),"
-    # `pull`: the pull request the link is named as, without a name of its own the one of a link marked same
-    " pull AS (SELECT DISTINCT n.org_id, n.repo, n.number FROM mine JOIN hub.pr_link_pull n USING (wg_id, epoch, tag)"
-    " WHERE (n.epoch, n.tag) = (%(epoch)s, %(tag)s) OR NOT EXISTS (SELECT 1 FROM hub.pr_link_pull own"
-    " WHERE own.wg_id = %(wg)s AND own.epoch = %(epoch)s AND own.tag = %(tag)s)),"
-    " named AS (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb ON nb.repo = pull.repo"
-    " AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s)"
+    "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
+    # `pull`: the one pull request the link is, none where names or ties contradict each other
+    " pull AS MATERIALIZED (SELECT x.org_id, x.repo, x.number FROM me CROSS JOIN LATERAL "
+    + merge_requests.LINK_PULL.format(link="me")
+    + " x),"
+    " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
+    " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
+    # `roots`: the groups marked same of the link and of those named links
+    " roots AS MATERIALIZED (SELECT coalesce(same_epoch, epoch) AS epoch, coalesce(same_tag, tag) AS tag FROM me UNION"
+    " SELECT coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag) FROM named"
+    " JOIN hub.pr_link nl USING (wg_id, epoch, tag)),"
+    " members AS MATERIALIZED (SELECT r.epoch AS root_epoch, r.tag AS root_tag, g.epoch, g.tag, n.org_id, n.repo,"
+    " n.number FROM roots r CROSS JOIN LATERAL "
+    + held.MEMBERS.format(wg="%(wg)s", root="(r.epoch, r.tag)")
+    + " LEFT JOIN hub.pr_link_pull n ON n.wg_id = g.wg_id AND n.epoch = g.epoch AND n.tag = g.tag),"
+    # `other`: the groups with a link named as or tied to another pull request, whose unnamed links may be that one's
+    " other AS MATERIALIZED (SELECT m.root_epoch, m.root_tag FROM members m LEFT JOIN pull"
+    " ON pull.org_id = m.org_id AND pull.repo = m.repo AND pull.number = m.number"
+    " WHERE m.repo IS NOT NULL AND pull.repo IS NULL UNION SELECT r.epoch, r.tag FROM roots r CROSS JOIN pull"
+    " WHERE EXISTS (SELECT 1 FROM members m WHERE m.root_epoch = r.epoch AND m.root_tag = r.tag AND m.repo IS NULL)"
+    " AND "
+    + held.TIED.format(wg="%(wg)s", root="(r.epoch, r.tag)", pull="pull.org_id, pull.repo, pull.number").replace(
+        "{newest}", merge_requests.NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
+    )
+    # or, while the link is no pull request for certain, with links tied to more than one
+    + " IS FALSE UNION SELECT r.epoch, r.tag FROM roots r WHERE NOT EXISTS (SELECT 1 FROM pull) AND "
+    + held.TIED_APART.format(wg="%(wg)s", root="(r.epoch, r.tag)").replace(
+        "{newest}", merge_requests.NEWEST_ROW.format(alias="t", wg="g.wg_id", epoch="g.epoch", tag="g.tag")
+    )
+    + ")"
     " UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM (SELECT epoch, tag FROM named UNION SELECT u.epoch, u.tag FROM (SELECT wg_id, epoch, tag FROM mine"
-    " UNION SELECT g.wg_id, g.epoch, g.tag FROM named JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
-    " JOIN hub.pr_link g ON g.wg_id = nl.wg_id AND (coalesce(g.same_epoch, g.epoch), coalesce(g.same_tag, g.tag))"
-    " = (coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag))) u WHERE NOT EXISTS (SELECT 1"
-    " FROM hub.pr_link_pull gn WHERE gn.wg_id = u.wg_id AND gn.epoch = u.epoch AND gn.tag = u.tag)) k"
+    " FROM (SELECT epoch, tag FROM named UNION SELECT tl.epoch, tl.tag FROM pull JOIN hub.core_repo tr"
+    " ON tr.org_id = pull.org_id AND tr.full_name = pull.repo JOIN hub.pr_link_auto_merge tl ON tl.repo_id = tr.id"
+    " AND tl.number = pull.number AND tl.setting = 'off' AND tl.wg_id = %(wg)s"
+    " UNION SELECT m.epoch, m.tag FROM members m WHERE m.repo IS NULL"
+    " AND (m.root_epoch, m.root_tag) NOT IN (SELECT root_epoch, root_tag FROM other)) k"
     " JOIN hub.pr_link ol ON ol.wg_id = %(wg)s AND ol.epoch = k.epoch AND ol.tag = k.tag"
     " WHERE os.wg_id = ol.wg_id AND os.epoch = ol.epoch AND os.tag = ol.tag AND os.setting = 'off'"
-    " AND os.repo_id IS NULL AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
+    " AND (os.repo_id IS NULL OR EXISTS (SELECT 1 FROM pull WHERE "
+    + merge_requests.tie_allows("os", "pull")
+    + ")) AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
 )
-"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list): those
-named as the same pull request (`pr_link_pull_number`) - a link without a name is that of the links marked same with
-it - and the unnamed ones marked same with the link or with one of those (`pr_link_root`). An unnamed link that only
-shares the task keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets
-that link itself, or names it first."""
+"""`_TAKE_BACK` for the links whose setting row keeps no core pull request (a repository outside the core list), or
+exactly this one from when the organization listed the repository (`merging.requests.tie_allows`, as it holds): those
+named as the same pull request (`pr_link_pull_number`) - a link without a name is the one the links marked same with it
+agree on (`merging.requests.LINK_PULL`) -, those tied to it from that time, with or without a name
+(`pr_link_auto_merge_off`), and the unnamed ones marked same with the link or with one of those (`pr_link_root`). Where
+the names of a group marked same contradict each other, or the hub's own records tie the group to another pull request
+or to more than one, the word for the link reaches no other pull request: a link without a name then names none, and the
+unnamed links of that group keep their `off` (Review 2 of #4723). An unnamed link that only shares the task
+keeps its `off`, since it may be another pull request's (`merging.requests.OUTSIDE_OFF`); a person sets that link
+itself, or names it first."""
 
 
 def _take_back_offs(
@@ -2747,10 +2797,13 @@ def set_link(
     conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
-    (`PULL_OFF`). It ends the wait of the pull request for a person as well (`agent_hub.personwaits.end`), also when
-    the setting stays as it is. The changed links go into `touched`: the caller stores what the lists show of them and
-    the figures after the commit, when the audit lock is not held any more
-    (`agent_hub.contexts.linkstates.store_later`)."""
+    (`PULL_OFF`). The hold `held:opt_out` of a pull request outside the core list that no `off` holds any more ends in
+    the same transaction (`merging.requests.RELEASE`); where it ends none, who can merge one held for another reason
+    follows a changed setting there (`records.outside_follow.FOLLOW`). The caller announces either and wakes the job
+    that writes the rest at once (`records.outside_hold`). It ends the wait of the pull request for a person as well
+    (`agent_hub.personwaits.end`), also when the setting stays as it is.
+    The changed links go into `touched`: the caller stores what the lists show of them and the figures after the commit,
+    when the audit lock is not held any more (`agent_hub.contexts.linkstates.store_later`)."""
     merge_grants.require_ask(connection, wg, user)
     found = connection.execute(
         "SELECT task_id FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE", (wg, epoch, tag)
@@ -2794,6 +2847,15 @@ def set_link(
         )
         _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     taken_back = [] if session or setting == OFF else _take_back_offs(connection, key, user, setting, now)
+    freed = not session and setting != OFF
+    if freed or changed:
+        org = rights.wg_org(connection, wg)
+        # outside the core list the hold it ends goes with it, before any build
+        ended = freed and connection.execute(merge_requests.RELEASE, {"org": org}).rowcount
+        if not ended:  # and who can merge one held for another reason, else by the job the ended hold wakes
+            from agent_hub.records import outside_follow  # noqa: PLC0415 - it imports the merging area, which has this
+
+            outside_follow.follow(connection, org)
     # a person's `on` or `inherit` is the word that ends the wait for a person as well (`agent_hub.personwaits`)
     woken = (
         not session and setting != OFF and personwaits.end(connection, wg=wg, epoch=epoch, tag=tag, user=user, now=now)
@@ -2804,11 +2866,13 @@ def set_link(
         return view(link)
     if touched is not None:
         touched += [(epoch, tag), *((other[0], other[1]) for other in taken_back)]
-    for other_epoch, other_tag, other_task, other_conditions in taken_back:
-        # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
-        found = conditions_of(other_conditions)
-        append_audit(
-            connection,
+    # the `off` of another link of the pull request that a person's setting took back, audited as that link's own
+    written = [(*other[:3], conditions_of(other[3])) for other in taken_back]
+    if changed or restart or woken:  # the end of a wait is a write of its own
+        written.append((epoch, tag, link.task_id, conditions))
+    append_audits(
+        connection,
+        [
             AuditRow(
                 at=now,
                 actor_kind="user",
@@ -2817,40 +2881,18 @@ def set_link(
                 result="ok",
                 org_id=link.org_id,
                 wg_id=wg,
-                task_id=other_task,
+                task_id=its_task,
                 target_kind="pr_link",
-                target_id=other_tag,
+                target_id=its_tag,
                 detail={
-                    "epoch": other_epoch,
+                    "epoch": its_epoch,
                     "setting": setting,
-                    "github_approvals": found.github_approvals,
-                    "checks": len(found.checks),
-                    "quiet_minutes": found.quiet_minutes,
+                    "github_approvals": asked.github_approvals,
+                    "checks": len(asked.checks),
+                    "quiet_minutes": asked.quiet_minutes,
                 },
-            ),
-        )
-    if not changed and not restart and not woken:  # the end of a wait is a write of its own
-        return view(link)
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=AUDIT_SETTING,
-            result="ok",
-            org_id=link.org_id,
-            wg_id=wg,
-            task_id=link.task_id,
-            target_kind="pr_link",
-            target_id=tag,
-            detail={
-                "epoch": epoch,
-                "setting": setting,
-                "github_approvals": conditions.github_approvals,
-                "checks": len(conditions.checks),
-                "quiet_minutes": conditions.quiet_minutes,
-            },
-        ),
+            )
+            for its_epoch, its_tag, its_task, asked in written
+        ],
     )
     return view(link)

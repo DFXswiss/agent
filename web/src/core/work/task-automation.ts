@@ -15,7 +15,7 @@
 // A rule's audit rows of the task (`task.fields`, `task.close`, `task.watch`, `task.offer`) are the hub's own rows that
 // name the rule and its run (`detail.rule_id`, `detail.run_id`): `ruleOfDetail` gives the history the rule of such a row.
 // Code of the feature: called only while the hub has work management on.
-import { type HubView, readViewed } from '../lists/view';
+import { type HubView, isViewCursor, NEWEST, OLDEST, readViewed } from '../lists/view';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { NotificationRow } from '../store/slices/notifications';
@@ -85,9 +85,10 @@ export function parseOffers(body: unknown): Paged<Offer> | null {
   return parsePage(body, 'offers', parseOffer);
 }
 
-/** The answer of `GET /v1/tasks/{task}/rule-runs`; out of form: null. */
-export function parseTaskRuns(body: unknown): Paged<Run> | null {
-  return parsePage(body, 'runs', parseRun);
+/** The answer of `GET /v1/tasks/{task}/rule-runs`; out of form: null. The next page starts at a run's ID, with the
+ *  oldest first at a text of the hub (`isViewCursor`). */
+export function parseTaskRuns(body: unknown, sort: HubView['sort'] = NEWEST): Paged<Run> | null {
+  return sort === OLDEST ? parsePage(body, 'runs', parseRun, isViewCursor) : parsePage(body, 'runs', parseRun);
 }
 
 // every path is a literal of its route, so the parity check of the routes the web client calls reads it
@@ -108,7 +109,7 @@ export async function readTaskRuns(
     if (asked !== null) params.set('sort', asked.sort);
     if (before !== undefined) params.set('before', before);
     const body = await context.client.request('GET', `/v1/tasks/${seg(task)}/rule-runs?${params.toString()}`);
-    const page = parseTaskRuns(body) ?? out();
+    const page = parseTaskRuns(body, asked?.sort) ?? out();
     return page.items.every((run) => run.task === task) ? page : out();
   });
 }
