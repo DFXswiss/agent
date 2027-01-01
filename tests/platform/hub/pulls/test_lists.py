@@ -509,7 +509,7 @@ def test_a_list_of_another_repository_with_its_maxima_is_taken_over(held: Scene)
         held.run(300)
         assert _limits(held) == [("GET /a", 12.0, 500.0), ("GET /b", 700.0, float(limit))]
     seen, _, written, _, refused, _ = _files(held)["develop", TIMES]
-    assert (written, refused) == (seen, None)
+    assert (written, refused) == (lists.mark(seen), None)
 
 
 def _read_again() -> str:
@@ -550,8 +550,8 @@ def test_the_migration_has_a_list_the_hub_before_held_read_again(held: Scene) ->
     held.run(300)
     assert held.operations().count("lists") == 2
     assert _limits(held) == [("GET /a", 12.0, 900.0)]
-    after = _files(held)
-    assert after["develop", TIMES] == (seen, seen_at, seen, FIXED_NOW + timedelta(seconds=600), None, None)
+    after, read = _files(held), lists.mark(seen)
+    assert after["develop", TIMES] == (seen, seen_at, read, FIXED_NOW + timedelta(seconds=600), None, None)
     assert after["develop", TESTS] == before["develop", TESTS]
 
 
