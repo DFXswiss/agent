@@ -427,8 +427,10 @@ def test_a_decision_that_keeps_failing_is_the_next_step() -> None:
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:
-    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts."""
-    words = {*machine.KINDS, *machine.WAITS, *reads.READ_REASONS}
+    """A word added to one of them fails here until it is in `STEPS`, the contract and the client's texts. `turn_hung`
+    is none: it names why a session was started, in the audit alone (contracts/changes/ADR-4700.md)."""
+    jobs = set(machine.JOB_REASONS) - {machine.TURN_HUNG}
+    words = {*machine.KINDS, *machine.WAITS, *jobs, *reads.READ_REASONS}
     assert sorted(words - set(nextstep.STEPS)) == []
     assert sorted(set(nextstep.STEPS) - words) == sorted(nextstep.OWN)
 
@@ -1408,7 +1410,12 @@ def _ends() -> dict[str, tuple[machine.Facts, State, timedelta, str | None, date
             at + 10 * minute + machine.FIX_WAIT,
         ),
         "unread review beside another that runs": (
-            replace(unread, ci="success", helpers_read=True, helper_busy_since=at, reviewing_since=at),
+            replace(
+                replace(unread, review1=cases.clean(1, at - minute), ci="success"),
+                helpers_read=True,
+                helper_busy_since=at,
+                reviewing_since=at,  # after the result of Review 1, so it is none of that run
+            ),
             State(),
             0 * minute,
             "review2_unread",

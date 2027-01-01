@@ -175,6 +175,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/open-pulls/all',
     '/o/:org/repos/:owner/:name',
     '/o/:org/repos/:owner/:name/pulls',
+    '/o/:org/repos/:owner/:name/branches',
     '/o/:org/repos/:former',
     '/o/:org/messages',
     '/o/:org/messages/all',

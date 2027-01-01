@@ -23,7 +23,8 @@ them.
   sent before the arm's accepted delivery).
 - `settle_listed`: close as `settled` the open gaps whose delivery the route refused for good in a later attempt
   (`SETTLED`), with that refusal's reason, which the table's CHECK asks of `settled`; it returns the reasons they had
-  while open, by which the hook's counts move.
+  while open, by which the hook's counts move, and how each closed: one refused `owner` whose repository the mirror
+  holds closes `expired` with the reason it had and stays a loss (`OURS`).
 - `close_stored`: close as `stored` the open gaps whose delivery arrived, reading the stored deliveries after the hook's
   cursor `stored_seq` in the order they arrived, with the listing and the arrival of each one that was asked for;
   `set_stored` moves the cursor.
@@ -243,8 +244,14 @@ def open_gaps(connection: Any, hook: str, gaps: Iterable[tuple[Attempt, str]], n
     return [str(row[0]) for row in rows]
 
 
+OURS = "EXISTS (SELECT 1 FROM hub.gh_repo m WHERE m.id = {repository})"
+"""Whether the mirror holds the repository with GitHub's ID `repository` (an SQL expression), by its primary key: a
+delivery of it was stored, so the hub reads it, and a refusal `owner` of one of its deliveries says nothing of whose it
+is (`settle_listed`)."""
 SETTLE_LISTED = (
-    "WITH o AS (SELECT g.id, g.reason AS was, t.re FROM unnest(%(ids)s::text[], %(reasons)s::text[],"
+    "WITH o AS (SELECT g.id, g.reason AS was, t.re, t.re = 'owner' AND "
+    + OURS.format(repository="g.repository_id")
+    + " AS ours FROM unnest(%(ids)s::text[], %(reasons)s::text[],"
     " %(attempts)s::bigint[], %(ats)s::timestamptz[]) AS t(d, re, at, da)"
     " JOIN hub.gh_delivery_gap g ON g.hook = %(hook)s AND g.delivery_id = t.d"
     # one probe of the unique index per listed refusal: the limit keeps the planner from reading the table whole
@@ -252,15 +259,22 @@ SETTLE_LISTED = (
     " ON true"
     " WHERE g.closed_at IS NULL AND t.at IS DISTINCT FROM g.attempt_id AND t.da >= g.delivered_at"
     " AND h.held IS NULL)"
-    " UPDATE hub.gh_delivery_gap g SET reason = o.re, closed_at = %(now)s, closed_by = 'settled' FROM o"
-    " WHERE g.id = o.id AND g.closed_at IS NULL RETURNING o.was"
+    " UPDATE hub.gh_delivery_gap g SET reason = CASE WHEN o.ours THEN g.reason ELSE o.re END, closed_at = %(now)s,"
+    " closed_by = CASE WHEN o.ours THEN 'expired' ELSE 'settled' END FROM o"
+    " WHERE g.id = o.id AND g.closed_at IS NULL RETURNING o.was, g.closed_by"
 )
 
 
-def settle_listed(connection: Any, hook: str, attempts: Iterable[Attempt], now: datetime) -> list[str]:
+def settle_listed(connection: Any, hook: str, attempts: Iterable[Attempt], now: datetime) -> list[tuple[str, str]]:
     """Close as `settled`, with the reason of the refusal, the open gaps of the hook whose delivery the route refused
-    for good in one of the listed `attempts` after the one the gap opened with (module docstring); the reasons the gaps
-    had while they were open. A delivery the hub stored meanwhile is `close_stored`'s."""
+    for good in one of the listed `attempts` after the one the gap opened with (module docstring); the reason each gap
+    had while it was open, and how it closed. A delivery the hub stored meanwhile is `close_stored`'s.
+
+    A refusal `owner` of a delivery of a repository the mirror holds (`OURS`) settles nothing: the hub reads that
+    repository, so the refusal came from a binding that was missing then or from a hook that did not speak for it, and
+    the delivery is lost like any other. Its gap closes `expired` with the reason it had, so every reader of losses
+    counts it (`ghmirror.losses` leaves the reason `owner` out); as `owner` a lost failed check would be hidden behind a
+    newer pass of its name."""
     refused: dict[str, Attempt] = {}
     for attempt in attempts:  # newest first: a delivery keeps its newest refusal
         if attempt.status_code in SETTLED:
@@ -276,7 +290,7 @@ def settle_listed(connection: Any, hook: str, attempts: Iterable[Attempt], now: 
         "attempts": [a.id for a in found],
         "ats": [a.delivered_at for a in found],
     }
-    return [str(row[0]) for row in connection.execute(SETTLE_LISTED, params).fetchall()]
+    return [(str(row[0]), str(row[1])) for row in connection.execute(SETTLE_LISTED, params).fetchall()]
 
 
 CLOSE_STORED = (
