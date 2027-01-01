@@ -562,7 +562,7 @@ def test_a_cancel_and_the_proof_after_the_second_check_end_merged_in_that_pass(
 ) -> None:
     """Review 2 of #4997: after an attempt, the cancel and the hub's facts of the merge both come after the second check
     passed, before `executor._based` takes the row lock. The same pass ends the request `merged` with the commit of the
-    facts, without a read or a write at GitHub after that. Red where `_based` gives its settlement back without
+    facts, without a write at GitHub after that. Red where `_based` gives its settlement back without
     `executor._proven`: the request stays `running` with the reason of its wait."""
     ident = _behind(world_, "a.py")
     running(world_.checkpoints, ident, timedelta(seconds=-1))  # its worker stopped: one attempt
@@ -1715,6 +1715,41 @@ def test_a_request_that_waits_for_something_else_by_now_is_not_ended(
     assert _ended(world_, ident) == ("queued", executor.REQUEUED)
 
 
+@pytest.mark.parametrize(
+    ("wait", "readable", "end"),
+    [
+        (basetake.UNREAD, True, ("queued", basetake.UNREAD)),
+        (basetake.UNSENT, False, ("refused", basetake.UNKNOWN)),
+    ],
+    ids=["it reads again", "it no longer reads"],
+)
+def test_a_wait_that_ran_out_is_judged_again_under_the_lock(
+    world_: World, monkeypatch: pytest.MonkeyPatch, wait: str, end: tuple[str, str], *, readable: bool
+) -> None:
+    """The reader keeps new facts between the read of the overdue ones and the lock of the base, and the request still
+    waits with the same reason: only the facts under the lock say whether it ends and why. Red before: the first one
+    ended `base_unknown` though its state read, the second one with the reason of the facts from before."""
+    ident = _waiting(world_, wait)
+    _freeze(world_)
+    lock = executor._lock_base
+    bases: list[str] = []
+
+    def built(connection: Any, org: Any, repo: str, base: str) -> bool:
+        bases.append(base)
+        world_.pulls[1].readable = readable
+        world_.build(1)
+        return lock(connection, org, repo, base)
+
+    monkeypatch.setattr(executor, "_lock_base", built)
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert bases == ["develop"]
+    assert _ended(world_, ident) == end
+    if readable:
+        _freeze(world_, frozen=False)
+        world_.step()
+        assert _ended(world_, ident) == ("queued", basetake.TAKING)
+
+
 def test_one_wait_that_cannot_be_ended_stops_no_other(world_: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world_.open(1, "a.py", readable=False)
     world_.open(2, "b.py", readable=False)
@@ -1773,6 +1808,49 @@ def test_the_last_wait_that_ends_stops_the_statements_and_the_wake(
     world_.step()
     assert not basewait.moved()
     assert woken == []
+
+
+def _marked(world: World, ident: str) -> bool:
+    """Whether the request still carries the begin of a wait for the base."""
+    return world.desk.rows("SELECT base_since IS NOT NULL FROM hub.merge_request WHERE id = %s", ident) == [(True,)]
+
+
+def test_a_call_a_freeze_stopped_leaves_no_wait_for_the_base(world_: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The freeze comes while the token is minted: no pass looks for a wait during it, and its time does not count
+    against the call, which is sent once it is over. Red before: every pass asked twice, and after a longer freeze the
+    request ended `base_unsent` although GitHub was never asked."""
+    ident = _behind(world_, "a.py")
+    world_.minting = lambda: _freeze(world_)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", executor.REQUEUED)
+    assert world_.takes() == [(1, 1, "unsent", executor.REQUEUED)]
+    assert not _marked(world_, ident)
+    world_.step()  # finds that no request waits for the base
+    with monkeypatch.context() as unasked:
+        _unasked(unasked)
+        world_.step(basetake.HELD_SECONDS)
+    assert (_ended(world_, ident), world_.calls) == (("queued", executor.REQUEUED), [])
+    world_.minting = lambda: None
+    _freeze(world_, frozen=False)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", basetake.TAKING)
+    assert [call[3] for call in world_.calls] == [1]
+
+
+def test_a_freeze_during_the_assessment_leaves_no_wait_to_ask_for(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The request waited for the base before, and the claim that looks at it again meets the freeze: it waits for the
+    end of the freeze then, whatever mark its earlier wait left. Red before: every pass asked twice."""
+    ident = _waiting(world_, basetake.BUSY)
+    world_.engine.during = lambda: _freeze(world_)
+    world_.step(executor.RECHECK_SECONDS + 1)
+    assert _ended(world_, ident) == ("queued", executor.REQUEUED)
+    assert _marked(world_, ident)
+    world_.step()  # finds that no request waits for the base
+    _unasked(monkeypatch)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", executor.REQUEUED)
 
 
 def test_a_request_the_process_before_puts_back_during_a_deploy_is_found(

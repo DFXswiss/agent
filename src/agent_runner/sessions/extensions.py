@@ -8,7 +8,8 @@ this area:
   session starts without an initial prompt and waits in `prompt_delivering` for the prompt delivery.
 - `<area>/session_state.py:OBSERVERS`: sequence of `StateObserver(name, handle)`; `handle(journal, conn, session,
   body)` sees every guest `session.state` record of a known session after its transition was written, in the same
-  transaction (RUN-05: `prompt_accepted`/`prompt_refused` -> `prompt_delivery`).
+  transaction (RUN-05: `prompt_accepted`/`prompt_refused` -> `prompt_delivery`); what must not outlast a rollback of
+  that transaction goes through `journal.after_commit` (`sessions.consume.VmJournal`).
 - `<area>/session_request.py:AMENDERS`: sequence of `RequestAmender(name, amend)`; `amend(context, session, request)`
   may change the `POST /v1/sessions` request of a session start before it is sent (RUN-05: the harness hint of a
   restarted main session, 03-api.md section 4.6.3); one with `on_resume` also amends the request of a session resumed

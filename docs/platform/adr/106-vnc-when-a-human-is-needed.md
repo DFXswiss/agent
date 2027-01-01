@@ -177,8 +177,8 @@ Until the pull request that opens it lands, the code still behaves as described 
   Sharing, elsewhere `vncviewer` when installed – and prints the port and the
   one-time password on stderr only where no viewer starts (before section 3b always); the password is never an argument of another program.
   Every local
-  connection first runs the RFB handshake with the tool (RFB 3.8, VNC authentication with a fresh challenge of the
-  tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on.
+  connection first runs the RFB handshake with the tool (VNC authentication with a fresh challenge of the
+  tool; the version: section 4b); a connection that does not answer the one-time password is refused and closed, and the tool waits on.
   The
   tool joins the hub's tunnel at once, so the device is paired while the viewer starts, and reads it
   meanwhile, so its socket answers the hub's pings; a device stream that ends or does not open meanwhile ends the
@@ -200,6 +200,24 @@ Until the pull request that opens it lands, the code still behaves as described 
   - `browser.close` of the session, and its `browser.open` with a `url`, fail with the same sentence.
 - The end of the session, of its task or of the organization's credit still closes the browser; the person then sees `ended`.
 - The hold ends by itself with the connection: after 120 s without a viewer or without input, and after 15 minutes at the latest (section 3).
+
+### 4b. The viewer's version and a failed handshake (amendment of 2027-01-01)
+- The tool's handshake with the local viewer holds for the command (section 3b) and for the button (section 3a) alike.
+- The viewer's version decides the form of the handshake:
+  - 3.8, and every higher 3.x, gets the handshake of 3.8;
+  - 3.7 gets its own, whose failure carries no reason;
+  - 3.3, and every other 3.x below 3.7, gets its own, in which the tool names the security type and the viewer chooses none;
+  - any other version, and anything that is no RFB version, is refused with an RFB failure reason.
+- **Why a higher 3.x counts as 3.8**: RFC 6143 section 7.1.1 reads every unpublished version as 3.3, but the viewer of macOS is known to report 3.889 and to speak 3.8.
+  LibVNCServer, the library of the sandbox's `x11vnc`, and TigerVNC decide the same.
+- The protection is the same in every version: VNC authentication is the only security type, the one-time password is required, and one connection is joined.
+- A connection whose handshake fails uses up neither the listener nor the tunnel, so a viewer may probe first.
+- **A failed handshake is never silent**: the tool names each one on stderr at once with its step (`version`, `security_type`, `password`), its reason (`refused`, `closed`, `timeout`) and the version or type it received, never the password or the answer to the challenge.
+  When no connection was joined, the result carries the same under `handshake`, and `local` is `handshake_failed`; `not_opened` means that nothing connected.
+  For the button a password the device refuses stays `password`.
+- After a viewer the tool started itself was refused, the tool waits 15 s more for another connection instead of the rest of its 120 s.
+  A viewer that closed its connection itself shortens nothing, and neither does a refusal where the person starts the viewer.
+- A connection that does not say its version within 10 s is closed.
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).

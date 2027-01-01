@@ -725,12 +725,16 @@ REASON_TEXTS: Mapping[str, str] = {
     "merge_criteria": "the workgroup's merge criteria or separate duties do not hold for the merge account",
     "protected_path": "it changes a protected path of ADR-695 section 4, so a person merges it",
     "rules_mixed": (
-        "it changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files, or the"
-        " hub could not read all its files; put the rules documents into a pull request of their own (ADR-4767)"
+        "it changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files; put the"
+        " rules documents into a pull request of their own (ADR-4767)"
     ),
     "rules_release": (
         "it changes rules documents, so it waits until an admin of the repository releases exactly this head"
         " (ADR-4767); no session gives that release, so say in your last answer that it waits for it"
+    ),
+    "files_unread": (
+        "the hub does not know all its changed files, so it cannot rule out a protected path or a rules document; it"
+        " reads them again by itself, and a pull request of 3,000 files or more has to be split (ADR-4767)"
     ),
     "merge_method": "GitHub allows neither a merge commit nor a squash on its base",
     NOT_ADMIN: "it comes from no admin of the organization",

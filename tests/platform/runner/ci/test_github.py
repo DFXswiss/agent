@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import stat
 from datetime import UTC, datetime
 from pathlib import Path
@@ -396,6 +397,29 @@ def test_a_failed_archive_leaves_no_file(tmp_path: Path) -> None:
     target = tmp_path / "head.tar.gz"
     with pytest.raises(GitHubUnavailable, match="not_found"):
         asyncio.run(app.archive(config().repositories[0], "c" * 40, target))
+    assert not target.exists()
+
+
+def test_a_spool_that_takes_no_write_is_an_archive_that_did_not_come(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4463: a full disk raised `OSError` through the controller's poll, so no other head went on, and
+    left a part of the archive in the spool. It is the failure the caller already knows, and nothing stays."""
+    app = _app(_github())
+    with pytest.raises(GitHubUnavailable, match="spool_unwritable"):
+        asyncio.run(app.archive(config().repositories[0], SHA, tmp_path / "gone" / "head.tar.gz"))
+    target = tmp_path / "head.tar.gz"
+    opened = os.fdopen
+
+    def full(descriptor: int, *mode: Any, **how: Any) -> Any:
+        handle = opened(descriptor, *mode, **how)
+        handle.write(b"part")
+        handle.close()
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(os, "fdopen", full)
+    with pytest.raises(GitHubUnavailable, match="spool_unwritable"):
+        asyncio.run(app.archive(config().repositories[0], SHA, target))
     assert not target.exists()
 
 

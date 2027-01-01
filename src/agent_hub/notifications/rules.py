@@ -98,12 +98,15 @@ branch. Rules:
   sent after its commit (also as a push notification).
 - `workgroup.merge_constraints` (`agent_hub.notifications.constraints`, ADR-1316 D-7): to every admin of the
   organization when the hub cannot merge for a workgroup because it keeps no current merge constraints of the newest
-  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup and settings event, no task; written and
-  sent by the notification worker.
+  settings event; `ref` = `<cause>:<scope_seq>`, once per admin, workgroup, settings event and cause, no task; written
+  and sent by the notification worker.
 - `measuring.standstill` (`standstill_rule`, ADR-2852): to the assignee, else the owner, of the task the measuring
   runs of an organization belong to when one of its runs stands still, only while that person reads the task's
   workgroup; `ref` = the run. Once per standstill: the job that notices it (`agent_hub.measuring.standstill`) writes
-  the row in the transaction that keeps the standstill, and sends it after its commit.
+  the row in the transaction that keeps the standstill, which also sends it (`tell_rows`).
+- `measuring.standstill_over` (`standstill_over_rule`, ADR-2852): to the person who was told of that standstill, only
+  while that person reads the workgroup, when the run moves again or ends; `ref` = the run. Once per standstill, written
+  and sent by the transaction that ends it.
 - `branch.red` and `branch.green` (`branch_rule`, ADR-4979): to the admins of the organization and the people
   responsible for the pull requests in question when a listed branch of a core repository turned red, and to the same
   when it is green again; `ref` = `<red phase>:<causes>:<owner>/<name>:<branch>`, no task. Each once per red phase:
@@ -311,6 +314,7 @@ def branch_rows(connection: Connection, kind: str, ref: str) -> list[Notificatio
 
 
 MEASURING_STANDSTILL = "measuring.standstill"
+MEASURING_STANDSTILL_OVER = "measuring.standstill_over"
 
 
 def standstill_rule(connection: Connection, task_id: UUID, run_id: UUID, now: datetime) -> list[Notification]:
@@ -322,6 +326,23 @@ def standstill_rule(connection: Connection, task_id: UUID, run_id: UUID, now: da
         return []
     org, wg, person = found
     return _write(connection, person, MEASURING_STANDSTILL, now, org_id=org, wg_id=wg, task_id=task_id, ref=str(run_id))
+
+
+def standstill_over_rule(connection: Connection, run_id: UUID, now: datetime) -> list[Notification]:
+    """`measuring.standstill_over` to whoever was told of the standstill the run has in its row (module docstring); the
+    caller asks for it once, in the transaction that ends this standstill and before it empties the row."""
+    found = connection.execute(
+        "SELECT n.recipient_id, n.org_id, n.wg_id, n.task_id FROM hub.measuring_run r JOIN hub.notification n"
+        " ON n.kind = %s AND n.ref = %s AND n.created_at = r.stands_at WHERE r.id = %s ORDER BY n.recipient_id",
+        (MEASURING_STANDSTILL, str(run_id), run_id),
+    ).fetchall()
+    told: list[Notification] = []
+    for person, org, wg, task in found:
+        if _wg_reader(connection, wg, person):
+            told += _write(
+                connection, person, MEASURING_STANDSTILL_OVER, now, org_id=org, wg_id=wg, task_id=task, ref=str(run_id)
+            )
+    return told
 
 
 def whiteboard_recipients(connection: Connection, event: BoardEvent) -> list[UUID]:
@@ -866,8 +887,9 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
     commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
     rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
-    transaction, so a row another transaction commits at the same moment is missing in it until the next frame or
-    `GET /v1/me`; a count that cannot be read fails the transaction, which its caller does again."""
+    transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
+    commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
+    transaction, which its caller does again."""
     for notification in _counted(connection, list(rows)):
         tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
 

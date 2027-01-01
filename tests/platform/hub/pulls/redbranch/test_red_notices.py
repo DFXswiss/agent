@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import timedelta
 from itertools import count
 from types import SimpleNamespace
@@ -412,6 +413,64 @@ def test_an_announced_repository_is_told_at_once_between_two_sweeps(
     passes.run(context)
     assert sent(frames) == [(BRANCH_RED, admin)]
     assert states(world) == [("red", "sent", 1)]
+
+
+def test_a_notice_goes_out_although_the_pass_fails_behind_its_phase(
+    world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The figure `blocked` is stored behind the verdicts; its failing holds back no notice of a committed phase."""
+
+    def fails(_connection: Any, _repos: Any) -> Any:
+        raise RuntimeError("invented")
+
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    monkeypatch.setattr(store, "unsettled", fails)
+    with pytest.raises(RuntimeError, match="invented"):
+        passes.run(context)
+    assert sent(frames) == [(BRANCH_RED, admin)]
+    assert states(world) == [("red", "sent", 1)]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_slow_pass_sends_the_notice_it_wrote(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    fails: bool,
+) -> None:
+    """Five seconds after it wrote the notice, also where its last phase fails: it is the writer, so it neither leaves
+    the notice to another pass nor names it as left behind."""
+    unsettled = store.unsettled
+
+    def slow(connection: Any, repos: Any) -> Any:
+        world.clock.advance(5)
+        if fails:
+            raise RuntimeError("invented")
+        return unsettled(connection, repos)
+
+    admin = member(world, "admin")
+    world.green("a")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("b", "a")
+    world.check("b", types="failure")
+    world.clock.advance(1)
+    told.announce([world.repo])
+    monkeypatch.setattr(store, "unsettled", slow)
+    with pytest.raises(RuntimeError, match="invented") if fails else nullcontext():
+        passes.run(context)
+    assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
+    assert "notice found by the sweep" not in caplog.text
 
 
 def test_a_notice_whose_sending_raises_is_tried_again(

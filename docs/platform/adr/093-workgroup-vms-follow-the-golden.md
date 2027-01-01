@@ -11,6 +11,7 @@ Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, wo
 - Summary: Workgroup VMs move to the current golden by themselves: once every session on an outdated VM is a paused main session with a complete checkpoint the new VM is made ready and only then the old one deleted; the sessions are restored there at their next prompt; holds are visible with since-time; a member with administration rights can ask for it now (command and button)
   Since the addendum of 2026-12-22 the new VM is left stopped, and a VM without paused sessions gets none.
   Since the addendum PR-4761 the hub says whether a parent on another device rests, and `vm-pool` notices a stopped VM whose instance is gone.
+  Since the addendum PR-5102 a running job keeps a resting child.
 
 Implements [Idee 40](../KONZEPT.md#k-idee-40) (the original session with its full context continues, also on another
 VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [Idee 38](../KONZEPT.md#k-idee-38)
@@ -759,7 +760,7 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
    The same reasons keep the child when they are its own: a turn of the child that is continued later would be lost with it.
    They have no time limit, so a parent that is unknown never releases a VM by itself.
    The device reads its own store for them too (`kept_parents`), now also for the child itself.
-4. **What the device still checks** right before the end: an instruction listed for the child or being handed over, its newest instruction's turn, the child's lock, a person's terminal, and every ancestor it knows itself.
+4. **What the device still checks** right before the end (since the addendum PR-5102 also a running job): an instruction listed for the child or being handed over, its newest instruction's turn, the child's lock, a person's terminal, and every ancestor it knows itself.
    It reads the newest device state again for this, under the child's lock, not the one the switch judged by.
    A parent that resumes in between takes the word back with the next device state, and its instruction does so from its acceptance on, before it is routed.
    What is left is the time a device state needs to arrive: an instruction accepted in it finds the child ended and fails `not_found`, and the parent still reads the last result.
@@ -768,7 +769,8 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
    The hub lists the child `stopped` to the parent's device, which sends the parent a `subagent.finished` notice of its own for this end, without waking it.
    That device cannot tell this end from another end of a `suspended` child its parent did not ask for, so each of them gets such a notice.
    `get_subagent_result` answers `stopped` with the last result, and a later instruction is refused `not_found`.
-   After a restart of the parent's runner between the end and its notice, the notice repeats the ID of the last turn's; the result reads the same.
+   After a restart of the parent's runner between the end and its notice, the notice still has an ID of its own once the notice of the last turn is stored for the parent; only when that one was never stored does it repeat the ID of the last turn's.
+   The ID an end is first told with is kept in the child's row (`remote_child.end_ping`) and repeated by every later notice of that end, and a stop the parent asked for (`remote_child.stop_asked`) is never told as a release; the result reads the same.
 6. **The bound.**
    The hold ends with the next device state after the hub's decision (30 s) plus one pass of task `vm-pool` (60 s).
    The clean-up removes the golden once two of its passes (10 min apart) found it unused.
@@ -789,3 +791,28 @@ A second gap kept rows for longer: the health probe reads running VMs only, so a
   A device without a suspended child runs none of this.
 - The conversation and the workspace of such a child are lost with its VM, as the addendum PR-540 accepts.
 - Tests: `tests/platform/hub/operations/test_parent_rests.py` (the hub's decision with every reason), `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py` (the end, what the parent learns, and one pass that retires the VM and its golden), `tests/platform/runner/vm/test_golden_switch.py` and `test_vm_replace.py` (the switch and the missing instances).
+
+## Addendum PR-5102 (2027-01-01): a running job keeps a resting child
+
+### Finding
+The end of a session deletes its session work VM, and the task work VM when no other session of the task is active.
+A `suspended` child can still have a job running there, and neither the hub nor the device asked for one, so the move of its workgroup VM could end that job.
+The notice of the end had a gap as well: the parent's device reads the hub's list in snapshots, and when it saw the child `idle` and then `stopped`, the notice repeated the ID of the last turn's and was dropped.
+
+### Decision
+The code of points 1 to 4 came with #5080; this addendum records it.
+
+1. **The hub** does not name a child with `parent_rests` while `hub.child_jobs` has an open run of it, which its device reported (ADR-631 section 5).
+2. **The device** keeps the child, whatever the hub says, while a job the child started runs, or any job runs in a work VM its end would delete (`Turns._jobs`, `WorkVms.ending_with`).
+   It asks in `rests` and again in `_release`, under the child's lock and directly before the end.
+   No answer within 5 s and an unreadable answer count as a running job.
+   The next pass of task `vm-pool` tries again, so the child is ended once the job has ended.
+   The rule holds for every resting child, also for one whose parent runs on the same device.
+3. **Why both ask:** a device reports jobs only for a child whose parent runs elsewhere, and the report can be older than the job.
+4. **The notice of the end** has an ID of its own also when the parent's device never saw the child `suspended`: it is enough that this device sent the notice of the child's last turn and that no `subagent.stop` of the parent asked for the end.
+   An end before the notice of the last turn keeps that turn's ID and wakes the parent, as before.
+5. The runner raise is `PR-5102` (kind `rule`): an older runner does not ask for a job before it ends the child.
+
+### Consequences
+- A job that never ends keeps the VM of its child and that VM's golden until the job, its work VM or the task ends.
+- Tests: `tests/platform/hub/operations/test_parent_rests.py`, `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, and for what changes after the listing of point 7 of the addendum PR-4761 `tests/platform/runner/vm/test_vm_replace.py`.

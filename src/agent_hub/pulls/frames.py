@@ -4,16 +4,28 @@ After every write that changed what a read of the stored pull requests answers, 
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
 webhook hand-off of ADR-1137 section 3 share this one function.
+
+A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
+chart over time then follows by the event (KONZEPT E-105, ADR-1516 section 17). `tell` notes of which organizations an
+event came and when (`take`), so that job can say of a change it finds by itself that its event was lost.
 """
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterable
 from uuid import UUID
 
+from agent_hub.jobs import wake
 from agent_hub.stream.publish import Audience, publish
 
 FRAME = "pulls"
+COURSE = "pulls.course"
+"""The job of the chart over time (`agent_hub.pulls.course`)."""
+_LOCK = threading.Lock()
+_TOLD: dict[UUID, float] = {}
+"""The organizations `tell` named since the last `take`, each with the first time (`time.monotonic`)."""
 
 
 def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
@@ -21,4 +33,29 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
     found = sorted({UUID(str(org)) for org in org_ids}, key=str)
     for org in found:
         publish(Audience("org", org), FRAME, {"org_id": str(org)})
+    return found
+
+
+def counted(org_ids: Iterable[UUID | str]) -> None:
+    """`send` after what the page counts of these organizations changed, and the next pass of the course now."""
+    tell(send(org_ids))
+
+
+def tell(org_ids: Iterable[UUID]) -> None:
+    """Something the course of these organizations is counted from changed: its next pass now. On any thread, after the
+    commit of the change."""
+    orgs = list(org_ids)
+    if not orgs:
+        return
+    with _LOCK:
+        for org in orgs:
+            _TOLD.setdefault(org, time.monotonic())
+    wake(COURSE)
+
+
+def take() -> dict[UUID, float]:
+    """The organizations told since the last call, each with the first time."""
+    with _LOCK:
+        found = dict(_TOLD)
+        _TOLD.clear()
     return found

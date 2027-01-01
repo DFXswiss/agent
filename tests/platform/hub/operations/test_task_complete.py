@@ -8,6 +8,8 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
+
 from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import steps
@@ -18,6 +20,7 @@ from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops, open_step
 from tests.platform.hub.operations.test_step_wake import delivered
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.resting_sessions import unreported
 
 COMPLETE = "task.complete"
 
@@ -388,9 +391,16 @@ def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
     assert _task(ops, task) == ("closed", "completed", "agent")
 
 
-def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -> None:
+def _suspend(ops: Ops, session: str) -> None:
+    """The device suspends the resting session: no turn ends with it."""
+    statuses = ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "suspended"))
+    assert all(status == "ok" for _seq, status, _error in statuses), statuses
+
+
+def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops, owner: psycopg.Connection[Any]) -> None:
     """ADR-4681 section 8: at the end of the turn the agent's own report is enough, later the device must have shown
-    that git holds the session's files. Red before: the minute job booked it and the device removed them."""
+    that git holds the session's files. Red before: the minute job booked it and the device removed them, and later the
+    suspension of the resting session did, since every refresh of the task counted as the end of the turn."""
     task, session = ops.session()
     _end_turn(ops, session)
     ops.hub.clock.advance(1)
@@ -402,6 +412,50 @@ def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -
     _link_awaited_no_more(ops, created)
     ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git_unsaved' WHERE id = %s", session)
     jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    unreported(owner)  # the suspension brings no new report: the last one still holds
+    ops.hub.clock.advance(1)
+    _suspend(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_end_of_the_reporting_turn_itself_asks_for_no_proof(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """ADR-4681 section 8: no checkpoint of that rest can exist yet, so the end transition of the reporting turn books
+    the task without a report of its device."""
+    unreported(owner)
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_an_operation_that_ends_after_the_turn_books_only_with_the_proof(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-4681 section 8: the end of an operation refreshes the task after the reporting turn ended. Red before: that
+    refresh booked the task although git did not hold the session's files."""
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    other, _answer = ops.decide(session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'workvm.release' WHERE id = %s", other)  # its end wakes nobody
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    unreported(owner)
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git_unsaved' WHERE id = %s", session)
+    ops.finish(other)
     assert _task(ops, task)[0] == "idle"
     assert _closes(ops, task) == []
     ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
