@@ -174,8 +174,13 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
         "SELECT p.id::text FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"
         " JOIN hub.ci_head h ON h.id = c.head_id WHERE h.task_id = %s ORDER BY p.priority, p.created_at, p.id"
         " OFFSET %s LIMIT 1",
-        (source, volume.WAITING_OWN * volume.WAITING_CHECKS - waits.WAITING_PAGE - 2),
+        (source, volume.WAITING_OWN * volume.WAITING_CHECKS - waits.WAITING_PAGE - 1),
     ).fetchall()
+    # a task without a waiting check beside the whole queue of the others; first, since the newest answer is the one the
+    # response-time list gets (`scripts/measure_response_time.py`), and that has to be a page with waiting checks
+    [(other,)] = owner.execute("SELECT id::text FROM hub.task WHERE id <> %s ORDER BY id LIMIT 1", (source,)).fetchall()
+    none = measure(ops, monkeypatch, {"no check waits": f"/v1/tasks/{other}/ci-runs?limit=1&events=1"}, "ci-runs")
+    assert none["no check waits"]["waiting"] == []
     found = measure(
         ops,
         monkeypatch,
@@ -192,19 +197,15 @@ def test_every_page_of_the_ci_runs_of_a_task_stays_below_100_ms(
         },
         "ci-runs",
     )
-    for answer in found.values():
+    for name, answer in found.items():
         assert len(answer["waiting"]) == waits.WAITING_PAGE
-        assert answer["waiting_next_before"] is not None
+        assert (answer["waiting_next_before"] is None) == (name == "the last checks that wait"), name
         assert {len(item["devices"]) for item in answer["waiting"]} == {volume.WAITING_DEVICES}
         assert answer["total"] == ci_runs.RUNS_COUNTED + 1
         assert all(run["events_total"] == volume.EVENTS_PER_RUN for run in answer["runs"])
     assert found["the next page"]["runs"][0]["run"] < first["runs"][-1]["run"]
     assert found["the oldest first"]["runs"][0]["run"] < found["the next page"]["runs"][-1]["run"]
     assert found["the next page, the oldest first"]["runs"][0]["run"] > oldest["runs"][-1]["run"]
-    # a task without a waiting check beside the whole queue of the others
-    [(other,)] = owner.execute("SELECT id::text FROM hub.task WHERE id <> %s ORDER BY id LIMIT 1", (source,)).fetchall()
-    none = measure(ops, monkeypatch, {"no check waits": f"/v1/tasks/{other}/ci-runs?limit=1&events=1"}, "ci-runs")
-    assert none["no check waits"]["waiting"] == []
     for task in (source, other):
         given: dict[str, Any] = {"task": task, "wg": ops.scene.wg, "count": waits.WAITING_PAGE + 1}
         given |= {"run": None, "before": None, "priority": None, "asked_at": None}

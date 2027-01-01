@@ -75,7 +75,7 @@
   "waits.reason.outside": "Für VMs dieser Workgroup nicht freigegeben",
   "waits.reason.organization": "Nur über die Organisation zugeordnet",
   "waits.reason.version": "Programm zu alt",
-  "waits.reason.credit": "Für die Organisation gerade nicht verfügbar",
+  "waits.reason.credit": "War für die Organisation nicht verfügbar",
   "waits.reason.refused": "Hatte kurz zuvor eine VM abgelehnt",
   "waits.reason.feature": "Führt die Prüfungen des Hubs nicht aus",
   "waits.reason.size": "Bietet keine VM dieser Grösse",

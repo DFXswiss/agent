@@ -98,6 +98,13 @@ describe('the checks that wait for a device', () => {
     waits = () => list([{ ...lint, why: 'queue', devices: [] }]);
     frame(t);
     await waitFor(() => expect(entries()).toEqual([[lint!.run, 'queue', 'lint (2 CPU)']]));
+    // the hub does not say whose VM was refused, so the words do not name this check's
+    const refused = lint!.devices.map(({ device_id }) => ({ device_id, reason: 'refused' }));
+    waits = () => list([{ ...lint, devices: refused }]);
+    frame(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.wait.devices')).toHaveTextContent(/^Had refused a VM shortly before: /),
+    );
     waits = () => {
       throw new HubError('unavailable', 503);
     };

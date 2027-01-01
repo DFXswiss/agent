@@ -75,7 +75,7 @@
   "waits.reason.outside": "Not open to VMs of this workgroup",
   "waits.reason.organization": "Assigned through the organization only",
   "waits.reason.version": "Program too old",
-  "waits.reason.credit": "Not available to the organization now",
+  "waits.reason.credit": "Was not available to the organization",
   "waits.reason.refused": "Had refused a VM shortly before",
   "waits.reason.feature": "Does not run the hub's checks",
   "waits.reason.size": "Offers no VM of this size",
