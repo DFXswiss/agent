@@ -345,6 +345,61 @@ def test_an_error_of_the_frames_themselves_is_at_the_run(
     assert (len(notices(scene)), marked(scene, frames)) == (1, 1)
 
 
+def _unwritten(*_given: Any) -> Any:
+    raise psycopg.errors.CheckViolation("a text with a value")
+
+
+def _stopped(*_given: Any) -> None:
+    raise Stopped
+
+
+@pytest.mark.parametrize("stops", [False, True])
+def test_an_error_goes_only_together_with_its_frame(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch, stops: bool
+) -> None:
+    """Nothing is left to write, but the frame fails or the process stops at it: the next look does both again."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "standstill_rule", _unwritten)
+        assert watch(scene) == 0
+    failed = shown(scene, "stands_failed")
+    assert (failed != [None], marked(scene, frames)) == (True, 1)
+    assert placed(scene) == 1
+    there(scene)
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", _stopped if stops else _unwritten)
+        if stops:
+            with pytest.raises(Stopped):
+                watch(scene)
+        else:
+            assert watch(scene) == 0
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == (failed, 1)
+    for _look in range(2):
+        assert watch(scene) == 0
+        assert (shown(scene, "stands_failed"), marked(scene, frames)) == ([None], 2)
+
+
+def test_a_process_that_stops_at_the_frame_of_an_error_keeps_none(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else the next look would find the same error there and never tell the page."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    with monkeypatch.context() as patched:
+        patched.setattr(standstill, "_keep", lambda *_given: None)  # its frame comes before the one of the error
+        patched.setattr(store, "tell", _stopped)
+        with pytest.raises(Stopped):
+            watch(scene)
+    assert (shown(scene, "stands_failed"), marked(scene, frames)) == ([None], 0)
+    assert watch(scene) == 0
+    assert shown(scene, "stands_failed") != [None]
+    assert marked(scene, frames) == 1
+
+
 def test_an_error_is_not_kept_once_another_hub_wrote_the_standstill(
     scene: Moves, monkeypatch: pytest.MonkeyPatch
 ) -> None:
