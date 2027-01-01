@@ -250,9 +250,9 @@ def readers(connection: Any) -> list[UUID]:
 
 def announce(users: Iterable[UUID] | None) -> None:
     """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
-    that nothing was stored: nobody is told and no job is woken. The line
-    of a source on the operations page follows from the same rows, so its job is woken with them (ADR-4753), also without
-    anybody to tell: what its timed pass finds first counts as a lost wake (`agent_hub.ops.watch`)."""
+    that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows from
+    the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass finds
+    first counts as a lost wake (`agent_hub.ops.watch`)."""
     if users is None:
         return
     for user in users:

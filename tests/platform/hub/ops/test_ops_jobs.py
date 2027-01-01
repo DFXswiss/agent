@@ -273,12 +273,12 @@ def test_a_change_no_event_told_is_logged_as_a_defect(watch: Watch, caplog: pyte
     assert lost(caplog) == [key]
     jobs.collect_items(context)
     assert lost(caplog) == []  # once
-    watch.desk.execute("UPDATE hub.device SET host_name = 'device-new' WHERE id = %s", watch.own.id)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-new' WHERE id = %s", watch.own.id)
     wake(COLLECT_JOB)
     jobs.collect_items(context)
     jobs.collect_items(context)
     assert lost(caplog) == []
-    watch.desk.execute("UPDATE hub.device SET host_name = 'device-newer' WHERE id = %s", watch.own.id)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-newer' WHERE id = %s", watch.own.id)
     jobs.collect_items(context)
     wake(COLLECT_JOB)  # the event of the change the pass was quicker than
     jobs.collect_items(context)
@@ -441,10 +441,12 @@ def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int,
     watch.desk.execute(STATE, *values)
 
 
-def judged(watch: Watch) -> None:
-    """The evaluation of now judged every rule the hub measures and found it in order."""
+def judged(watch: Watch, without: str | None = None) -> None:
+    """The evaluation of now judged every rule the hub measures and found it in order; of the rule `without` it stored
+    nothing."""
     for name in MEASURED:
-        state(watch, name, {}, "ok", 4)
+        if name != without:
+            state(watch, name, {}, "ok", 4)
 
 
 def alerts(watch: Watch) -> list[tuple[str, str | None, str, str]]:
@@ -569,9 +571,9 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
 def test_one_measured_rule_without_a_current_row_is_no_all_clear(watch: Watch, missing: str | None, shown: str) -> None:
     """Every other rule was just judged and is in order: the one nobody looked at still keeps the line from green, and
     the line names the last time it was looked at."""
-    judged(watch)
-    change = "DELETE FROM hub.alert_state" if missing is None else f"UPDATE hub.alert_state SET {missing}"
-    watch.desk.execute(f"{change} WHERE rule = %s", GROWTH)
+    judged(watch, without=GROWTH if missing is None else None)
+    if missing is not None:
+        watch.desk.execute(f"UPDATE hub.alert_state SET {missing} WHERE rule = %s", GROWTH)
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [("alerts", None, shown, GREY)]
     (line,) = read(watch.hub)["items"]

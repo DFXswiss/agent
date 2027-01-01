@@ -134,7 +134,7 @@ def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:
         ({"q": "a", "limit": store.LISTED_MAX + 1}, "/limit"),
         ({"q": "a", "kinds": ["No Code"]}, "/kinds/0"),
         ({"q": "a", "rules": ["a"] * 201}, "/rules"),
-        ({"q": "a", "colour": "red"}, "/colour"),
+        ({"q": "a", "colour": "red"}, ""),  # an unknown member: the body itself
     ],
 )
 def test_a_malformed_search_is_refused(watch: Watch, body: dict[str, Any], pointer: str) -> None:

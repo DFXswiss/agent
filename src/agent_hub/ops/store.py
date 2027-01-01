@@ -28,14 +28,15 @@ clock: a measurement of the future, as after a clock that was set back, says as 
 serves a row outside that time grey and orders it among the grey ones, and the summary not at all. That compares a
 stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is
 part of the answer, so a page that stays open turns grey at the same moment without asking. A search (`Search`) selects
-among all stored rows before the limit cuts them. The summary and the items are two statements: the caller reads both from one
-snapshot (`agent_hub.db.snapshot.read`).
+among all stored rows before the limit cuts them. The summary and the items are two statements: the caller reads both
+from one snapshot (`agent_hub.db.snapshot.read`).
 
 **The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
 read the page (`agent_hub.platform.fleet.ADMIN_ROLES`), when the pass wrote anything: an item appeared, left or changed,
 or its measurement was renewed, which moves its end. So an open page learns of both by the event and never asks at an
-interval (KONZEPT E-105). A pass sends each person at most one frame, whatever it wrote; how many passes there are is bounded by the spacing of the jobs
-(`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by `RENEW_SECONDS`.
+interval (KONZEPT E-105). A pass sends each person at most one frame, whatever it wrote; how many passes there
+are is bounded by the spacing of the jobs (`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by
+`RENEW_SECONDS`.
 """
 
 from __future__ import annotations
@@ -107,8 +108,8 @@ class Item:
 @dataclass(frozen=True)
 class Search:
     """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert
-    the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text in:
-    the words for them are the client's, in the reader's language."""
+    the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text
+    in: the words for them are the client's, in the reader's language."""
 
     text: str
     kinds: Sequence[str] = ()
@@ -248,7 +249,8 @@ def _moved(
         row = stored.get(item.key)
         if row is None or _says(row, item):
             return row is None
-        resumed = row[6] is not None and not _current(row, now) and _says(row, replace(item, colour=row[4]))
+        same = (*row[:4], row[5]) == (item.kind, item.ref, item.name, item.state, dict(item.value))
+        resumed = row[6] is not None and not _current(row, now) and same
         return not resumed
 
     left = [Item(key, row[0], row[3], GREY, row[1], row[2]) for key, row in stored.items() if key in gone]

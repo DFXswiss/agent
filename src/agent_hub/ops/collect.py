@@ -14,9 +14,10 @@ result a colour.
 
 The backup and the subscriptions come from the memory of the process that runs the pass, and the log access from a query
 before its turn: each is marked (`Item.outside`), so a process that read earlier than another one, or not at all yet,
-never replaces the newer state. `not_measured` is a source the hub is not configured for. A database that does not answer
-stores nothing: the rows of the last pass then expire and are grey. The devices are those of the platform overview
-(`agent_hub.platform.fleet`), with its state of a device, so a guest or a VM never changes a device's state or colour (08-monitoring.md section 1.2).
+never replaces the newer state. `not_measured` is a source the hub is not configured for. A database that does not
+answer stores nothing: the rows of the last pass then expire and are grey. The devices are those of the platform
+overview (`agent_hub.platform.fleet`), with its state of a device, so a guest or a VM never changes a device's state or
+colour (08-monitoring.md section 1.2).
 """
 
 from __future__ import annotations

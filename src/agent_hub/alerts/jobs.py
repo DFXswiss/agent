@@ -53,8 +53,8 @@ EVALUATE_LOCK = 4754_0001
 ROWS_LOCK = 4754_0002
 BUSY_SECONDS = 0.2
 CONNECTIONS_SPACING_SECONDS = 0.2
-"""The least time between the beginnings of two passes of `alerts.connections`: devices that reconnect together, as after
-a start of the hub, are at most five passes and frames a second, never one each. Short enough that a change reaches the
+"""The least time between the beginnings of two passes of `alerts.connections`: devices that reconnect together, as
+after a start of the hub, are at most five passes and frames a second, never one each. Short enough that a change reaches the
 operations page in under a second (`agent_hub.ops.SPACING_SECONDS`) also when its first pass finds the rows `BUSY`."""
 SETTLES = timedelta(seconds=15)
 """How long `alerts.evaluate` leaves a connection change to the event path."""

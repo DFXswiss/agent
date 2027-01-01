@@ -4,8 +4,8 @@
   (`agent_hub.ops.collect.items`), stores it in one transaction and tells the platform's people when it wrote anything.
   A change the hub learns of wakes it after its commit (`agent_hub.jobs.wake`): a device that came or went, connected
   anew, reported another capacity or changed whether it is reachable (`agent_hub.ops.signals`), an operator's change of
-  a device, an enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a device a
-  release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches an open
+  a device, an enrolment, a new state of the backup or of the waiting subscriptions, and, from a process of its own, a
+  device a release closes or opens again (`agent_hub.release.rollout`, `agent_hub.stream.bus.wake_job`). So it reaches an open
   page in under a second (KONZEPT E-105). Wakes that follow each other closely are one pass: two passes begin at least
   `agent_hub.ops.SPACING_SECONDS` apart. The interval renews the measurements and samples the data volume, which
   announces nothing. When a row of any writer expires before the next pass, the pass is due at that moment, so the row
