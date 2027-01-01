@@ -993,7 +993,7 @@ def test_the_wake_leaves_a_held_or_closed_task(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # a closed task: nothing starts
     assert len(_main_sessions(ops, task)) == 1
@@ -1026,7 +1026,7 @@ def test_the_wake_reads_the_session_again_under_its_locks(ops: Ops) -> None:
         row = lock_task(connection, task)
         assert row is not None
         online = ops.hub.app.state.hub.config.device_online_seconds
-        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects()}
+        started: dict[str, Any] = {"wait": timedelta(), "online_seconds": online, "effects": Effects(), "leads": False}
         kept = store.wake(connection, row, state, later, **started)
     assert kept == state  # the person's session is the newest: nothing starts
     assert [found[0] for found in _main_sessions(ops, task)] == [session, newer]
