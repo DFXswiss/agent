@@ -193,7 +193,7 @@ def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(0, 1)]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 0)]}}, [run_(1, suite=0)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(2**63, 1)]}}, [run_(1)], {}),
-        # a suite out of form equals none of a check run, and its run may be a second one of any suite; red before
+        # a suite out of form equals none of a check run, and its run may be a second one of any suite; red before where alone
         *(
             ({notes(1): [], RUNS: {"workflow_runs": [*more, {**workflow(51, 1), **odd}]}}, [run_(1)], {})
             for odd in ({"check_suite_id": True}, {"check_suite_id": 1.0})

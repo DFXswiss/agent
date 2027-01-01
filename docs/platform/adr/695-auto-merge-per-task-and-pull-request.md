@@ -1266,9 +1266,9 @@ The mirror of the deliveries refuses a check run with such a suite instead of ke
 A run whose own ID does not read has no place in an order by ID, so it neither replaces another run of its name nor is replaced by one (`rules.checks.undisplaced`), and of workflow runs the same holds within one second (`rules.checks.latest`).
 A workflow run whose `created_at` is missing, out of form or no real time, such as one of month 13, has no place in the order by time either.
 Each such run is judged beside the newest one that has a place, and the worst result counts.
-In the gate of agent CI a run that did not pass and has no ID also stands in front of the statuses, so no green status of its context hides it (`rules.gate.found_of`).
-The coordinator re-runs nothing on a head where a workflow run names a check suite out of form, since it may be a second run of any suite.
 The light-check rule of every merge (`rules.light`, `rules.gate`) and the required checks of a release (`mergepolicy.inputs`) judge such a run in the same way.
+In the gate of agent CI a check run that did not pass and has no ID also stands in front of the statuses, so no green status of its context hides it (`rules.gate.found_of`).
+The coordinator re-runs nothing on a head where a workflow run names a check suite out of form, since it may be a second run of any suite.
 A list of jobs that does not read or does not prove point 5 is asked again by each later build, like the comparison.
 A skipped run in general stays no pass.
 

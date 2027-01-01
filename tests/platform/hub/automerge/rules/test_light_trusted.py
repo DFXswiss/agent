@@ -5,14 +5,16 @@ trusted `.github/pr-guard.json` requires both light jobs the release gate judges
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge.rules import checks, gate, light
+from agent_hub.automerge.rules import checks, gate, light, policy
 
 ROOT = Path(__file__).resolve().parents[5]
 TRUSTED: dict[str, Any] = json.loads((ROOT / ".github" / "pr-guard.json").read_text("utf-8"))
@@ -104,6 +106,20 @@ def test_an_id_of_github_is_a_whole_number_the_hub_can_keep(value: int) -> None:
     assert checks.github_id(value) == value
     for odd in (0, -1, 2**63, True, 1.0, "1", None):
         assert checks.github_id(odd) is None
+
+
+@pytest.mark.parametrize("ident", [0, 2**63, True, None])
+def test_an_approval_without_an_id_never_stands_as_the_newest(ident: Any) -> None:
+    """Red before for `2**63`: the green approval hid the later red one."""
+    form = {"name": "approval", "status": "completed", "app": {"id": 5}}
+    runs = [{**form, "id": ident, "conclusion": "success"}, {**form, "id": 7, "conclusion": "failure"}]
+
+    async def items(*_: Any, **_named: Any) -> list[Any]:
+        return runs
+
+    read: Any = SimpleNamespace(items=items)
+    asked: Any = SimpleNamespace(check_name="approval", check_app_id=5)
+    assert asyncio.run(policy.approval_state(read, "o/r", "a" * 40, asked)) == "failure"
 
 
 @pytest.mark.parametrize("conclusion", ["failure", None], ids=["failed", "running"])

@@ -4694,7 +4694,7 @@ def _covers(
     of_repo = (root, f"{root}/rules/branches/{base}")
     if _defined(held, path, query):  # the definition or the workflows at the base's tip (`_definition`, `_heavy`)
         ref = dict(query)["ref"]
-        names = {base, default} if _listed(held, ask) is not None and isinstance(default, str) else {base}
+        names = {base, default} if _listing_ref(held, ask) is not None and isinstance(default, str) else {base}
         return {name: ref for name in sorted(names) if job.tips.get(name) == ref} or None
     if path in (*of_pull, *of_repo) or BLOBS in path or _fixed(path, query):
         return {}
@@ -4726,7 +4726,7 @@ def _defined(held: mirrored.Mirrored, path: str, query: heldchecks.Query) -> boo
     )
 
 
-def _listed(held: mirrored.Mirrored, ask: Ask) -> str | None:
+def _listing_ref(held: mirrored.Mirrored, ask: Ask) -> str | None:
     """The SHA whose workflows a read lists (`_base_workflows`), None for any other read."""
     query = _query(dict(ask.params))
     if not ask.path.endswith(f"/{WORKFLOWS_DIR.rstrip('/')}") or not _defined(held, ask.path, query):
@@ -4794,7 +4794,7 @@ def _seen(
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
     # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
-    listed = {_listed(held, ask) for ask in asks} - {None}
+    listed = {_listing_ref(held, ask) for ask in asks} - {None}
     if listed and tip not in listed:
         return None
     tips, default = {base: tip}, _obj(_obj(pull.get("base")).get("repo")).get("default_branch")
