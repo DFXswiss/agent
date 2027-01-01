@@ -1559,7 +1559,8 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   While that process runs the jobs and its file is missing or older than 120 s, the four rules about these counters are `no_data` (`figures_old`), for the hub's own part alone would show them in order.
 - The values a rule compares over time are kept in `hub.alert_input` as long as the longest window that reads them.
   A counter that is lower than before restarted with its process, so its new value counts as growth, as in `increase()`.
-- `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` hold no number of their own: the pass compares the longest duration of each series in 15 minutes with the largest maximum the hub wrote for the same series in that time (`agent_hub_request_limit_seconds`, `agent_hub_statement_limit_seconds`), as the two rules do, and keeps of each measurement only the durations over their maximum, each with that maximum.
+- `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` hold no number of their own: as the two rules do, the pass compares the longest duration of each series in 15 minutes with the largest maximum the hub wrote for the same series in that time (`agent_hub_request_limit_seconds`, `agent_hub_statement_limit_seconds`).
+  Of each measurement it keeps only the durations over their maximum, each with that maximum.
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
