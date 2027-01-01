@@ -65,8 +65,8 @@ describe('the shared fixture of the hub, the web client and the tool', () => {
   it('says that it does not know the state of an agent whose computer takes no reminder', () => {
     const attention = items.find((item) => item.attention.reason === 'pulls_unheard')!.attention;
     for (const [locale, word, since] of [
-      ['en', 'Unknown', 'Computer silent for 2 h'],
-      ['de', 'Unbekannt', 'Rechner still seit 2 h'],
+      ['en', 'Not known whether it works', 'Not known for 2 h'],
+      ['de', 'Nicht bekannt, ob er arbeitet', 'Nicht bekannt seit 2 h'],
     ] as const) {
       const i18n = createI18n(locale);
       render(

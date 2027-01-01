@@ -1757,7 +1757,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `unknown`
     - English: Not known whether it works
     - Deutsch: Nicht bekannt, ob er arbeitet
-    - When (the hub's record): `unknown/device_silent`, `unknown/test_unreported`
+    - When (the hub's record): `unknown/device_silent`, `unknown/test_unreported`, and `blocked/pulls_unheard`: the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works (ADR-1517 section 10)
   - State: `result`
     - English: Result ready – waiting for you
     - Deutsch: Ergebnis liegt vor – wartet auf dich
@@ -1786,10 +1786,6 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - English: Failed
     - Deutsch: Fehlgeschlagen
     - When (the hub's record): every `blocked` record except `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and `pulls_unheard`
-  - State: `unknown`
-    - English: Unknown
-    - Deutsch: Unbekannt
-    - When (the hub's record): `blocked/pulls_unheard`: the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works (ADR-1517 section 10)
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
@@ -1814,10 +1810,10 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `idle`, `closed`, `working`, `starting` and an unknown reason add nothing.
   The line after it follows the state word
   (the hub's `since_kind`), never the tile the card stands in: "Running for 5 min" (`working`), "Starting for …", "Waiting for …" (`question`,
-  `assigned`), "Failed for …" (`failed`), "Computer silent for …" (`unknown`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
+  `assigned`), "Failed for …" (`failed`), "Not known for …" (`unknown`), "Paused for …", "Waiting for …" (`pull`), "Finished 14:05" (`result`, `closed`), "Captured 14:05"
   (`none`); the subagents only while the agent works.
   Each tile of the sub-page of the situations holds the tasks of one situation
-  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed" and "Unknown", "Paused" the cards
+  (HOT-53, the table above), and its words are those of its cards: "Stuck" holds the cards "Failed" and the "Not known whether it works" of `pulls_unheard`, "Paused" the cards
   "Paused", "No agent started" the cards "No agent started", "Waiting for the merge" the cards "Waiting for the merge",
   "Result ready" the cards "Result ready – waiting for you"; "Running" holds "Agent is working", "Goes on by itself" the cards "Waits and goes on by itself", "Starting" and
   the "Paused" ones of `pending`, "Not known" the cards "Not known whether it works",
@@ -1853,7 +1849,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
   `model_refused` (category `needs_decision`, ADR-4581 and ADR-4759) says that the model provider refused the request that ended the agent's last turn and that the platform continues nothing by itself; its "since" is the time of the stop, and it offers nothing but the link to its task.
-  `pulls_unheard` (category `blocked`, ADR-1517 section 10) says that the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works; the page shows it as "Unknown" with the beginning of the silence, never as failed, and it offers nothing but the link to its task.
+  `pulls_unheard` (category `blocked`, ADR-1517 section 10) says that the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works; the page shows it as "Not known whether it works" with the beginning of the silence, never as failed, and it offers nothing but the link to its task.
   `wake_undelivered` (category `blocked`, ADR-4685) says that a step the task waited for ended and that the platform could not wake its agent for it; it too offers nothing but the link to its task.
   `wake_pending` and `wake_unknown` (category `blocked`, ADR-4685) say that such a step ended and the platform is still waking the agent; `wake_unknown` that the agent's computer is not reachable, so whether the agent works is unknown.
   Both have the state word "Paused", count as `open_paused`, continue by themselves and send no notification.

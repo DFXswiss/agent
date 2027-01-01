@@ -38,7 +38,7 @@ A test fails when a state or an operation type is added without a meaning.
 | any live state, interrupted because the device failed | wait | `session.interrupted_at` | `device`, since `interrupted_at` |
 | `idle` | rest | `session.state` | |
 | `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since `retry_wait_at` or the stop |
-| `idle` subagent whose turn ended with a refused login (a main session's is never continued, [ADR-4581](4581-a-task-works-while-anything-of-it-works.md)) | wait | as the row above | `model_retry`, as the row above |
+| `idle` subagent whose turn ended with a refused login | wait | as the row above | `model_retry`, as the row above |
 | `idle` whose refused turn nothing continues | rest, and a wait for a person | the `idle` transition with a class of `MODEL_STOPS` | record `needs_decision/model_refused`, since the stop |
 | `idle` or `suspended` with an open question, approval or missing connection, device or credit | rest, and a wait for a person | the attention record | record `needs_decision`, its `since` |
 | `suspended` | rest | `session.state` | |
@@ -47,6 +47,7 @@ A test fails when a state or an operation type is added without a meaning.
 | `stopping`, `stopped`, `failed` | end | `session.state` | |
 | any state on a retired device | end | `device.retired_at` | |
 
+The runner never continues the refused login of a main session ([ADR-4581](4581-a-task-works-while-anything-of-it-works.md)), so that one is a wait for a person at once.
 A wait for the GitHub quota and one for a continued turn end when their time has passed, as before: a runner restarted during such a wait never reports its end.
 The hold of a session's model requests stays a wait after `wait_until`, as before: that is the time of the next look, and only a report or an order of the hub ends the hold.
 

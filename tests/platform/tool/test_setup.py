@@ -1280,8 +1280,8 @@ def test_diagnose_a_prompt_held_by_a_quota_wait(
         # a prompt that does not arrive says more
         ("pulls_unheard", [_queued("waiting", _at(240))], "prompt_undelivered"),
         # any other reason, one of a malformed record included, is no finding of its own
-        ("idle", [], "task_running"),
-        (7, [], "task_running"),
+        ("idle", [], "task_idle"),
+        (7, [], "task_idle"),
     ],
 )
 def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
@@ -1295,7 +1295,7 @@ def test_diagnose_a_pull_request_nobody_moves_on(  # noqa: PLR0917 - the cases
     hub.hooks[("GET", f"/v1/tasks/{task_id}/queue")] = lambda body, request: (200, answer)
     document = tool.run("diagnose", "--task", task_id)[1]
     assert document["findings"][-1]["reason"] == reason
-    if reason != "task_running":
+    if reason != "task_idle":
         assert document["healthy"] is False
 
 

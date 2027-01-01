@@ -121,6 +121,7 @@ EXECUTING: Mapping[str, str] = MappingProxyType(
                 "github.request_connection",
                 "github.list_identities",
                 "github.merge_base",
+                "github.release_rules",
                 "github.list_reviews",
                 "github.merge",
                 "github.rebase",
