@@ -272,6 +272,20 @@ def test_facts_too_old_to_decide_on_are_shown_with_their_time_and_met_by_none(st
     assert found["done"] == sum(point["state"] in tree.DONE for point in found["points"]) < len(found["points"])
 
 
+@pytest.mark.parametrize("stage", list(tree.STAGE_RULES))
+def test_the_facts_are_fresh_only_while_the_stored_view_does_not_say_otherwise(stage: str) -> None:
+    """Review 2 of #4848: the ageing step marks the view and leaves the decision, which judged these facts while they
+    were fresh. Red before: the card called the facts fresh beside rules it showed as being read again."""
+    fresh = viewed(source(stage))
+    before = path_of(answer(fresh), "fresh_facts")[-1]
+    assert (before["state"], before["found"]["code"]) == (tree.MET, "facts_fresh")
+    assert fresh.shown_rules is not None
+    found = answer(replace(fresh, shown_rules=tree.refreshed(fresh.shown_rules)))
+    path = path_of(found, "fresh_facts")
+    assert [node["state"] for node in path] == [tree.RUNNING] * 2, "the point of the hub with it"
+    assert path[-1]["found"]["code"] == "facts_waiting"
+
+
 def test_what_the_hubs_own_rows_say_goes_before_aged_facts() -> None:
     shown = rules_of(tree.FEATURE, review1=("fail", "missing"), draft=("pass", None))
     found = answer(aged(shown=shown, draft=True, mergeable="conflict", reviews=(tree.Review(1, 0, NOW),)))

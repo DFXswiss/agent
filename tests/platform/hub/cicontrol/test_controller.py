@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, without_audit_lock
 from agent_hub.capacity import ci_retry
-from agent_hub.cicontrol import STATUSES_JOB, jobs, lead, statuses, store
+from agent_hub.cicontrol import PLAN_JOB, STATUSES_JOB, jobs, lead, statuses, store
 from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.ids import uuid7
@@ -978,8 +978,9 @@ def test_a_pull_request_of_nobody_gets_no_check(scene: Scene) -> None:
 
 
 def nobody_leads(scene: Scene, *, facts: str | None = '{"fork": false}', setting: bool = True) -> str:
-    """The pull request was opened ten minutes ago and its one task is closed; the fixed task of the organization,
-    which only a `setting` names."""
+    """The pull request was opened ten minutes ago into the default branch and its one task is closed; the fixed task of
+    the organization, which only a `setting` names."""
+    scene.desk.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE id = %s", scene.repo)
     scene.set(created_at=datetime.now(UTC) - timedelta(minutes=10), responsible_task=None)
     scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", scene.task)
     if facts is not None:
@@ -1085,6 +1086,102 @@ def test_an_open_task_keeps_the_review_before_the_checks(scene: Scene) -> None:
     scene.turn()
     assert scene.orders() == []
     assert scene.github.last() == ("pending", "waiting for a clean Review 1 record of this head")
+
+
+def test_an_open_task_that_only_took_the_pull_request_over_keeps_the_review_as_well(scene: Scene) -> None:
+    """It is responsible without a link that drives the pull request (`coordinator.store._TASK_LINK`)."""
+    nobody_leads(scene)
+    taker, _session = scene.checkpoints.outbox.session()
+    scene.set(responsible_task=taker)
+    scene.turn()
+    assert scene.orders() == []
+    assert scene.github.last() == ("pending", "waiting for a clean Review 1 record of this head")
+    scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", taker)
+    scene.turn()
+    assert len(scene.orders()) == 2
+
+
+@pytest.mark.parametrize("default", ["develop", None])
+def test_only_the_default_branch_gives_the_checks_of_a_pull_request_no_task_leads(
+    scene: Scene, default: str | None
+) -> None:
+    nobody_leads(scene)
+    scene.desk.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", default, scene.repo)
+    scene.branch("another", "c" * 40)
+    scene.set(base="another")
+    scene.turn()
+    assert scene.checks() == {}
+    scene.set(base="develop")
+    scene.turn()
+    assert bool(scene.checks()) is (default == "develop")
+
+
+def test_the_checks_begin_at_the_end_of_the_wait_and_not_at_a_later_pass(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105: each pass before that moment wakes the plan for it."""
+    woken: list[float] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append(after) if name == PLAN_JOB else None)
+    jobs.plan(scene.context)
+    assert woken == []  # an open task leads it
+    nobody_leads(scene)
+    jobs.plan(scene.context)
+    assert woken == []  # the wait is over
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    [after] = woken
+    assert 30 < after <= 60
+    scene.asks()
+    jobs.plan(scene.context)
+    assert len(woken) == 1  # a device's controller leads
+
+
+@pytest.mark.parametrize("taken_over", [True, False])
+def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene, *, taken_over: bool) -> None:
+    """Who is responsible for the pull request changes while its checks run."""
+    if taken_over:
+        nobody_leads(scene)
+    else:
+        scene.review()
+    scene.turn()
+    if taken_over:
+        scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task if taken_over else None)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    basis = "repository_task" if taken_over else "pull_request"
+    assert kept == [("accepted", basis), ("ended", basis), ("ended", basis)]
+
+
+def test_a_head_from_before_its_ground_was_kept_is_booked_by_its_pull_request(scene: Scene) -> None:
+    nobody_leads(scene)
+    scene.turn()
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    scene.carry()
+    scene.turn()
+    assert {row[3]["basis"] for row in audit_rows(scene.desk, "ci.job")} == {"repository_task"}
+
+
+def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
+    """The hub took the head under an open task, a device's controller came back, and then the task was closed."""
+    scene.turn()
+    held = "SELECT DISTINCT held FROM hub.ci_check"
+    assert scene.desk.rows(held) == [(True,)]
+    scene.asks()
+    nobody_leads(scene)
+    scene.turn()
+    assert not jobs.leads(scene.context)
+    assert (scene.desk.rows(held), scene.orders()) == ([(True,)], [])
+    scene.silent()
+    behind = jobs.Pass(scene.context)
+    scene.asks()  # it comes back once more, in the middle of a pass
+    behind.heads(led=True)
+    assert scene.desk.rows(held) == [(True,)]
+    scene.silent()
+    scene.turn()
+    assert scene.desk.rows(held) == [(False,)]
+    assert len(scene.orders()) == 2
 
 
 def test_a_pull_request_no_task_leads_gets_no_check_without_a_fixed_task(scene: Scene) -> None:

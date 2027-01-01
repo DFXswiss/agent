@@ -71,7 +71,7 @@ class ProofLost(Exception):
     assesses the request again. The text is the reason: `executor.OWNER_CHANGED` for the merge owner's exemption (then
     under the rules of everybody else), `executor.REVIEW_CHANGED` for the word that lets Review 2 follow the merge,
     `FACTS_PENDING` for the kept facts of the head, or, each refusing the request instead, `executor.OPT_OUT` for a link
-    set `off` or one of `rulesrelease.REASONS`."""
+    set `off` or one of `rulesrelease.HELD`."""
 
 
 OUTSIDE = "records_outside"
