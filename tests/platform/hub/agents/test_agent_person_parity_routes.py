@@ -49,8 +49,8 @@ PARAM = re.compile(r"\{([^}:]+)[^}]*\}")
 LAST = ("DELETE /v1/me/agents", "DELETE /v1/me/registration", "POST /v1/session/end")
 """The routes that can end the caller's own access: compared after every other one, the one that always does at last."""
 ANSWER_ONLY: Mapping[str, str] = {
-    "POST /v1/me/orchestration/claim": "the claim belongs to one of the person's orchestrators and a browser holds none:"
-    " the scene refuses it to every side, each with its own reason, which its row of the audit repeats",
+    "POST /v1/me/orchestration/claim": "the claim is for one of the person's orchestrators, and a browser holds none."
+    " The scene refuses it to every side, each with its own reason, which its audit row repeats",
     "POST /v1/session/renew": "it moves the end of a browser session; the key of an agent has no end to move",
 }
 """The routes of which the generic comparison compares the answers alone, and why: what they keep is about the caller's
@@ -129,7 +129,7 @@ def _placed(body: Any, known: Json) -> Any:
 
 def _order(route: str) -> tuple[bool, int, int, str]:
     """What creates comes before what changes and what removes, so the later requests find something. A route with a
-    kept step comes after all others, since only the person changes something there, and so does one of `ANSWER_ONLY`."""
+    kept step comes after all others, since only the person changes something there; so does one of `ANSWER_ONLY`."""
     method, path = route.split(" ", 1)
     late = route in ANSWER_ONLY or any(route in row.routes and row.whole for row in table.KEPT)
     return late, ("PUT", "POST", "PATCH", "DELETE").index(method), path.count("{"), path

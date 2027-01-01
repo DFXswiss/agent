@@ -312,6 +312,10 @@ def test_the_readers_of_before_get_their_figures_with_the_migration(hub_db: HubD
                 (member, position),
             )
         owner.execute(
+            "INSERT INTO hub.community_epoch (epoch, key_check, created_by, created_at) VALUES (1, %s, %s, now())",
+            (bytes(32), reader),
+        )
+        owner.execute(
             "INSERT INTO hub.community_message (seq, id, author_id, epoch, created_at, ct_bytes, header, ct, sig)"
             " SELECT n, gen_random_uuid(), CASE n WHEN 4 THEN %s::uuid ELSE %s::uuid END, 1, now(), 1, '{}', '\\x00',"
             " decode(repeat('00', 64), 'hex') FROM generate_series(1, 5) n",
