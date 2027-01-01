@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from typing import Any
 
 from agent_hub.dfx_app import display
@@ -62,6 +63,13 @@ CANCELLER_JOB = "nothing to run"
 Run = Mapping[str, Any]
 
 
+def github_id(value: object) -> int | None:
+    """GitHub's ID of a check run, check suite, workflow run or status, as `hub.core_check.github_id` keeps it: a whole
+    number above zero; None out of form. It is the one judgement of an ID (the hub's own, no copy), so no two entries
+    meet at a value that names none (`hubfacts._left_out`) and none that is too large stands as the newest."""
+    return value if type(value) is int and 0 < value < 2**63 else None
+
+
 def marked(run: Run) -> dict[str, Any]:
     """`DISPLAY` for a check run of GitHub's REST API that is a display, `OWN` for a verdict of the same App, `APART`
     for one that does not prove who posted it, which is never a verdict; nothing for every other check of the head."""
@@ -73,12 +81,13 @@ def marked(run: Run) -> dict[str, Any]:
 
 
 def undisplaced(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form, then the newest by
-    GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it neither
-    replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no copy)."""
-    placed = [run for run in runs if type(run.get("id")) is int]
+    """Of the runs of one name those no other one replaced: each whose ID is missing or out of form (`github_id`), then
+    the newest by GitHub's ID, if one has any. A run without an ID has no place in that order, so like one of `APART` it
+    neither replaces another one nor is replaced; every one is judged, and the worst result counts (the hub's own, no
+    copy)."""
+    placed = [run for run in runs if github_id(run.get("id")) is not None]
     newest_placed = [max(placed, key=lambda run: int(run["id"]))] if placed else []
-    return [*(run for run in runs if type(run.get("id")) is not int), *newest_placed]
+    return [*(run for run in runs if github_id(run.get("id")) is None), *newest_placed]
 
 
 def with_own_run(name: str, runs: list[dict[str, Any]], statuses: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -251,8 +260,15 @@ _TIME_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 
 def time_of(value: object) -> str:
     """The `created_at` of a workflow run for its `order`: GitHub's one form of a time, whose texts sort by time; empty
-    for none or one out of form, which has no place in that order (`latest`; the hub's own, no copy)."""
-    return value if isinstance(value, str) and _TIME_RE.fullmatch(value) is not None else ""
+    for none, one out of form or one no calendar and clock has (month 13, hour 25), which has no place in that order
+    (`latest`; the hub's own, no copy)."""
+    if not isinstance(value, str) or _TIME_RE.fullmatch(value) is None:
+        return ""
+    try:
+        datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
+    except ValueError:
+        return ""
+    return value
 
 
 def latest(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:

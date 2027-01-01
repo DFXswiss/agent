@@ -896,6 +896,13 @@
       ]
     },
     {
+      "name": "hub/operations page",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/ops/"
+      ]
+    },
+    {
       "name": "hub/organizations",
       "kind": "platform",
       "paths": [
@@ -3098,6 +3105,9 @@
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
       "web/tests/ui/platform-invites.test.tsx"
+    ],
+    "web/src/core/platform/operations.ts": [
+      "web/tests/core/platform/operations.test.ts"
     ],
     "web/src/core/platform/ops-sources.ts": [
       "web/tests/core/platform/ops-sources.test.ts"

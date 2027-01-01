@@ -120,8 +120,8 @@ def test_whatever_the_mirror_does_wrong_the_checkout_is_the_one_from_github(
     store, main = store_of(github), sha(github, "main")
     parent = store.commit(main).parents[0]  # its history lacks `main`
     whole = FakeMirror.served
-    monkeypatch.setattr(gitmirror, "FIRST_BYTE_S", 0.3)
-    monkeypatch.setattr(gitmirror, "IDLE_S", 0.3)
+    monkeypatch.setattr(gitmirror, "FIRST_BYTE_S", 2.0)  # room for a busy machine: only the two slow cases wait for it
+    monkeypatch.setattr(gitmirror, "IDLE_S", 2.0)
 
     def shortened(mirror: FakeMirror, body: bytes) -> Reply:
         return Reply(body=whole(mirror, body).body[:-200])

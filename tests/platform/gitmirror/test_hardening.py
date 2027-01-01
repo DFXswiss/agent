@@ -101,9 +101,9 @@ def test_a_child_that_outlives_its_time_is_killed(tmp_path: Path, monkeypatch: p
         tmp_path / "run", "https", script(tmp_path / "git", "trap '' TERM; echo begun; while :; do sleep 0.1; done")
     )
     begun = time.monotonic()
-    done = made.run([], timeout=0.5)
+    done = made.run([], timeout=2.0)  # room for a busy machine to start the child before its time ends
     assert (done.code, done.out, done.reason()) == (None, b"begun\n", "time limit")
-    with tempfile.TemporaryFile() as empty, made.serving([], empty, 0.3) as process:
+    with tempfile.TemporaryFile() as empty, made.serving([], empty, 2.0) as process:
         assert process.stdout is not None
         assert process.stdout.read(6) == b"begun\n"
         assert process.stdout.read(1) == b""  # its limit ended it

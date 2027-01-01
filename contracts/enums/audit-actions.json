@@ -442,6 +442,14 @@
       "group": "read"
     },
     {
+      "action": "read.platform.operations",
+      "group": "read"
+    },
+    {
+      "action": "ops.log_access",
+      "group": "platform"
+    },
+    {
       "action": "branch.red",
       "group": "pr"
     },
@@ -587,6 +595,10 @@
     },
     {
       "action": "session.early_stop",
+      "group": "session"
+    },
+    {
+      "action": "session.model_wake",
       "group": "session"
     },
     {

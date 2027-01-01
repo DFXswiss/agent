@@ -30,7 +30,7 @@
       ]
     },
     "repair_ignores": {
-      "description": "whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374); absent: as it is stored, false without a rule",
+      "description": "whether a test run a pull request ignores must name its repair task or its overrun of the maximum (ADR-3374); absent: as it is stored, false without a rule",
       "type": "boolean"
     },
     "verified_rows": {

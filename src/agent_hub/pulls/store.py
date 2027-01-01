@@ -11,7 +11,8 @@ section 7 answers, so the reader knows when to send the frame `pulls`.
   `reader_reset_at`, `not_configured`), written only when it changed.
 - `write_repo`, `set_read_error`: GitHub's facts of a repository, or its read error (`not_installed`, `forbidden`).
 - `superseded`: whether a reconciliation that began later has written the repository already; the first page of the
-  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended.
+  earlier one then writes nothing (ADR-4716 section 4). `covered`: how that later one ended; `covering` and
+  `unfinished`: which read to ask for where the row does not say it.
 - `set_read_failure`: the newest failed read of a repository (`Failure`: GitHub's code, status and message and the
   App's rate budget then, ADR-1316 P5); `write_repo` clears it, so it stands while no reconciliation succeeded since.
 - `write_branch`: a listed branch's head, CI and checks; a head no delivery brought makes the kept facts of the open
@@ -227,6 +228,27 @@ def covered(connection: Any, repo_id: UUID, began: datetime) -> bool | None:
     if row is None or row[0]:
         return True
     return False if row[1] else None
+
+
+def covering(connection: Any, repo_id: UUID, began: datetime) -> datetime | None:
+    """When the read began whose first page the repository's row holds, if that was at `began` or later: the one that
+    covers a reconciliation begun then, and whose lock says whether it still works (`agent_hub.pulls.underway`)."""
+    row = connection.execute(
+        "SELECT read_at FROM hub.core_repo WHERE id = %s AND read_at >= %s", (repo_id, began)
+    ).fetchone()
+    return None if row is None else row[0]
+
+
+def unfinished(connection: Any, repos: list[UUID]) -> dict[UUID, datetime]:
+    """When the read began whose first page the row of each of these repositories holds, for those where nothing says
+    how it ended (`covered` of that read): not marked complete, and no read error and no failure since."""
+    rows = connection.execute(
+        "SELECT id, read_at FROM hub.core_repo WHERE id = ANY(%s::uuid[]) AND read_at IS NOT NULL"
+        " AND (reconciled_at IS NULL OR reconciled_at < read_at) AND read_error IS NULL"
+        " AND (read_failure_at IS NULL OR read_failure_at < read_at)",
+        (repos,),
+    ).fetchall()
+    return {row[0]: row[1] for row in rows}
 
 
 _CLEARED = "".join(
@@ -694,12 +716,12 @@ class Stored:
     written while `agent/hub` still counted), or it is `failure` or `pending` by the status of a heavy check alone
     (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
     pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
-    superseded_by: int | None = None
+    superseded_by: frozenset[int] = frozenset()
     """On an open pull request's head with the status of a heavy check that did not pass, for a stored `ci` of `failure`
-    or `pending`: the highest GitHub ID among the runs that supersede every check behind it
-    (`derive.newest_superseding`), None when one of them is superseded by none. GitHub's rollup stays red by that
-    status, so it does not show that the stored `ci` is out of date; the reader reads the pull request until GitHub
-    lists that run (`reader.Reader._judged`)."""
+    or `pending`: the GitHub IDs of the runs that supersede the checks behind it (`derive.superseding`), none when one
+    of these checks is superseded by none. GitHub's rollup stays red by that status, so it does not show that the stored
+    `ci` is out of date; the reader reads the pull request until GitHub lists each of these runs
+    (`reader.Reader._judged`)."""
     judged: frozenset[derive.CheckRow] = frozenset()
     """The counted checks `superseded_by` was judged from; none for every other pull request."""
 
@@ -750,7 +772,7 @@ def _stored(records: bool) -> str:
     for 1,000 pull requests beside 100,000 reviews, and more with each review of any repository (ADR-1191). The checks
     are read per head for the same reason (`s`, and the one row that settles `Stored.miscounted`), and so are the heavy
     checks the facts of an open pull request's head name, once by the key of the facts (`x`, `leftovers.KEY`).
-    The last column holds the counted checks of a head whose red CI `derive.newest_superseding` judges
+    The last column holds the counted checks of a head whose red CI `derive.superseding` judges
     (`Stored.superseded_by`), null for every other one."""
     return (
         "SELECT number, state, updated_at, head_sha, mergeable, mergeable_current, mergeable_pending_since IS NOT NULL,"
@@ -807,7 +829,7 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
         stored = Stored(*values)
         if checks is not None:
             judged = frozenset(derive.CheckRow(*check) for check in checks)
-            stored = replace(stored, superseded_by=derive.newest_superseding(stored.ci, judged), judged=judged)
+            stored = replace(stored, superseded_by=derive.superseding(stored.ci, judged), judged=judged)
         found[pull] = stored
     return found
 

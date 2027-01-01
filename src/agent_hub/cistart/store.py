@@ -136,6 +136,7 @@ from agent_hub.orgs import rights
 from agent_hub.pulls import leftovers, review_source
 from agent_hub.records import outside
 
+from .age import TAKEN
 from .models import EndRequest
 
 Connection = psycopg.Connection[Any]
@@ -654,7 +655,10 @@ def create(
     comment otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module
     docstring). `past_review`: an admin's start that a missing Review 1 does not hold (module docstring, "An admin").
     `beyond`: the hub keeps pull requests outside the core repositories (`pull`). `by`: the operation of a session that
-    orders the rerun for `user`; its ID is the start's, and only write rights let it."""
+    orders the rerun for `user`; its ID is the start's, and only write rights let it. The start is noted by a
+    clock nobody sets back before it is stored, so no answer names one past the review rule without its age
+    (`TAKEN`)."""
+    asked_at = TAKEN.clock()
     if by is not None:
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     org, by_admin = _writable(connection, user, wg, admin=past_review)
@@ -696,6 +700,7 @@ def create(
         if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
             raise refuse("not_ended")
     ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
+    TAKEN.note(ident, asked_at)
     values = (ident, org, wg, name, number, head_sha, names, user, now, rerun, missing, by_admin)
     row = cast(tuple[Any, ...], connection.execute(INSERT, values).fetchone())
     append_audit(
@@ -827,36 +832,28 @@ def _page(rows: Sequence[tuple[Any, ...]], now: datetime) -> list[tuple[Any, ...
     return [*members, *added[: left - 2 * len(own)], *own]
 
 
-def age_ms(created: datetime, now: datetime) -> int | None:
-    """How old a start is, in whole milliseconds rounded up, so never too young; None when the hub's clock was set back
-    since the start and says nothing about its age."""
-    age = now - created
-    return None if age < timedelta(0) else -(-age // timedelta(milliseconds=1))
-
-
 def open_starts(connection: Connection, found: DeviceView, clock: Callable[[], datetime]) -> dict[str, Any]:
     """`GET /v1/device/ci-starts` (module docstring): the open starts of the device's workgroups whose head is the head
     of the open pull request, `{starts: [{id, repo, number, head_sha, checks, created_at}], automatic: [{id, repo,
     number, head_sha, created_at}], reruns: [{id, wg_id, repo, number, head_sha, checks, created_at}], session_reruns,
     past_review, poll_only, cut}`: the members' oldest starts, those with `rerun` in `reruns` and no other list, or,
     when a session asked, in `session_reruns` of the same form and no other list, an admin's past the review rule in
-    `past_review` of the same form with `age_ms` (`age_ms`, by the hub's `clock` read after the starts, so the
-    controller needs no clock of its device to tell what came first), and every other one the hub refused before
-    ADR-4463, a rerun as well, in `poll_only`
-    of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the controller
-    compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the organization
-    alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then the
-    hub's own and those of `past_review` and `poll_only` (`_page`). A start of the hub's own stands in
-    both lists and takes a place in each, so all six
-    together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them the same way, never cuts one from
-    `automatic` alone."""
+    `past_review` of the same form with `age_ms` (`agent_hub.cistart.age.Taken.age_ms`, read after the starts, so the
+    controller needs no clock of its device to tell what came first; None for one this hub process did not take and
+    while the hub's wall clock is behind it), and every other one the hub refused before ADR-4463, a rerun as well, in
+    `poll_only` of the same form with `rerun`, `outside` (the pull request is outside the core repositories, so the
+    controller compares the workgroup) and `by_admin` (an admin gave it for a core repository by the role of the
+    organization alone, so the hub judged the workgroup), each in no other list; the page takes the members' first, then
+    the hub's own and those of `past_review` and `poll_only` (`_page`). A start of the hub's own stands in both lists
+    and takes a place in each, so all six together hold at most `DEVICE_SHOWN` entries and the runner, which bounds them
+    the same way, never cuts one from `automatic` alone."""
     wgs = _wgs(found)
     if not wgs:
         empty = ("starts", "automatic", "reruns", "session_reruns", "past_review", "poll_only")
         return {**{name: [] for name in empty}, "cut": False}
     since = clock() - timedelta(seconds=OPEN_FOR_S)
     rows = connection.execute(OPEN_OF_WGS, (wgs, since, DEVICE_READ)).fetchall()
-    now = clock()  # after every start of the answer was stored, so no age is negative while the clock goes on
+    now = clock()  # after every start of the answer was stored, so no age is too low
     starts: list[dict[str, Any]] = []
     automatic: list[dict[str, Any]] = []
     reruns: list[dict[str, Any]] = []
@@ -880,7 +877,7 @@ def open_starts(connection: Connection, found: DeviceView, clock: Callable[[], d
                 marks = {"rerun": rerun, "by_admin": by_admin and not outside, "outside": outside}
                 polled.append({**of_wg, **marks})
             elif passed:
-                past.append({**of_wg, "age_ms": age_ms(row[10], now)})
+                past.append({**of_wg, "age_ms": TAKEN.age_ms(row[0], row[10], now)})
             else:
                 (by_session if session else reruns).append(of_wg)
             continue

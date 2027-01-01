@@ -38,8 +38,23 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "github_enablement": [],
     # KOR-50, 3: session_wait cause (HOT-52), 4: cause model_retry (FIX-02), 5: record_version of a refusal (ADR-818
     # section 6 amendment 2026-12-14); dfx_keys only for the issuer, dfx_key_held
-    # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
-    "model_fallback": {"api": 5, "child_login": {"backoff_s": [10, 180, 600]}},
+    # 6: the schedule of the continuations after a refusal of the model provider (ADR-4686)
+    "model_fallback": {
+        "api": 6,
+        "retry": {
+            "waits": [
+                {"after_s": 10, "spread_s": 60},
+                {"after_s": 180, "spread_s": 180},
+                {"after_s": 600, "spread_s": 600},
+                {"after_s": 900, "spread_s": 900},
+            ],
+            "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+            "worked_s": 900,
+            "pace": {"answer_s": 60, "refused_s": 300},
+        },
+        # child_login: the schedule of a subagent's turn a refused login ended (contracts/changes/CHILD-LOGIN-RETRY.md)
+        "child_login": {"backoff_s": [10, 180, 600]},
+    },
     # only for org devices
     "prompt_queue": {"via_agent": [], "withdrawn": []},
     "failover_seconds": 300,  # ADR-087

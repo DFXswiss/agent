@@ -23,9 +23,9 @@ responsible person, `agent_hub.costs.attribution.responsible`); a person's answe
 E-58).
 
 An answer reads all its figures in one statement (`gather`). Its time is what the statement does per row, not the
-reading of the rows (ADR-1191: 100 ms for every request and statement), therefore: the whole days of the span come from
-the kept sums; the hour rows and the charges are read once and summed in that one pass by every key the answer needs
-(`grouped`); the person is found once per task, after the sums; whole numbers are summed as such (`kept.SUM`); the
+reading of the rows (ADR-1191: every request and statement within its maximum), therefore: the whole days of the span
+come from the kept sums; the hour rows and the charges are read once and summed in that one pass by every key the answer
+needs (`grouped`); the person is found once per task, after the sums; whole numbers are summed as such (`kept.SUM`); the
 exact `numeric` amount of a priced row is computed only where `double precision` could round otherwise (`kept.AMOUNT`);
 and every execution is planned with its own values (`prepare=False`): a generic plan guesses the length of the span's
 arrays, and the same request then took 590 instead of 50 ms.

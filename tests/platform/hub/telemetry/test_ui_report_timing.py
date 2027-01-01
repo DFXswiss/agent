@@ -1,7 +1,7 @@
-"""U-HUB-telemetry (timing, ADR-1191 sections 2 and 6): `POST /v1/telemetry/ui` answers each report within 100 ms at the
-hub beside a held lock of the day of before #1668, beside another report's open transaction, with `REPORTERS`
+"""U-HUB-telemetry (timing, ADR-1191 sections 2 and 6): `POST /v1/telemetry/ui` answers each report within the maximum
+at the hub beside a held lock of the day of before #1668, beside another report's open transaction, with `REPORTERS`
 clients at once and with `CROWD` (more than the slots, as many as the hub's pool has connections), and
-`GET /v1/platform/ui-health` answers within 100 ms for its default 7 and its longest 90 days - on a
+`GET /v1/platform/ui-health` answers within the maximum for its default 7 and its longest 90 days - on a
 `hub.ui_health_slot` of `DAYS` days of every view in both kept versions in every one of its `SLOTS` slots, beside a
 `hub.ui_health_daily` of the same days (the rows the hub keeps after three years, rule E-66: 1,095 days x 2 versions x
 every view type, and the slots at their most), quieted before the timed calls (`tests/platform/hub/quiet.py`).
@@ -98,7 +98,7 @@ def _held(timer: Timer, caplog: pytest.LogCaptureFixture, name: str, count: int)
 SEEDED = DAYS * 2 * len(VIEWS) * (1 + SLOTS)
 
 
-def test_a_report_beside_the_former_lock_of_its_day_within_100_ms(
+def test_a_report_beside_the_former_lock_of_its_day_within_the_maximum(
     hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert seeded == SEEDED
@@ -109,7 +109,7 @@ def test_a_report_beside_the_former_lock_of_its_day_within_100_ms(
     _held(timer, caplog, "POST /v1/telemetry/ui beside the former lock of the day", 2)
 
 
-def test_a_report_beside_another_reports_open_transaction_within_100_ms(
+def test_a_report_beside_another_reports_open_transaction_within_the_maximum(
     hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert seeded == SEEDED
@@ -120,7 +120,7 @@ def test_a_report_beside_another_reports_open_transaction_within_100_ms(
     _held(timer, caplog, "POST /v1/telemetry/ui beside another report's open transaction", 2)
 
 
-def test_the_operators_read_within_100_ms(
+def test_the_operators_read_within_the_maximum(
     plat: Platform, hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`GET /v1/platform/ui-health` for its default and its longest span: every slot of every view of every day summed
@@ -139,7 +139,7 @@ def test_the_operators_read_within_100_ms(
     _held(timer, caplog, "GET /v1/platform/ui-health", 2 * READS)
 
 
-def test_reports_of_a_day_at_once_within_100_ms(
+def test_reports_of_a_day_at_once_within_the_maximum(
     hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     assert seeded == SEEDED
@@ -150,7 +150,7 @@ def test_reports_of_a_day_at_once_within_100_ms(
     _held(timer, caplog, "POST /v1/telemetry/ui at once", REPORTERS * EACH)
 
 
-def test_more_reports_at_once_than_slots_within_100_ms(
+def test_more_reports_at_once_than_slots_within_the_maximum(
     hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`CROWD` clients at once, more than the slots and as many as the hub's pool has connections: the reports beyond
@@ -165,7 +165,7 @@ def test_more_reports_at_once_than_slots_within_100_ms(
     _held(timer, caplog, f"POST /v1/telemetry/ui {CROWD} at once", CROWD * EACH)
 
 
-def test_reports_at_once_with_every_slot_taken_within_100_ms(
+def test_reports_at_once_with_every_slot_taken_within_the_maximum(
     hub: HubHarness, seeded: int, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """`REPORTERS` clients at once while a session holds every slot's lock: each report adds to the slot of its

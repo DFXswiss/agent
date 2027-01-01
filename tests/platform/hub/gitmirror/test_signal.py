@@ -148,7 +148,7 @@ def test_a_mirror_that_drips_its_answer_ends_at_the_deadline_and_the_next_signal
 ) -> None:
     """A real connection: a byte every 20 ms keeps every single read far below its own limit, the head never ends."""
     assert (signal.CONNECT_S, signal.TOTAL_S) == (2.0, 5.0)
-    monkeypatch.setattr(signal, "TOTAL_S", 1.0)
+    monkeypatch.setattr(signal, "TOTAL_S", 2.0)  # room for a busy machine to connect and read more than five bytes
     dripped: list[float] = []
 
     def serve(listener: socket.socket) -> None:

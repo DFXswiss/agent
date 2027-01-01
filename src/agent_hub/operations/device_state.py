@@ -37,7 +37,8 @@ extension point `<area>/device_state.py:SECTION`).
   (`agent_hub.operations.remote.listing`): not ended or ended within the last hour (`RECENT`), with their state, the
   `subagent.instruct` operations their device accepted (`accepted`; never the `subagent.request` the child was placed
   with, nor a `subagent.stop`) and those it refused (`refused`, each with its code), both only while their operation is
-  `accepted` or `executing`, oldest first, at most `LIST_MAX` each. Empty while no such child exists.
+  `accepted` or `executing`, oldest first, at most `LIST_MAX` each. `wait` names what a child between two turns waits
+  for (`agent_hub.sessions.child_wait`, ADR-4686). Empty while no such child exists.
 - `refused_children` (SUBAGENT-RETRY), only to a device that announced `subagent.retry`: the children of its sessions
   that have not ended that a device refused for capacity before they worked, each with the hub's next attempt or
   without one (`agent_hub.operations.remote.refused`), so the parent's device learns the hub's decision instead of

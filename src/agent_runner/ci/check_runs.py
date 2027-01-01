@@ -33,6 +33,11 @@ Key = tuple[str, str, str]
 Commit = tuple[str, str]
 """Repository key and commit SHA."""
 PHASES = frozenset({"queued", "in_progress", "completed"})
+REPORTS = ("queued", "in_progress", "success", "failure", "cancelled", "neutral")
+"""What a report is for the hub (`ci-reports`): the phase of its check run, or its conclusion."""
+OLDER_END = "older_end"
+"""`Place.refused` where GitHub refused the end of an earlier run: no report, so no answer about it is one about the
+report that comes next."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +101,12 @@ class Place:
     unsure: Creation | None = None
     """The newest creation nothing proved missing before another run was created: its run may stand at GitHub and no
     place knows it (`AppGitHub._late`)."""
+    refused: str | None = None
+    """The report GitHub answered with `403` as a check run, as the hub names it (or `OLDER_END`), until the hub answers
+    what becomes of it: no check run of the name is written before (`AppGitHub._after_refusal`)."""
+    owed: bool = False
+    """The last report went out as a commit status and not as a check run yet, and nobody makes it again: a poll writes
+    it once the hub lets it (`AppGitHub.tidy_runs`)."""
 
     @property
     def open(self) -> bool:
@@ -125,6 +136,10 @@ class Place:
             found["asked"] = self.asked.entry()
         if self.unsure is not None:
             found["unsure"] = self.unsure.entry()
+        if self.refused is not None:
+            found["refused"] = self.refused
+        if self.owed:
+            found["owed"] = True
         return found
 
 
@@ -179,6 +194,9 @@ def place_of(value: object) -> tuple[Key, Place] | None:
     place = Place(word, run, phase, shown, older)
     place.asked = _creation_of(value.get("asked"), value.get("asked_at"), value.get("sent"))
     place.unsure = _creation_of(value.get("unsure"), None, None)
+    refused = value.get("refused")
+    place.refused = refused if refused in (*REPORTS, OLDER_END) else None
+    place.owed = value.get("owed") is True
     return (repo, sha, name), place
 
 
@@ -230,7 +248,9 @@ class Book:
         self.places[key] = place
         if len(self.places) > self.kept:
             done = [
-                other for other, found in self.places.items() if found.settled and found.asked is None and other != key
+                other
+                for other, found in self.places.items()
+                if found.settled and found.asked is None and not found.owed and other != key
             ]
             for other in done[: len(self.places) - self.kept]:
                 del self.places[other]

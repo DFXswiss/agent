@@ -324,7 +324,7 @@ Every row carries `seq` (the delivery that wrote it, or null for a read), `as_of
 - Every answer carries `as_of` and, when the fact is not current, its reason; no route reads GitHub inside its request.
 - A wait is a row, not an open request: the session's operation waits on its device as today, and the hub ends it with the content-free notice it sends for every finished operation.
 - A text is served by a route of its own, in pages bounded by bytes, because one stored body can be 1 MiB and must be parsed to take a text out of it.
-  That route is measured at production-like volume before it is used; if it cannot hold 100 ms, texts need the table of open decision O-7, and until then a read that returns texts stays a read at GitHub.
+  That route is measured at production-like volume before it is used; if it cannot hold its maximum, texts need the table of open decision O-7, and until then a read that returns texts stays a read at GitHub.
 
 ### 4.5 Clear and sealed
 
@@ -1047,7 +1047,7 @@ What the packages add before anything is removed:
 - The projector applies one delivery in one transaction with a fixed, small number of indexed statements per kind of event, which each package states and measures.
 - A `push` is the exception: its commit rows are written 200 per statement for each of the two commit tables, so the largest `push` of 2 048 commits takes 22 such statements beside the fixed ones, each within the bound.
 - At the measured peak of 6 417 deliveries an hour the projector applies 1.8 deliveries a second; the relay already walks the same rows at that pace.
-- Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above 100 ms (`hub.statement`), and each package shows its timing at production-like volume.
+- Every statement of the projector and of the synchronizer is timed as a job's statement and alarmed above the default maximum (`hub.statement`), and each package shows its timing at production-like volume.
   Amended on 2026-12-22: S1's job closes at most 50 gaps per statement and reads every gap by `hook` through a partial index of the open gaps (the plans asserted).
   At 250 000 open gaps of one hook, 4 000 open `failed` and `unstored` gaps of the same hook, 98 000 of 49 others and 500 000 closed ones, S1a's slowest statement took at most 4.1 ms and its route at most 7.2 ms in three runs on one core, measured on the code of commit 6855157a of #2090 (`hub-call-inventory/M-PR2090.md`).
   Amended on 2026-12-23 (#2187): with S1c's redelivery, its due gaps read through the partial index `gh_delivery_gap_due` and 500 000 recorded redeliveries.
@@ -1062,7 +1062,7 @@ What the packages add before anything is removed:
 - A wait holds no request and no connection: it is a row, and the notice of the finished operation ends it.
 - A replay of the stored deliveries runs into shadow tables, so it never delays the live projection and writes no history of overwritten rows.
   Amended on 2026-12-23 (S3a, #2110), because the code is the fact: the rebuild of S3a replays into the live tables, not into shadow tables (`agent_hub.ghmirror.rebuild`).
-  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within 100 ms; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
+  It empties them in batches and replays every stored delivery up to the position it had, one transaction each within the default maximum of a statement; deliveries stored after its start wait for the replay's end - about six minutes at 160 000 stored deliveries - and the comparison pauses until then.
   It writes no history of overwritten rows (the tables are of the class `projection`); a replay beside the live tables, for a projector that reads more fields, stays the plan of section 4.1 for a later package.
 - The frontend reads only these routes; no page and no live view calls GitHub.
 - A replay needs the disk of one more copy of the tables it rebuilds; the table it replaces is kept under an archive name and no longer written, because the hub deletes nothing (E-66).
@@ -1117,9 +1117,9 @@ The other decisions stay open and keep their state "until decided".
   The other choice: such a session gets no fact of a repository at all, which stops its work, or the hub checks the account's access with a kept permission read per repository, which is a package of its own.
 - **O-7, a table of texts.**
   Recommended: keep the texts of pull requests, comments, reviews and issues in a table of their own, written at projection and at import, protected like the stored deliveries.
-  Reason: a text from before the hook is in no delivery, and taking a text out of a stored body of up to 1 MiB inside a request cannot be shown to hold 100 ms.
+  Reason: a text from before the hook is in no delivery, and taking a text out of a stored body of up to 1 MiB inside a request could not be shown to hold the bound of 100 ms of that time.
   What it changes: E-67 for these texts, beyond what E-94 changed for the deliveries, and the "not kept" list of ADR-1137 section 4.
-  The other choice: every read that returns a text no delivery holds stays a request to GitHub, and the text route must first prove its 100 ms.
+  The other choice: every read that returns a text no delivery holds stays a request to GitHub, and the text route must first prove that it holds its maximum.
 - **O-8, four reads that stay with their operation.**
   They are the tip of a branch immediately before a forced update of it, a tag for which no delivery is held, a ref of a fork whose owner has no hook, and what a person's token itself may do in a repository (R-008, R-010, R-011).
   Recommended: they stay direct reads of the operation, as named exceptions to E-93 point 3.

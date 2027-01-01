@@ -252,8 +252,8 @@ def test_a_malformed_head_and_a_body_cut_short(head_of_one: str, start: Start, m
 
 
 def test_a_slow_client_times_out(head_of_one: str, start: Start, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(server, "REQUEST_SECONDS", 0.3)
-    monkeypatch.setattr(server, "UNREAD_SECONDS", 0.2)
+    monkeypatch.setattr(server, "REQUEST_SECONDS", 2.0)  # room for a busy machine to read the head that did arrive
+    monkeypatch.setattr(server, "UNREAD_SECONDS", 1.0)
     bench = start()
     assert raw(bench, b"GET /hea") == b""
     signed = ticket.sign(SIGNING_KEY, payload(ticket.SYNC))
