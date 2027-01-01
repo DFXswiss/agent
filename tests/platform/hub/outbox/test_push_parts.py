@@ -161,7 +161,7 @@ def test_a_later_part_sent_back_into_the_turn_runs_again_alone(
     """Rule 2d: a push without a turn finds a refused item in its second part while another transaction holds the audit
     lock. The first part stays committed while the push waits for its turn; in it only the second part runs again, and
     the results, the frames and the count hold each part once."""
-    monkeypatch.setattr(process, "FREE_KINDS", process.FREE_KINDS - {"usage"})  # as of a platform device: a part apart
+    monkeypatch.setattr(process, "FREE_KINDS", process.FREE_KINDS - {"usage"})  # an item no event stands beside
     session = outbox.session()[1]
     items = [outbox.output(1, session), outbox.usage(2, session), outbox.usage(3, new_id())]
     ran: list[tuple[int, bool, bool]] = []
@@ -209,11 +209,9 @@ def test_a_later_part_sent_back_into_the_turn_runs_again_alone(
 
 
 def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pushes) -> None:
-    assert parts.MOST == process.PARTS + process.QUIET_PARTS == 8  # one bucket per number of parts a push may store
-    assert [line.rsplit(" ", 1)[1] for line in pushes.lines() if not line.startswith("#")] == ["0"] * (parts.MOST + 4)
-    # a later part that failed is no limit, and neither is a push of the most parts that left nothing
-    for number, limited in ((1, False), (1, False), (3, False), (4, False), (4, True), (6, False), (8, False)):
-        pushes.ended(number, limited=limited)
+    assert [line.rsplit(" ", 1)[1] for line in pushes.lines() if not line.startswith("#")] == ["0"] * 8
+    for number, left in ((1, False), (1, False), (3, True), (4, False), (4, True)):
+        pushes.ended(number, left=left)
     assert pushes.lines() == [
         "# HELP agent_hub_outbox_push_parts Parts a push of the device outbox stored, one transaction each.",
         "# TYPE agent_hub_outbox_push_parts histogram",
@@ -221,13 +219,9 @@ def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pu
         'agent_hub_outbox_push_parts_bucket{le="2.0"} 2',
         'agent_hub_outbox_push_parts_bucket{le="3.0"} 3',
         'agent_hub_outbox_push_parts_bucket{le="4.0"} 5',
-        'agent_hub_outbox_push_parts_bucket{le="5.0"} 5',
-        'agent_hub_outbox_push_parts_bucket{le="6.0"} 6',
-        'agent_hub_outbox_push_parts_bucket{le="7.0"} 6',
-        'agent_hub_outbox_push_parts_bucket{le="8.0"} 7',
-        'agent_hub_outbox_push_parts_bucket{le="+Inf"} 7',
-        "agent_hub_outbox_push_parts_sum 27",
-        "agent_hub_outbox_push_parts_count 7",
+        'agent_hub_outbox_push_parts_bucket{le="+Inf"} 5',
+        "agent_hub_outbox_push_parts_sum 13",
+        "agent_hub_outbox_push_parts_count 5",
         "# HELP agent_hub_outbox_pushes_limited_total Pushes of the device outbox that ended at the limit of parts with"
         " items left.",
         "# TYPE agent_hub_outbox_pushes_limited_total counter",
@@ -238,7 +232,7 @@ def test_the_figures_are_a_histogram_and_a_counter_from_zero_on(pushes: parts.Pu
 def test_the_textfile_job_writes_the_figures(
     pushes: parts.Pushes, writer: psycopg.Connection[Any], tmp_path: Path
 ) -> None:
-    pushes.ended(process.PARTS, limited=True)
+    pushes.ended(process.PARTS, left=True)
     text = textfile.write(writer, tmp_path, 1.0).read_text(encoding="utf-8")
     assert "\n".join(pushes.lines()) in text
     assert "\nagent_hub_outbox_pushes_limited_total 1\n" in text
