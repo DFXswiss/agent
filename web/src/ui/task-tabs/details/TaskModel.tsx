@@ -18,11 +18,11 @@ import { useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
 import {
-  FIRST_FAMILY,
   familyModels,
   LEGACY_FAMILIES,
   multiAgentOn,
   taskCombination,
+  unpinnedModels,
 } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
@@ -46,7 +46,15 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const multiAgent = useStore(multiAgentOn, app.store);
   const pinned = multiAgent ? taskCombination(row) : null;
   // a task without a pinned combination runs the first program: never a model of a relayed family (the hub refuses it)
-  const offered = list === null ? null : familyModels(list, pinned === null ? FIRST_FAMILY : pinned.provider_family);
+  // a pinned task takes only a model its access kind runs: a task on DFX access the models of DFX access, never one
+  // of a Claude access, and the other way round (the hub answers anything else `combination_fixed`)
+  // a task without a pin walks its owner's settings: a model of DFX access only is offered as those settings allow
+  const offered =
+    list === null
+      ? null
+      : pinned === null
+        ? unpinnedModels(list)
+        : familyModels(list, pinned.provider_family, pinned.access_kind);
   const text = useModelText();
   const fallback = useDefaultModel();
   // what a task of its own without a model runs on: a task that never had an agent (no main session, whatever its
@@ -65,8 +73,9 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const owner = useStore((state) => state.me.userId, app.store) === row.owner_id;
   const name = (id: string) => modelLabel(list, id) ?? modelName(id);
   // why the owner's chosen model is not offered now, where the owner reads it without the select (a closed task); the
-  // select says it itself
-  const known = owner && !writer ? list?.models.find((item) => item.modelId === chosen) : undefined;
+  // select says it itself; from the list as it is judged for this task, so a model of DFX access the owner's settings
+  // bar for a task without a pin names that reason
+  const known = owner && !writer ? offered?.models.find((item) => item.modelId === chosen) : undefined;
   const why = known === undefined ? null : text.reason(modelState(known));
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);

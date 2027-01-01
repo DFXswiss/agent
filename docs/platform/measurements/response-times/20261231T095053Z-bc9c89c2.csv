@@ -1,0 +1,2 @@
+bc9c89c2,2026-12-31T09:04:51.327Z,7.2,,GET /v1/device/github-mirror/{owner}/{name}/ci-reports
+bc9c89c2,2026-12-31T09:04:46.782Z,7.9,,POST /v1/device/github-mirror/{owner}/{name}/ci-reports

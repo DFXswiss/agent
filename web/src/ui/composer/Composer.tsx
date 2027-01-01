@@ -207,7 +207,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       ? null
       : agent === null && current && setup?.automatic === true
         ? automaticModels(models.list)
-        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family);
+        : familyModels(models.list, agent === null ? FIRST_FAMILY : agent.provider_family, agent?.access_kind);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
