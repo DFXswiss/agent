@@ -8330,7 +8330,8 @@ anchored after a move away from it.
 A row a person works in stays in the document when the window leaves it or never held it (`kept`), at the window's edge and with its own position, so no read takes it away: the full lists of "Manage subscriptions" keep the rows with an open form.
 The window keeps its bound meanwhile: the rows in the document are at most the window and the kept ones.
 A focused row the window left stays beside it in the same way until the focus leaves it.
-Only on a screen that shows more rows than `maxRows` does the window grow past it, and only while the reader is at the end it moves to: a page that arrives after the reader went back moves nothing, its rows come when they return.
+The window grows past `maxRows` only where a move would drop a row in the visible part or within one height of it, and only while the end it moves to, or the focus that came there, is as near.
+So a page that arrives after the reader went back moves nothing; its rows come when they return.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
 In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.

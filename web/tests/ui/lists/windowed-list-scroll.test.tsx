@@ -4,7 +4,7 @@
 // `windowed-list.test.tsx`.
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useCallback, useState } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { I18nProvider } from '../../../src/ui/i18n';
 import { WindowedList, type WindowedListProps } from '../../../src/ui/lists/WindowedList';
@@ -74,6 +74,35 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+/**
+ * Lays the page out until the test ends: rows 100 px high below each other in a view of 100 px, each end of the list 1 px
+ * high beside them. `scrolled` is how far the reader went down, `end` where the older end stands when not below the rows.
+ */
+function laidOut(): { scrolled: number; end?: number } {
+  const place: { scrolled: number; end?: number } = { scrolled: 0 };
+  const height = window.innerHeight;
+  window.innerHeight = 100;
+  vi.stubGlobal('scrollBy', vi.fn());
+  const { scrollBy } = Element.prototype;
+  Element.prototype.scrollBy = vi.fn();
+  const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    const rows = [...document.querySelectorAll('[data-key]')];
+    const older = place.end ?? rows.length * 100;
+    const mark = this.dataset.listEnd;
+    // what is neither a row nor an end is the frame the rows scroll in: it fills the view
+    if (mark === undefined && !rows.includes(this)) return { top: 0, bottom: 100, height: 100 } as DOMRect;
+    const top = (mark === undefined ? rows.indexOf(this) * 100 : mark === 'older' ? older : 0) - place.scrolled;
+    const size = mark === undefined ? 100 : 1;
+    return { top, bottom: top + size, height: size } as DOMRect;
+  });
+  onTestFinished(() => {
+    spy.mockRestore();
+    Element.prototype.scrollBy = scrollBy;
+    window.innerHeight = height;
+  });
+  return place;
+}
+
 /** A capped table: its rows scroll in a frame of their own, and its button turns their order around, of which the list
  *  hears nothing. */
 function Capped({ items }: { readonly items: readonly Item[] }) {
@@ -130,6 +159,19 @@ describe('a capped table that brings rows while its frame is scrolled', () => {
     expect(edge(-1)).toBe(true);
     expect(shown()).toEqual(span(0, 6).reverse());
   });
+
+  it('keeps its bound after a late word of the row at its edge, and goes on when the reader returns to it', () => {
+    const place = laidOut();
+    render(capped(make(10)));
+    place.scrolled = 300;
+    edge(-1);
+    place.scrolled = 0;
+    edge(-1);
+    expect(shown()).toEqual(span(0, 6));
+    place.scrolled = 500;
+    edge(-1);
+    expect(shown()).toEqual(span(2, 8));
+  });
 });
 
 describe('a list that brings rows while scrolling', () => {
@@ -169,48 +211,73 @@ describe('a list that brings rows while scrolling', () => {
   });
 
   it('keeps its bound when a page arrives after the reader went back, and goes on when they return', () => {
-    // rows 100 px high in a window of 100 px, each end 1 px high beside them; `scrolled` is how far the reader went down
-    let scrolled = 0;
-    const height = window.innerHeight;
-    window.innerHeight = 100;
-    vi.stubGlobal('scrollBy', vi.fn());
-    const spy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
-      this: HTMLElement,
-    ) {
-      const all = [...document.querySelectorAll('[data-key]')];
-      const at = this.dataset.listEnd === 'older' ? all.length : Math.max(0, all.indexOf(this));
-      const size = this.dataset.listEnd === undefined ? 100 : 1;
-      const top = at * 100 - scrolled;
-      return { top, bottom: top + size, height: size } as DOMRect;
-    });
-    try {
-      const onLoadMore = vi.fn();
-      const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
-      const list = render(view({ items: make(6), ...paging }));
-      scrolled = 300;
+    const place = laidOut();
+    const onLoadMore = vi.fn();
+    const paging = { hasMore: true, onLoadMore, loading: false, failed: false };
+    const list = render(view({ items: make(6), ...paging }));
+    place.scrolled = 300;
+    end('older');
+    expect(shown()).toEqual(span(0, 6));
+    for (let loaded = 6; loaded < 14; loaded += 2) {
+      const window = span(loaded - 6, loaded);
+      // down at the loaded end: the next page is read, and the reader goes back up while it is on its way
+      place.scrolled = 500;
       end('older');
+      expect(onLoadMore).toHaveBeenCalledTimes(loaded / 2 - 2);
+      list.rerender(view({ items: make(loaded), ...paging, loading: true }));
+      place.scrolled = 0;
+      list.rerender(view({ items: make(loaded + 2), ...paging }));
+      expect(shown()).toEqual(window);
+      // a late word of the observer moves nothing either, and the end is watched on
+      end('older');
+      expect(shown()).toEqual(window);
+      // back at the end the rows of that page come
+      place.scrolled = 500;
+      end('older');
+      expect(shown()).toEqual(span(loaded - 4, loaded + 2));
+    }
+  });
+
+  it('moves nothing by a late word of the newer end, and goes on there when the reader returns', () => {
+    const place = laidOut();
+    render(view({ items: make(10) }));
+    place.scrolled = 500;
+    for (let move = 0; move < 3; move += 1) end('older');
+    expect(shown()).toEqual(span(4, 10));
+    end('newer');
+    expect(shown()).toEqual(span(4, 10));
+    place.scrolled = 0;
+    end('newer');
+    expect(shown()).toEqual(span(2, 8));
+  });
+
+  it('keeps its bound when the browser window gives a row out of view its focus back', () => {
+    const place = laidOut();
+    render(view({ items: make(10) }));
+    place.scrolled = 300;
+    end('older');
+    const last = () => screen.getAllByTestId('row').at(-1)!;
+    for (let round = 0; round < 3; round += 1) {
+      place.scrolled = 0;
+      act(() => last().focus());
       expect(shown()).toEqual(span(0, 6));
-      for (let loaded = 6; loaded < 14; loaded += 2) {
-        const window = span(loaded - 6, loaded);
-        // down at the loaded end: the next page is read, and the reader goes back up while it is on its way
-        scrolled = 500;
-        end('older');
-        expect(onLoadMore).toHaveBeenCalledTimes(loaded / 2 - 2);
-        list.rerender(view({ items: make(loaded), ...paging, loading: true }));
-        scrolled = 0;
-        list.rerender(view({ items: make(loaded + 2), ...paging }));
-        expect(shown()).toEqual(window);
-        // a late word of the observer moves nothing either, and the end is watched on
-        end('older');
-        expect(shown()).toEqual(window);
-        // back at the end the rows of that page come
-        scrolled = 500;
-        end('older');
-        expect(shown()).toEqual(span(loaded - 4, loaded + 2));
-      }
-    } finally {
-      spy.mockRestore();
-      window.innerHeight = height;
+      act(() => last().blur());
+    }
+    // in view its focus brings the next rows
+    place.scrolled = 500;
+    act(() => last().focus());
+    expect(shown()).toEqual(span(2, 8));
+  });
+
+  it('brings rows for the focus on its last row also where the end stands far below it, as on a board', () => {
+    const place = laidOut();
+    place.end = 5000;
+    // the view shows all the rows: none of them may go
+    window.innerHeight = 1000;
+    render(view({ items: make(10) }));
+    for (const count of [6, 8]) {
+      act(() => screen.getAllByTestId('row').at(-1)!.focus());
+      expect(shown()).toEqual(span(0, count));
     }
   });
 
