@@ -95,6 +95,17 @@ export const WORK_STEPS = [
   'silent',
   'person_merge',
   'earlier_open',
+  'heavy_queue',
+  'base_red',
+  'rounds_pause',
+  'session_asked',
+  'review_waits_device',
+  'parked',
+  'session_busy',
+  'session_paused',
+  'session_updating',
+  'session_offline',
+  'no_device',
   'read_throttled',
   'read_failed',
   'not_tied',
@@ -112,6 +123,9 @@ export const WORK_STEPS = [
   'unknown',
 ] as const;
 export type WorkStep = (typeof WORK_STEPS)[number];
+/** What repeats without an end on a pull request (ADR-4718): its rounds of defects and repairs, or its job. */
+export const WORK_REPEATS = ['many_rounds', 'job_again'] as const;
+export type WorkRepeats = (typeof WORK_REPEATS)[number];
 /** The list's own filter "Age": open for longer than 24 hours, 7 days or 30 days. While the feature `pulls_age_filter`
  *  is on the query `age` is the page's instead (`core/pulls/age.ts`: `24h`, `3d`, `7d`; ADR-1516 section 11). */
 export const AGES = ['day', 'week', 'month'] as const;
@@ -135,6 +149,10 @@ export interface OpenWork {
   readonly until: string | null;
   /** `until` passed, by the hub's clock. */
   readonly overdue: boolean;
+  /** Only with the step `heavy_queue`: the place in the queue for the heavy runs of the task, 1 for the next one. */
+  readonly place?: number;
+  /** What repeats without an end, and how often; null without it, and from a hub before ADR-4718. */
+  readonly repeats: { readonly reason: WorkRepeats; readonly count: number } | null;
 }
 
 export interface OpenAllPull {
@@ -213,6 +231,12 @@ function actor(value: unknown): OpenWork['by'] {
   return { kind: value.kind, id: value.id };
 }
 
+function repeats(value: unknown): OpenWork['repeats'] {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !oneOf(WORK_REPEATS, value.reason) || !isCount(value.count)) invalid();
+  return { reason: value.reason, count: value.count };
+}
+
 function work(value: unknown): OpenWork | null {
   if (value === null) return null;
   if (
@@ -222,18 +246,23 @@ function work(value: unknown): OpenWork | null {
     !isTextOrNull(value.unknown) ||
     !isTextOrNull(value.since) ||
     !isTextOrNull(value.until) ||
-    typeof value.overdue !== 'boolean'
+    typeof value.overdue !== 'boolean' ||
+    !(value.place === undefined || isCount(value.place))
   ) {
     invalid();
   }
+  // a step added after a page may have been loaded comes as `unknown` with its word (`agent_hub.pulls.every._work`)
+  const later = value.step === 'unknown' && oneOf(WORK_STEPS, value.unknown) ? value.unknown : null;
   return {
     kind: value.kind,
-    step: value.step,
-    unknown: value.unknown,
+    step: later ?? value.step,
+    unknown: later === null ? value.unknown : null,
     by: actor(value.by),
     since: value.since,
     until: value.until,
     overdue: value.overdue,
+    ...(value.place === undefined ? {} : { place: value.place }),
+    repeats: repeats(value.repeats),
   };
 }
 

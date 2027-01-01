@@ -718,6 +718,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
     the one implementation the list and the decision share: with an own access only with `fallback_own_to_dfx`, after a used-up pool `platform` only with `fallback_operator_to_platform`) –;
     per model the hub's result for a picker (KONZEPT E-58, the clients compute none of it): `state` `available` when an access offers it now, else `quota_used_up` with `until` the earliest known release among the used-up accesses, else `dfx_setting` when only a DFX access the fallback settings bar would offer it, else `not_preferred` when only an access outside the preference would offer it,
     else `no_access` when an access the catalog allows for it is missing, else `not_offered`, and `selectable` for `available` and `quota_used_up`; `withheld` the models the provider does not offer at all.
+    With the switch `multi_agent` on, the result (`state`, `until`, `selectable`) of a model of the family `openrouter` is judged without the preference and the fallback settings: only DFX access runs it, so naming it is the caller's choice of DFX access and pins a new task to it (ADR-1027, amendment of 2026-12-31).
+    Its entry `platform` still carries `not_preferred` or `dfx_setting`, and the model also names `unpinned:{state,until|null,selectable}`, the result for a task without a pinned combination, which walks its owner's settings; a client shows that one for such a task.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, the organization's pool also holds the subscriptions and the operator's pool of the organizations its owner is an active admin of that a device of the private organization can serve, as the decision places its sessions (ADR-1907).
     The pool counts only subscriptions the hub's verdict verifies, for both agent programs (ADR-641 §4).
     Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`
@@ -1467,10 +1469,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `?before=&limit=` → `{people:[{user_id,roles}],next_before,total}`: the people of the task, each once, `roles` of `owner` (created it), `person` (`assignee_id`) and `starter` (started at least one of its sessions); the owner first, then the person, then the other starters by their ID; read log `read.task.people`
 - Endpoint: `GET /v1/tasks/{task}/ci-runs` **(new, LISTS-CI-RUNS)**
   - Right: task:read
-  - Request → Response: `?before=&limit=&events=&sort=` → `{runs:[{run,device_id,first_at,last_at,events,events_total,events_next_before}],next_before,total}`: the runs of the platform's own CI of the task (ADR-691), newest first by their ID or with `sort=oldest` the other way round; `limit` runs and `events` newest `ci.check` events of each, both default 10, max 20.
+  - Request → Response: `?before=&limit=&events=&sort=&waiting_run=&waiting_before=` → `{runs:[{run,device_id,first_at,last_at,events,events_total,events_next_before}],next_before,total,waiting:[{run,repo,number,head_sha,check,cpus,asked_at,why,since,devices:[{device_id,reason}]}],waiting_next_before}`.
+    `runs` are the runs of the platform's own CI of the task (ADR-691), newest first by their ID or with `sort=oldest` the other way round; `limit` runs and `events` newest `ci.check` events of each, both default 10, max 20.
     `total` counts the runs of the task up to 1000 (1001: more), also those a later run of the same head replaced; `events_total` the events of a run up to 200 (201: more).
     The checks are sealed: the hub counts states, not checks, and a client knows the checks of a run once it holds all its events (`events_next_before` null; the older ones: `GET /v1/scopes/{scope_id}/events?ref=<run>&before=`).
-    One page holds at most 1 MiB of stored events beyond the first; read log `read.task.ci_runs`
+    One page holds at most 1 MiB of stored events beyond the first; read log `read.task.ci_runs`.
+    `waiting` is a list of its own beside the runs: the task's checks of the hub's own queue that wait for a device, in the order of the queue, with the reason of each device where they were judged (contracts/changes/CI-WAITS.md).
+    No event tells of such a check before a device has it.
+    `waiting_run` limits the list to one run; it has ten checks a page and names no number of them all (KONZEPT E-101).
+    `waiting_before` is the `waiting_next_before` of the page before; one that names no check of the task: `400 request_invalid`
 - Endpoint: `GET /v1/orgs/{org}/attention`
   - Right: org:member (rows of readable workgroups only)
   - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
@@ -2135,7 +2142,8 @@ away or its instance could not be confirmed gone, which keeps the VM stopped wit
 failed because the network boundary did not hold; the runner's own alert
 `agent-runner-vm-start-failed` fires on the starts that failed), sessions whose work VM or test VM the hub placed on
 the device, where it started, and whose source gave it up (`hub.work_placement` `cancelled` with the reason `stopped`
-after `started_at`) while a `workvm.request` or `test.run` of the session ran that failed `workvm_unavailable` (the VM
+after `started_at`) while a `workvm.request` or `test.run` of the session ran, made at most two hours before that
+start, that failed `workvm_unavailable` and ended at most 15 minutes before the VM was given up (the VM
 ran and never answered its session; it counts for the device the VM was placed on, since the rows cannot tell a device
 that does not answer from a stream the hub admitted too late, and when every device counts that way none is left out),
 and sessions that ended `failed` with `model_access_unavailable`
@@ -6269,13 +6277,17 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Its order and pages: `sort` `newest` (default), `oldest`, `changed` or `state`; `after` the `id` of the last pull request of the page before.
   - `limit`, optional as well: the pull requests of the page, 1 to 50 (default 50; contracts/changes/LISTS-OPEN-PULLS.md).
   - Answer: `{total, uncounted, pulls:[{id, repo, number, title, author, draft, base, release, created_at, updated_at, changed_at, state, blockers, merge_hold, age, task, task_hidden, person_id, next, work}], more, next, counted_at}` (read resource `org.pull_open_all`; histogram label `open_all`).
-  - `work` (`{kind, step, unknown, by, since, until, overdue}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
+  - `work` (`{kind, step, unknown, by, since, until, overdue, place?, repeats?}`, ADR-3368, contracts/changes/PULLS-NEXT-STEP.md) says what happens next on the pull request, who has the step, since when and until when.
     - `kind` is `running`, `ordered`, `waiting`, `owner` (only the owner's merge is missing), `idle` (none of these: nothing works on it) or `hidden` (its task lies in a workgroup the caller does not read).
     - The job `coordinator.next_steps` works it out every five seconds and stores it with the row (`hub.core_pull_shown`); the request reads the stored answer.
       The frame `pulls` is sent when such a pass changed something, and also by others, such as the pull reader for its own commits (`src/agent_hub/pulls/reader.py`).
       That `work` itself follows the timer of the job and not the event is a defect against [E-105](../KONZEPT.md#e-105).
       A pull request without a first answer is in no list and in no figure yet; `work` is null only from a hub before #4386.
     - `since` and `until` are null where the hub does not know them; a step the contract does not list is `unknown`, with the hub's word in `unknown`.
+      So is every step of `agent_hub.pulls.every.LATER_STEPS` (ADR-4700, ADR-4718), since a page loaded before it refuses a step it does not know; a client that knows the word reads it as the step.
+    - `place` is there only with the word `heavy_queue`: the place in the queue for the heavy runs of the task, 1 for the next one (ADR-3486, amendment of 2026-12-31).
+    - `repeats` (`{reason, count}`, ADR-4718) is there only while something repeats without an end on a pull request the hub leads.
+      `reason` is `many_rounds` with the rounds of the pull request over all its heads, from 10 on, or `job_again` with how often the job of the head came again, from 3 on.
     - Of a pull request of a covered repository (ADR-4518) it is the step `not_core`: the platform shows it and starts nothing on it.
       One the platform created has the step `not_read_yet`, `read_throttled` or `read_failed` instead while its row is not GitHub's present answer (ADR-4675).
       The same job works such a row out when the pull request changed or its answer is older than a minute, at most 500 rows in a pass.
@@ -6560,6 +6572,8 @@ A refused client waits the
     the build of the facts of such a pull request wakes that job, and a frame without `fork` says nothing of it.
 - Frame: `direct_message`
   - Data: `{org, id, with}` – a new direct message of the conversation with `with` (ADR-1050 C6), to the sender's and the recipient's user channel; content-free, the client reads the conversation again
+- Frame: `ci_waits`
+  - Data: `{org_id, wg_id, task_id}`: the checks of the task that wait for a device changed (contracts/changes/CI-WAITS.md), only to readers of the workgroup; content-free, the page reads `waiting` of `GET /v1/tasks/{task}/ci-runs` again
 - Frame: `platform_alerts`
   - Data: `{evaluated_at, stale_at, changed}`: the hub evaluated the platform's alert rules (ADR-4754, about once a minute), to each platform admin after the commit; it names no rule and no device.
     With `changed` true the client reads `GET /v1/platform/alerts` again; otherwise what it shows holds until the new `stale_at`.
@@ -8011,7 +8025,8 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Body: `{wrap}`
   - Effect: as `POST /v1/device/wraps`
 - `item_kind`: `runtime`
-  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,names_booking?,booking_id?}`
+  - Body: `{session_id,vm_id,vm_kind:"session"|"work"|"ci"|"mac",size,from,to,runtime_ms,triggered_by?,cpus?,memory_mib?,disk_gib?,names_booking?,booking_id?,ticks?}`
+    - `ticks` (from `billing.api` 5, ADR-062 §3, contracts/changes/ADR-062-ticks-of-a-runtime-item.md): the measurements a combined item holds, `[length, share]` each in milliseconds; absent for a single one and from an older runner, never null, and refused `request_invalid` when they are not exactly the item (`12-billing.md` §4).
     - `names_booking` (from `billing.api` 4, ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md): only `true` and only with `vm_kind` `mac`; it marks every Mac item the runner metered under `billing.api` 4, so the item names its booking or belongs to none.
     - `booking_id` (from `billing.api` 4): only with `vm_kind` `mac` and `names_booking`; the workgroup's booking whose Mac the item measures.
     - Both are absent from an older runner and from an item metered before the runner read `billing.api` 4, and never null; either on an item of another kind, and a `booking_id` without `names_booking`, is refused `request_invalid`.
