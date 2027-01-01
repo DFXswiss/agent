@@ -52,10 +52,6 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   ],
 };
 
-/** A known defect that pull request #4743 repairs. It may be here or gone, so the two merge in any order; delete this
- *  once #4743 is merged. */
-const REPAIRED_ELSEWHERE = 'core/wg-settings/settings.ts publishConstraints: request';
-
 function files(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name);
@@ -68,8 +64,7 @@ describe('the web client', () => {
     const sources = files(SRC)
       .filter((path) => /\.tsx?$/.test(path))
       .map((path) => ({ path: relative(SRC, path), text: readFileSync(path, 'utf8') }));
-    const found = swallowed(sources).filter((place) => place !== REPAIRED_ELSEWHERE);
-    expect(found).toEqual(Object.values(ALLOWED).flat().sort());
+    expect(swallowed(sources)).toEqual(Object.values(ALLOWED).flat().sort());
   });
 });
 

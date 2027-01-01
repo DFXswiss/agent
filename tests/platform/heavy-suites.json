@@ -653,7 +653,8 @@
       "name": "hub/github",
       "kind": "platform",
       "paths": [
-        "tests/platform/hub/github/"
+        "tests/platform/hub/github/",
+        "tests/platform/hub/gitmirror/"
       ]
     },
     {
@@ -892,6 +893,13 @@
         "tests/platform/hub/operations/test_readying*",
         "tests/platform/hub/operations/test_dispatch*",
         "tests/platform/hub/operations/test_replay*"
+      ]
+    },
+    {
+      "name": "hub/operations page",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/hub/ops/"
       ]
     },
     {
@@ -1372,6 +1380,13 @@
       ]
     },
     {
+      "name": "repository/git mirror",
+      "kind": "platform",
+      "paths": [
+        "tests/platform/gitmirror/"
+      ]
+    },
+    {
       "name": "repository/harness evals",
       "kind": "platform",
       "paths": [
@@ -1498,6 +1513,8 @@
         "tests/platform/runner/github/test_fork*",
         "tests/platform/runner/github/test_gitobj*",
         "tests/platform/runner/github/test_gitwire*",
+        "tests/platform/runner/github/test_gitmirror*",
+        "tests/platform/runner/github/test_gitwhole*",
         "tests/platform/runner/github/test_push*",
         "tests/platform/runner/github/test_signing*",
         "tests/platform/runner/github/test_sha256*",
@@ -2536,6 +2553,26 @@
     "src/agent_doubles/": [
       "tests/platform/doubles/"
     ],
+    "src/agent_gitmirror/": [
+      "tests/platform/gitmirror/"
+    ],
+    "src/agent_gitmirror/apptoken.py": [
+      "tests/platform/gitmirror/test_apptoken.py"
+    ],
+    "src/agent_gitmirror/settings.py": [
+      "tests/platform/gitmirror/test_settings.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/ticket.py": [
+      "tests/platform/gitmirror/test_ticket.py",
+      "tests/platform/hub/gitmirror/test_settings_and_ticket.py",
+      "tests/platform/hub/monitoring/test_git_mirror_signal.py",
+      "tests/platform/hub/operations/test_git_mirror.py",
+      "tests/platform/runner/github/test_gitmirror_service.py"
+    ],
+    "src/agent_gitmirror/wire.py": [
+      "tests/platform/gitmirror/test_wire.py"
+    ],
     "src/agent_guest/": [
       "tests/platform/guest/"
     ],
@@ -3070,6 +3107,9 @@
     "web/src/core/platform/invites.ts": [
       "web/tests/core/platform/invites.test.ts",
       "web/tests/ui/platform-invites.test.tsx"
+    ],
+    "web/src/core/platform/operations.ts": [
+      "web/tests/core/platform/operations.test.ts"
     ],
     "web/src/core/platform/ops-sources.ts": [
       "web/tests/core/platform/ops-sources.test.ts"

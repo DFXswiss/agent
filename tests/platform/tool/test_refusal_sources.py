@@ -80,10 +80,7 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         "taskimport.Retrying.call": (1, "sent again after the wait the hub asked for, and raised when that is used up"),
         "telegramlogin.main": (1, "a program of its own: it prints the failure and ends with 1"),
         "vault.reseal_personal": (1, "raised once every other item was tried"),
-        "wgsettings.publish_constraints": (
-            1,
-            "returned as the reason; the write itself stands in `refused` (the ledger)",
-        ),
+        "wgsettings._put_constraints": (1, "sent again after a wait with the same body; the last attempt is raised"),
         "window._create": (1, "the answer was lost: the task is looked up, and sent again or `settled`"),
         "windowfiles.Filter.feed": (1, "the text of a paste passes on unchanged; no effect at the hub"),
     },
@@ -123,9 +120,6 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
     },
 }
 """Pattern -> `module.function` -> how often, and why it hides nothing."""
-
-LEAVING = {"wgsettings.publish_constraints"}
-"""An entry that may be without its place: the change of that function is under way beside this one."""
 
 
 @dataclass
@@ -458,7 +452,7 @@ def test_no_code_path_of_the_tool_hides_a_refusal(pattern: str) -> None:
     places = dict(found[pattern]())
     more = {key: count for key, count in places.items() if count > allowed.get(key, 0)}
     assert more == {}, "name it with agent_platform.refusals: a write by refuse, not_done, settled; a read by not_read"
-    unused = {key: count for key, count in allowed.items() if places.get(key, 0) < count and key not in LEAVING}
+    unused = {key: count for key, count in allowed.items() if places.get(key, 0) < count}
     assert unused == {}, "remove it from ALLOWED"
     assert all(len(reason) > 20 for _count, reason in ALLOWED[pattern].values())
 

@@ -472,7 +472,7 @@ These places only record the agent beside its user and refuse nothing: `agents/i
 
 These lines name places other parts of the inventory cover; they are not analysed here.
 
-- `mergepolicy/constraints.py` `publish`: accepts only events with `author_kind` `user`; the repair is in pull request #4743.
+- `mergepolicy/constraints.py` `publish`: accepted only events with `author_kind` `user`; **repaired** by #4743, which also takes an event the author's own connected agent wrote.
 - `automation/engine.py:179` `_person`: a change an agent made counts as a change by no person, so rules for "a person" or "the one who made the change" passed over it without a message; **repaired** by #4749, see [hub-work.md](hub-work.md).
 - `modes/choice.py:54` `session_agent`: refuses `mode_needs_instruction` only to an orchestrator made from a session.
 - `orchestration/gate.py`: refuses an orchestrator's write on what another orchestrator of the same user leads (ADR-2807).

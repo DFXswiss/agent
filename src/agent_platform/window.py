@@ -630,7 +630,9 @@ def named(account: Account, task: str, session: str) -> dict[str, Any]:
     row = sessions.session_row(account, session)["session"]
     if row.get("task_id") != task:
         raise PlatformError("invalid_argument", reason="session_not_in_task")
-    return {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    found = {key: row.get(key) for key in ("session_id", "state", "running", "device_id", "vm_id")}
+    # what the session does, as the hub stored it (ADR-4759; an older hub sends none)
+    return {**found, "meaning": row["meaning"]} if isinstance(row.get("meaning"), dict) else found
 
 
 ENDED_SESSION = (
@@ -890,8 +892,10 @@ STATES = {
     "closed": "The task is closed. A prompt opens it again.",
     "idle": "The session finished its turn and waits for the next prompt.",
     "starting": "The session is starting in its work VM.",
+    "unknown": "The session's device does not answer, so nobody can say whether the session still works.",
 }
 WORKS = "The session works."
+PENDING = "Nothing of the task works now: it waits ({reason}) since {since} and goes on by itself."
 WAITS = "The session waits for an answer of a person (in its window, the browser or `agent-platform task answer`)."
 PULL_LACKS = {
     "pull_late_silent": "the hub is late with the review of its pull request and names no reason",
@@ -926,6 +930,10 @@ RECORDS = {
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
+    ("needs_decision", "confirmation"): (
+        "A message of the session waits until the person whose account sends it confirms it (`agent-platform vault"
+        " held`, `agent-platform vault decide`). Without a decision within 15 minutes it is not sent."
+    ),
     ("blocked", "quota_wait"): "The session waits for model quota and goes on by itself when the quota is back.",
     ("blocked", "model_retry"): (
         "The model provider refused the session's last request; the session waits, and the platform continues its turn"
@@ -954,8 +962,8 @@ RECORDS = {
     ),
     ("done", "unstarted"): "Nobody has started an agent on this task yet; a prompt starts it.",
     ("blocked", "ended_early"): (
-        "The session ended its last turn with a question, an announced step or open work, and nothing continued it: the"
-        " task is not finished; a prompt starts the next turn."
+        "The session ended its last turn or an earlier one with a question, an announced step or open work, and no turn"
+        " finished that work since: the task is not finished; a prompt starts the next turn."
     ),
     ("blocked", "end_unchecked"): (
         "The session finished its turn; whether the work is finished is unknown, because nobody checked whether the"
@@ -992,7 +1000,7 @@ CATEGORIES = {
 
 def _record(row: dict[str, Any], record: object) -> str | None:
     """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
-    of a category that needs nobody (`working`, `done`)."""
+    of a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
@@ -1000,10 +1008,10 @@ def _record(row: dict[str, Any], record: object) -> str | None:
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 
 
-def situation(answer: dict[str, Any], access: str | None = None) -> str:
+def situation(answer: dict[str, Any], access: str | None = None) -> str:  # noqa: PLR0911 - one sentence per situation
     """The task's situation in one plain sentence (state, its reason and the next step, `access` as `diagnose.task_next`
-    takes it); a closed task is closed even
-    when a question was left open; any other one that waits for a person or is stuck says why (`_record`)."""
+    takes it); a closed task is closed even when a question was left open; any other one that waits for a person or is
+    stuck says why (`_record`)."""
     row = answer["task"]
     state = row.get("state")
     if state == "scheduling":
@@ -1016,10 +1024,13 @@ def situation(answer: dict[str, Any], access: str | None = None) -> str:
     if said is not None:
         return said
     now = datetime.now(UTC)
-    if start_stuck(answer, now):
-        return f"The session's start is stuck: {REASONS['session_start_stuck']}"
+    slow = start_stuck(answer, now)
+    if slow is not None:
+        return f"The session's start is stuck: {slow['next']}"
     if resume_stuck(answer, now):
         return f"The session's resume is stuck: {REASONS['session_resume_stuck']}"
+    if state == "pending":
+        return PENDING.format(reason=row.get("state_reason") or "unknown cause", since=row.get("state_at"))
     return STATES.get(str(state), WORKS)
 
 

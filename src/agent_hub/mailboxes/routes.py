@@ -66,6 +66,7 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store, writing
 from agent_hub.notifications.rules import Notification, publish_rows_async
 from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.sessions.effects import Effects
 from agent_hub.vault import hold
 
 router = HubRouter()
@@ -221,7 +222,7 @@ async def put_mailbox_write(context: Context, principal: CurrentPrincipal, id: s
 @router.post("/v1/device/mailboxes/{id}/write-use", auth="device", right="device:session")
 async def post_mailbox_use(context: Context, principal: ActiveDevice, id: str, body: UseRequest) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id), context.clock()
-    root_key = context.config.platform_root_key
+    root_key, effects = context.config.platform_root_key, Effects()
 
     def work(connection: Any) -> tuple[str | None, datetime | None]:
         return writing.use(
@@ -233,9 +234,11 @@ async def post_mailbox_use(context: Context, principal: ActiveDevice, id: str, b
             operation_id=body.operation_id,
             now=now,
             root_key=root_key,
+            effects=effects,
         )
 
     reason, held = await _in_transaction(context, work)
+    effects.flush()
     if reason is not None:
         raise HubError("forbidden", detail={"reason": reason})
     if held is None:

@@ -43,14 +43,15 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_pull_facts_late_total` | counter | - (builds taken more than 120 s after the change) |
 | `agent_hub_pull_facts_failing` | gauge | - (open heads whose last build failed, nothing changed since) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
-| `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over 100 ms) |
+| `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over their maximum) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
+| `agent_hub_request_limit_seconds` | gauge | `method`, `route`, `kind` (the maximum of the endpoint) |
 | `agent_hub_statements_total`, `agent_hub_statement_seconds_total` | counter | `owner` (`Owner.name`), `statement` |
-| `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over 100 ms) |
+| `agent_hub_statements_over_budget_total` | counter | `owner`, `statement` (statements over their maximum) |
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
+| `agent_hub_statement_limit_seconds` | gauge | `owner`, `statement` (the maximum they are judged by) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
-| `agent_hub_request_open_call` | gauge | `method`, `route` (1 per open call of ADR-1191 section 5, alarmed apart) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 | `agent_hub_github_requests_total` | counter | exit, identity, caller, resource, endpoint, outcome, status |
@@ -74,6 +75,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_unclean_starts` | gauge | `window` (`24h`: starts whose process before ended without its orderly stop) |
 | `agent_hub_memory_events_total` | counter | `event` (`max`, `oom`, `oom_kill` of the container's `memory.events`) |
 | `agent_hub_github_mirror_*` | gauge, counter | the mirror of ADR-2032 S3 (`agent_hub.ghmirror.figures`) |
+| `agent_hub_git_mirror_signals_total` | counter | `outcome` (`sent`, `failed`; `agent_hub.gitmirror.signal`) |
 | `agent_hub_github_reconciled_age_seconds` | gauge | `repository` (`agent_hub.mirror.figures`, ADR-4716) |
 | `agent_hub_github_budget_report_age_seconds` | gauge | - (the oldest executor report no fold took) |
 | `agent_hub_mirror_duty` | gauge | `holder` (`hub`, `mirror`: who runs the jobs of the webhook mirror) |
@@ -125,20 +127,20 @@ statement): none before the start is recorded, and no line of `memory.events` wh
 rule `agent-hub-restarts-unclean` fires while more than one start of the last 24 hours followed a process that ended
 without its orderly stop (a kill for memory among them).
 
-The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above 100 ms
-for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub process).
-The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15 minutes, for
-15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub process).
-The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its facts of
-auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of #2576).
+The alert rule `agent-hub-pulls-read-slow` fires while the p95 of a route of the core pull requests stays above the
+default maximum for 10 minutes (ADR-1137 section 7; the histogram of `agent_hub.pulls.metrics`, cumulative in the hub
+process). The alert rule `agent-hub-pulls-read-failing` fires while the pull reader fails more than 5 times within 15
+minutes, for 15 minutes (ADR-1316 P5; the counter `agent_hub.pulls.metrics.READ_FAILURES`, cumulative in the hub
+process). The alert rule `agent-hub-pull-facts-late` fires as soon as an open head waits longer than 120 seconds for its
+facts of auto-merge (`agent_hub_pull_facts_wait_seconds`, `agent_hub.automerge.hubfacts.LATE_S`, the follow-up of
+#2576).
 The alert rule `agent-hub-coordinator-standstill` fires once the count of the pull requests the hub leads that wait
 without a named reason, whose review or light checks start late, or whose decision failed three times in a row, stays
 above 0 for 5 minutes (one statement on the kept states, `coordinator.standstill`).
 
-The alert rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget`
-fire per route, and per statement shape and owner of a request, while the longest of the last 15 minutes is above
-100 ms (ADR-1191 section 7; the durations of `agent_hub.http.timing`); the open calls of ADR-1191 section 5
-(`agent_hub_request_open_call`) fire the second rule, apart from the other calls, and the dashboard
+The alert rules `agent-hub-request-over-budget` and `agent-hub-statement-over-budget` fire per route, and per statement
+shape and owner of a request, while the longest of the last 15 minutes is above its maximum, which the hub writes beside
+it (ADR-1191 section 7; the durations and `..._limit_seconds` of `agent_hub.http.timing`); the dashboard
 `agent-platform-hub` shows all of them.
 
 The two lines of the urgency rule (ADR-1148 section 8 point 3) are written only while its switch `urgency_quota_pause`
@@ -555,6 +557,7 @@ def write(
     from agent_hub.coordinator import standstill  # noqa: PLC0415 - the coordinator area imports the areas above
     from agent_hub.db import lockwatch  # noqa: PLC0415 - as above
     from agent_hub.deliveryledger import ledger  # noqa: PLC0415 - the ledger of ADR-2032 S1, as above
+    from agent_hub.gitmirror import signal  # noqa: PLC0415 - the signals to the Git mirror of ADR-4717, as above
     from agent_hub.mirror import figures as lane_figures  # noqa: PLC0415 - as above
     from agent_hub.models import pending_figures  # noqa: PLC0415 - as above
     from agent_hub.operations import waiting  # noqa: PLC0415 - the operations reach the storage area's readers
@@ -595,6 +598,7 @@ def write(
                 *etag_figures.lines(github_app.kept_by_client()),
                 *sizes.SIZES.lines(),
                 *github_echo.ECHO.lines(),
+                *signal.SENDER.lines(),
                 *ledger.lines(connection, now, hooks, expected),
             ],
             starts=restarts.prom_lines(restarts.STATE, now),

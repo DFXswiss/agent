@@ -15,6 +15,7 @@ import pytest
 from agent_hub import signals
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld, AuditNeeded, AuditRow
+from agent_hub.http import maximum
 from agent_hub.scheduler import jobs, occupancy
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_retry
@@ -83,7 +84,7 @@ def test_the_brief_waits_end_with_the_lock_that_was_held(
     pair: tuple[psycopg.Connection[Any], psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     mine, other = pair
-    assert chain.BRIEF_WAIT_MS < 100
+    assert chain.BRIEF_WAIT_MS < maximum.DEFAULT_MS
     assert occupancy.TRY_WAIT_MS < chain.BRIEF_WAIT_MS
     monkeypatch.setattr(chain, "BRIEF_WAIT_MS", 20)
     monkeypatch.setattr(occupancy, "TRY_WAIT_MS", 20)

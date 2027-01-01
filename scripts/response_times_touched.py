@@ -16,8 +16,9 @@ than the base has: `scripts/measure_response_time.py "<endpoint>"` makes and ent
 endpoint later and the branch took the base in, the newer row of the base stays, and the endpoint still counts as
 measured again: a commit of the branch entered a measurement of it (`renewed`). A row older than that one is none. So a
 head that only takes the base in needs no new measurement (ADR-2930). The value itself is not judged
-here; one over 100 ms is named. A row whose `ignored_until` lies ahead, by at most 30 days, holds nothing back and is
-named with that time; one further ahead or unreadable, in any row, is refused. `--list` only prints the touched
+here; one over the maximum of its endpoint is named. A row whose `ignored_until` lies ahead, by at most 30
+days, holds nothing back and is named with that time; one further ahead or unreadable, in any row, is refused.
+`--list` only prints the touched
 endpoints, one per line. Exit code: 0 every touched endpoint is measured again or ignored, 1 one is not, 2 not judged
 (no git history of the base, a file of another form).
 
@@ -346,7 +347,8 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     over = {
         name: held[name].duration_ms
         for name in report.touched
-        if name in held and float(held[name].duration_ms) > times.BOUND_MS  # named here, not judged
+        # named here, not judged
+        if name in held and held[name].measured_at is not None and not times.within(held[name])
     }
     states = {name: times.ignored(row.ignored_until, now) for name, row in held.items()}
     ignored = {name: held[name].ignored_until for name in report.touched if name in held and states[name][0]}
@@ -356,7 +358,7 @@ def compare(root: Path, base: str, now: datetime) -> tuple[Report, Rows]:
     # the row that stands is the branch's or a newer one of the base, never an older one
     lacking = [name for name in lacking if name not in own or name not in held or times.newer(own[name], held[name])]
     # a slow measurement of the branch stays named when a faster one of the base took its place
-    slow = {name: row.duration_ms for name, row in own.items() if float(row.duration_ms) > times.BOUND_MS}
+    slow = {name: row.duration_ms for name, row in own.items() if not times.within(times.limited(row, held.get(name)))}
     over = {name: duration for name, duration in slow.items() if name not in lacking} | over
     return report, Rows(lacking, over, ignored, wrong)
 
@@ -368,7 +370,7 @@ def written(report: Report, rows: Rows) -> str:
     lines = [f"Response times: {count}, {len(rows.ignored)} ignored"]
     for name in report.touched:
         state = "NOT MEASURED AGAIN" if name in rows.lacking else "measured again"
-        state += f", {rows.over[name]} ms, over 100 ms" if name in rows.over else ""
+        state += f", {rows.over[name]} ms, over its maximum" if name in rows.over else ""
         lines.append(f"- {name}: {state}{f', ignored until {rows.ignored[name]}' if name in rows.ignored else ''}")
     lines += [f"- {name}: {why}" for name, why in rows.wrong.items()]
     if report.shared:

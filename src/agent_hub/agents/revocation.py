@@ -21,6 +21,7 @@ from uuid import UUID
 from agent_hub.agents import lineage, orchestrator, steps, store
 from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.notify import account_change
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import HubContext
@@ -45,6 +46,8 @@ def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None, by: Pr
     with transaction(context.pool) as connection:
         ending = [row[0] for row in connection.execute(_ACTIVE, {"user": user, "agent": agent_id}).fetchall()]
         ended = requests.fail_agents(connection, user, ending) if ending else []
+        # before the agents' rows: the end of a session takes the row of its orchestrator behind the audit lock
+        connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
         if by is not None:
             # each agent revoked below tells the person by itself (`agent_revoked`)
             act = "agents_revoke" if agent_id is None else "agent_revoke"

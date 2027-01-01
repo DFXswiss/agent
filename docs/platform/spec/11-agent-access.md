@@ -985,7 +985,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `pr merge-after --pr <pull> [review1|inherit] [--org <id>]`, `task merge-after --task <id> [review1|inherit]`
   - Effect: whether an admin released one pull request, or one task with every pull request of it, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
     only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`;
-    `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` and never fails the command
+    `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` with its code, stands in `not_read` and never fails the command
 - Command: `task create --id <task_id>`, `task capture --id <task_id>`
   - Effect: the task ID the creation uses (a UUIDv7, checked before anything is written; without it a new one): a failed `task create` names the `task_id` it sent, a failed `task capture` when the task may exist all the same (`hub.may_have_taken_effect`) or was captured before a later step failed,
     and the same command again with `--id` never creates a second task (a failed `task capture --new-topic` also names the `topic_id` it wrote or may have, and its repetition takes `--topic <topic_id>` instead of `--new-topic`, after `topic create --topic <topic_id>` with its name, so no second topic arises) - the hub refuses a new sealing under a known ID (`409 id_conflict`),
@@ -1213,7 +1213,7 @@ commands and options as `agent-platform <group> --help` lists them):
     the categories `applescript` and `browser` join `host allow`.
     The agent of a platform session (a hosted orchestrator or hosted session) never switches, polls, answers or releases (`403 personal_agent_only`): only the user's personal agent tool is the bridge.
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
-    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
+    The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) has a higher maximum with that reason ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used; an expired one can be used only when a device renews it: an `oauth_login` with its refresh token), last transition, with `reason` and `next` from fixed lists;
     the logins are judged over every own record, listed or not: one with a valid login that serves a session (as the one of the own sessions or by its use) leaves no finding, a login whose record is only measured is `claude_unused` or `openai_unused`, whose `next` is `subscriptions use` and whose `subscription_ids` name the records, also those the list leaves out;
@@ -1232,7 +1232,10 @@ commands and options as `agent-platform <group> --help` lists them):
     a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
-    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10);
+    `task_confirmation` for `confirmation`, not healthy: a send of the task waits until a person confirms it (ADR-4759),
+    and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10),
+    and likewise its own name for every reason why the hub cannot prove the end of a resting task, none healthy (ADR-4681 section 9):
+    `ended_early`, `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`;
     else `task_running`;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
     a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
@@ -1583,7 +1586,8 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
 size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
-`signing_failed` (ADR-849 §7, `deploy sign`).
+`signing_failed` (ADR-849 §7, `deploy sign`), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
+whose merge constraints are not published, and `wg settings publish`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).
 

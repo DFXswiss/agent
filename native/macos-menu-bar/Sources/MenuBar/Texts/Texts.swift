@@ -98,10 +98,14 @@ enum TextKey: String, CaseIterable {
     case situationAnswer = "situation.answer"
     case situationPerson = "situation.person"
     case situationWorking = "situation.working"
+    case situationPending = "situation.pending"
+    case situationUnknown = "situation.unknown"
     case situationStuck = "situation.stuck"
     case emptyAnswer = "empty.answer"
     case emptyPerson = "empty.person"
     case emptyWorking = "empty.working"
+    case emptyPending = "empty.pending"
+    case emptyUnknown = "empty.unknown"
     case emptyStuck = "empty.stuck"
     case noMatch = "tasks.no-match"
     case whose = "tasks.whose"
@@ -203,6 +207,8 @@ extension TaskSituation {
         case .answer: return t(.situationAnswer)
         case .person: return t(.situationPerson)
         case .working: return t(.situationWorking)
+        case .pending: return t(.situationPending)
+        case .unknown: return t(.situationUnknown)
         case .stuck: return t(.situationStuck)
         }
     }
@@ -212,6 +218,8 @@ extension TaskSituation {
         case .answer: return t(.emptyAnswer)
         case .person: return t(.emptyPerson)
         case .working: return t(.emptyWorking)
+        case .pending: return t(.emptyPending)
+        case .unknown: return t(.emptyUnknown)
         case .stuck: return t(.emptyStuck)
         }
     }

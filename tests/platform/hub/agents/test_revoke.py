@@ -5,13 +5,18 @@ is notified when an agent (not a passkey session) revoked."""
 
 from __future__ import annotations
 
+import threading
 import uuid
 from datetime import timedelta
 
+import pytest
+
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.support import agent_row, rows, stored_agent
 from tests.platform.hub.conftest import HubHarness, uuid7
+from tests.platform.hub.lock_waits import until_waiting
 
 
 def test_the_list_shows_every_agent_of_the_user_newest_first(hub: HubHarness) -> None:
@@ -142,6 +147,27 @@ def test_the_session_revokes_every_agent_at_once(hub: HubHarness) -> None:
     assert other.client(hub).get("/v1/agent/me").status_code == 200
     assert session.delete("/v1/me/agents").json() == {"revoked": 0}
     assert rows(hub, "SELECT count(*) FROM hub.notification") == [(0,)]
+
+
+@pytest.mark.parametrize("one", [True, False])
+def test_a_revocation_waits_for_the_audit_lock_without_an_agents_row(hub: HubHarness, one: bool) -> None:
+    """The end of a session takes the row of its orchestrator behind the audit lock: a revocation that held the row and
+    waited for the lock would wait for it in a circle."""
+    agent = stored_agent(hub)
+    assert agent.user_id is not None
+    session = hub.browser(agent.user_id)
+    answers: list[int] = []
+    path = f"/v1/me/agents/{agent.agent_id}" if one else "/v1/me/agents"
+    revoking = threading.Thread(target=lambda: answers.append(session.delete(path).status_code))
+    with hub.pool.connection() as other, other.transaction():
+        other.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        revoking.start()
+        until_waiting(hub.pool, what="the revocation (for the audit lock)")
+        other.execute("SELECT id FROM hub.agent WHERE id = %s FOR UPDATE NOWAIT", (agent.agent_id,))
+    revoking.join(30)
+    row = agent_row(hub, agent.agent_id)
+    assert row is not None
+    assert (answers, row["state"]) == ([200], "revoked")
 
 
 def test_an_agent_disconnecting_itself_notifies_the_user(hub: HubHarness, published: MemoryPublisher) -> None:

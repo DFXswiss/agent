@@ -446,6 +446,18 @@
       "group": "read"
     },
     {
+      "action": "branch.notice",
+      "group": "pr"
+    },
+    {
+      "action": "read.platform.operations",
+      "group": "read"
+    },
+    {
+      "action": "ops.log_access",
+      "group": "platform"
+    },
+    {
       "action": "branch.red",
       "group": "pr"
     },

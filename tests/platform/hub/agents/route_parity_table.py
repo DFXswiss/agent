@@ -202,15 +202,6 @@ KEPT: tuple[Kept, ...] = (
         ("hosted",),
         (),
     ),
-    # repaired by another pull request
-    Kept(
-        "#4743",
-        "merge_constraints",
-        ("PUT /v1/workgroups/{wg}/merge-constraints",),
-        "the hub takes the constraints only of settings the person signed",
-        CONFLICT,
-        whole=(),
-    ),
 )
 """Everything the hub still keeps for the person: the one list of the expected failures (module docstring)."""
 
@@ -379,6 +370,10 @@ CASES: Mapping[str, tuple[str, ...]] = {
         "POST /v1/workgroups/{wg}/merge-orders/{order}/end",
         "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge",
         "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
+    ),
+    "merge_release": (
+        "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release",
+        "PUT /v1/tasks/{task}/merge-release",
     ),
     "ci_start": ("POST /v1/workgroups/{wg}/ci-starts",),
     "release_branches": ("PUT /v1/orgs/{org}/release-branches",),

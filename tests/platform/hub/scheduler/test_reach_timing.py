@@ -1,7 +1,7 @@
 """U-HUB-scheduler (timing, rule E-87, ADR-1191 sections 2 and 6), task 01a29cae: the statements the subscription reach
 of the placement (`agent_hub.scheduler.reach`, `load.with_reach`) and the start failures without a model access
 (`agent_hub.scheduler.health`, `DEVICE_ACCESS`) add, and the two device lists that now count the start failures of
-every listed device, each single call within 100 ms at a volume far beyond production's.
+every listed device, each single call within the maximum at a volume far beyond production's.
 
 The estate: the one of `test_runner_version_timing.py` (`DEVICES` online devices, 100,000 tasks, 500,000 ended and
 20,000 resting main sessions) and on top `FAILED_NOW` sessions that failed without a model access in the window and
@@ -54,6 +54,7 @@ import pytest
 
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
+from agent_hub.http import maximum
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import health, load, reach, settings
@@ -82,8 +83,8 @@ from tests.platform.hub.tasks.support import Desk
 pytestmark = pytest.mark.usefixtures("unsigned_records")
 """The records of these tests are inserted by SQL, without a signature."""
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call and every statement within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call and every statement within the maximum, each single one."""
 FAILED_NOW = 3000
 """Starts without a model access because of a device in the window: the incident of 2026-12-22 had about 34 an hour."""
 FAILED_BEFORE = 50_000
@@ -633,7 +634,7 @@ def _counted_by_index(connection: Any, now: Any, devices: list[str]) -> None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_production_volume(
+def test_the_subscription_reach_and_the_access_failures_answer_within_the_maximum_at_production_volume(
     world: World,
     fleet: Fleet,
     migrated_db: HubDatabase,

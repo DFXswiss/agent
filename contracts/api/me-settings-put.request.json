@@ -42,7 +42,7 @@
     },
     "work_notifications": {
       "type": "object",
-      "description": "WM-16a (ADR-906 section 9): optional; the named preference keys are set, the others stay. A key the hub does not know, and the field itself while the feature work_management is off, is 400 request_invalid at /work_notifications; conflict_fixes (ADR-1088, contracts/changes/PR-AUTO-FIX.md) only while the feature auto_fix_conflicts is on as well; sprint (WM-07): sprint.state, the start and the end of a sprint",
+      "description": "WM-16a (ADR-906 section 9): optional; the named preference keys are set, the others stay. A key the hub does not know, and the field itself while the feature work_management is off, is 400 request_invalid at /work_notifications; conflict_fixes (ADR-1088, contracts/changes/PR-AUTO-FIX.md) only while the feature auto_fix_conflicts is on as well; sprint (WM-07): sprint.state, the start and the end of a sprint; branches (ADR-4979): branch.red and branch.green",
       "properties": {
         "assigned": {
           "type": "boolean"
@@ -69,6 +69,9 @@
           "type": "boolean"
         },
         "rule": {
+          "type": "boolean"
+        },
+        "branches": {
           "type": "boolean"
         }
       },

@@ -548,6 +548,60 @@ All names here are invented; the real ones are entered with the command and neve
 A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
 The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
 
+<a id="git-mirror"></a>
+
+### 2.8 The Git mirror of the local network
+
+The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+Two settings of the hub's service environment, read at the start of the hub:
+
+- `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
+  `http://` is refused while the hub's own public address is `https`, and so is a host of more than 253 characters.
+  Without it no ticket is given, no signal is sent and every device reads from GitHub.
+- `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
+  The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
+
+The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies as `key.pem` in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM.
+  The service checks the file itself: it ends at its start with exit code 2 and names the reason unless `key.pem` is a plain file and no symlink, belongs to the service's own user or root, and is closed to its group and others (mode 0600).
+  A renewed key that fails this check is not taken over, and the log says `the renewed certificate is not taken`.
+- That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
+- It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
+  The rebuild does not revoke the old certificate.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 300 s.
+  Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
+  After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
+
+Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
+Tickets already given end within 300 seconds.
+
+How to read whether it works:
+
+- **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
+- **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
+  A lost signal delays a repository only until the mirror's next comparison with GitHub.
+  A repository whose deliveries come from an App's hook alone gets no signal and follows with that comparison.
+- **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
+  `ms` includes the verification.
+- **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.
+- **The durations** of the three operations before and after the setting, by the size of the repository.
+  A bundle of a very large history gains nothing, because its verification takes most of a minute.
+
+| `mirror_fallback` | What to look at |
+| --- | --- |
+| `unreachable` | the mirror's VM, its forwarded port, the packet filter, the name's address |
+| `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
+| `refused` | the public key at the mirror, the clocks of hub and mirror |
+| `miss` | whether the mirror covers the repository, and its access to GitHub |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; for `cause=verification` see below |
+| `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
+`busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;
@@ -589,8 +643,8 @@ It is no second hub process: it answers no request of the Agent API and sends no
   So the service may be added, stopped, restarted or removed at any time, and nothing is set for it at the hub.
 - `agent_hub_mirror_duty{holder="hub"}` or `{holder="mirror"}` is 1 for the process that runs them now.
   In the database: `SELECT objid, pid FROM pg_locks WHERE locktype = 'advisory' AND classid = 742180116 AND granted`, where key 0 is held by every ready mirror process, the keys 1 to 5 by the process that runs each job, and key 1000 by every process that is connected, the hub included.
-- A reader holds a shared lock of each repository it reconciles now, so a dropped reconciliation is repeated only when nobody does any more (ADR-4716 section 4).
-  Who reconciles a repository: `SELECT pid FROM pg_locks WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted AND (classid::bigint << 32 | objid::bigint) = hashtextextended('core_repo_reconcile:' || '<id of hub.core_repo>', 0)`.
+- A reader holds a shared lock of each reconciliation it has under way, named by the repository and its begin, so a dropped one is repeated only when nobody works on the one that overtook it any more (ADR-4716 section 4).
+  Who works on the newest read of a repository: `SELECT l.pid FROM hub.core_repo r JOIN pg_locks l ON (l.classid::bigint << 32 | l.objid::bigint) = hashtextextended('core_repo_reconcile:' || r.id::text || ':' || (extract(epoch FROM r.read_at) * 1000000)::bigint::text, 0) WHERE l.locktype = 'advisory' AND l.mode = 'ShareLock' AND l.granted AND r.id = '<id of hub.core_repo>'`.
   Ending such a session loses no work: the reader goes on and takes the lock again.
   `repositories are read without their locks` or `is read without its lock` in the log means at worst one more list request.
 - Each takeover stands in the log of the process: `mirror duty: role=<hub or mirror> took <job>`, and `left` or `gave up` when it ends.
@@ -707,7 +761,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | devices offline in the UI while running | WebSocket blocked, clock skew, `DEVICE_ONLINE_SECONDS` too low | `agent-runner doctor` on the device (hub, clock) |
 | `503` with retry under load | audit-lock deadlock, retried once (decisions HUB-06/HUB-10/HUB-12) | transient; repeated: check database load |
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
-| a route or statement over 100 ms | slow statement, lock wait, a held request | §7 |
+| a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
@@ -729,45 +783,46 @@ The table `hub.hub_wait` keeps it, also when the log no longer reaches back that
   `idle in transaction` means that it computed or waited elsewhere meanwhile; `place` names where, innermost first.
 - `queue`: nothing was closed for `waited_seconds`; `holder` and `place` name the thread that works on the queue, or what the worker did instead.
 
-## 7. Durations of requests and statements (the 100 ms rule)
+## 7. Durations of requests and statements (the maximum of each endpoint)
 
-Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, server-side, from the request received to the response sent, per route, for every request.
+Owner rule of 2026-12-30: every API call of the hub answers within the maximum of its endpoint, 500 ms by default, server-side, from the request received to the response sent, for every request ([ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).
+The maximum of an endpoint stands in [response-times.csv](../measurements/response-times.csv).
 The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
 
 - One line per request (INFO):
-  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
-- One line per statement over 100 ms (WARNING):
-  `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
-- `budget` is `over` when `ms` is above 100 and `ok` otherwise.
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 max_ms=500 budget=ok statements=4 db_ms=3.1`.
+- One line per statement over its maximum (WARNING):
+  `hub.statement owner="GET /v1/tasks/{task}" ms=631.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
+- `budget` is `over` when `ms` is above `max_ms`, the maximum of the route, and `ok` otherwise.
+- The maximum of a statement is the default of 500 ms or, when that is higher, the maximum of its request; a statement of a job has the default.
 - A statement's `sql` carries no values: its quoted and numeric constants are `?`, its parameters are not part of it.
 - In pipeline mode psycopg gives no duration per statement: a statement queued in a pipeline counts its send under its own shape, and the server's time counts under `sql="PIPELINE WAIT"` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
 **The alarms** (ADR-1191 section 7; 08-monitoring.md §3.1).
 
-- `agent-hub-request-over-budget`: a route that is no open call had a request over 100 ms in the last 15 minutes.
-  B is its worst duration in seconds, E its requests over 100 ms in that time; the labels name `method`, `route` and `kind`.
-- `agent-hub-open-call-over-budget`: the same for an open call of ADR-1191 section 5 (open until the owner decides, not exempt), so the two can be routed apart.
-  A stream fires only when its response start is slow and a WebSocket when its accept or close is; a long poll is measured to its answer, so `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, fire on every hold.
-  That is what the rule, read strictly, produces until the owner decides on those calls; nothing here suppresses it.
-- `agent-hub-statement-over-budget`: a statement of a request ran over 100 ms in the last 15 minutes.
+- `agent-hub-request-over-budget`: a route had a request over the maximum of its endpoint in the last 15 minutes.
+  B is its worst duration in seconds, E its requests over the maximum in that time; the labels name `method`, `route` and `kind`.
+  A stream fires only when its response start is slow and a WebSocket when its accept or close is.
+  `POST /v1/me/host/poll` and `POST /v1/device/host/request`, which hold up to 20 s on purpose, have a higher maximum for that reason.
+- `agent-hub-statement-over-budget`: a statement of a request ran over its maximum in the last 15 minutes.
   The labels name the `owner` (the request), the `statement` hash and the start of its text (`sql`); B and E as above.
-- One alert per route or statement: it stays firing while the route or statement keeps breaking the bound and clears 15 minutes after the last time.
+- One alert per route or statement: it stays firing while the route or statement stays over its maximum and clears 15 minutes after the last time.
   Each is a bug of rule E-87, repaired in its own pull request with figures before and after (ADR-1191 section 6); the known ones are listed with their repairs where ADR-1191 section 7 keeps them.
 - The statements of jobs and other work of the hub raise no alarm (they are no calls, ADR-1191 section 3); the dashboard shows them.
 
 **The view.**
 
-The dashboard "Agent platform: hub calls over 100 ms" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over 100 ms with their count, worst duration, last minute over the bound and, for a route, its median and 95th percentile.
+The dashboard "Agent platform: hub calls over their maximum" (`agent-platform-hub`) lists, for the chosen time range, the routes and statements over their maximum with their count, worst duration, last minute over it and, for a route, its median and 95th percentile.
 It reads Prometheus, so it spans hub restarts.
 
-**List the routes over 100 ms by hand.**
+**List the routes over their maximum by hand.**
 
 - From the log: `grep 'hub.request ' | grep 'budget=over'`, then count by `route` and `kind`.
-- From Prometheus, the routes with answers over 100 ms in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
+- From Prometheus, the routes with answers over their maximum in the last hour: `sum by (method, route, kind) (increase(agent_hub_requests_over_budget_total[1h])) > 0`.
 - Their 99th percentile: `histogram_quantile(0.99, sum by (route, le) (rate(agent_hub_request_duration_seconds_bucket[1h])))`; the median with `0.5`.
 - Their maximum: `max_over_time(agent_hub_request_duration_seconds_max[1h])`.
 
-**List the statements over 100 ms.**
+**List the statements over their maximum.**
 
 - From the log: `grep 'hub.statement '`.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.

@@ -526,7 +526,7 @@ and the agent tool.
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
-    The chain holds the outbox push and the live channel of the hub; its percentile above 100 ms is open as a place under rule [E-87](../KONZEPT.md#e-87) until the owner decides or its repair is merged ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 6 and 9), and so is PERF-05, which holds PERF-03
+    The chain holds the outbox push and the live channel of the hub; its percentile is no maximum, nor is that of PERF-05, which holds PERF-03: each call in the chain stays within the maximum of its endpoint ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md))
 - ID: PERF-04
   - Name: Terminal live latency – retired
   - Pass criterion: Gone with the terminal view (KONZEPT E-46); the live latency of the session's text is PERF-03
@@ -670,8 +670,9 @@ The rows below name the former repositories; the E2E orchestrator and web gates 
 - Repo / package: `agent-core` / E2E orchestrator `orchestrator`, `perf`, `checks`
   - Configuration: `e2e/platform/.coveragerc`: `source_pkgs = orchestrator, perf, checks`, `branch`, `parallel`, `patch = subprocess`, `fail_under = 100`
   - Gate: `make platform-e2e` (lint, types and the orchestrator's own pytest suite)
-- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`
-  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`, `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
+- Repo / package: `agent` / `agent_runner`, `agent_guest`, `agent_doubles`, `agent_gitmirror`
+  - Configuration: separate rc file `.coveragerc-platform`: `source = agent_hub, agent_runner, agent_guest, agent_doubles, agent_platform, agent_gitmirror, scripts/probes/probelib, scripts/release, deploy/monitoring/agent_monitoring`,
+    `branch = true`, `parallel = true`, `patch = subprocess`, `fail_under = 100`, `[paths]` mapping `src/` = `/opt/agent-guest/src/`, `*/agent/src/` (Linux runner and VM paths).
     The legacy `[tool.coverage]` (`fail_under = 87.7`, `source = agent_cli`) stays untouched.
   - Gate: `make platform-test`: `coverage run --rcfile=.coveragerc-platform -m pytest -n <workers> tests/platform` on macOS + `make platform-ci-linux` (guest-ci VM) producing `.coverage.linux.*`; `coverage combine --rcfile=.coveragerc-platform` then `coverage report --rcfile=.coveragerc-platform`
 - Repo / package: `agent-core` / `web/src/core/**`
@@ -764,7 +765,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
 - **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
-  A time over its bound (100 ms, phone 400 ms, 50 ms at the hub) fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges them at the bounds.
+  A time over its maximum fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its time as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges each visit by the maximum in its row.
   The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
@@ -788,12 +789,11 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   as "expected to fail" until its entry is removed.
   The budgets are never relaxed.
 
-**Requirement of rule [E-87](../KONZEPT.md#e-87) that no test meets yet** ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7; open in [part D](../KONZEPT.md#d-offen)).
-The rule requires a test in CI that fails when a single request of a route of the hub, or a statement behind it, takes longer than 100 ms, measured as ADR-1191 section 2 says, at a volume like production's; this test does not exist, and none of the parts of the volume suite above is it.
-The required test measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, and the database statements behind the routes against the same bound.
+**The maximum response time of an endpoint is judged by no test** ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md), [ADR-3753](../adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
+The measurement of the response times takes the place of the test in CI that [ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) section 7 asks for, and none of the parts of the volume suite above is it.
+It measures every route as ADR-1191 section 2 says, for every single request and not as a percentile, against the maximum of its endpoint, and the database statements behind the routes against theirs.
 That measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request, receiving the body and every wait inside the hub included.
-Its volume is a data set like production's in the number of rows of the tables a route reads; a check on an empty or small database does not meet the requirement.
-The page budget above stays as it is and is the stricter bound for the requests of a held page.
+Its volume is a data set like production's in the number of rows of the tables a route reads; a figure of an empty or small database is no proof.
 
 ## 4. Contract tests
 
@@ -923,7 +923,7 @@ Every other spec runs in `ci` only.
 - **The log**: JSON lines on stdout with the types `run`, `test`, `step`, `request`, `console` and `error`.
   Each request has its waiting time (`wait_ms`); values that may be secret are removed.
   The log is all a run keeps: no trace, no screenshot, no page of a failed test and nothing a test prints.
-  The run crosses the internet, so it logs the times and asserts no limit; the limit of 100 ms is measured at the hub (ADR-1191).
+  The run crosses the internet, so it logs the times and asserts no limit; the maximum of an endpoint is measured at the hub (ADR-1191).
 - **Topics**: every shared test names its area, its group and a label with `topic(...)`; `web/live-topics.json` is the ordered catalogue of areas and groups.
   The label says to an operator what works, in English and in plain words, with at most 60 characters.
   An area has at most 10 groups and a group at most 10 tests.

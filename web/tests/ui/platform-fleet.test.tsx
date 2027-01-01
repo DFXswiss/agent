@@ -16,6 +16,7 @@ import { deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse'
 import { createI18n } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { VM_STATES } from '../../src/core/platform/fleet-view';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -38,6 +39,7 @@ import {
   buildingWait,
   OUTDATED_READS,
   OUTDATED_RETRY_MS,
+  REBUILT_MS,
 } from '../../src/ui/screens/platform-fleet/useFleet';
 import { Nav } from '../../src/ui/shell/Nav';
 import { orgWorld as bareWorld, type OrgWorld } from '../core/org/world';
@@ -2752,6 +2754,42 @@ describe('platform overview: an answer being built or outdated', () => {
     vi.useFakeTimers();
     return w;
   }
+
+  it('shows the waiting operations of a device, follows their frame and reads twice after a reconnect', async () => {
+    const w = await admin();
+    const waiting = (count: number, second: number) => ({
+      count,
+      oldest_seconds: count === 0 ? null : 600,
+      limit_seconds: 120,
+      at: `2026-12-31T10:06:0${String(second)}.000Z`,
+    });
+    let stored = waiting(57, 1);
+    w.client.on(GET, () => ({
+      ...answer(FRESH),
+      devices: [deviceJson({ org_ids: [], operations_waiting: stored })],
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await run();
+    const badge = () => screen.queryByTestId('platform-fleet.device.operations-waiting');
+    expect(badge()).toHaveTextContent(/^Operations waitingStart not reported: 57, longest wait 10 min$/);
+    const before = reads(w);
+    act(() => {
+      applyFrame(w.store, 'device_waiting', { device_id: DEVICE, operations_waiting: waiting(0, 2) }, 0);
+    });
+    expect(badge()).toBeNull();
+    expect(reads(w)).toBe(before);
+    // the first read after the reconnect may bring the answer built before it, the second one brings the new one
+    act(() => {
+      applyFrame(w.store, 'resync', { reason: 'buffer_overflow' }, 0);
+    });
+    await run();
+    expect(reads(w)).toBe(before + 1);
+    expect(badge()).toBeNull();
+    stored = waiting(8, 3);
+    await run(REBUILT_MS);
+    expect(reads(w)).toBe(before + 2);
+    expect(badge()!.dataset.count).toBe('8');
+  });
 
   it('names the wait of a 503 with Retry-After only, within 1 s and the poll', () => {
     expect(buildingWait(building(2))).toBe(2000);

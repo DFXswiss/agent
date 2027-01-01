@@ -10,7 +10,10 @@ import { HubError } from '../../src/core/net/signedFetch';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { setPlatform } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { PlatformInvitesAllScreen } from '../../src/ui/screens/platform-invites/PlatformInvitesAllScreen';
+import {
+  INVITES_MAX_ROWS,
+  PlatformInvitesAllScreen,
+} from '../../src/ui/screens/platform-invites/PlatformInvitesAllScreen';
 import { PlatformInvitesScreen } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { CategoryNav } from '../../src/ui/shell/CategoryNav';
 import { Nav } from '../../src/ui/shell/Nav';
@@ -282,6 +285,27 @@ describe('platform invitations', () => {
     mount(old, at, '/platform/invites');
     await waitFor(() => expect(screen.getByTestId('platform-invites.list.truncated')).toBeVisible());
     expect(screen.getByTestId('platform-invites.list.truncated')).toHaveTextContent('only the newest invitations');
+  });
+
+  it('renders at most INVITES_MAX_ROWS invitations, however often the window moves (KOR-35)', async () => {
+    const w = await orgWorld();
+    inviter(w, true);
+    // the heaviest row: an open invitation has the menu, a registered one the note as well
+    const many = Array.from({ length: 300 }, (_, n) => row(`i${n}`, { registered: true }));
+    w.client.on('GET /v1/platform/invites', () => ({ invites: [...many], next_before: null, total: many.length }));
+    mount(w, all, '/platform/invites/all');
+    await waitFor(() => expect(screen.getAllByTestId('platform-invites.item')).toHaveLength(50));
+    expect(INVITES_MAX_ROWS).toBe(100);
+    // the volume gate moves the window five times, and its end may come into view once more: here the whole list passes
+    for (let move = 0; screen.queryByTestId('platform-invites.all.rows.older') !== null; move += 1) {
+      expect(move).toBeLessThan(20);
+      readOn('platform-invites.all.rows');
+      expect(screen.getAllByTestId('platform-invites.item').length).toBeLessThanOrEqual(INVITES_MAX_ROWS);
+      // the page budget of KOR-35 is 6 000 elements; the page stays below two thirds of it with every window
+      expect(document.getElementsByTagName('*').length).toBeLessThan(4000);
+    }
+    expect(screen.getAllByTestId('platform-invites.item').at(-1)).toHaveAttribute('data-invite', 'i299');
+    expect(screen.getByTestId('platform-invites.all.rows')).toHaveAttribute('data-shown', String(INVITES_MAX_ROWS));
   });
 
   it('has the hub turn the order round and search by the ID, over the whole list', async () => {

@@ -124,5 +124,16 @@
   "field.start_date": "start date",
   "field.due_date": "due date",
   "text.deploy.attention": "A production deploy in workgroup “{wg}” of “{org}” waits for your approval",
-  "text.measuring.standstill": "A measuring run of “{org}” makes no progress – its page says since when and why"
+  "text.measuring.standstill": "A measuring run of “{org}” makes no progress – its page says since when and why",
+  "text.workgroup.merge_constraints.stale": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are not published – publish them on its settings page",
+  "text.workgroup.merge_constraints.disputed": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are disputed – save its settings again",
+  "text.workgroup.merge_constraints.unknown": "The hub merges nothing for workgroup “{wg}” in “{org}” – its settings page names the cause",
+  "text.branch.red": "A branch of “{org}” is red",
+  "text.branch.red.causes": "{branch} of {repo} is red – cause: {fields}",
+  "text.branch.green": "A branch of “{org}” is green again",
+  "text.branch.green.causes": "{branch} of {repo} is green again – cause was: {fields}",
+  "cause.code": "Code",
+  "cause.rows": "Row of a list",
+  "cause.infrastructure": "Infrastructure",
+  "cause.unclear": "Unclear"
 }

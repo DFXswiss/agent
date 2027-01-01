@@ -1,5 +1,5 @@
-"""U-HUB-earlystop (timing, ADR-1191; #2194): every route of the early-stop check answers each call within 100 ms in
-the hub's process, and so does each decision of the job `earlystop.decide`, on a real PostgreSQL - the pattern of
+"""U-HUB-earlystop (timing, ADR-1191; #2194): every route of the early-stop check answers each call within the maximum
+in the hub's process, and so does each decision of the job `earlystop.decide`, on a real PostgreSQL - the pattern of
 `tests/platform/hub/movedtarget/test_movedtarget_timing.py`.
 
 The volume: `OTHER_ROWS` rows of `hub.early_stop_event` of other sessions (found, ordered and delivered cases), and
@@ -120,7 +120,7 @@ def _plans(ops: Ops, session: str, now: Any) -> dict[str, list[float]]:
 
 
 @pytest.mark.timing
-def test_every_route_and_decision_of_the_early_stop_check_stays_below_100_ms(  # noqa: PLR0915 - one measured scene
+def test_every_route_and_decision_of_the_early_stop_check_stays_below_the_maximum(  # noqa: PLR0915 - one measured scene
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

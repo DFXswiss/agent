@@ -1,5 +1,5 @@
-"""E-87 / ADR-1191 for `GET /v1/platform/github-capacity?hours=168` (ADR-1914): every single request holds the bound of
-100 ms at a volume above production's.
+"""E-87 / ADR-1191 for `GET /v1/platform/github-capacity?hours=168` (ADR-1914): every single request holds the maximum
+at a volume above production's.
 
 The table the route reads, `hub.github_budget_hour`, is seeded and quieted first at the volume of
 `github_capacity_volume` (`BUDGETS` identities with a year of hours each). The plan of the capacity statement must use
@@ -99,4 +99,4 @@ def test_every_request_of_the_capacity_view_holds_the_bound(
     volume.figures(f"GET {CAPACITY}", hub_time.seconds)
     assert len(hub_time.seconds) == volume.RUNS
     over = volume.over(hub_time.seconds)
-    assert not over, f"GET {CAPACITY}: {len(over)} requests over 100 ms: {over}"
+    assert not over, f"GET {CAPACITY}: {len(over)} requests over the maximum: {over}"
