@@ -2,7 +2,8 @@
 
 `criteria` judges the pull requests (`steps`), the merges (`unreviewed`), the order in which the hub starts the light
 checks and orders Review 2 (`light_too_early`, `review2_too_early`), the disturbances (`unproven`, `unexplained`),
-the writes, and the times (`slow`), each with its value and its bound; `broken` has the lines of those that failed.
+the writes, the runs the hub starts again (`GitHub.repeats`), and the times (`slow`), each with its value and its
+bound; `broken` has the lines of those that failed.
 Each criterion has a test that breaks it on purpose (`test_trial.py`).
 """
 
@@ -315,6 +316,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         Criterion("longest wait for ended checks", f"{missed:.0f} min", f"{MISSED_MINUTES} min", missed_lines),
         _none("failing decisions of the hub", (f"decision fails: {one}" for one in result["step_failed"])),
         _none("doubled writes", (f"doubled write: {line}" for line in result["doubled_writes"])),
+        _none("forbidden re-runs", (f"forbidden re-run: {line}" for line in result["forbidden_reruns"])),
         _none("writes outside", (f"write outside the core repositories: {line}" for line in result["writes_outside"])),
         _none("mixed up", (f"mixed up: {line}" for line in result["mixed_up"])),
         _none("wrong jobs", (f"wrong job: {line}" for line in result["wrong_jobs"])),

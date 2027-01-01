@@ -5,6 +5,7 @@ person - and leaves alone what a runner, a person or an order holds. Against a r
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -336,10 +337,12 @@ def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatc
     """Also with a working session; the look at the logins and their notices is two and the bound of its lock waits."""
     situation.working()
     sent: list[Any] = []
-    execute = psycopg.Connection.execute
+    execute, own = psycopg.Connection.execute, threading.get_ident()
 
     def noted(connection: Any, query: Any, *rest: Any, **options: Any) -> Any:
-        sent.append(query)
+        # the pool resets lent connections and the bus sends the frames of the setup, each in a thread of its own
+        if threading.get_ident() == own:
+            sent.append(query)
         return execute(connection, query, *rest, **options)
 
     monkeypatch.setattr(psycopg.Connection, "execute", noted)

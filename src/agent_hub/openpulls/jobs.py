@@ -194,7 +194,8 @@ _NOTED = (
     " THEN coalesce(p.changed_at, p.read_at) END,"
     " CASE WHEN p.state = 'open' THEN coalesce(" + hubfacts.BUILT_FOR + ", false) ELSE false END,"
     " ARRAY(SELECT a.task_id FROM hub.task_attention a WHERE a.task_id IN (SELECT l.task_id FROM hub.core_pull_task l"
-    " WHERE l.repo_id = p.repo_id AND l.number = p.number) AND a.reason = ANY(%(reasons)s))"
+    " WHERE l.repo_id = p.repo_id AND l.number = p.number)"
+    " AND (a.reason = ANY(%(reasons)s) OR a.need = ANY(%(reasons)s)))"
     " FROM n JOIN hub.core_pull p ON p.repo_id = n.repo_id AND p.number = n.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
@@ -221,7 +222,8 @@ class _Found:
     built: bool
     """The hub builds facts of it at all (`hubfacts.BUILT_FOR`), so those of its newest change come."""
     resting: Sequence[UUID]
-    """The linked tasks whose status names a pull request or could (`attention.PULL_REASONS`)."""
+    """The linked tasks whose status names a pull request or could (`attention.PULL_REASONS`), also a failed one that
+    says beside its own reason (`need`) that the wakes are used up."""
 
 
 def _read(connection: Any, keys: Collection[Key], tasks: Collection[UUID]) -> list[_Found]:

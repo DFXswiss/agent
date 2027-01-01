@@ -49,8 +49,8 @@ from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.pending import NEWEST, OPEN, OWN, SERVES, SERVING
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.dfx_app.results import BASE
-from agent_hub.http import maximum
 from agent_hub.measuring import night, rules, store, text, writer
+from agent_hub.measuring.rows import Ignored
 from agent_hub.pulls import lists
 from agent_hub.sessions.effects import Effects
 
@@ -107,11 +107,14 @@ _DEVELOP = (
 )
 """The row of develop's list with its entries (ADR-3245), as the hub read it last (`_develop`)."""
 _CHANGES = (
-    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, {_HELD}"
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, r.run_id, m.created_at, c.blob_sha, {_HELD}"
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
+    " LEFT JOIN hub.core_list c ON c.repo_id = l.repo_id AND c.branch = l.branch AND c.list = l.list"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
 )
+"""The changed lines of some runs with the rows of develop's lists and the mark of the files these are from. The reader
+writes both in one transaction (`lists.write`), so what one statement sees of them belongs together."""
 _CARRIED = (
     f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
     f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
@@ -154,8 +157,8 @@ class Run:
 
 
 def _limit(row: lists.Row) -> float:
-    """The maximum in ms the row is judged by, in every repository: its own, or the default for one that names none."""
-    return maximum.DEFAULT_MS if row.maximum is None else row.maximum
+    """The maximum in ms the row is judged by (`rules.limit`, whose default is `list_entries.DEFAULT_MAX_MS`)."""
+    return rules.limit(row)
 
 
 def _over(row: lists.Row | None) -> float | None:
@@ -166,9 +169,8 @@ def _over(row: lists.Row | None) -> float | None:
 
 
 def _good(row: lists.Row | None) -> bool:
-    if row is None or row.state != lists.RUN:
-        return False
-    return row.result == "pass" if row.duration is None or row.result else row.duration <= _limit(row)
+    """`rules.good`, the one judgement `rows.carry` uses as well."""
+    return rules.good(row)
 
 
 def _develop(entry: str, held: Sequence[Any]) -> lists.Row | None:
@@ -193,7 +195,7 @@ def _ignore(before: lists.Row, after: lists.Row, develop: lists.Row | None) -> b
     one keeps it as it was. A measuring run neither sets nor extends one. As it was is what develop's list says with
     its entries, because one may set an ignore or take it back beside the line of the file (ADR-3245). Where develop
     has this run already, or a newer one, the line of the file may say it as well."""
-    if _good(after):
+    if rules.good(after):
         return _ignored(after) == (None, False)
     if develop is None:
         return _ignored(after) == _ignored(before)
@@ -275,7 +277,8 @@ def sound(
     the maximum it had (`_as_set`) and the ignore that follows from it and from `develop`, the row of develop's list:
     another VM enters the lines, and the pull request takes no line that says anything else but a value of production
     the row takes back (`returned`, for the run that began at `begun`). An endpoint without a reported duration is
-    compared by its verdict."""
+    compared by its verdict. The writer holds the line it enters against the same ignore of develop once more
+    (`rows.carry`), because `was` is what the VM says of the line there."""
     before, after = lists.row_of(change.list, change.was), lists.row_of(change.list, change.becomes)
     if before is None or after is None or after.state != lists.RUN or {before.entry, after.entry} != {change.entry}:
         return False
@@ -284,7 +287,7 @@ def sound(
     if change.list == lists.TESTS:
         same = after.result == verdict
     elif milliseconds is None:
-        same = _good(after) == (verdict == "pass")
+        same = rules.good(after) == (verdict == "pass")
     else:
         same = after.duration is not None and abs(after.duration - milliseconds) < ROUNDED_MS
     back = begun is not None and returned(change, verdict, milliseconds, begun, develop)
@@ -295,13 +298,17 @@ def _ms(value: float | None) -> str:
     return "" if value is None else f"{value:.1f} ms"
 
 
-def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collection[Entry] = ()) -> text.Facts:
+def facts(
+    run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Mapping[Entry, str] | None = None
+) -> text.Facts:
     """What the text says of the rows of `_ROWS`. A row counts by what its VM found once the repository's script entered
     it; one the script left alone holds a slow value of production or of the volume scenes, one it gave its value of
     production back (`returned`) holds that one, and any other one it did not enter was not finished. Before the run a
     row was what develop's list said with its entries, which may be newer than its line in the file (ADR-3245); that
     line decides where the list holds this run already, or a newer one. The rows of `refused`, whose line the list did
-    not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request."""
+    not take (`rows.Carried`), are not finished either, also one of an earlier run of the same pull request; it holds
+    what the text says of each, or nothing."""
+    out = refused or {}
     good: dict[str, int] = dict.fromkeys(lists.LISTS, 0)
     bad: dict[str, list[text.Row]] = {name: [] for name in lists.LISTS}
     worse, unfinished, kept = [], [], []
@@ -309,9 +316,9 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
         develop = _develop(entry, held)
         change = None if was is None else store.Change(name, entry, was, becomes)
         if change is not None and (
-            (name, entry) in refused or not sound(change, verdict, milliseconds, develop, run.created_at)
+            (name, entry) in out or not sound(change, verdict, milliseconds, develop, run.created_at)
         ):
-            unfinished.append(text.Row(entry))
+            unfinished.append(text.Row(entry, out.get((name, entry), "")))
             continue
         if change is None or returned(change, verdict, milliseconds, run.created_at, develop):
             holds = develop if change is None else lists.row_of(name, becomes)
@@ -320,18 +327,19 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
                 kept.append(text.Row(entry, f"kept {_ms(value)}, test VM {_ms(milliseconds) or 'faster'}"))
             else:
                 reasons = text.WHY if verdict is None else text.WHY_ENTER  # `why` is that of the job `_ROWS` names
-                unfinished.append(text.Row(entry, reasons.get(why, "")))
+                unfinished.append(text.Row(entry, out.get((name, entry)) or reasons.get(why, "")))
             continue
         now = lists.row_of(name, becomes)
-        if _good(now):  # a duration by the bound, whatever the verdict beside it says; `sound` compared both otherwise
+        # a duration by the maximum of its row, whatever the verdict beside it says; `sound` compared both otherwise
+        if rules.good(now):
             good[name] += 1
             continue
         row = text.Row(entry, _ms(now.duration if now is not None else milliseconds) if name == lists.TIMES else "")
         bad[name].append(row)
-        if _good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
+        if rules.good(develop if develop is not None and _before(develop, now) else lists.row_of(name, was)):
             worse.append(row)
     own = {(name, entry) for name, entry, *_ in rows}
-    unfinished += [text.Row(entry) for name, entry in sorted(set(refused) - own)]
+    unfinished += [text.Row(one[1], out[one]) for one in sorted(set(out) - own)]
     return text.Facts(
         head=run.head,
         started_at=run.created_at,
@@ -347,24 +355,35 @@ def facts(run: Run, rows: Sequence[Sequence[Any]], earlier: int, refused: Collec
     )
 
 
-def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[str, list[store.Change]], set[Entry]]:
-    """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, and
-    the rows of those an earlier run brought."""
+def changes(
+    connection: Connection, run: Run, number: int | None
+) -> tuple[dict[str, list[store.Change]], set[Entry], dict[str, Ignored]]:
+    """The changed lines of the pull request `number` with this run (module docstring) by the path of their file, the
+    rows of those an earlier run brought, and by its list the ignores `sound` judged the lines by: the writer holds the
+    line it enters against the same ones (`rows.carry`)."""
     of_pull = connection.execute(_OF_PULL, (run.org_id, run.repo_id, number, run.id, RUNS - 1)).fetchall()
     rows = connection.execute(_CHANGES, (run.repo_id, BASE, [run.id, *(row[0] for row in of_pull)])).fetchall()
     paths = {spec.list: spec.path for spec in lists.specs(run.full_name, (BASE,))}
     found: dict[str, list[store.Change]] = {}
     taken: set[Entry] = set()
     earlier: set[Entry] = set()
-    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, *held in rows:  # of each row the newest first
+    marks: dict[str, str | None] = {}
+    until: dict[str, dict[str, datetime]] = {}
+    # of each row the newest first
+    for name, entry, was, becomes, verdict, milliseconds, run_id, begun, mark, *held in rows:
         change = store.Change(name, entry, was, becomes)
         row = (change.list, change.entry)
-        if row not in taken and sound(change, verdict, milliseconds, _develop(entry, held), begun):
+        develop = _develop(entry, held)
+        if develop is not None:
+            marks[name] = mark
+            if develop.ignored_until is not None:
+                until.setdefault(name, {})[entry] = develop.ignored_until
+        if row not in taken and sound(change, verdict, milliseconds, develop, begun):
             taken.add(row)
             found.setdefault(paths[change.list], []).append(change)
             if run_id != run.id:
                 earlier.add(row)
-    return found, earlier
+    return found, earlier, {name: Ignored(mark, until.get(name, {})) for name, mark in marks.items()}
 
 
 def carried(
@@ -412,17 +431,24 @@ def _write(
     """Write the commit and the pull request of the run onto what GitHub has (`standing`); `keep` and `refreshes` as in
     `writer.Proposal`."""
     with transaction(context.pool) as connection:
-        changed, earlier = changes(connection, run, standing.number)
+        changed, earlier, ignored = changes(connection, run, standing.number)
         rows = connection.execute(_ROWS, (run.repo_id, BASE, run.id)).fetchall()
     if not changed:
         raise writer.NotWritten(writer.NOTHING_CHANGED)
 
-    def words(newer: Mapping[str, tuple[str, ...]], refused: Sequence[store.Change]) -> tuple[str, str]:
-        out = {(one.list, one.entry) for one in refused}
-        said = facts(run, rows, len(earlier - out), out)
+    def words(
+        newer: Mapping[str, tuple[str, ...]],
+        refused: Sequence[store.Change],
+        unreadable: Sequence[store.Change],
+        gone: Sequence[store.Change],
+    ) -> tuple[str, str]:
+        out = {(one.list, one.entry): "" for one in refused}
+        out |= {(one.list, one.entry): text.UNREADABLE for one in unreadable}
+        out |= {(one.list, one.entry): text.GONE for one in gone}
+        said = facts(run, rows, len(earlier.difference(out)), out)
         return _title(run), text.body(said, [entry for entries in newer.values() for entry in entries])
 
-    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes)
+    proposal = writer.Proposal(text.message(run.head), words, run.commit, keep, refreshes, ignored)
     return repository.write(standing, changed, proposal)
 
 

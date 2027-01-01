@@ -1883,6 +1883,10 @@ WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
 
+WORK outside_hold.opt_out_build_due,0,0,,500,
+
+WORK outside_hold.opt_out_row,0,0,,500,
+
 WORK outside_hold.ready,0,0,,500,
 
 WORK outside_hold.review,0,0,,500,
