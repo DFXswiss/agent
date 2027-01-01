@@ -9,6 +9,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
+import psycopg
+import pytest
+from psycopg import sql
+
 from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.backup.support import fresh_database
 from tests.platform.hub.conftest import HubDatabase, admin_params, copy_template, migrated_template, template_copy
@@ -62,11 +66,51 @@ def test_migrated_db_equals_a_migrated_database(hub_db: HubDatabase, migrated_db
 
 
 def test_every_copy_is_a_database_of_its_own_with_the_templates_roles() -> None:
-    template = migrated_template(admin_params())
+    template = migrated_template(admin_params(), shared=True)
     with template_copy() as one, template_copy() as other:
         assert len({template.name, one.name, other.name}) == 3
         for copy in (one, other):
             assert (copy.owner_role, copy.writer_role) == (template.owner_role, template.writer_role)
+
+
+def test_a_copy_for_other_roles_leaves_a_living_copy_as_it_is() -> None:
+    """`copy_template` hands over what its template's roles own on the whole server, so those are never the roles of a
+    living `template_copy`: its owner, its privileges and its writer's connection stay."""
+    with template_copy() as living, fresh_database() as other:
+        before = fingerprint(living)
+        copy_template(other, migrated_template(other.admin_params))
+        assert fingerprint(living) == before
+        with living.connect(living.writer_role, autocommit=True) as writer:
+            assert writer.execute("SELECT count(*) FROM hub.schema_version").fetchone() is not None
+
+
+def test_a_copy_whose_making_fails_is_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The connection that makes the copy breaks after CREATE DATABASE: the copy goes all the same, so the template's
+    roles, which own it, can be dropped when the process ends."""
+    template = migrated_template(admin_params(), shared=True)
+    execute = psycopg.Connection.execute
+    broken: list[str] = []
+
+    def breaks(self: psycopg.Connection[Any], query: Any, *args: Any, **options: Any) -> Any:
+        text = query.as_string(self) if isinstance(query, sql.Composable) else str(query)
+        if text.startswith("REVOKE ALL ON DATABASE"):
+            broken.append(text)
+            self.close()
+        return execute(self, query, *args, **options)
+
+    def owned() -> list[tuple[Any, ...]]:
+        with psycopg.connect(**admin_params(), autocommit=True) as admin:
+            return admin.execute(
+                "SELECT datname FROM pg_catalog.pg_database WHERE datdba = %s::regrole", (template.owner_role,)
+            ).fetchall()
+
+    before = owned()
+    with monkeypatch.context() as patched:
+        patched.setattr(psycopg.Connection, "execute", breaks)
+        with pytest.raises(psycopg.OperationalError), template_copy():
+            pytest.fail("the copy was made over a broken connection")
+    assert len(broken) == 1
+    assert owned() == before
 
 
 def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) -> None:
@@ -86,7 +130,10 @@ def test_a_copy_for_other_roles_equals_a_migrated_database(hub_db: HubDatabase) 
 
 
 def test_the_template_is_made_once_per_process(hub_db: HubDatabase) -> None:
-    assert migrated_template(hub_db.admin_params) is migrated_template(dict(hub_db.admin_params))
+    made = [migrated_template(hub_db.admin_params, shared=shared) for shared in (False, True)]
+    again = [migrated_template(dict(hub_db.admin_params), shared=shared) for shared in (False, True)]
+    assert [one is other for one, other in zip(made, again, strict=True)] == [True, True]
+    assert len({role for template in made for role in (template.owner_role, template.writer_role)}) == 4
 
 
 def test_the_writer_works_on_a_copy(migrated_db: HubDatabase) -> None:

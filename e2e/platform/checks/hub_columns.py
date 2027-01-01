@@ -400,9 +400,9 @@ pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
-  fetched_at:time device_id:uuid whole_at:time mark:code
+  fetched_at:time device_id:uuid whole_at:time mark:code shown_at:time
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid unreadable_since:time whole_at:time windows_at:json mark:code
+  device_id:uuid unreadable_since:time whole_at:time windows_at:json mark:code shown_at:time
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time

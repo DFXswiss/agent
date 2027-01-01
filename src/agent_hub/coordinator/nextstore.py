@@ -93,9 +93,9 @@ COVERED_MAX = 500
 NOT_CORE = "not_core"
 """The next step of a pull request of no core repository (`nextstep.STEPS`)."""
 
-SLOT: list[datetime | None] = [None]
-"""The slot of the chart over time in which the last pass of this process ended; None before its first pass, when the
-job of the chart starts by itself."""
+SLOTS: dict[UUID, datetime] = {}
+"""The slot of the chart over time the last settlement of each organization by this process is of; none before its first
+one, when the job of the chart starts by itself."""
 
 
 Kept = tuple[dict[UUID, UUID], set[UUID]]
@@ -226,11 +226,20 @@ def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown
 
 def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
     """Settle the figures of one organization (`shown.settle`), in a transaction of its own; `worked` are the pull
-    requests of its core repositories the caller worked out. Whether any of it changed."""
+    requests of its core repositories the caller worked out. Whether any of it changed. Once its total is of another
+    slot than before, the course begins to count that one, since it answers no line until then; the slot is that of the
+    time the settlement stored, as a slot can begin between it and the end of the pass."""
+
+    def work(connection: Connection) -> tuple[bool, datetime]:
+        now = context.clock()
+        return shown.settle(connection, org, now, worked=worked), slot_of(now)
+
     try:
-        return _written(
-            context, [org], lambda connection: shown.settle(connection, org, context.clock(), worked=worked)
-        )
+        changed, slot = _written(context, [org], work)
+        before, SLOTS[org] = SLOTS.get(org, slot), slot
+        if before != slot:
+            wake(frames.COURSE)
+        return changed
     except shown.Contended:
         return False  # the other hub settles them
     except Exception as error:
@@ -312,9 +321,6 @@ def run_job(context: Any) -> int:
     _note_worked(context, rows, worked)
     for org in orgs:
         _settle(context, org, worked[org])
-    before, SLOT[0] = SLOT[0], slot_of(context.clock())
-    if before is not None and before != SLOT[0]:
-        wake(frames.COURSE)  # the totals are of another slot now, and the course answers no line before it counted it
     return len(changed)
 
 

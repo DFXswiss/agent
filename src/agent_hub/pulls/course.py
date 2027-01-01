@@ -193,6 +193,12 @@ def _reaches(connection: Connection, org_id: UUID, wgs: Sequence[UUID]) -> set[f
     return {frozenset(), *(frozenset(row[0]) for row in rows)}
 
 
+def _same_access(connection: Connection, org_id: UUID, before: Head) -> bool:
+    """Whether the members read the workgroups of the stored course as they did then. It asks for those workgroups, not
+    for the present ones: one that left the window with its last pull request changes the reaches by the time alone."""
+    return {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)} == set(before.reaches)
+
+
 def _keep_lines(connection: Connection, org_id: UUID, wanted: Mapping[Line, Sequence[int]], now: datetime) -> int:
     """Write each line that changed, and remove each that is no longer wanted or is 0 throughout, so the table holds the
     present lines alone, however often an access changes. How many changed or went."""
@@ -298,7 +304,7 @@ def build(
     moved = seen is None or seen.bars != bars
     same = before is not None and before.ready and not owed and not moved
     if before is not None and same and (before.repos, before.ends_at, before.reads) == (counts, ends, reads):
-        same = {persons.reach_of(wgs) for wgs in _reaches(connection, org_id, before.wgs)} == set(before.reaches)
+        same = _same_access(connection, org_id, before)
         if same and now - before.built_at < timedelta(seconds=COUNT_SECONDS):
             return Built(False)
     else:
@@ -315,9 +321,7 @@ def build(
     shows = changed or before is None or says != (*before[:4], before.ready)
     causes: set[str] = set()
     if seen is not None and before is not None and before.ready and changed:
-        # a workgroup that left the window with its last pull request changes the reaches by the time alone
-        reached = before.wgs == wgs and before.reaches != known
-        if moved or before.repos != counts or reached:
+        if moved or before.repos != counts or not _same_access(connection, org_id, before):
             causes.add(frames.PAGE)
         if before.repos == counts and before.reads != reads:
             causes.add(frames.READ)
