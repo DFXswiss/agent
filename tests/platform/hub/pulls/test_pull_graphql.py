@@ -439,8 +439,8 @@ class Model:
         self.listed, self.beyond = pages
 
     def write(self, checks: Sequence[Check]) -> None:
-        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names, and of
-        two runs of the answer that share a row the newest has it."""
+        """The rows of an answer, as `store._write_checks` leaves them: a run stands in one row, the one it names, and
+        of two runs of the answer that share a row the newest has it."""
         named = {check.github_id: check.workflow for check in checks}
         kept = {key: run for key, run in self.rows.items() if named.get(run.github_id, run.workflow) == run.workflow}
         newest = sorted(checks, key=lambda check: check.github_id)
