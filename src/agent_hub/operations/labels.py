@@ -48,9 +48,9 @@ from agent_hub.auth.fields import Strict
 
 CODE = "label_forbidden"
 OUTDATED_CODE = compat.CODE
-"""The refusal of a registration without `label_ci` or its `person` (module docstring): `runner_outdated`, which a device that does not
-know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-983 gets for `label_forbidden` as
-well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
+"""The refusal of a registration without `label_ci` or its `person` (module docstring): `runner_outdated`, which a
+device that does not know it reads as `params_invalid` (`compat.FALLBACK`), the code a guest without ADR-983 gets for
+`label_forbidden` as well (`agent_runner.subagents.guest_features.LABEL_CODES`)."""
 LABEL_TYPES = frozenset({"github.create_issue", "github.update_issue", "github.update_pull_request", "web.request"})
 """Every operation type that can set labels: the `github.*` types with `labels` (a test compares them with the
 contracts) and `web.request`, whose request with a vault item may reach a GitHub API (its facts: `requested` when the
