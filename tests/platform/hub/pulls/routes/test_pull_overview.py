@@ -453,6 +453,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
     assert (page["open"], [row["number"] for row in page["pulls"]]) == (6, [8, 7, 5, 4, 2, 1])
     # stored as the hub stores a release pull request (`agent_hub.pulls.derive`): class `release`, never counted, so
     # the repositories page of ADR-1137 counts the four feature pull requests open and the two release ones apart
+    Seed(desk.hub.pool, org.id, desk.hub.clock()).count()  # the seed writes past the routes, so the job counts it
     summary = get(desk, f"/v1/orgs/{desk.scene.org}/pulls/summary")
     counts = next(repo["counts"] for repo in summary["repos"] if repo["repo"] == "dfxswiss/agent")
     assert (counts["open"], counts["release"]) == (4, 2)

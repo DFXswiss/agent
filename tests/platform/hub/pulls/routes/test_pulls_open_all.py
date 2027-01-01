@@ -54,6 +54,17 @@ def path(desk: Desk) -> str:
     return f"/v1/orgs/{desk.scene.org}/pulls/open-all"
 
 
+def sending(told: list[Any]) -> Callable[[Any], list[Any]]:
+    """`frames.send` that only notes the organizations in `told` and, as the real one, answers with them."""
+
+    def send(org_ids: Any) -> list[Any]:
+        orgs = list(org_ids)
+        told.extend(orgs)
+        return orgs
+
+    return send
+
+
 def read(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
     """The answer to a client that knows the present words (`every.FORM`)."""
     return former(desk, status, actor, **{"form": every.FORM, **params})
@@ -1097,7 +1108,7 @@ def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
     browsers are told of it."""
     world = work_world(desk, seed, counted=False)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     nothing: Json = {"total": None, "uncounted": 1, "pulls": [], "more": False, "next": None, "counted_at": None}
     assert read(desk) == nothing
     assert store(desk) == 8
@@ -1319,7 +1330,7 @@ def test_a_row_the_hub_cannot_work_out_again_is_shown_for_ten_minutes_only(
     assert later(1) == (3, 0, 3, format_time(desk.hub.clock()))
     # a pass that only moves the time of the last check is no news for a page
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
     assert later(5) == (3, 0, 3, format_time(desk.hub.clock()))
     assert told == []
 
@@ -1367,7 +1378,7 @@ def test_an_organization_whose_figures_cannot_be_settled_keeps_its_last_ones(
     work_world(desk, seed)
     before = read(desk)
     told: list[Any] = []
-    monkeypatch.setattr(frames, "send", told.extend)
+    monkeypatch.setattr(frames, "send", sending(told))
 
     def refused(*_args: Any, **_named: Any) -> Any:
         raise error
