@@ -10,6 +10,7 @@
   "column.state": "State",
   "column.value": "Value",
   "column.measured": "Measured",
+  "column.tests": "Single tests",
   "kind.hub": "Hub",
   "kind.postgres": "Database",
   "kind.tunnel": "Tunnel",
@@ -33,5 +34,7 @@
   "state.not_checked": "Nothing checked",
   "value.backup": "last good one {time}",
   "value.host": "CPU {cpu_percent} %, memory {mem_percent} %, disk {disk_percent} %",
-  "value.live_tests": "{passed} passed, {failed} failed"
+  "value.live_tests": "{passed} passed, {failed} failed",
+  "value.test": "took {seconds} s",
+  "tests.passed": "Passed: {count}"
 }

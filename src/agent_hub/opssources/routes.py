@@ -27,7 +27,7 @@ from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
 from fastapi import Request
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
@@ -42,19 +42,33 @@ from agent_hub.platform.fleet import is_admin, require_admin
 router = HubRouter()
 PATH = "/v1/platform/ops-sources"
 OPERATOR_ROLES = ("operator",)
-MAX_BODY = 2048
-"""The largest report the hub reads; the largest valid one has fewer than 400 bytes."""
+MAX_BODY = 65_536
+"""The largest report the hub reads: 200 single tests of a run with names of the usual length (`reports.MAX_LISTED`);
+every other report has fewer than 400 bytes."""
 BEARER = "bearer "
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 
 class SourceRequest(BaseModel):
-    """Body of `POST /v1/platform/ops-sources`; `origin` exactly for a `hub_env`."""
+    """Body of `POST /v1/platform/ops-sources`; `origin` exactly for a `hub_env`, `log_store` only for one (without it
+    the environment has a log store) and `interval_seconds` only for `live_tests` (without it a day)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     kind: Literal["hub_env", "live_tests"]
     name: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")]
     origin: Annotated[str, StringConstraints(max_length=267)] | None = None
+    log_store: bool | None = None
+    interval_seconds: Annotated[int, Field(ge=store.MIN_INTERVAL, le=store.DAY)] | None = None
+
+    def registered(self) -> tuple[bool | None, int | None]:
+        """`(log_store, interval_seconds)` as the row holds them: each set exactly for its kind."""
+        if self.kind == store.HUB_ENV:  # it has an address and maybe a log store
+            if self.origin is None or self.interval_seconds is not None:
+                raise HubError("request_invalid")
+            return self.log_store is not False, None
+        if self.origin is not None or self.log_store is not None:
+            raise HubError("request_invalid")
+        return None, self.interval_seconds or store.DAY
 
 
 class EmptyRequest(BaseModel):
@@ -93,15 +107,23 @@ def _audited(connection: Any, now: Any, user: UUID, action: str, *, source: UUID
 @router.post(PATH, auth="browser", right="platform:operator")
 async def post_source(body: SourceRequest, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now = _user(principal), context.clock()
-    if (body.kind == store.HUB_ENV) != (body.origin is not None):
-        raise HubError("request_invalid")  # an environment has an address, the live tests have none
+    log_store, interval_seconds = body.registered()
     if body.origin is not None and not origin_valid(body.origin):
         raise HubError("request_invalid")
 
     def work(connection: Any) -> tuple[UUID, str, list[UUID]]:
         if not is_admin(connection, user, OPERATOR_ROLES):
             raise HubError("forbidden")
-        source, token = store.create(connection, body.kind, body.name, body.origin, user=user, now=now)
+        source, token = store.create(
+            connection,
+            body.kind,
+            body.name,
+            body.origin,
+            log_store=log_store,
+            interval_seconds=interval_seconds,
+            user=user,
+            now=now,
+        )
         _audited(connection, now, user, "ops_source.create", source=source, kind=body.kind)
         return source, token, store.readers(connection)
 
@@ -170,11 +192,11 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
             result = None
         if result is None:
             raise HubError("request_invalid")
-        if result.kind not in store.REPORTED[source.kind]:
+        if result.kind not in store.reported(source):
             raise _refused()
         if not in_time(result, now):
             raise HubError("request_invalid")
-        if not store.put(connection, source.id, result, now):
+        if not store.put(connection, source.id, result, now, interval_seconds=source.interval_seconds):
             return "superseded", []
         return "stored", store.readers(connection)
 

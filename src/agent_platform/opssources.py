@@ -3,6 +3,8 @@
 - `add --kind hub_env --name <name> --origin https://<host>` or `add --kind live_tests --name <name>`: a platform
   operator registers a hub environment or the live tests of the platform (`POST /v1/platform/ops-sources`). The hub
   answers the report token once; the tool prints it only here and keeps nothing of it on this computer.
+  `--no-log-store` registers an environment without a log store, which then has no result of the log access;
+  `--interval-seconds` says how often live tests run, so that a missing run is seen after three intervals.
 - `list`: every source with its stored results (`GET /v1/platform/ops-sources`; platform admins; `truncated` when
   retired ones were left out), never a token. A result past its `stale_at` is shown grey, as on the page.
 - `retire <id>`: ends a source at once (`POST /v1/platform/ops-sources/{id}/retire`): its token is refused from then on.
@@ -26,15 +28,36 @@ PATH = "/v1/platform/ops-sources"
 KINDS = ("hub_env", "live_tests")
 NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 CREATED = ("id", "kind", "name", "origin", "token")
+INTERVAL_MIN_S, INTERVAL_MAX_S = 60, 86_400
 
 
-def add(account: Account, kind: str, name: str, origin: str | None) -> dict[str, Any]:
+def add(
+    account: Account,
+    kind: str,
+    name: str,
+    origin: str | None,
+    *,
+    no_log_store: bool = False,
+    interval_seconds: int | None = None,
+) -> dict[str, Any]:
     """Register a source and answer it with its token (module docstring)."""
     if NAME_RE.fullmatch(name) is None:
         raise PlatformError("invalid_argument", field="name")
     if (kind == "hub_env") != (origin is not None) or (origin is not None and not origin.startswith("https://")):
         raise PlatformError("invalid_argument", field="origin")
-    body = {"kind": kind, "name": name} if origin is None else {"kind": kind, "name": name, "origin": origin}
+    if no_log_store and kind != "hub_env":
+        raise PlatformError("invalid_argument", field="no-log-store")
+    if interval_seconds is not None and (
+        kind != "live_tests" or not INTERVAL_MIN_S <= interval_seconds <= INTERVAL_MAX_S
+    ):
+        raise PlatformError("invalid_argument", field="interval-seconds")
+    body: dict[str, Any] = {"kind": kind, "name": name}
+    if origin is not None:
+        body["origin"] = origin
+    if no_log_store:
+        body["log_store"] = False
+    if interval_seconds is not None:
+        body["interval_seconds"] = interval_seconds
     answer = account.call("POST", PATH, body)
     if any(field not in answer for field in CREATED):
         raise unverified("response_invalid")
@@ -60,7 +83,14 @@ def sources(account: Account, now: datetime) -> dict[str, Any]:
 
 
 def _add(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return add(account, args.kind, args.name, args.origin)
+    return add(
+        account,
+        args.kind,
+        args.name,
+        args.origin,
+        no_log_store=args.no_log_store,
+        interval_seconds=args.interval_seconds,
+    )
 
 
 def _list(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -88,6 +118,10 @@ def register(tree: Tree) -> None:
     sub.add_argument("--kind", required=True, choices=KINDS)
     sub.add_argument("--name", required=True, help="lower-case letters, digits and hyphens, at most 63")
     sub.add_argument("--origin", help="the public address of a hub environment, https only, without a path")
+    sub.add_argument("--no-log-store", action="store_true", help="the hub environment has no log store to report")
+    sub.add_argument(
+        "--interval-seconds", type=int, help="how often the live tests run (60-86400, default a day)"
+    )
     tree.command(
         source,
         "list",

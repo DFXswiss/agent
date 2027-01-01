@@ -20,7 +20,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
-from agent_hub.opssources import jobs, probe, routes, store
+from agent_hub.opssources import jobs, probe, reports, routes, store
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -34,8 +34,8 @@ NO_CONTRACT = {"contract": False}
 Network = Callable[[Callable[[httpx.Request], httpx.Response]], None]
 
 
-def add(user: Actor, name: str = "hub-env-a", kind: str = "hub_env") -> dict[str, Any]:
-    body = {"kind": kind, "name": name, **({"origin": ORIGIN} if kind == "hub_env" else {})}
+def add(user: Actor, name: str = "hub-env-a", kind: str = "hub_env", **over: Any) -> dict[str, Any]:
+    body = {"kind": kind, "name": name, **({"origin": ORIGIN} if kind == "hub_env" else {}), **over}
     response = user.browser.post(PATH, json=body)
     assert response.status_code == 200, response.text
     return dict(response.json())
@@ -62,6 +62,10 @@ def live(watch: Watch, exit_code: int = 0, passed: int = 3, failed: int = 0, **o
     at = format_time(watch.now())
     counts = {"exit_code": exit_code, "passed": passed, "failed": failed}
     return {"kind": "live_tests", "environment": "hub-env-a", "started_at": at, "ended_at": at, **counts, **over}
+
+
+def single(name: str, result: str = "passed", **over: Any) -> dict[str, Any]:
+    return {"name": name, "group": "pages", "result": result, "duration_ms": 1200, **over}
 
 
 def items(user: Actor) -> dict[str, dict[str, Any]]:
@@ -147,6 +151,11 @@ def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> No
         {"kind": "hub_env", "name": "Hub A", "origin": ORIGIN},
         {"kind": "other", "name": "a"},
         {"kind": "live_tests", "name": "live-a", "token": "x"},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "interval_seconds": 300},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "log_store": "no"},
+        {"kind": "live_tests", "name": "live-a", "log_store": False},
+        {"kind": "live_tests", "name": "live-a", "interval_seconds": 59},
+        {"kind": "live_tests", "name": "live-a", "interval_seconds": 86_401},
     ],
 )
 def test_a_source_out_of_form_is_refused_without_naming_it(watch: Watch, body: dict[str, Any]) -> None:
@@ -239,6 +248,16 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
         host(watch, at=late),
         log_access(watch, ok="yes"),
         live(watch, started_at=late),
+        live(watch, tests=[single("a", "skipped")]),
+        live(watch, tests=[single("")]),
+        live(watch, tests=[single("a" * 121)]),
+        live(watch, tests=[single("a", group="g" * 61)]),
+        live(watch, tests=[single("a\x00b")]),
+        live(watch, tests=[single("a", duration_ms=-1)]),
+        live(watch, tests=[single("a", address="x")]),
+        live(watch, tests=[single("a", "failed")]),  # more failed ones than the run counted
+        live(watch, passed=1, tests=[single("a"), single("b")]),
+        live(watch, passed=1000, tests=[single("a")] * (reports.MAX_LISTED + 1)),
     ]
     for body in wrong:
         refused = send(watch, token, body, checked=False)
@@ -290,6 +309,90 @@ def test_the_end_of_the_live_tests(
     found = items(operator)["live_tests"]
     assert (found["state"], found["colour"]) == (state, colour)
     assert (found["value"]["passed"], found["value"]["exit_code"]) == (passed, exit_code)
+
+
+def test_an_environment_without_a_log_store_has_no_result_of_it(watch: Watch, network: Network) -> None:
+    """It is neither grey nor green there, and its line on the operations page is as good as what is measured."""
+    operator = admin(watch)
+    token = add(operator, log_store=False)["token"]
+    [source] = operator.browser.get(PATH).json()["sources"]
+    assert (source["log_store"], source["interval_seconds"]) == (False, None)
+    assert list(items(operator)) == ["hub", "postgres", "tunnel", "backup", "host"]
+    refused = send(watch, token, log_access(watch))
+    assert (refused.status_code, refused.json()["error"]) == (401, "unauthorized")
+    assert list(items(operator)) == ["hub", "postgres", "tunnel", "backup", "host"]
+    assert send(watch, token, host(watch)).json() == {"status": "stored"}
+    network(healthy)
+    assert job(watch) is True
+    assert {item["colour"] for item in items(operator).values()} == {"green"}
+
+
+def test_a_source_registered_before_these_fields_stays_as_it_was(watch: Watch) -> None:
+    operator = admin(watch)
+    env, tests = add(operator), add(operator, "live-a", "live_tests")
+    listed = {source["name"]: source for source in operator.browser.get(PATH).json()["sources"]}
+    assert (listed["hub-env-a"]["log_store"], listed["live-a"]["interval_seconds"]) == (True, store.DAY)
+    watch.desk.execute("UPDATE hub.ops_source SET log_store = NULL, interval_seconds = NULL")
+    assert send(watch, env["token"], log_access(watch)).json() == {"status": "stored"}
+    assert send(watch, tests["token"], live(watch)).json() == {"status": "stored"}
+    [(stale,)] = watch.desk.rows("SELECT stale_at FROM hub.ops_report WHERE kind = 'live_tests'")
+    assert stale == watch.now() + timedelta(hours=26)
+
+
+@pytest.mark.parametrize(
+    ("interval", "counts"),
+    [(60, 180), (300, 900), (28_800, 86_400), (43_200, 93_600), (86_400, 93_600)],
+)
+def test_live_tests_that_stop_are_seen_after_three_intervals(watch: Watch, interval: int, counts: int) -> None:
+    """At most 26 hours, the bound of daily tests."""
+    operator = admin(watch)
+    token = add(operator, "live-a", "live_tests", interval_seconds=interval)["token"]
+    assert send(watch, token, live(watch)).status_code == 200
+    found = items(operator)["live_tests"]
+    assert (found["colour"], found["stale_at"]) == ("green", format_time(watch.now() + timedelta(seconds=counts)))
+    watch.hub.clock.advance(counts - 1)
+    assert items(operator)["live_tests"]["colour"] == "green"
+    watch.hub.clock.advance(1)
+    ended = items(operator)["live_tests"]
+    assert (ended["state"], ended["colour"]) == ("outdated", "grey")
+
+
+def test_a_run_names_its_single_tests(watch: Watch) -> None:
+    operator = admin(watch)
+    source = add(operator, "live-a", "live_tests", interval_seconds=300)
+    token = source["token"]
+    run = [single("signs in"), single("opens the page", "failed", duration_ms=30_000), single("schließt", group="ä b")]
+    assert send(watch, token, live(watch, 1, 7, 1, tests=run)).json() == {"status": "stored"}
+    found = items(operator)["live_tests"]["value"]
+    assert (found["passed"], found["failed"]) == (7, 1)  # the whole run, of which the report may name a part
+    assert found["failed_tests"] == [{"name": "opens the page", "group": "pages", "duration_ms": 30_000}]
+    assert found["passed_tests"] == [
+        {"name": "signs in", "group": "pages", "duration_ms": 1200},
+        {"name": "schließt", "group": "ä b", "duration_ms": 1200},
+    ]
+    # the next run replaces both lists; the history keeps the failed tests, and the passed ones are not in it
+    watch.hub.clock.advance(300)
+    assert send(watch, token, live(watch, tests=[])).status_code == 200
+    found = items(operator)["live_tests"]["value"]
+    assert (found["failed_tests"], found["passed_tests"]) == ([], [])
+    history = (
+        "SELECT old_values::text FROM hub.row_history WHERE table_name = 'ops_report' ORDER BY changed_at DESC LIMIT 1"
+    )
+    [(kept,)] = watch.desk.rows(history)
+    assert "opens the page" in kept
+    assert "signs in" not in kept
+    # a report without them stays valid and leaves none of an earlier run behind
+    watch.hub.clock.advance(300)
+    assert send(watch, token, live(watch)).status_code == 200
+    assert not {"failed_tests", "passed_tests"} & set(items(operator)["live_tests"]["value"])
+    # as many as a report may name fit into it, and a retired source is answered without the passed ones
+    watch.hub.clock.advance(300)
+    many = [single("n" * 120, group="g" * 60) for _ in range(reports.MAX_LISTED)]
+    assert send(watch, token, live(watch, 1, 200, 200, tests=many)).status_code == 200
+    assert len(items(operator)["live_tests"]["value"]["passed_tests"]) == reports.MAX_LISTED
+    operator.browser.post(f"{PATH}/{source['id']}/retire", json={})
+    found = items(operator)["live_tests"]["value"]
+    assert (found["failed_tests"], "passed_tests" in found) == ([], False)
 
 
 def test_an_older_report_never_replaces_a_newer_one(watch: Watch) -> None:

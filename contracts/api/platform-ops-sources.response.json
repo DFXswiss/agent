@@ -35,6 +35,26 @@
               }
             ]
           },
+          "log_store": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether the environment has a log store. Null for live tests and for a source registered before this was asked, which is taken as one with a log store."
+          },
+          "interval_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 86400
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How often the live tests run. Null for an environment and for a source registered before this was asked, whose runs count for 26 hours."
+          },
           "created_at": {
             "$ref": "../common.json#/$defs/time"
           },
@@ -61,6 +81,8 @@
           "kind",
           "name",
           "origin",
+          "log_store",
+          "interval_seconds",
           "created_at",
           "retired_at",
           "items"
@@ -131,7 +153,7 @@
         },
         "value": {
           "type": "object",
-          "description": "The measured values of the kind: the newest good backup, the use of the host in whole percent, or the counts of the live tests.",
+          "description": "The measured values of the kind: the newest good backup, the use of the host in whole percent, or the counts of the live tests with the single tests their report named, the failed ones apart from the passed ones. A retired source is answered without the passed ones.",
           "properties": {
             "last_success_at": {
               "$ref": "../common.json#/$defs/time"
@@ -162,6 +184,12 @@
             },
             "failed": {
               "$ref": "#/$defs/tests"
+            },
+            "failed_tests": {
+              "$ref": "#/$defs/single_tests"
+            },
+            "passed_tests": {
+              "$ref": "#/$defs/single_tests"
             }
           },
           "additionalProperties": false
@@ -196,6 +224,36 @@
       "type": "integer",
       "minimum": 0,
       "maximum": 100000
+    },
+    "single_tests": {
+      "type": "array",
+      "maxItems": 200,
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120
+          },
+          "group": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 86400000
+          }
+        },
+        "required": [
+          "name",
+          "group",
+          "duration_ms"
+        ],
+        "additionalProperties": false
+      }
     }
   }
 }

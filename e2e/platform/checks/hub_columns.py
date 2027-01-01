@@ -905,9 +905,9 @@ github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
 ops_source: opssources | id:uuid kind:code name:code origin:code token_sha256:bytes created_by:uuid created_at:time
-  retired_at:time
+  retired_at:time log_store:flag interval_seconds:number
 ops_report: opssources | source_id:uuid kind:code state:code colour:code value:json measured_at:time received_at:time
-  stale_at:time changed_at:time
+  stale_at:time changed_at:time passed_tests:json
 github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
   written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
