@@ -106,6 +106,7 @@ import psycopg
 from agent_hub.agents.store import acting_user
 from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
@@ -245,9 +246,15 @@ the join, and every read went through all prompts of the task, one page after th
 
 
 def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
+    return kept.alone(connection, _prompting(since))
+
+
+def _prompting(since: Mapping[str, datetime | None]) -> kept.Asking[dict[str, list[Prompt]]]:
+    """`_prompts_since` in rounds (`agent_hub.db.kept.rounds`): one."""
     found: dict[str, list[Prompt]] = {task: [] for task in since}
     tasks = list(since)
-    for row in connection.execute(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks])):
+    (rows,) = yield [kept.Read(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks]))]
+    for row in rows:
         found[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
     return found
 
@@ -308,8 +315,12 @@ _STEPS_BY_TIME = "SELECT since FROM hub.prompt_steps_by_time"
 def steps_since(connection: Connection) -> datetime | None:
     """Since when steps are matched by time (`hub.prompt_steps_by_time`, the time its migration ran); None without the
     row: every step is counted by number."""
-    found = connection.execute(_STEPS_BY_TIME).fetchone()
-    return None if found is None else cast(datetime, found[0])
+    return _steps_since(connection.execute(_STEPS_BY_TIME).fetchall())
+
+
+def _steps_since(rows: Sequence[tuple[Any, ...]]) -> datetime | None:
+    """`steps_since` from the rows of its statement."""
+    return cast(datetime, rows[0][0]) if rows else None
 
 
 _STEPS = (
@@ -568,21 +579,31 @@ def _tails(
     Without `steps_of_unprompted` the sessions of a task without a prompt since its start carry no steps (`Main.done` 0,
     `done_at` empty) and `retry` false: `route` gives each of them nothing delivered, nothing pending and hands nothing
     on, whatever these are, so only their routing is exact, not their `Main` (`record_starts` reads them all)."""
+    return kept.alone(connection, _tailing(starts, steps_of_unprompted=steps_of_unprompted, given=given))
+
+
+def _tailing(
+    starts: Mapping[str, Start | None], *, steps_of_unprompted: bool, given: Mapping[str, list[Prompt]] | None
+) -> kept.Asking[dict[str, tuple[list[Main], list[Routed]]]]:
+    """`_tails` in rounds (`agent_hub.db.kept.rounds`): the prompts unless `given`, then the main sessions."""
     tasks = list(starts)
     if given is None:
-        given = _prompts_since(connection, _since(starts))
-    rows = connection.execute(
-        MAIN_SESSIONS_FROM_SQL,
-        (
-            list(UNCOUNTED_TURNS),
-            list(RETRY_REASONS),
-            uuid_array(tasks),
-            [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
-            [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
-            [steps_of_unprompted or bool(given[task]) for task in tasks],
+        given = yield from _prompting(_since(starts))
+    rows, since = yield [
+        kept.Read(
+            MAIN_SESSIONS_FROM_SQL,
+            (
+                list(UNCOUNTED_TURNS),
+                list(RETRY_REASONS),
+                uuid_array(tasks),
+                [None if starts[task] is None else cast(Start, starts[task])[0] for task in tasks],
+                [None if starts[task] is None else UUID(cast(Start, starts[task])[1]) for task in tasks],
+                [steps_of_unprompted or bool(given[task]) for task in tasks],
+            ),
         ),
-    ).fetchall()
-    sessions = _mains(steps_since(connection), tasks, rows)
+        kept.Read(_STEPS_BY_TIME, ()),
+    ]
+    sessions = _mains(_steps_since(since), tasks, rows)
     return {task: (sessions[task], route(given[task], sessions[task], task)) for task in tasks}
 
 
@@ -598,17 +619,23 @@ def routing_of(connection: Connection, session_ids: Sequence[UUID | str]) -> dic
     are not read at all and only those asked for are answered, each with nothing delivered and nothing pending.
     `GET /v1/device/state` asks for the main sessions of hundreds of tasks, and reading every main session of each took
     one page of `hub.session` per session when the pages were not cached (V1, ADR-1191)."""
+    return kept.alone(connection, routing_in_rounds(session_ids))
+
+
+def routing_in_rounds(session_ids: Sequence[UUID | str]) -> kept.Asking[dict[str, Routed]]:
+    """`routing_of` in rounds (`agent_hub.db.kept.rounds`): the starts, their prompts, then the main sessions of the
+    tasks with a prompt."""
     if not session_ids:
         return {}
-    rows = connection.execute(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),)).fetchall()
+    (rows,) = yield [kept.Read(STARTS_OF_SESSIONS_SQL, (uuid_array(session_ids),))]
     starts = _starts(rows)
-    given = _prompts_since(connection, _since(starts))
+    given = yield from _prompting(_since(starts))
     found = {
         session: Routed(str(row[0]), session, (), ()) for row in rows if not given[str(row[0])] for session in row[3]
     }
     prompted = {task: start for task, start in starts.items() if given[task]}
     if prompted:
-        tails = _tails(connection, prompted, steps_of_unprompted=False, given=given)
+        tails = yield from _tailing(prompted, steps_of_unprompted=False, given=given)
         found.update({item.session_id: item for _mains, routed in tails.values() for item in routed})
     return found
 
@@ -688,21 +715,29 @@ def via_agent(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     """The prompts among `event_ids` the hub received from their author's agent: the audit row `event.append` of the
     event names the agent (`agent_id`, ADR-056; ADR-083 section 1). A queue asks for up to 10,000 of them at once, so
     the IDs go as one array literal and come back as text, without a conversion per ID in the hub (ADR-1191)."""
-    found = connection.execute(
+    return {row[0] for row in kept.rows(connection, via_agent_read(event_ids))}
+
+
+def via_agent_read(event_ids: Sequence[str]) -> kept.Read:
+    """The read of `via_agent`."""
+    return kept.Read(
         "SELECT DISTINCT event_id::text FROM hub.audit WHERE event_id = ANY(%s::uuid[]) AND action = 'event.append'"
         " AND agent_id IS NOT NULL",
         (uuid_array(event_ids),),
-    ).fetchall()
-    return {row[0] for row in found}
+    )
 
 
 def withdrawing(connection: Connection, event_ids: Sequence[str]) -> set[str]:
     """The prompts among `event_ids` whose withdrawal is requested and not yet confirmed (`hub.prompt_withdrawal`)."""
-    found = connection.execute(
+    return {str(row[0]) for row in kept.rows(connection, withdrawing_read(event_ids))}
+
+
+def withdrawing_read(event_ids: Sequence[str]) -> kept.Read:
+    """The read of `withdrawing`."""
+    return kept.Read(
         "SELECT event_id FROM hub.prompt_withdrawal WHERE event_id = ANY(%s::uuid[]) AND withdrawn_at IS NULL",
         (list(event_ids),),
-    ).fetchall()
-    return {str(row[0]) for row in found}
+    )
 
 
 def withdrawing_of_task(connection: Connection, task_id: UUID | str) -> set[str]:

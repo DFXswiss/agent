@@ -43,6 +43,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.db import kept
 from agent_hub.operations.remote import INSTRUCT, LIVE_SQL, MOVED_REQUEST_SQL, OPEN_SQL
 from agent_hub.sessions import prompts
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
@@ -116,6 +117,11 @@ for the rows of a recursive query. The other reads are index probes per child an
 child's running job is one probe of the partial index `child_jobs_running`."""
 
 
+def resting_read(children: list[str]) -> kept.Read:
+    """The read of `of`."""
+    return kept.Read(RESTING_SQL, ([UUID(child) for child in children],))
+
+
 def of(connection: Connection, children: list[str], routed: Mapping[str, prompts.Routed]) -> set[str]:
     """Those of `children` whose parent rests (module docstring). `routed` are the main sessions whose prompts the
     caller routed already; one statement for all children, and the routing of the other main sessions among their
@@ -124,11 +130,11 @@ def of(connection: Connection, children: list[str], routed: Mapping[str, prompts
         return set()
     found = {
         str(child): list(mains or [])
-        for child, mains in connection.execute(RESTING_SQL, ([UUID(child) for child in children],)).fetchall()
+        for child, mains in kept.rows(connection, resting_read(children))
     }
     unread = sorted({main for mains in found.values() for main in mains} - set(routed))
     known = {**routed, **(prompts.routing_of(connection, unread) if unread else {})}
     return {child for child, mains in found.items() if not any(known[main].pending for main in mains)}
 
 
-__all__ = ["CUT_SECONDS", "PAUSES", "RESTING_SQL", "of"]
+__all__ = ["CUT_SECONDS", "PAUSES", "RESTING_SQL", "of", "resting_read"]
