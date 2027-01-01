@@ -1,5 +1,5 @@
-"""The scene of the tests of the course of the open pull requests (ADR-1516 section 17): pull requests of a core and of a
-covered repository with every end and reopening, as GitHub names them and as far as the hub keeps them itself, and a
+"""The scene of the tests of the course of the open pull requests (ADR-1516 section 17): pull requests of a core and of
+a covered repository with every end and reopening, as GitHub names them and as far as the hub keeps them itself, and a
 count of them over time that knows neither the stored times nor the stored lines."""
 
 from __future__ import annotations

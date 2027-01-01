@@ -1002,7 +1002,8 @@ EXCLUDED: Mapping[str, str] = {
     ),
     "pull_life": (
         "when each pull request of the counted repositories was open (migration 20261231104300_pull_course), derived"
-        " from GitHub and the exported pull requests: the restored hub's jobs pulls.lives and pulls.course fill it again"
+        " from GitHub and the exported pull requests: the restored hub's jobs pulls.lives and pulls.course fill it"
+        " again"
     ),
     "pull_life_repo": (
         "when GitHub was last asked for these times (migration 20261231104300_pull_course): a restored hub asks again"

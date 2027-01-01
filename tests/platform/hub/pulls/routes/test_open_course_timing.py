@@ -6,8 +6,8 @@ slowest of each:
 
 - every statement of the job `pulls.course`: the first count, which stores the times of 45,000 pull requests, the next
   one with nothing changed, and the one of a new slot, which writes every line;
-- `GET /v1/orgs/{org}/pulls/open-history` with `form=3` through the hub app: the longest window for everybody and for one
-  person, `CALLS` times each.
+- `GET /v1/orgs/{org}/pulls/open-history` with `form=3` through the hub app: the longest window for everybody and for
+  one person, `CALLS` times each.
 
 The test says what the answers hold; the list of the response times judges the figures."""
 

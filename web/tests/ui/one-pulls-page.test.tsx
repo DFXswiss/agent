@@ -680,9 +680,9 @@ describe('the states of the overview', () => {
       act(() => frames.pulls(t.store, { org_id: t.org }));
       act(() => void window.dispatchEvent(new Event('focus')));
       expect(sent(wg)).toEqual([]);
-      // and no other workgroup takes its place
+      // and no other workgroup takes its place: the figures and their course are of every workgroup
       const asked = t.client.calls.slice(before).map((call) => call.target);
-      expect(asked.filter((target) => /[?&]wg=|open-history|pr-links/.test(target))).toEqual([]);
+      expect(asked.filter((target) => /[?&]wg=|pr-links/.test(target))).toEqual([]);
       cleanup();
     }
     // while the page does not know yet whether it exists nothing goes out either; then its links are read

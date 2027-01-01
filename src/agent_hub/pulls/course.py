@@ -1,33 +1,33 @@
 """The course of the open pull requests over time on the page "Pull Requests" (ADR-1516 section 17).
 
-Every point counts what the page's total counts now, at its own time: the same repositories, the same person and the same
-age, feature and release pull requests alike. So the line has no step where the hub began to count a repository.
+Every point counts what the page's total counts now, at its own time: the same repositories, the same person and the
+same age, feature and release pull requests alike. So the line has no step where the hub began to count a repository.
 
 **The count.** The job `pulls.course` counts the pull requests that were open (`agent_hub.pulls.lives`) at the start of
-each of the `SLOTS` slots of 30 minutes, for every filter of the page: everybody, and per reach (`agent_hub.pulls.persons`)
-each responsible person, `none` and `hidden`, each for every age. A pull request counts at a time from its opening up to,
-and not at, its end; it is older than an age when it was created longer before that time. All of it is stored in one
-transaction with the repositories it counts, so a request adds up nothing (KONZEPT E-101).
+each of the `SLOTS` slots of 30 minutes, for every filter of the page: everybody, and per reach
+(`agent_hub.pulls.persons`) each responsible person, `none` and `hidden`, each for every age. A pull request counts at a
+time from its opening up to, and not at, its end; it is older than an age when it was created longer before that time.
+All of it is stored in one transaction with the repositories it counts, so a request adds up nothing (KONZEPT E-101).
 
 **The person.** The hub does not know who was responsible at a past time. So a pull request counts at every time for the
 person who is responsible for it today: the person of its responsible task. The page says so beside the chart.
 
 **A changed set.** `hub.pull_course.repos` names the set of repositories the lines count. When the page counts another
-set, the request finds that they differ and answers `building` without a point, until the job has counted the past for the
-new set; for a repository the hub knows already that is the next pass. The same holds while the past of a repository is
-not read yet, for a reader whose workgroups nobody counted before, and when the job itself stands still. The pull requests
-the platform created in any other repository count at every time as they do in the total (`lives.CREATED`, ADR-4675), so
-such a repository changes no set.
+set, the request finds that they differ and answers `building` without a point, until the job has counted the past for
+the new set; for a repository the hub knows already that is the next pass. The same holds while the past of a repository
+is not read yet, for a reader whose workgroups nobody counted before, and when the job itself stands still. The pull
+requests the platform created in any other repository count at every time as they do in the total (`lives.CREATED`,
+ADR-4675), so such a repository changes no set.
 
 **The last point** is the page's stored total of the same filter, read in the same state of the database, so the line
 always ends at the number the page shows and follows an event as fast as that number.
 
-**When it counts.** A pass counts when the slot, the repositories, their reads, the reaches or the owner of a counted pull
-request (`owners`) changed. An event begins one at once (KONZEPT E-105): each change of what the page counts and of who
-reads what (`frames.counted`), and each read of a repository's past (`lives`), which this job asks for in turn as soon as
-it lacks one. The pass every `PASS_SECONDS` and the count every `COUNT_SECONDS` are the safety net. A new or an ended
-pull request changes no slot that began before, so it needs no count: the last point has it. Two hubs of a deployment
-never count one organization at once (`lock`): the second leaves it to its next pass."""
+**When it counts.** A pass counts when the slot, the repositories, their reads, the reaches or the owner of a counted
+pull request (`owners`) changed. An event begins one at once (KONZEPT E-105): each change of what the page counts and of
+who reads what (`frames.counted`), and each read of a repository's past (`lives`), which this job asks for in turn as
+soon as it lacks one. The pass every `PASS_SECONDS` and the count every `COUNT_SECONDS` are the safety net. A new or an
+ended pull request changes no slot that began before, so it needs no count: the last point has it. Two hubs of a
+deployment never count one organization at once (`lock`): the second leaves it to its next pass."""
 
 from __future__ import annotations
 
@@ -273,8 +273,8 @@ knows none and counts once."""
 
 
 def run_job(context: Any) -> int:
-    """One pass of the job `pulls.course` over every organization with a page; how many show something else now. One that
-    fails is logged and holds back no other."""
+    """One pass of the job `pulls.course` over every organization with a page; how many show something else now. One
+    that fails is logged and holds back no other."""
     with transaction(context.pool) as connection:
         orgs = [row[0] for row in connection.execute(shown.COUNTED_ORGS).fetchall()]
     changed: list[UUID] = []

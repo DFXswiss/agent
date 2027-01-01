@@ -1,11 +1,11 @@
 """U-HUB-open-course (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md): the course of the open pull requests over
 time, `GET /v1/orgs/{org}/pulls/open-history` with `form=3`.
 
-Checked here against a count over the invented pull requests (`Story.expected`), which knows neither the stored times nor
-the stored lines: every point of every combination of person (the caller, everyone, another one, `none` and `hidden`),
-age and period, for two callers who read different workgroups; the last point is the total of `open-counts` for the same
-filter. A repository that begins to count, or stops, changes the whole past and leaves no step, and until its past is
-known the answer is `building` without a point."""
+Checked here against a count over the invented pull requests (`Story.expected`), which knows neither the stored times
+nor the stored lines: every point of every combination of person (the caller, everyone, another one, `none` and
+`hidden`), age and period, for two callers who read different workgroups; the last point is the total of `open-counts`
+for the same filter. A repository that begins to count, or stops, changes the whole past and leaves no step, and until
+its past is known the answer is `building` without a point."""
 
 from __future__ import annotations
 

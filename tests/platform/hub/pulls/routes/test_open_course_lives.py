@@ -1,7 +1,7 @@
 """U-HUB-pull-lives (ADR-1516 section 17, `agent_hub.pulls.lives`): when the pull requests of the counted repositories
-were open, read from GitHub (a double in its current answer forms) and kept current from the hub's own rows. Checked: the
-pages and the window of a read, one request per page, a failure kept with its repository and tried again, the budget the
-core reader keeps, and each case of `merged` and of GitHub's events."""
+were open, read from GitHub (a double in its current answer forms) and kept current from the hub's own rows. Checked:
+the pages and the window of a read, one request per page, a failure kept with its repository and tried again, the budget
+the core reader keeps, and each case of `merged` and of GitHub's events."""
 
 from __future__ import annotations
 

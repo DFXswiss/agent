@@ -107,7 +107,7 @@ export function OpenPullHistory({ org, age }: { readonly org: string; readonly a
       />
       {answer !== null && answer.state !== 'ready' && (
         <p className="text-sm text-gray-700" role="status" data-testid={`open-pulls.history.${answer.state}`}>
-          {t(`repos.open.history.${answer.state}`)}
+          {t(answer.state === 'building' ? 'repos.open.history.building' : 'repos.open.history.none')}
         </p>
       )}
       {data !== null && person !== null && (

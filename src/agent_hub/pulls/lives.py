@@ -57,8 +57,8 @@ AGAIN = timedelta(days=1)
 RETRY = timedelta(minutes=5)
 """When a read that failed is tried again."""
 AWAY = timedelta(minutes=15)
-"""A repository that did not count for longer than this is read again before its past counts: what happened meanwhile the
-hub may not have heard."""
+"""A repository that did not count for longer than this is read again before its past counts: what happened meanwhile
+the hub may not have heard."""
 NOTE_SECONDS = 60
 """How often `counted_at` moves."""
 PAGES_MAX = 200
@@ -203,8 +203,8 @@ _TASK_COVERED: LiteralString = (
     " LIMIT 2) z HAVING count(*) = 1))"
 )
 """The responsible task of a pull request `v` by the rule of its kind of repository: the function that keeps
-`hub.core_pull.responsible_task`, and `agent_hub.pulls.covered.store.TASKS`, here also by a link whose pull request ended,
-as those read here mostly have."""
+`hub.core_pull.responsible_task`, and `agent_hub.pulls.covered.store.TASKS`, here also by a link whose pull request
+ended, as those read here mostly have."""
 
 
 def _write(task: LiteralString) -> LiteralString:
