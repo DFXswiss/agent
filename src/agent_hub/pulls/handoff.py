@@ -1328,9 +1328,9 @@ def enqueue(
     (`Reads.frames`) are sent, and the job `pulls.ready` learns which pull requests changed, at once also where the
     read is throttled or none is needed (`Reads.unread`, `agent_hub.pulls.told`). A pull request the delivery closed
     lets the hub decide the waiting links of its repository again at once (`Read.closed`, `hubdecide.again`), and one it
-    opened or ended lets the stored states of the links follow at once (`Reads.moved`, `contexts.linkstates.wake`). By
-    which level Review 2 follows the merge is stored anew of a pull request whose own delivery it was, and of those of a
-    repository the delivery is a sign against (`agent_hub.automerge.asked`)."""
+    opened or ended lets the stored states of the links follow at once (`Reads.moved`,
+    `contexts.linkstates.wake_moved`). By which level Review 2 follows the merge is stored anew of a pull request whose
+    own delivery it was, and of those of a repository the delivery is a sign against (`agent_hub.automerge.asked`)."""
     target = QUEUE if queue is None else queue
     limiter = THROTTLE if throttle is None else throttle
     taken = 0
@@ -1367,5 +1367,5 @@ def enqueue(
     if isinstance(reads, Reads) and reads.moved:
         from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
-        linkstates.wake()
+        linkstates.wake_moved()
     return taken

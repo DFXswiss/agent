@@ -1483,7 +1483,7 @@ class Reader:
         if written.moved:  # an opening, an end or a task's title no delivery said: its links' states follow at once
             from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
-            linkstates.wake()
+            linkstates.wake_moved()
         return written.changed
 
     def _recovered(self, repo: store.Repo, pull: Pull, began: datetime) -> None:

@@ -951,6 +951,27 @@ def test_an_off_holds_the_pull_request_the_watch_row_of_its_link_names_whatever_
     assert merged(ops) == ({"asked": 1} if outcome == "opt_out" else {})
 
 
+@pytest.mark.parametrize("by", ["a task of both", "a mark"])
+def test_an_unnamed_off_its_watch_row_ties_to_another_pull_request_lets_this_one_go(ops: Ops, by: str) -> None:
+    """Review 2 of #5367: only as long as nothing says which pull request the link is, its `off` holds every one of its
+    task and of its group. Its watch row ties it to another one now, so the hold here ends, and a build after it holds
+    nothing either."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    own = created_link(ops)
+    owner_task = task if by == "a task of both" else ops.session()[0]
+    unnamed = another_link(ops, owner_task, number=None, wg=own[0])
+    if by == "a mark":
+        marked(ops, unnamed, own)
+    set_to(ops, unnamed, "off")
+    assert merged(ops) == {"opt_out": 1}
+    watch_tied(ops, unnamed, owner_task, OTHER)
+    outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+    assert shown(ops) is None
+    assert merged(ops) == {"asked": 1}
+    assert setting_of(ops, unnamed) == "off"
+
+
 def test_a_persons_inherit_reaches_the_pull_request_the_watch_row_names_and_not_the_one_of_the_name(ops: Ops) -> None:
     """Review 2 of #5264: the word for a link named as one pull request and tied to another took back the `off` of a
     third link of the name, and left the one of the pull request the link is."""
