@@ -77,8 +77,8 @@ An act an agent proves with its own key (ADR-4880):
   "v"})`, signed by an agent with full access where its person makes a gesture. `challenge` is the hub's, for one use;
   `content` is the SHA-256 of what the act does exactly.
 - `fresh_text`/`sign_fresh`/`require_fresh`: the renewal, `P || "agent-fresh\\0" || canonical({"access": "full",
-  "agent", "fresh_until", "gen", "issued_at", "sig", "user", "v"})`, signed by the user's identity: this agent, with this
-  generation and this signing key, still has full access until `fresh_until`, at most `FRESH_SECONDS` after
+  "agent", "fresh_until", "gen", "issued_at", "sig", "user", "v"})`, signed by the user's identity: this agent, with
+  this generation and this signing key, still has full access until `fresh_until`, at most `FRESH_SECONDS` after
   `issued_at`. The user's client signs it again without a question while the agent is active. Whoever checks an act
   without trusting the hub asks for it, because only the hub would tell it that the agent was revoked. The identity
   alone does not make one: `client` is the proof of a signed-in client of the user over the same text
