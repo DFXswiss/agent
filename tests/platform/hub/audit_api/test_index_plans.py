@@ -53,7 +53,7 @@ def connection(migrated_db: HubDatabase) -> Any:
     """The hub's role on the scene of the module docstring, with the statistics of a settled table."""
     with migrated_db.admin() as admin:
         # the first row of the chain has no previous hash, so the scene begins behind it
-        for org, above in ((ORG, 1),(UUID("0193aaaa-0000-7000-8000-000000000002"), 1_000_000)):
+        for org, above in ((ORG, 1), (UUID("0193aaaa-0000-7000-8000-000000000002"), 1_000_000)):
             admin.execute(_SEED, {"org": org, "above": above, "rows": ROWS, "tasks": TASKS, "now": NOW})
         admin.execute("SELECT hub.audit_count_fold(2000000)")
         admin.execute("VACUUM (ANALYZE) hub.audit")
