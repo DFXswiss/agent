@@ -374,7 +374,7 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   Its sessions are found once.
   A renewed own subscription still ends the blocks of the one before under the lock of the audit chain and the task rows, in the order of before, but whether there is one to end is read without a lock first, so a login that ends none takes neither.
   A login stored before a child counts for the child's first decision also while its row is open: whoever decides the child ends those blocks first (`agent_hub.models.occasions.end_stored`).
-  When such a login cannot be looked at, it is tried once more in the same transaction, so a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start.
+  When such a login cannot be looked at, it is tried once more in the same transaction, in place of the further try after 30 seconds for which #4915 held the child, so a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start.
   What a drain read of the hub's state holds for the rows that were open before it read it; a row opened later is decided by a new reading.
   The job `models.access_pending` keeps the shorter bounds of [ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7.
   Until then a drain worked through a list whose rows the devices' reports had opened again meanwhile, so it decided the sessions and closed none of the rows.

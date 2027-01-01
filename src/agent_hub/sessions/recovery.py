@@ -93,7 +93,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import health, settings
 from agent_hub.scheduler.core import NoPlacement, after_answer
 from agent_hub.sessions import failover, model_kinds, prompts, rechoice, rows
-from agent_hub.sessions.derive import RESTS, STOPPING, WORKING, moded_sql
+from agent_hub.sessions.derive import CUT_REASONS, OPEN_OPERATIONS, RESTS, STOPPING, WORKING, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -130,10 +130,6 @@ here: what a person or the organization decides or must change (`prompt_refused`
 the organization's skill source, ADR-433 section 5; `model_not_allowed`: a new session is needed for another model,
 ADR-791), what has its own next attempt
 (`capacity_exhausted`, `device_failed`) and `oom` (the work of the session itself)."""
-CUT_REASONS = frozenset({"device_restart", "vm_lost"})
-"""Reasons with which the runner ends a running turn because the session's VM stopped or vanished under it
-(`working` -> `idle` -> `suspended`, `agent_runner.sessions.service.vms_stopped` and `vm_lost`): the turn did not end,
-the platform cut it off."""
 MAX_ATTEMPTS = 3
 """Automatic attempts in a row before the task counts as stuck (module docstring)."""
 BACKOFF_SECONDS = (30, 120, 600)
@@ -388,8 +384,6 @@ _BEFORE_FAILED = (
 """SQL: whether the session is a main session that failed `RESTS` with no continuation of a model error due, and
 whether the transition before its failure was `idle` or a `suspended` of `CUT_REASONS` (`rests`)."""
 
-OPEN_OPERATIONS = ("received", "accepted", "executing")
-"""Operation states that are not final (`hub.operation.state`)."""
 _OPEN_BELOW = (
     "WITH RECURSIVE tree (id) AS (SELECT %(session)s::uuid UNION ALL"
     " SELECT c.id FROM hub.session c JOIN tree ON c.parent_session_id = tree.id),"

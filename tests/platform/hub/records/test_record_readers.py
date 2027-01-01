@@ -19,7 +19,8 @@ NAMES = re.compile(
 
 def test_nothing_but_the_storage_names_the_new_tables() -> None:
     """With the switches off nothing reads or writes the records: no module of the hub but the storage and the parts
-    of the switches names the new tables or columns, so every existing path behaves as before.
+    of the switches names the new tables or columns, so every existing path behaves as before. A reader under no switch
+    is an exception, named as one below with its reason.
 
     - The parts of `task_todos` name `open_todos` as a field of their answers (`records/operations.py`,
       `records/routes.py`, `records/todos.py`), and the booking reads the kept count only while the switch is on
@@ -83,7 +84,25 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     - The rows of the pull requests of the covered repositories (ADR-4518, `pulls/covered/store.py`, `RECORDED`) take
       over the review records of a pull request outside the core, for display and only reading, only while
       `pull_records` and `pull_records_all_repositories` are on (`outside.kept`;
-      `tests/platform/hub/pulls/covered/test_covered_reader.py`)."""
+      `tests/platform/hub/pulls/covered/test_covered_reader.py`).
+    - The wakes for the open to-dos of a task whose pull requests all ended (ADR-4681, `supervision/todos.py`) read the
+      kept count and the to-dos only while `task_todos` is on (`supervision/jobs.py`, `todos_sweep`;
+      `tests/platform/hub/supervision/test_todo_wakes.py`).
+    - The hand-over of such a wake reads the to-dos it names (`notices/supervision.py`, `_TODOS`) under no switch of its
+      own: only a wake ordered while `task_todos` was on names one, so without such a wake the statement never runs, and
+      it only reads (`tests/platform/hub/supervision/test_todo_wakes.py`).
+    - The close of a delivered task (ADR-4681, `tasks/delivered.py`, point 7 and `CHANGED`) reads the kept count and the
+      last change of a to-do under no switch, as an exception on purpose: the rule is new and may never close a task
+      that still keeps work on its list, also when the switch was turned off after the to-do was written. Without a
+      to-do the count is 0 and the read changes nothing. It only reads the records
+      (`tests/platform/hub/operations/test_task_delivered.py`).
+    - The events that name a resting task for that close or for the wakes read the same count under no switch
+      (`tasks/signals.py`; `contexts/outbox.py`, `_WAITED`): it only chooses which job looks at the task at once, and
+      that job decides by its own rule above (`tests/platform/hub/operations/test_task_delivered.py`).
+    - A merged pull request whose reviews the hub itself holds as clean waits for no device (ADR-4681,
+      `tasks/obligations.py`, `_HUB_CLEAN`), and a merge blocker recorded at that head is read under no switch, as by
+      the executor: it can only keep the task open, and without a record it finds nothing
+      (`tests/platform/hub/contexts/test_hub_clean_facts.py`)."""
     root = Path(agent_hub.__file__).parent
     found = sorted(
         str(path.relative_to(root))
@@ -92,6 +111,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     )
     assert found == [
         "automerge/review_columns.py",
+        "contexts/outbox.py",
         "coordinator/basehold.py",
         "coordinator/carry.py",
         "coordinator/figurestore.py",
@@ -103,6 +123,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "mergepolicy/engine.py",
         "merging/conditions.py",
         "merging/executor.py",
+        "notices/supervision.py",
         "operations/local_ci_records.py",
         "prflow/parity_store.py",
         "prflow/start.py",
@@ -121,5 +142,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "records/routes.py",
         "records/store.py",
         "records/todos.py",
+        "supervision/todos.py",
         "tasks/completion.py",
+        "tasks/delivered.py",
+        "tasks/obligations.py",
+        "tasks/signals.py",
     ]

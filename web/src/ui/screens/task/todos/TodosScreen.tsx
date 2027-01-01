@@ -17,6 +17,7 @@ import { useCallback, useMemo, useState } from 'react';
 import type { TodoRow } from '../../../../core/records/api';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { useWholeList } from '../../../calm/orders';
 import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import {
@@ -77,6 +78,8 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
     ],
     [t],
   );
+  const hasMore = load.kind === 'ready' && load.next !== null;
+  useWholeList(sorts, { hasMore, loading: more.busy, failed: more.code !== null, loadMore });
   // the search covers what a row says: the opened text, a review's finding, or the words of a text that cannot be
   // opened here
   const text = useCallback(
@@ -106,7 +109,7 @@ function TodosPage({ row }: { readonly row: TaskRow }) {
         text={text}
         sorts={sorts}
         ready={load.kind === 'ready'}
-        hasMore={load.kind === 'ready' && load.next !== null}
+        hasMore={hasMore}
         loading={more.busy}
         failed={more.code !== null}
         onLoadMore={loadMore}
