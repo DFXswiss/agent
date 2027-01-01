@@ -866,8 +866,9 @@ def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
     """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
     commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
     rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
-    transaction, so a row another transaction commits at the same moment is missing in it until the next frame or
-    `GET /v1/me`; a count that cannot be read fails the transaction, which its caller does again."""
+    transaction, without what commits beside it, so each hub process that delivers the frame counts again after the
+    commit (`agent_hub.stream.service.StreamService._recounted`); a count that cannot be read here fails the
+    transaction, which its caller does again."""
     for notification in _counted(connection, list(rows)):
         tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
 

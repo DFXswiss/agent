@@ -32,7 +32,8 @@ left to send, and a change is never kept untold: what fails is rolled back whole
 
 A begin is that time passed, so only the job finds it (`watch`). An end is an event the hub stores itself, so the hub
 judges the runs of the organization after the commit of each such event (`moved`), on the notification worker and never
-in a device's request; without a standstill that is one statement. The job leaves a movement younger than `SETTLES` to
+in a device's request; without a standstill that is one statement. The job does the same after the commit of a begin,
+for an event that committed while the begin was written. The job leaves a movement younger than `SETTLES` to
 that look; an older one it missed the job ends, and logs each as a defect of the event path (`MISSED_METRIC`, E-105).
 
 A pass is one statement over the runs under way. It takes no lock and writes nothing; only for a run whose standstill
@@ -85,7 +86,8 @@ _ORG_MOVED = (
 """When a VM of the organization of the run `r` was lost for its repetition, ended or was there last: one entry of an
 index each (`measuring_job_lost_at`, `measuring_job_vm_ended`, `measuring_source_there`), at any number of runs. A stop
 and a night that takes over end every open job of their run (`store._end_jobs`), also one whose device claimed it and
-had no VM yet: such an end is passed over, at most as many of one run as it may have placed at the same time."""
+had no VM yet. Such an end is passed over: of one run at most as many as it may have placed at the same time, of several
+runs stopped one after the other those of each, until the last end of a VM that was there (F-PR5183: 2,000 of them)."""
 _MOVED = (
     "SELECT r.id, r.org_id, r.state, r.stands_since, r.stands_failed,"
     " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN org.at > %(since)s THEN org.at"
@@ -115,14 +117,16 @@ _PLACED = (
 """The placed VMs of the organization that are there, and those their devices had long enough to start: one placed just
 before the look kept nothing from moving."""
 _REFUSED = (
-    "SELECT refused_why FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL AND refused_at > %s"
-    " ORDER BY refused_at DESC, id LIMIT 1"
+    "SELECT coalesce(refused_why, reason) FROM hub.measuring_job WHERE run_id = %s AND ended_at IS NULL"
+    " AND refused_at > %s ORDER BY refused_at DESC, id LIMIT 1"
 )
-"""Why a VM of the run was given back last, since something moved the run."""
+"""Why a VM of the run was given back last, since something moved the run. A refusal from before the column `refused_why`
+has its code in `reason` alone, until the next placement empties it."""
 _FAILED = (
     "SELECT org_id, stands_failed FROM hub.measuring_run WHERE id = %s AND ended_at IS NULL"
-    " FOR NO KEY UPDATE SKIP LOCKED"
+    " AND stands_since IS NOT DISTINCT FROM %s FOR NO KEY UPDATE SKIP LOCKED"
 )
+"""The run, held, unless another look wrote since then what this one could not."""
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
@@ -237,11 +241,13 @@ def _code(error: Exception) -> str:
 
 def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
     """Keep at the run by which error the hub cannot write its standstill, since the first failure, or with None that it
-    can again, and tell its page. Nothing is written while the code stays the same or another transaction holds the run:
-    the next pass comes again. An error here, of the same database, is logged and no more."""
+    can again, and then tell its page. Nothing is written while the code stays the same, another transaction holds the
+    run or another look wrote its standstill meanwhile: the next pass comes again. The page is told in a transaction of
+    its own, since the frame may be what fails: the code is kept all the same, and the first write that works tells the
+    page. An error here is logged and no more."""
     try:
         with transaction(context.pool) as connection:
-            held = connection.execute(_FAILED, (run.id,)).fetchone()
+            held = connection.execute(_FAILED, (run.id, run.stands_since)).fetchone()
             if held is None or held[1] == code:
                 return
             connection.execute(
@@ -249,18 +255,20 @@ def _failing(context: Any, run: Run, code: str | None, now: datetime) -> None:
                 " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s",
                 {"code": code, "now": now, "run": run.id},
             )
+        with transaction(context.pool) as connection:
             store.page_changed(connection, held[0])
     except Exception:
-        LOG.exception("measuring: the error of the standstill of run %s could not be kept", run.id)
+        LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
 
 
 def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:
     """Write each standstill of `runs` that begins or is over, in a transaction of its own that also sends its frames;
     how many there were, and whether one was left to a later look. The `job` leaves an end to the event path for
     `SETTLES` after the movement. One it writes is one that path did not write in that time: a hub process that ended
-    before its work ran, a run or chain held for too long, or an event in the moment the begin was written. It is logged
-    as a defect of that path, by the ID of the run alone. An error of one run is logged, kept at that run (`_failing`)
-    and holds no other: the job looks at that run again with its next pass."""
+    before its work ran, or a run or chain held for too long. It is logged as a defect of that path, by the ID of the run
+    alone. An event that commits while a begin is written finds no standstill to end, so the hub looks once more right
+    after the commit of a begin (`moved`). An error of one run is logged, kept at that run (`_failing`) and holds no
+    other: the job looks at that run again with its next pass."""
     count, left = 0, False
     for run in runs:
         begins = run.stands_since is None and run.moved_at <= times["since"]
@@ -278,6 +286,8 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
                 count += 1
                 if job and over:
                     LOG.warning("metric %s run=%s: the event path did not end the standstill", MISSED_METRIC, run.id)
+                if begins:
+                    moved(context, run=run.id)
                 continue
         except AuditHeld:
             pass
@@ -301,8 +311,8 @@ def watch(context: Any) -> int:
 def moved(context: Any, *, run: UUID | None = None, job: UUID | None = None) -> None:
     """Something moved a run, or the run of a job, or ended it, and is committed: end every standstill of its
     organization that is over by it. The standstill of the run that ended is over with it: the transaction of its end
-    told the page and the person (`store._ended_still`). It looks again for at most `place.RETRY_SECONDS` while another transaction
-    holds the run or the audit chain; what is left then the job ends."""
+    told the page and the person (`store._ended_still`). It looks again for at most `place.RETRY_SECONDS` while another
+    transaction holds the run or the audit chain; what is left then the job ends."""
     with transaction(context.pool) as connection:
         found = connection.execute(_STANDS, {"run": run, "job": job}).fetchone()
     if found is None:

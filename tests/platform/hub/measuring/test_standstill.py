@@ -23,6 +23,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.measuring import jobs as measuring_jobs
 from agent_hub.measuring import place, read, rules, standstill, store
 from agent_hub.measuring import signals as measuring_signals
+from agent_hub.notifications import rules as notification_rules
 from agent_hub.notifications import signals as worker
 from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import Moves
@@ -211,7 +212,8 @@ def test_whoever_was_told_hears_once_that_the_standstill_is_over(
     told = notices(scene)
     task, owner = task_of(scene)
     assert ([ref for *_rest, ref in told], notices(scene, OVER)) == ([str(run)], [])
-    scene.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", UUID(str(scene.desk.scene.reader.id)), task)
+    reader = UUID(str(scene.desk.scene.reader.id))
+    scene.desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", reader, task)
     ends(scene, run)
     assert standing(scene) == {}
     assert notices(scene, OVER) == told
@@ -315,6 +317,79 @@ def test_a_lasting_error_is_at_the_run_until_a_look_works(
     assert shown(scene, "stands_failed") == [None]
     assert marked(scene, frames) == 2
     assert len(notices(scene)) == int(not gone)
+
+
+def test_an_error_of_the_frames_themselves_is_at_the_run(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What sends the notice sends the page's frame too: without both the error is kept, and the next write tells it."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    first = scene.now()
+
+    def broken(*_given: Any) -> None:
+        raise psycopg.errors.ProgramLimitExceeded("no room in the queue")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "tell", broken)
+        patched.setattr(notification_rules, "tell", broken)
+        for _look in range(2):
+            assert watch(scene) == 0
+            later(scene, MINUTE)
+    assert shown(scene, "stands_failed") == [{"since": format_time(first), "reason": "program_limit_exceeded"}]
+    assert (standing(scene), notices(scene), marked(scene, frames)) == ({}, [], 0)
+    online(scene)
+    assert watch(scene) == 1
+    assert (list(standing(scene)), shown(scene, "stands_failed")) == ([run], [None])
+    assert (len(notices(scene)), marked(scene, frames)) == (1, 1)
+
+
+def test_an_error_is_not_kept_once_another_hub_wrote_the_standstill(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Between the rollback here and the code another hub process begins the same standstill."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    rule, code = standstill.standstill_rule, standstill._code
+
+    def broken(*_given: Any) -> Any:
+        raise RuntimeError("no notice")
+
+    def overtaken(error: Exception) -> str:
+        monkeypatch.setattr(standstill, "standstill_rule", rule)
+        assert watch(scene) == 1
+        return code(error)
+
+    monkeypatch.setattr(standstill, "standstill_rule", broken)
+    monkeypatch.setattr(standstill, "_code", overtaken)
+    assert watch(scene) == 0
+    assert (list(standing(scene)), shown(scene, "stands_failed")) == ([run], [None])
+
+
+def test_a_movement_while_the_begin_is_written_ends_it_at_once(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The VM is there before the begin is committed, so the look after that event finds no standstill to end."""
+    run = run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    assert placed(scene) == 1
+    device, job = host(scene)
+    claim = uuid7()
+    assert start(scene, device, job, claim) is not None
+    audit, asked = standstill._audit, list[str]()
+
+    def beside(*given: Any) -> None:
+        if not asked:
+            asked.append(ask(scene, device, job, claim)["state"])
+            standstill.moved(scene.context, run=run)
+        audit(*given)
+
+    monkeypatch.setattr(standstill, "_audit", beside)
+    assert watch(scene) == 1
+    assert (asked, standing(scene)) == (["waiting"], {})
+    assert [step[1] for step in audited(scene)] == ["measuring_run.standstill", "measuring_run.standstill_over"]
+    assert (len(notices(scene)), len(notices(scene, OVER))) == (1, 1)
 
 
 @pytest.mark.parametrize("losses", [0, 1])
@@ -990,6 +1065,15 @@ def _no_order(scene: Moves) -> None:
     assert placed(scene) == 1
 
 
+def _no_order_before_the_column(scene: Moves) -> None:
+    """Given back by the hub before the migration that keeps the code beside the time of the refusal."""
+    scene.desk.execute("UPDATE hub.core_repo SET full_name = NULL, alias = 'back', read_error = 'alias_unmapped'")
+    assert placed(scene) == 1
+    device, job = host(scene)
+    assert start(scene, device, job) is None
+    scene.desk.execute("UPDATE hub.measuring_job SET refused_why = NULL")
+
+
 @pytest.mark.parametrize(
     ("cause", "reason", "told"),
     [
@@ -1003,6 +1087,7 @@ def _no_order(scene: Moves) -> None:
         (_just_placed, "not_placed", True),
         (_given_back, "not_started", True),
         (_no_order, "no_order", True),
+        (_no_order_before_the_column, "no_order", True),
     ],
 )
 def test_the_hub_says_why_as_far_as_it_knows(
