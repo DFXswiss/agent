@@ -130,14 +130,14 @@ describe('the items of the operations page', () => {
     }
   });
 
-  it('gives no colour and no numbers to what was measured after the answer, or never', () => {
-    const as_of = '2026-12-31T09:59:50.000Z';
-    const now = parseOperations({ ...ANSWER, as_of }, ASKED); // measured at the very moment of the answer
-    expect([now.items[0]!.colour, now.summary?.green]).toEqual(['green', 1]);
-    const future = parseOperations({ ...ANSWER, as_of: '2026-12-31T09:59:49.999Z' }, ASKED);
-    expect([future.items[0]!.colour, future.summary]).toEqual(['grey', null]);
-    const [never] = parseOperations({ ...ANSWER, items: [{ ...ITEM, measured_at: null }] }, ASKED).items;
-    expect(never!.colour).toBe('grey');
+  it('ends the numbers with the first item they count in a colour', () => {
+    const until = (stale_at: string, colour = 'green') =>
+      parseOperations({ ...ANSWER, items: [{ ...ITEM, colour, stale_at }, MISSING] }, ASKED).summary!;
+    // an older hub counts an item that has ended as green: the numbers are old with it
+    const ended = until('2026-12-31T09:59:59.000Z');
+    expect([ended.green, isOld(ended, ASKED)]).toEqual([1, true]);
+    expect(isOld(until('2026-12-31T09:59:59.000Z', 'grey'), ASKED)).toBe(false);
+    expect(until('2027-01-01T10:00:00.000Z').staleAt).toBe(parseOperations(ANSWER, ASKED).summary!.staleAt);
   });
 
   it('finds the shown number of a name as the bare one', () => {
@@ -213,7 +213,6 @@ describe('the items of the operations page', () => {
       { ...ANSWER, summary: { ...SUMMARY, [name]: -1 } },
     ]),
     ['a summary without an end', { ...ANSWER, summary: { ...SUMMARY, stale_at: null } }],
-    ['a summary without its time', { ...ANSWER, summary: { ...SUMMARY, measured_at: null } }],
     ['an item that is none', { ...ANSWER, items: ['a'] }],
     ...Object.entries({
       key: '',

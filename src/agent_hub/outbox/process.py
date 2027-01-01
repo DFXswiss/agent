@@ -40,12 +40,14 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
    answer of the last statement but the audit rows of its events (ADR-1191), which name the seqs. Its items take no
    lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
-   before its first item. An item that names an event before it in the part finds it in `PushContext.arriving`. The
-   lock order is the one of a registration (`agent_hub.operations.register`): organization rows, the audit lock (for
-   `REPORTS`, a rejected item or an event with an audit row of its own), the rows of the items, scope heads, the common
-   rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
-   one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
-   again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
+   before its first item that may need it (`audits`, `PushContext.before_report`), so the measurements ahead of it
+   run before the lock the whole hub waits for. An item that names an event before it in the part finds it in
+   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
+   organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
+   rows of the items, scope heads, the common rows. When it cannot be kept after all - an event is refused or asks
+   for a reseal, another call stored one of the events since the checks, a `usage` item wrote the limit of an
+   access - the part is rolled back and run again shorter (`EventsFirst`, `apart`): the leading events alone, or the
+   leading items without an event.
    **An event of a session never shares a part with a transition before it that ended the session** (`_ends`): whether
    the device may still write it (E7) is judged by the session as the queue left it, and the checks of a part run
    before its items. Behind that transition the event begins the next part.
@@ -62,7 +64,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    earlier item took it; so it does before it books a rejection that stood before the item with the limit. While
    another transaction holds the lock, the part is rolled back and runs again with it before its first item
    (`AuditFirst`, `audited`), unless another push stored its items meanwhile and only events are left (rule 2b). It
-   happens only when a limit was written, so a part of measurements alone takes no lock of the hub.
+   happens only behind an item that reported such a write (`took_shared_row`; `access_refused` reports it also when its
+   refusal keeps no limit), so a part of measurements alone takes no lock of the hub.
+   **Such a rerun holds no item that takes the audit lock behind a row of its own** (`own_rows`), as the row of a VM:
+   its other writers hold that row when they take the lock. The rerun ends before the first of them, or takes that one
+   alone and without the lock ahead, in the order of a first run. So several of them before the item with the limit may
+   cost the push one part each, while the lock is held again at each; it still runs at most `PARTS` parts.
 2d. **No wait for the audit lock without a turn.** A push whose items may append an audit row (`audits`) waits for its
    turn before it takes a thread and a connection (`agent_hub.audit.turns`). That an item of any other push is refused
    shows only while it runs: such a push takes the lock for the row `outbox.rejected` without waiting. While another
@@ -82,7 +89,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
    (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's
    content never fails the whole push; a failure of the hub's own state (any other exception, also a plain
-   `ValueError`) always does.
+   `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
+   statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
+   an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
+   a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
+   refused in its place.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
    handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
@@ -135,7 +146,7 @@ from agent_hub.events.store import Ready, StoredEvent, append_events, check_alon
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
 from agent_hub.outbox import handlers_event, handlers_session, runtime
-from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
+from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext, SavepointsFirst
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
 from agent_hub.sessions.derive import FINAL
@@ -577,6 +588,21 @@ def audits(item: RawItem) -> bool:
     return item.item_kind not in ("job_memory", "metrics", "usage")
 
 
+LOCK_FREE = frozenset({"central_channel", "dfx_key_state", "operator_quota", "relay_key", "run_usage"})
+"""The kinds outside `REPORTS` whose handlers never take the audit lock: they add a row or write the device's own one,
+which its stream row serialises, or write nothing (`agent_hub.models.outbox`), or write the rows a `usage` item writes
+(`run_usage`, `agent_hub.central.runs`). They may share a part with any item that takes the lock first (`own_rows`)."""
+
+
+def own_rows(item: RawItem) -> bool:
+    """The item may take the audit lock behind a row whose other writers hold it when they take that lock: the VM's
+    (`vm_state`, `agent_hub.vmswitch.service`), the owner's principal (`access_observation`,
+    `agent_hub.credentials.records.lock_owner`) or a record's (`quota`). So says every kind that may audit but the
+    `REPORTS`, whose rows come behind the lock, and the `LOCK_FREE` ones. A part that runs again with the lock first
+    never holds one (rule 2c)."""
+    return item.item_kind not in REPORTS | LOCK_FREE | {"event"} and audits(item)
+
+
 def _ends(item: RawItem) -> str | None:
     """The session a `session_transition` ends, as its unchecked body says; None for every other item."""
     state, session = item.body.get("state"), item.body.get("session_id")
@@ -742,16 +768,20 @@ stored by its part). A chain of only such handlers needs no savepoint, which wou
 def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> Refusal | None:
     """Rule 3 for one item: None when its chain applied, else its content refusal. A refused session transition is
     logged with the hub's and the reported state and the code (IDs and states only, HOT-44). `parsed` is the item's
-    entry of `parse_all` (None parses its body here)."""
+    entry of `parse_all` (None parses its body here). In a part that runs its items without a savepoint each
+    (`PushContext.bare`) a refusal of an item that ran statements is `SavepointsFirst` instead: nothing is logged or
+    answered for it before the part has run again."""
+    silent = True
     try:
         body = parse(raw.item_kind, raw.body) if parsed is None else body_of(parsed)
         chain = chains()[raw.item_kind]
         silent = raw.origin_seq in item.push.quiet or NO_STATEMENTS.issuperset(chain)
-        with nullcontext() if silent else item.connection.transaction():
+        with nullcontext() if silent or item.push.bare else item.connection.transaction():
             for handler in chain:
                 handler(item, body)
     except TransitionRefused as error:
         code = _content_refusal(error)
+        _undone(item, silent, error)
         LOG.warning(
             "session transition refused device_id=%s origin_seq=%d from=%s to=%s code=%s",
             item.device,
@@ -762,10 +792,21 @@ def run_item(item: ItemContext, raw: RawItem, parsed: object | None = None) -> R
         )
         return Refusal(code, error.current)
     except HubError as error:
-        return Refusal(_content_refusal(error))
+        code = _content_refusal(error)
+        _undone(item, silent, error)
+        return Refusal(code)
     except DATA_REFUSALS as error:
+        _undone(item, silent, error)
         return Refusal(_poison(item.device, item.origin_seq, raw.item_kind, error))
     return None
+
+
+def _undone(item: ItemContext, silent: bool, error: Exception) -> None:
+    """`SavepointsFirst` for a content refusal of an item that ran statements outside a savepoint (`PushContext.bare`):
+    only a rollback of the whole part undoes what the item wrote, and a statement the database refused has ended the
+    transaction. An item whose chain runs no statement left nothing and is refused in its place."""
+    if item.push.bare and not silent:
+        raise SavepointsFirst from error
 
 
 RECEIPTS = (
@@ -989,8 +1030,12 @@ def _run_items(
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
+                    push.before_report()
                     push.behind_shared_row()
+                shared = push.shared
                 refusal = run_item(item, entry.item, parsed[seq])
+                if refusal is not None:
+                    push.shared = shared  # the end of its savepoint gave back the rows it wrote
             if refusal is None:
                 _leave_rows(item)
                 handled.kept.append((entry, item))
@@ -1005,6 +1050,7 @@ def _run_items(
         status = "ok" if code is None else "rejected"
         handled.receipts.append((push.device, seq, entry.item.item_kind, entry.digest, status, code, push.now))
         outcome.acked_through = seq
+    push.before_report()  # no report ran its handlers: the lock still before the tasks, the audit rows and the heads
     return handled
 
 
@@ -1027,6 +1073,25 @@ def _shortened(planned: Sequence[Planned], limit: int) -> int:
     return len(planned)
 
 
+def _without_own_rows(planned: Sequence[Planned]) -> int:
+    """How many of `planned` a part takes that runs again with the audit lock first (rule 2c): up to the first new item
+    with `own_rows`, or only that one when it is the first new item."""
+    begun = False
+    for at, entry in enumerate(planned):
+        if entry.resend:
+            continue
+        if own_rows(entry.item):
+            return at if begun else at + 1
+        begun = True
+    return len(planned)
+
+
+def _taken(planned: Sequence[Planned], limit: int | None, *, audited: bool) -> int:
+    """How many of `planned` the part takes after what its earlier runs found (`process`: `limit`, `audited`)."""
+    size = len(planned) if limit is None else _shortened(planned, limit)
+    return _without_own_rows(planned[:size]) if audited else size
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -1044,6 +1109,7 @@ def process(
     admin: bool = False,
     apart: bool = False,
     audited: bool = False,
+    bare: bool = False,
     turn: bool = True,
     limit: int | None = None,
     refused: Collection[int] = (),
@@ -1056,10 +1122,13 @@ def process(
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
     items. It may raise `RowsRefused` (rule 5) and, without `apart`, `EventsFirst`: the caller rolls the part back and
     runs it again shorter. With `apart` no event shares its part with another item. Without `audited` it may raise
-    `AuditFirst` (rule 2c), only for a part without events, and the caller runs it again with it. Without `turn` it may
-    raise `TurnFirst` (rule 2d): the caller goes on with the part in the turn of the push. `limit` is the most new
-    items the part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the
-    database refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
+    `AuditFirst` (rule 2c), only for a part without events, and the caller runs it again with it, which may make it
+    shorter (`own_rows`); one item alone never raises it, so no part runs again without end. Without `turn` it may
+    raise `TurnFirst` (rule 2d): the caller goes on with the part in the turn of the push. With `bare` the items run
+    without a savepoint each and a refused one raises `SavepointsFirst` (rule 3): the caller rolls the part back and
+    runs it again without `bare`. `limit` is the most new items the part takes (a resend does not count), and an item
+    of `refused` is rejected without its handlers: the database refused the rows it left when it was the only new item
+    of the part. `clock`: `PushContext.clock`."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1078,6 +1147,7 @@ def process(
         online_seconds=online_seconds,
         read_log=read_log,
         admin=admin,
+        bare=bare,
         turn=turn,
         reads=set() if before is None else set(before.reads),
         clock=clock,
@@ -1102,8 +1172,7 @@ def process(
         lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
-    if limit is not None:
-        size = _shortened(planned[:size], limit)
+    size = _taken(planned[:size], limit, audited=audited)
     planned = claim_workvms(connection, now, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
@@ -1113,7 +1182,10 @@ def process(
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
     kinds = {entry.item.item_kind for entry in new}
-    push.audited = (audited and kinds != {"event"}) or (checked is not None and not kinds.isdisjoint(REPORTS))
+    first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
+    # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
+    # measurements ahead of that item (rule 2a, `PushContext.before_report`): the whole hub waits for it
+    push.audited, push.reports = first, checked is not None and not kinds.isdisjoint(REPORTS)
     if push.audited:
         # before the first item: whatever the items lock is behind the audit lock, the scope heads last. A part run
         # again `audited` may hold nothing but events by now, as another push stored the items before them: these may

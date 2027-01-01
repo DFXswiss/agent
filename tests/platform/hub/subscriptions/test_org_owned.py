@@ -822,7 +822,7 @@ def test_a_reported_need_is_counted_at_once(desk: Any, monkeypatch: pytest.Monke
     monkeypatch.setattr(health_subscriptions, "STATES", states)
     woken: list[str] = []
     monkeypatch.setattr(health_signals, "wake", woken.append)
-    monkeypatch.setattr("agent_hub.ops.told.wake", woken.append)
+    monkeypatch.setattr(health_jobs, "wake", woken.append)
     config = SimpleNamespace(
         health_subscription_org=studio.org, platform_root_key=root_public(), features=studio.hub.config.features
     )

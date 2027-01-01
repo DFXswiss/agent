@@ -21,7 +21,6 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from agent_hub.opssources import jobs, probe, reports, routes, store
-from agent_hub.platform.fleet import require_admin
 from agent_hub.stream import publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
@@ -158,6 +157,12 @@ def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> No
         {"kind": "live_tests", "name": "live-a", "log_store": False},
         {"kind": "live_tests", "name": "live-a", "interval_seconds": 59},
         {"kind": "live_tests", "name": "live-a", "interval_seconds": 86_401},
+        # a null is no value and not the default: neither for the kind that has the field nor for the other one
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "log_store": None},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "interval_seconds": None},
+        {"kind": "live_tests", "name": "live-a", "interval_seconds": None},
+        {"kind": "live_tests", "name": "live-a", "log_store": None},
+        {"kind": "live_tests", "name": "live-a", "origin": None},
     ],
 )
 def test_a_source_out_of_form_is_refused_without_naming_it(watch: Watch, body: dict[str, Any]) -> None:
@@ -271,6 +276,17 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
     assert watch.desk.rows("SELECT kind FROM hub.ops_report WHERE measured_at IS NOT NULL") == []
 
 
+def test_a_single_test_with_a_control_character_is_refused(watch: Watch) -> None:
+    """Of a source that may send the report, so that nothing but the character refuses it."""
+    operator = admin(watch)
+    token = add(operator, "live-a", "live_tests")["token"]
+    for control in ("\x1f", "\x7f", "\x80", "\x85", "\x9f"):
+        for test in (single(f"a{control}b"), single("a", group=f"g{control}h")):
+            refused = send(watch, token, live(watch, tests=[test]), checked=False)
+            assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), test
+    assert items(operator)["live_tests"]["state"] == "not_reported"
+
+
 @pytest.mark.parametrize(
     ("cpu", "over", "state", "colour"),
     [
@@ -361,33 +377,22 @@ def test_live_tests_that_stop_are_seen_after_three_intervals(watch: Watch, inter
     assert (ended["state"], ended["colour"]) == ("outdated", "grey")
 
 
-@pytest.mark.parametrize("interval", [60, None])
-def test_a_run_of_the_future_is_grey_by_the_interval_of_its_source(watch: Watch, interval: int | None) -> None:
-    """The hub's clock was set back by half a minute: the run counts from then on, however short its time is."""
-    operator = admin(watch)
-    extra = {} if interval is None else {"interval_seconds": interval}
-    token = add(operator, "live-a", "live_tests", **extra)["token"]
-    assert send(watch, token, live(watch)).status_code == 200
-    assert items(operator)["live_tests"]["colour"] == "green"
-    watch.desk.execute(
-        "UPDATE hub.ops_report SET measured_at = measured_at + interval '30 s', stale_at = stale_at + interval '30 s'"
-    )
-    found = items(operator)["live_tests"]
-    assert (found["state"], found["colour"]) == ("passed", "grey")
-
-
 def test_a_run_names_its_single_tests(watch: Watch) -> None:
     operator = admin(watch)
     source = add(operator, "live-a", "live_tests", interval_seconds=300)
     token = source["token"]
-    run = [single("signs in"), single("opens the page", "failed", duration_ms=30_000), single("schließt", group="ä b")]
+    run = [
+        single("signs in"),
+        single("opens the page", "failed", duration_ms=30_000),
+        single("schließt", group="ä\xa0b"),
+    ]
     assert send(watch, token, live(watch, 1, 7, 1, tests=run)).json() == {"status": "stored"}
     found = items(operator)["live_tests"]["value"]
     assert (found["passed"], found["failed"]) == (7, 1)  # the whole run, of which the report may name a part
     assert found["failed_tests"] == [{"name": "opens the page", "group": "pages", "duration_ms": 30_000}]
     assert found["passed_tests"] == [
         {"name": "signs in", "group": "pages", "duration_ms": 1200},
-        {"name": "schließt", "group": "ä b", "duration_ms": 1200},
+        {"name": "schließt", "group": "ä\xa0b", "duration_ms": 1200},  # the first character after the refused ones
     ]
     # the next run replaces both lists; the history keeps the failed tests, and the passed ones are not in it
     watch.hub.clock.advance(300)
@@ -477,24 +482,6 @@ def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> N
     assert ended["stale_at"] == format_time(watch.now())
     assert watch.desk.rows("SELECT state, colour FROM hub.ops_report WHERE kind = 'host'") == [("ok", "green")]
     assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
-
-
-def test_a_report_that_arrives_while_the_list_waits_is_none_of_the_future(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The request began before the report was committed and reads it: it shows the good result it found."""
-    operator = admin(watch)
-    source = UUID(add(operator)["id"])
-
-    def reported_meanwhile(connection: Any, user: UUID) -> None:
-        require_admin(connection, user)
-        now = watch.hub.clock.advance(1)
-        with watch.hub.pool.connection() as other, other.transaction():
-            assert store.put(other, source, store.Result(store.HOST, "ok", store.GREEN, {}, now), now)
-
-    monkeypatch.setattr(routes, "require_admin", reported_meanwhile)
-    found = items(operator)["host"]
-    assert (found["state"], found["colour"], found["measured_at"]) == ("ok", "green", format_time(watch.now()))
 
 
 def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(

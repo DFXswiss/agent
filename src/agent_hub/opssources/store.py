@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import secrets
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -33,7 +33,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.ops import SOURCES_JOB, told
+from agent_hub.jobs import wake
+from agent_hub.ops import SOURCES_JOB
 from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
@@ -227,14 +228,14 @@ def put(connection: Any, source: UUID, result: Result, now: datetime, *, interva
     return int(found.rowcount) == 1
 
 
-def expire(connection: Any, now: datetime) -> set[UUID]:
-    """Turn every result whose `stale_at` has passed grey, also the last ones of a retired source; whose they were."""
+def expire(connection: Any, now: datetime) -> int:
+    """Turn every result whose `stale_at` has passed grey, also the last ones of a retired source; how many."""
     found = connection.execute(
         "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = %(now)s"
-        " WHERE stale_at <= %(now)s AND state <> %(outdated)s RETURNING source_id",
+        " WHERE stale_at <= %(now)s AND state <> %(outdated)s",
         {"outdated": OUTDATED, "now": now},
     )
-    return {row[0] for row in found.fetchall()}
+    return int(found.rowcount)
 
 
 LISTED = (
@@ -252,34 +253,25 @@ LISTED = (
 retired source comes without its passed tests, so only the live ones, at most `MAX_LIVE`, add to the answer's size."""
 
 
-def _item(
-    row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime, *, interval: int | None
-) -> dict[str, Any]:
-    shown: dict[str, Any] = {}
-    if stale is not None and stale <= now:
-        shown = {"state": OUTDATED, "colour": GREY}
-    elif stale is not None and stale - stale_after(row["kind"], interval) > now:  # it counts from the future (`put`)
-        shown = {"colour": GREY}
+def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime) -> dict[str, Any]:
+    ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
     return {
         **row,
-        **shown,
+        **ended,
         "measured_at": None if measured is None else format_time(measured),
         "stale_at": None if stale is None else format_time(stale),
         "changed_at": format_time(changed),
     }
 
 
-def listed(connection: Any, clock: Callable[[], datetime]) -> dict[str, Any]:
+def listed(connection: Any, now: datetime) -> dict[str, Any]:
     """`{sources, truncated}`: the sources, live ones first, each with its stored results in the order of `EXPECTED`;
-    never a token or its digest. A result whose `stale_at` has passed is answered `OUTDATED` and grey, also while its
-    row waits for `expire`; its `changed_at` stays the stored one. One that counts from the future, as after the hub's
-    clock was set back, is grey as well: it says nothing about now. The time is taken from `clock` once the rows are
-    read, so a result that arrived while the read waited is none of the future."""
+    never a token or its digest. A result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also
+    while its row waits for `expire`; its `changed_at` stays the stored one."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
-    now = clock()
     sources = []
     for source, kind, name, origin, log_store, interval, created, retired, results, *times_of in rows[:MAX_LISTED]:
-        items = [_item(row, now, *times, interval=interval) for row, *times in zip(results, *times_of, strict=True)]
+        items = [_item(row, now, *times) for row, *times in zip(results, *times_of, strict=True)]
         sources.append(
             {
                 "id": str(source),
@@ -305,13 +297,13 @@ def readers(connection: Any) -> list[UUID]:
     return [row[0] for row in rows]
 
 
-def announce(users: Iterable[UUID] | None, *sources: UUID) -> None:
+def announce(users: Iterable[UUID] | None) -> None:
     """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
     that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows
-    from the same rows, so its job is woken with them for the changed `sources` (ADR-4753), also without anybody to
-    tell: what its timed pass finds first counts as a lost wake (`agent_hub.ops.watch`)."""
+    from the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass
+    finds first counts as a lost wake (`agent_hub.ops.watch`)."""
     if users is None:
         return
     for user in users:
         publish(Audience("user", user), FRAME, {})
-    told.tell(SOURCES_JOB, *sources)
+    wake(SOURCES_JOB)

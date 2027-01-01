@@ -455,12 +455,14 @@ RULE = re.compile(r"[a-z][a-z0-9-]{0,127}")
 def _operations_found(account: Account, order: str, text: str) -> dict[str, Any]:
     """The search of the hub (`POST /v1/platform/operations/search`): among all its items, so also one beyond those it
     lists, with the text in the body. This command prints the codes of the kinds, the states and the alert rules, so a
-    text that is such a code finds the items of that code too."""
+    text that is such a code finds the items of that code too. The hub has a word of its own for the `ok` of the alert
+    rules, for the page calls it something else (`agent_hub.ops.store.QUIET`); here it is an `ok` like the others."""
     if not text.strip() or len(text) > SEARCH_MAX or not text.isprintable():
         raise PlatformError("invalid_argument")
     codes = [text] if CODE.fullmatch(text) else []
     rules = [text] if RULE.fullmatch(text) else []
-    body = {"q": text, "order": order, "kinds": codes, "states": codes, "rules": rules}
+    states = [*codes, "quiet"] if text == "ok" else codes
+    body = {"q": text, "order": order, "kinds": codes, "states": states, "rules": rules}
     return account.call("POST", "/v1/platform/operations/search", body)
 
 

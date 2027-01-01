@@ -2,10 +2,10 @@
 
 `ops.probe` (every `INTERVAL_SECONDS`): reads the public health routes of every live environment
 (`agent_hub.opssources.probe`), stores the results, turns every result whose `stale_at` has passed grey
-(`store.expire`) and tells the open pages of the platform admins after the commit whenever it stored or turned one,
-also a result that says the same as before (`store.announce`). No connection and no transaction is held while the
-environments are read, so one that does not answer holds up nothing but this pass. Without a registered environment
-the pass reads nothing outside the hub.
+(`store.expire`) and tells the open pages of the platform admins after the commit whenever it stored or
+turned one, also a result that says the same as before (`store.announce`). No connection and no transaction is held
+while the environments are read, so one that does not answer holds up nothing but this pass. Without a registered
+environment the pass reads nothing outside the hub.
 
 **One source never ends the pass of the others.** A read that fails with an unexpected error and results that cannot
 be stored are logged with the ID of the source and the kind of the error alone; its stored results stay and turn grey
@@ -44,12 +44,12 @@ def run(context: Any) -> bool:
     with transaction(context.pool) as connection:
         found = store.environments(connection)
     results = asyncio.run(probe.probe([str(source.origin) for source in found], context.clock)) if found else []
-    changed = {source.id for source, measured in zip(found, results, strict=True) if _stored(context, source, measured)}
+    stored = sum(_stored(context, source, measured) for source, measured in zip(found, results, strict=True))
     with transaction(context.pool) as connection:
-        changed |= store.expire(connection, context.clock())
-        users = store.readers(connection) if changed else None
-    store.announce(users, *changed)
-    return bool(changed)
+        stored += store.expire(connection, context.clock())
+        users = store.readers(connection) if stored else None
+    store.announce(users)
+    return stored > 0
 
 
 JOBS = (Job("ops.probe", INTERVAL_SECONDS, run),)

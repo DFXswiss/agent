@@ -187,6 +187,41 @@ def test_a_parked_job_is_named_so_and_never_overdue(ops: Ops, published: MemoryP
     assert _reasons(ops) == [machine.PARKED, "undelivered"]
 
 
+def test_a_job_a_running_turn_does_not_take_names_that_turn(ops: Ops) -> None:
+    """Red on the old state: a review job beside a turn that hangs was `undelivered` after 15 minutes, and nothing said
+    why it waits until the turn counted as hung after two hours."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    assert _order(ops, task).kind == machine.REVIEW_1
+    _ended(ops, session, "working", now + MINUTE)
+    for minutes, held in ((10, None), (17, machine.SESSION_BUSY), (60, machine.SESSION_BUSY)):
+        _online(ops, now + timedelta(minutes=minutes))
+        _sweep(ops, now + timedelta(minutes=minutes))
+        order = _order(ops, task)
+        assert (order.delivered_at, order.held) == (None, held), minutes
+    assert [reason for reason in _reasons(ops) if reason in machine.TAKE_HOLDS] == [machine.SESSION_BUSY]
+    _ended(ops, session, "idle", now + timedelta(minutes=61))
+    _online(ops, now + timedelta(minutes=62))
+    _sweep(ops, now + timedelta(minutes=62))
+    assert _order(ops, task).held is None
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+
+
+def test_a_turn_is_named_only_while_the_hub_leads(ops: Ops) -> None:
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _ended(ops, session, "working", now + MINUTE)
+    lead(ops.desk, enabled=False)
+    _sweep(ops, now + timedelta(minutes=17))
+    assert _order(ops, task).held is None
+
+
 def _reviewing(ops: Ops) -> tuple[str, str, datetime]:
     """A task whose session got the job of Review 1 at the returned time, with its turn over."""
     task, session = _on(ops)
@@ -376,10 +411,11 @@ SESSIONS, OF_TASK = 20_000, 400
 def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The three reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
-    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`) and the reviews to end
-    (`given._FINISHED`). The measured task has `OPERATIONS` ended operations, `OF_TASK` review subagents and as many
-    links; beside it lie `SESSIONS` sessions, `RED` operations and `LINKS` links of other tasks."""
+    """The four reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
+    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`), the reviews to end
+    (`given._FINISHED`) and when a session first worked (`store._FIRST_WORKED`). The measured task has `OPERATIONS`
+    ended operations, `OF_TASK` review subagents and as many links; beside it lie `SESSIONS` sessions, `RED` operations
+    and `LINKS` links of other tasks."""
     task, session, now = _in_a_turn(ops, conflict=True)
     later = now + HUNG
     owner.execute(
@@ -421,11 +457,18 @@ def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
         with transaction(pool) as connection:
             assert len(given.finished(connection, task_id, later)) == given.LIMIT
 
+    ops.desk.execute("UPDATE hub.session SET first_working_at = %s WHERE id = %s", now, session)
+
+    def worked() -> None:
+        with transaction(pool) as connection:
+            assert store.first_worked(connection, UUID(session)) == now
+
     _timed(
         (
             ("hung (_NO_SIGN)", hangs, lambda: None),
             ("_REFUSED", refused, lambda: None),
             ("given.finished (_FINISHED)", finished, lambda: None),
+            ("first_worked (_FIRST_WORKED)", worked, lambda: None),
         )
     )
 

@@ -17,8 +17,10 @@ Amended on 2026-12-31 ([#4689](https://github.com/DFXswiss/agent/pull/4689)): th
 Amended on 2026-12-31 ([#4740](https://github.com/DFXswiss/agent/pull/4740)): half of the measuring VMs an organization may have are placed also while CI checks and test runs wait, so what waits never stops a run (point 12).
 Amended on 2026-12-31 ([#4811](https://github.com/DFXswiss/agent/pull/4811)): a device something waits for gets such a VM only when no measuring VM is there and none ended there within 60 seconds, so two of them never hold it in turns (point 12).
 Amended on 2026-12-31 ([#4804](https://github.com/DFXswiss/agent/pull/4804)): a run with a list the hub refused ends at once with a reason of its own (point 1).
+Amended on 2026-12-31 ([#4819](https://github.com/DFXswiss/agent/pull/4819)): a row an unreadable line of develop holds back, or that left the list there, is named as not finished with this reason; below an unknown header nothing is entered, a CRLF is an ordinary line end, and only another run makes a row newer on develop (points 7 and 8).
 Amended on 2026-12-31 ([#4851](https://github.com/DFXswiss/agent/pull/4851)): the hub also starts a run of the rows that would soon be too old, so no row turns develop red only because time passed ("The renewal between the nights").
 Amended on 2027-01-01 ([#5052](https://github.com/DFXswiss/agent/pull/5052)): the VMs of a renewal whose row is soon too old go before waiting test runs, on one device per repository at a time, and a row whose VM no device takes is named (points 3 and 12, "The renewal between the nights").
+Amended on 2027-01-01 ([#4984](https://github.com/DFXswiss/agent/pull/4984)): a repository can name a command that says after a red test run whether the VM itself still works, and a failure of the VM is no red result (point 6).
 Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): the transaction that writes a standstill also sends its frames, every event counts by its own time, the named reason is that of the run itself, and an error while the hub writes one is shown at the run (point 20).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
@@ -39,7 +41,7 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
 1. A run belongs to one core repository and one commit: the head of develop at the start, as the hub last read it together with its two lists.
    The hub plans the run right after the start from the lists of exactly this commit: a run whose lists the hub does not hold within 15 minutes, or whose lists changed on develop before the plan, fails and says so.
    A run with a list the hub refused, because it does not know its form or the list is too long, fails at once with the reason `lists_refused` (amendment of 2026-12-31, [#4804](https://github.com/DFXswiss/agent/pull/4804)).
-   The hub does not read that file again until a push changes it or a release of the hub reads other columns, so waiting changes nothing.
+   The hub does not read that file again until a push changes it or a release of the hub reads by other rules ([ADR-2784](2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md) point 7), so waiting changes nothing.
    The night still waits until 04:45 for a push that repairs the file (point 2), and a night without a run keeps `lists_not_read` for it.
    At most one run per repository is under way; a second start joins it.
 2. The hub's clock starts one run per repository and night, from 02:00 in Europe/Zurich (`agent_hub.measuring.night`), a person any number after each other.
@@ -62,10 +64,16 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
 4. The repository's own scripts run, measure and enter.
    The hub keeps the line a script printed for a row and gives it back to the script that enters it; it knows no format of a repository beyond that.
 5. The device reports the finished rows of a VM when it ends, also when it was lost; the hub keeps them at once, so a restart of the hub loses none.
-6. A red test run and an endpoint over 100 ms are results and are never repeated.
+6. A red test run and an endpoint over its maximum are results and are never repeated.
    A VM the platform lost gave no result for its open rows: its job is placed once more for them, and after a second loss they stay as they were and are named as not finished.
    A VM a device refused before it existed ran nothing, so it costs no repetition.
+   A test run can also end red because its VM failed, not the repository (amendment of 2027-01-01, [#4984](https://github.com/DFXswiss/agent/pull/4984)).
+   So `.agent/measuring.json` may name a command `ready`, which the VM runs once after a red test run, for at most 30 seconds.
+   When it fails or takes longer, the row gets no result and the VM counts as lost with the reason `setup_failed`, so the rule above for a lost VM holds, with no count of its own.
+   When it passes, or the repository names none, the red result stands; a green test run and an endpoint are never asked.
+   So a `ready` that always fails, or a test run that breaks its own VM every time, never gives a red row: the row stays as it was and is named as not finished.
 7. A run with at least one result opens a pull request; a run without any, or whose rows are all newer on develop by then or stay out (point 8), fails and opens none.
+   The latter has one reason for all of these causes, `nothing_changed`, and the page's sentence for it names each of them.
    It is ready for the person who merges it from the start, and its text comes from a template that names rows and values of the two lists alone.
    A repository has one branch for it, `measuring/results`, and at most one open pull request.
    While one is open, the next run writes a new commit to it that merges develop, never by force, and it then holds the newest result per row of its last five runs, beside which the renewals between the nights do not count.
@@ -74,15 +82,24 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
    The VM that enters the results reports each line it changed, as it was and as it is, and the hub carries those lines into the lists of the newest head of develop.
    A line that is not the assigned row with the result its VM reported stays out, and the row is named as not finished; the one exception is a value of production a row takes back (point 18).
    So does a line that sets or extends an ignore, or whose good result did not end one.
-   So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two as they are written, with their quotes, and judges no result by them.
+   So does a line that changes, adds or drops the maximum of its row or the reason of it (`max_ms`, `max_reason`), which a person sets; the hub compares the two as they are written, with their quotes, and judges a response time by the maximum.
    Below a header with the maxima, a row that gets its first line in the file has a maximum of at most 500 ms there, the default of the owner's rule of 2026-12-30, and no reason: a person writes the reason a higher one needs, and the pull request of a run does not run the check of the lists that asks for it (point 17).
    Such a first line without a maximum stays out, because the repositories' checks of the lists are red for it; below a header without the maxima none is needed.
    A line of develop the hub cannot read counts as the line of every row whose name stands in it, so no row gets a second line.
+   A row without a readable line there stays out, is named as not finished with the reason that the line needs repair, and is not counted as entered: nobody renewed it, so it is not named as newer on develop.
+   Below a header that is none the hub knows for the list, by its columns and their order, nothing can be compared: no line is entered, and every row of the run there is named in the same way, none as newer on develop or as gone.
+   A row that left the list on develop while the run went on does not come back; it is named as not finished with this reason, not as newer on develop.
+   The end of a line, LF or CRLF, is no part of it and makes neither a line nor a header unreadable; a list keeps the line ends it has.
    A line that says more, or has more columns than the header on develop, stays out, and its row is named as not finished and not counted as entered.
    A line is exactly one readable record without a line break or another control character; the hub keeps no other one.
    The ignore a row had is the one of develop's list with its entries, because an entry may set one or take it back beside the line of the file ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
    An ignore somebody sets or extends while the run measures takes no result away: the line comes with the ignore it had and lengthens none.
    A line somebody renewed on develop meanwhile stays, so the commit never takes a newer result back.
+   A row counts as renewed there only when a column of the run differs from the line as it was: `duration_ms` and `measured_at` of a response time, `last_run`, `duration_seconds`, `cpu_cores` and `result` of a test run.
+   When anything else of the line changed on develop, such as new columns of the list, the new values of the run enter develop's line, which keeps its name, its maximum with the reason and its number of columns.
+   A good result ends the ignore of that line; with any other one a list without entries keeps the ignore of develop's line, and a list with them takes that of the new line, because an entry may have taken back what develop's line still says.
+   The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
+   Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
    No other environment gets a real credential for it: there a run ends with its results and the reason `github_not_configured`, at once, and only tests write against the stand-in for GitHub.
@@ -208,20 +225,24 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
+    Whoever got that notice gets one more when the standstill is over, because the run moved again or ended, so nobody has to watch the page; it comes from the transaction that ends the standstill (amendment of 2027-01-01, [#5183](https://github.com/DFXswiss/agent/pull/5183)).
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
     The job leaves a movement younger than 15 seconds to that look, which may still be about to run.
     Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
+    An event that commits while the job writes a begin finds no standstill to end, so the job judges the organization once more right after that commit.
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     The transaction that writes them sends this frame and that of the notice by `NOTIFY` (`agent_hub.stream.bus.tell`), also the one that ends a run that stands still.
     PostgreSQL delivers them with the commit to every hub process that listens, and a process that listens again after a gap has all its pages read anew; so nothing is left to send after the commit, also when the process stops there, and nothing has to be tried again.
+    The unread count of the notice is read anew by each hub process that delivers it, after the commit: the transaction itself sees neither a notice nor a marking that commits beside it.
     A change that cannot be told is not written: the next look does both again, and the error is at the run.
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
+    It is written before the page is told and without the notice, so it stands there also when the frames themselves fail; the first write that works tells the page then.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 

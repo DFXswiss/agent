@@ -61,7 +61,10 @@ class SourceRequest(BaseModel):
     interval_seconds: Annotated[int, Field(ge=store.MIN_INTERVAL, le=store.DAY)] | None = None
 
     def registered(self) -> tuple[bool | None, int | None]:
-        """`(log_store, interval_seconds)` as the row holds them: each set exactly for its kind."""
+        """`(log_store, interval_seconds)` as the row holds them: each set exactly for its kind. A field is left out or
+        has a value: the schema refuses a null."""
+        if any(getattr(self, field) is None for field in self.model_fields_set):
+            raise HubError("request_invalid")
         if self.kind == store.HUB_ENV:  # it has an address and maybe a log store
             if self.origin is None or self.interval_seconds is not None:
                 raise HubError("request_invalid")
@@ -128,17 +131,17 @@ async def post_source(body: SourceRequest, context: Context, principal: CurrentP
         return source, token, store.readers(connection)
 
     source, token, users = await _in_transaction(context, work)
-    store.announce(users, source)
+    store.announce(users)
     return {"id": str(source), "kind": body.kind, "name": body.name, "origin": body.origin, "token": token}
 
 
 @router.get(PATH, auth="browser", right="platform:admin", read_resource="platform.ops_sources")
 async def get_sources(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    user = _user(principal)
+    user, now = _user(principal), context.clock()
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        return store.listed(connection, context.clock)
+        return store.listed(connection, now)
 
     return await _in_transaction(context, work)
 
@@ -159,7 +162,7 @@ async def retire_source(id: str, body: EmptyRequest, context: Context, principal
         _audited(connection, now, user, "ops_source.retire", source=source, kind=ended)
         return store.readers(connection)
 
-    store.announce(await _in_transaction(context, work), source)
+    store.announce(await _in_transaction(context, work))
     return {"id": id, "retired": True}
 
 
@@ -182,7 +185,7 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
     if token is None:
         raise _refused()
 
-    def work(connection: Any) -> tuple[str, UUID, list[UUID] | None]:
+    def work(connection: Any) -> tuple[str, list[UUID] | None]:
         source = store.by_token(connection, token)
         if source is None:
             raise _refused()
@@ -197,9 +200,9 @@ async def post_report(request: Request, context: Context) -> dict[str, Any]:
         if not in_time(result, now):
             raise HubError("request_invalid")
         if not store.put(connection, source.id, result, now, interval_seconds=source.interval_seconds):
-            return "superseded", source.id, None
-        return "stored", source.id, store.readers(connection)
+            return "superseded", None
+        return "stored", store.readers(connection)
 
-    status, changed, users = await _in_transaction(context, work)
-    store.announce(users, changed)
+    status, users = await _in_transaction(context, work)
+    store.announce(users)
     return {"status": status}

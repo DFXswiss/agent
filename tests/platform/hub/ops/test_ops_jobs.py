@@ -10,13 +10,10 @@ closes or opens a device wakes the collection as well is tested with the release
 from __future__ import annotations
 
 import json
-import logging
-from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
-from threading import Thread, current_thread
 from typing import Any
 from uuid import UUID
 
@@ -32,15 +29,15 @@ from agent_hub.health import jobs as health_jobs
 from agent_hub.health import signals as health_signals
 from agent_hub.health.backup import BackupState
 from agent_hub.health.subscriptions import SubscriptionState, Waiting
+from agent_hub.jobs import wake
 from agent_hub.jobs import wakes as wakes_of
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
-from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, sources, store
+from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import alerts as alert_lines
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
-from agent_hub.ops.told import tell
-from agent_hub.ops.watch import FOUND, LOST, SETTLES
+from agent_hub.ops.watch import LOST
 from agent_hub.outbox.handlers_metrics import REACHABLE
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.storage import textfile
@@ -69,7 +66,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, float]]:
         found.append((name, after))
         return True
 
-    for place in ("ops.told", "ops.jobs", "health.signals", "alerts.jobs"):
+    places = ("device.routes", "health.jobs", "health.signals", "ops.jobs", "ops.signals", "platform.routes")
+    for place in (*places, "opssources.store", "alerts.jobs"):
         monkeypatch.setattr(f"agent_hub.{place}.wake", record)
     return found
 
@@ -292,28 +290,6 @@ def test_a_slow_read_of_the_backup_holds_as_long_as_the_health_route_serves_it(
         assert (states.served(tmp_path, now).state.status, colours(hub)["backup"]) == (status, colour), after
 
 
-def test_what_is_stored_during_a_pass_is_none_of_the_future(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A report and an evaluation are committed after the pass got its turn and before it reads them: both are good."""
-    context = context_of(watch.hub)
-    tests = add(admin(watch), "live-a", "live_tests")
-
-    def during(module: Any, store_now: Callable[[], object]) -> None:
-        reads = module.items
-
-        def items(*args: Any) -> Any:
-            watch.hub.clock.advance(1)
-            store_now()
-            return reads(*args)
-
-        monkeypatch.setattr(module, "items", items)
-
-    during(sources, lambda: send(watch, tests["token"], live(watch)))
-    during(alert_lines, lambda: judged(watch))
-    jobs.store_sources(context)
-    jobs.store_alerts(context)
-    assert colours(watch.hub) == {f"live_tests:{tests['id']}": GREEN, "alerts": GREEN}
-
-
 def test_a_slow_query_of_the_log_store_stores_and_audits_nothing_old(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -336,28 +312,11 @@ def test_a_slow_query_of_the_log_store_stores_and_audits_nothing_old(
 # --- what only the timed pass found -----------------------------------------------------------------------------------
 
 
-def lost(caplog: pytest.LogCaptureFixture, line: str = LOST) -> list[str]:
+def lost(caplog: pytest.LogCaptureFixture) -> list[str]:
     """The items whose change no event told, as logged since the last call."""
-    found = [str(record.args[1]) for record in caplog.records if record.msg == line and isinstance(record.args, tuple)]
+    found = [str(record.args[1]) for record in caplog.records if record.msg == LOST and isinstance(record.args, tuple)]
     caplog.clear()
     return found
-
-
-def after_a_while(watch: Watch, run: Callable[[Any], int], context: Any) -> None:
-    """One pass once the event of everything found before it would have come."""
-    watch.hub.clock.advance(SETTLES)
-    run(context)
-
-
-def lost_after(watch: Watch, caplog: pytest.LogCaptureFixture, passes: int) -> list[str]:
-    """What is logged as lost after so many passes of the collection, each after a while."""
-    for _ in range(passes):
-        after_a_while(watch, jobs.collect_items, context_of(watch.hub))
-    return lost(caplog)
-
-
-def rename(watch: Watch, name: str) -> None:
-    watch.desk.execute("UPDATE hub.device SET name_hint = %s WHERE id = %s", name, watch.own.id)
 
 
 def test_a_change_no_event_told_is_logged_as_a_defect(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
@@ -365,207 +324,49 @@ def test_a_change_no_event_told_is_logged_as_a_defect(watch: Watch, caplog: pyte
     context, key = context_of(watch.hub), f"device:{watch.own.id}"
     jobs.collect_items(context)
     jobs.collect_items(context)
-    after_a_while(watch, jobs.collect_items, context)
+    jobs.collect_items(context)
     assert lost(caplog) == []  # nothing changed
     watch.desk.offline(watch.own)
     jobs.collect_items(context)
     assert colours(watch.hub)[key] == RED
-    jobs.collect_items(context)
     assert lost(caplog) == []  # its event could still be on the way
-    after_a_while(watch, jobs.collect_items, context)
+    jobs.collect_items(context)
     assert lost(caplog) == [key]
-    after_a_while(watch, jobs.collect_items, context)
+    jobs.collect_items(context)
     assert lost(caplog) == []  # once
-    rename(watch, "device-new")
-    tell(COLLECT_JOB)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-new' WHERE id = %s", watch.own.id)
+    wake(COLLECT_JOB)
     jobs.collect_items(context)
-    after_a_while(watch, jobs.collect_items, context)
+    jobs.collect_items(context)
     assert lost(caplog) == []
-    for name, names in (("device-newer", [watch.own.id]), ("device-newest", [])):
-        rename(watch, name)
+    watch.desk.execute("UPDATE hub.device SET name_hint = 'device-newer' WHERE id = %s", watch.own.id)
+    jobs.collect_items(context)
+    wake(COLLECT_JOB)  # the event of the change the pass was quicker than
+    jobs.collect_items(context)
+    jobs.collect_items(context)
+    assert lost(caplog) == []
+
+
+def test_a_state_that_comes_back_after_nothing_was_known_is_no_silent_one(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A good backup ends, a pass shows that nothing is known, and the same good state is read again without its event:
+    the timed pass turns the page green and logs the lost one."""
+    states, last = backup.StateStore(), hub.clock() - timedelta(hours=1)
+    monkeypatch.setattr(backup, "STATES", states)
+    context = context_of(hub, backup_status_dir=tmp_path)
+    for seconds, good, colour in ((0, True, GREEN), (0, False, GREEN), (backup.CACHE_SECONDS, False, GREY)):
+        hub.clock.advance(seconds)
+        if good:
+            states.put(tmp_path, (hub.clock(), BackupState("ok", (), last, None, None)))
         jobs.collect_items(context)
-        tell(COLLECT_JOB, *names)  # the event of the change the pass was quicker than, or one that names nothing
-        jobs.collect_items(context)
-        after_a_while(watch, jobs.collect_items, context)
-        assert lost(caplog) == [], name
-
-
-@pytest.mark.parametrize(
-    ("events", "is_lost"),
-    [((SETTLES - 0.001,), False), ((SETTLES + 0.001,), True), ((SETTLES - 2, SETTLES + 3), False)],
-    ids=["in-time", "too-late", "both"],
-)
-def test_the_time_of_an_event_decides_and_not_that_of_the_next_pass(
-    watch: Watch, caplog: pytest.LogCaptureFixture, events: tuple[float, ...], is_lost: bool
-) -> None:
-    """The next pass is held up for long: an event that came in time still counts, a late one does not."""
-    context, key = context_of(watch.hub), f"device:{watch.own.id}"
-    assert lost_after(watch, caplog, 2) == []
-    rename(watch, "device-new")
-    jobs.collect_items(context)
-    found = watch.now()
-    for seconds in events:
-        watch.hub.clock.advance(seconds - (watch.now() - found).total_seconds())
-        tell(COLLECT_JOB, watch.own.id)
-    watch.hub.clock.advance(4 * SETTLES)
-    jobs.collect_items(context)
-    assert lost(caplog) == ([key] if is_lost else [])
-
-
-def test_a_pass_between_an_event_and_its_wake_knows_the_whole_event(
-    watch: Watch, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A pass begins once the event is noted and before its wake: it is an event of the named device alone, and nothing
-    of it is left for the passes after it."""
-    caplog.set_level(logging.INFO, logger="agent_hub.ops")
-    context, key = context_of(watch.hub), f"device:{watch.own.id}"
-    assert lost_after(watch, caplog, 2) == []
-    rename(watch, "device-new")
-    jobs.collect_items(context)
-    assert lost(caplog, FOUND) == [key]
-    monkeypatch.setattr("agent_hub.ops.told.wake", lambda _job: jobs.collect_items(context))
-    tell(COLLECT_JOB, watch.shared.id)
-    rename(watch, "device-newer")
-    jobs.collect_items(context)
-    assert lost(caplog, FOUND) == [key]
-    assert lost_after(watch, caplog, 1) == [key]
-
-
-def test_the_event_of_another_item_hides_no_lost_one(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
-    """The timed pass repairs one device; then another one reports. The first change is logged when it is found, so a
-    restart loses no trace of it, and as a defect though the job was woken meanwhile."""
-    caplog.set_level(logging.INFO, logger="agent_hub.ops")
-    context, key = context_of(watch.hub), f"device:{watch.own.id}"
-    signals.configure({name: list(found) for name, found in ops_signals.SUBSCRIBERS.items()})
-    jobs.collect_items(context)
-    after_a_while(watch, jobs.collect_items, context)
-    caplog.clear()
-    rename(watch, "device-new")
-    jobs.collect_items(context)
-    assert lost(caplog, FOUND) == [key]
-    signals.emit("device.capacity", device_id=UUID(watch.shared.id))
-    jobs.collect_items(context)
+        assert colours(hub)["backup"] == colour
     assert lost(caplog) == []
-    watch.hub.clock.advance(SETTLES)
-    signals.emit("device.capacity", device_id=UUID(watch.shared.id))
+    states.put(tmp_path, (hub.clock.advance(1), BackupState("ok", (), last, None, None)))
     jobs.collect_items(context)
-    assert lost(caplog) == [key]
-
-
-def test_a_pass_an_event_of_another_item_woke_judges_the_rest(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
-    """Only the item the event named is told; what the same pass finds of another one is as lost as in a timed pass. The
-    events of a pass that failed count for the next one."""
-    context, key = context_of(watch.hub), f"device:{watch.own.id}"
-    assert lost_after(watch, caplog, 2) == []
-    for name, named, found in (("device-b", watch.shared.id, [key]), ("device-c", watch.own.id, [])):
-        rename(watch, name)
-        tell(COLLECT_JOB, named)
-        jobs.WATCHES[COLLECT_JOB].begin()  # a pass that fails after it began
-        jobs.collect_items(context)
-        assert lost_after(watch, caplog, 1) == found, name
-
-
-def test_an_event_right_at_the_bound_is_never_taken_for_a_lost_one(
-    watch: Watch, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The event comes just in time while a pass takes the events: the pass either has it or takes its time before it,
-    so it never judges a moment whose events it does not know."""
-    context = context_of(watch.hub)
-    assert lost_after(watch, caplog, 2) == []
-    rename(watch, "device-new")
+    assert colours(hub)["backup"] == GREEN
     jobs.collect_items(context)
-    found = watch.now().timestamp()
-    monkeypatch.setattr("agent_hub.ops.told.wake", lambda _job: None)
-    telling = Thread(target=tell, args=(COLLECT_JOB, watch.own.id))
-
-    def clock() -> float:
-        if current_thread() is telling:
-            return found + SETTLES - 0.005
-        telling.start()  # the pass has the events and asks for the time: where these are two steps, one more comes now
-        telling.join(0.2)
-        return found + SETTLES + (-0.01 if telling.is_alive() else 0.01)
-
-    monkeypatch.setattr("agent_hub.ops.told.clock", clock)
-    jobs.WATCHES[COLLECT_JOB].begin()
-    telling.join(20)
-    monkeypatch.setattr("agent_hub.ops.told.clock", lambda: found + SETTLES + 1)
-    jobs.WATCHES[COLLECT_JOB].begin()
-    assert lost(caplog) == []
-
-
-def test_a_retired_source_no_event_told_is_lost_also_when_it_was_outdated(
-    watch: Watch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """That its result ended is the clock's doing; that it left is not."""
-    context = context_of(watch.hub)
-    source = add(admin(watch), "live-a", "live_tests")
-    assert send(watch, source["token"], live(watch)).status_code == 200
-    jobs.store_sources(context)
-    watch.hub.clock.advance(30 * 3600)
-    jobs.store_sources(context)
-    after_a_while(watch, jobs.store_sources, context)
-    assert [line["state"] for line in read(watch.hub)["items"]] == ["outdated"]
-    assert lost(caplog) == []
-    watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s", watch.now())
-    jobs.store_sources(context)
-    after_a_while(watch, jobs.store_sources, context)
-    assert read(watch.hub)["items"] == []
-    assert lost(caplog) == [f"live_tests:{source['id']}"]
-
-
-def test_the_next_result_that_decides_a_source_is_no_lost_event(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
-    """A red result ends and the yellow one beside it decides the line: the clock did that, not a report."""
-    context = context_of(watch.hub)
-    env = add(admin(watch))
-    for body in (host(watch, cpu=0.99), log_access(watch, ok=False)):
-        assert send(watch, env["token"], body).status_code == 200
-    watch.desk.execute("UPDATE hub.ops_report SET colour = 'yellow', state = 'high' WHERE kind = 'log_access'")
-    assert lines_of(watch, context, caplog) == ({"hub-env-a": RED}, [])
-    watch.hub.clock.advance(3 * 60)
-    assert lines_of(watch, context, caplog) == ({"hub-env-a": YELLOW}, [])
-
-
-@pytest.mark.parametrize(
-    ("ends", "report", "colour", "is_lost"),
-    [(True, False, YELLOW, False), (False, True, RED, True), (True, True, RED, True)],
-    ids=["the-end-alone", "the-report-alone", "both"],
-)
-def test_an_end_hides_no_lost_report(
-    watch: Watch, caplog: pytest.LogCaptureFixture, *, ends: bool, report: bool, colour: str, is_lost: bool
-) -> None:
-    """A red result decides a source beside a yellow one. It ends, which the clock alone did; the yellow one becomes red
-    and its event is lost; or both between two passes, when the line looks like the next result alone."""
-    context = context_of(watch.hub)
-    env = add(admin(watch))
-    for body in (host(watch, cpu=0.99), log_access(watch, ok=False)):
-        assert send(watch, env["token"], body).status_code == 200
-    watch.desk.execute("UPDATE hub.ops_report SET colour = 'yellow', state = 'high' WHERE kind = 'log_access'")
-    assert lines_of(watch, context, caplog) == ({"hub-env-a": RED}, [])
-    watch.hub.clock.advance(3 * 60 if ends else 1)
-    if report:
-        watch.desk.execute("UPDATE hub.ops_report SET colour = 'red', state = 'failed' WHERE kind = 'log_access'")
-        if not ends:
-            watch.desk.execute("UPDATE hub.ops_report SET colour = 'green', state = 'ok' WHERE kind = 'host'")
-    assert lines_of(watch, context, caplog) == ({"hub-env-a": colour}, [f"hub_env:{env['id']}"] if is_lost else [])
-
-
-def test_the_end_of_a_result_is_an_event_of_its_source_alone(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
-    context, operator = context_of(watch.hub), admin(watch)
-    ending, other = (add(operator, name, "live_tests") for name in ("live-a", "live-b"))
-    assert send(watch, ending["token"], live(watch)).status_code == 200
-    assert lines_of(watch, context, caplog) == ({"live-a": GREEN, "live-b": GREY}, [])
-    watch.hub.clock.advance(26 * 3600)
-    watch.desk.execute("UPDATE hub.ops_source SET name = 'live-c' WHERE id = %s", other["id"])
-    jobs.store_sources(context)
-    assert probe_pass(watch)  # it ends the result of the first one
-    assert lines_of(watch, context, caplog) == ({"live-a": GREY, "live-c": GREY}, [f"live_tests:{other['id']}"])
-
-
-def lines_of(watch: Watch, context: Any, caplog: pytest.LogCaptureFixture) -> tuple[dict[str, str], list[str]]:
-    """The colour of each line after two passes of the sources a while apart, and what they logged as lost."""
-    jobs.store_sources(context)
-    after_a_while(watch, jobs.store_sources, context)
-    return {found["name"]: found["colour"] for found in read(watch.hub)["items"]}, lost(caplog)
+    assert lost(caplog) == ["backup"]
 
 
 def test_time_and_samples_are_no_lost_event(
@@ -580,7 +381,7 @@ def test_time_and_samples_are_no_lost_event(
     assert send(watch, tests["token"], live(watch)).status_code == 200
     judged(watch)
     every = (jobs.collect_items, jobs.store_sources, jobs.store_alerts)
-    for seconds, percent in ((0, 100), (0, 100), (15, 950), (90, 950), (15, 400), (30 * 3600, 400), (9, 400), (9, 400)):
+    for seconds, percent in ((0, 100), (0, 100), (15, 950), (90, 950), (15, 400), (30 * 3600, 400), (1, 400), (1, 400)):
         watch.hub.clock.advance(seconds)
         watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
         used[0] = percent
@@ -591,45 +392,6 @@ def test_time_and_samples_are_no_lost_event(
         "outdated",
     ]
     assert lost(caplog) == []
-
-
-def test_late_heartbeats_within_one_connection_are_no_lost_event(
-    watch: Watch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """The clock calls the device offline before its connection ends, and a late heartbeat takes that back: neither has
-    an event. The end of a connection and a new one have, so each of them that no event told is still logged."""
-    key = f"device:{watch.own.id}"
-    assert lost_after(watch, caplog, 2) == []
-    watch.hub.clock.advance(watch.hub.config.device_online_seconds + 1)
-    assert lost_after(watch, caplog, 1) == []
-    assert colours(watch.hub)[key] == RED
-    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
-    assert lost_after(watch, caplog, 1) == []
-    assert colours(watch.hub)[key] != RED
-    assert lost_after(watch, caplog, 1) == []
-    watch.desk.offline(watch.own)
-    assert lost_after(watch, caplog, 2) == [key]
-    watch.desk.execute(
-        "UPDATE hub.device_presence SET disconnected_at = NULL, connected_at = %s, last_heartbeat_at = %s"
-        " WHERE device_id = %s",
-        *[watch.hub.clock.advance(1)] * 2,
-        watch.own.id,
-    )
-    assert lost_after(watch, caplog, 2) == [key]
-
-
-def test_a_lost_rename_shows_also_when_the_heartbeats_are_late(watch: Watch, caplog: pytest.LogCaptureFixture) -> None:
-    """The clock calls the device offline, and back, in the pass that finds its new name: the clock renamed nothing."""
-    key = f"device:{watch.own.id}"
-    assert lost_after(watch, caplog, 2) == []
-    watch.hub.clock.advance(watch.hub.config.device_online_seconds + 1)
-    rename(watch, "device-silent")
-    assert lost_after(watch, caplog, 2) == [key]
-    assert colours(watch.hub)[key] == RED
-    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
-    rename(watch, "device-back")
-    assert lost_after(watch, caplog, 2) == [key]
-    assert colours(watch.hub)[key] != RED
 
 
 def test_every_result_of_a_source_wakes_the_job_also_without_a_reader(
@@ -686,28 +448,6 @@ def test_every_live_source_has_one_line_from_its_stored_results(watch: Watch, ne
     assert operator.browser.post(f"{SOURCES_PATH}/{env['id']}/retire", json={}).status_code == 200
     assert jobs.store_sources(context) == 1
     assert set(lines(operator)) == {"live-a"}
-
-
-def test_one_result_of_the_future_keeps_a_source_from_green(watch: Watch, network: Network) -> None:
-    """The hub's clock was set back after one of the results: the others are good and older, but this one says nothing
-    about now, on the page of the sources as well."""
-    context, operator = context_of(watch.hub), admin(watch)
-    env = add(operator)
-    network(healthy)
-    assert probe_pass(watch)
-    for body in (host(watch), log_access(watch)):
-        assert send(watch, env["token"], body).status_code == 200
-    jobs.store_sources(context)
-    assert lines(operator)["hub-env-a"]["colour"] == GREEN
-    watch.desk.execute(
-        "UPDATE hub.ops_report SET measured_at = measured_at + interval '30 s', stale_at = stale_at + interval '30 s'"
-        " WHERE kind = 'host'"
-    )
-    jobs.store_sources(context)
-    found = lines(operator)["hub-env-a"]
-    assert (found["colour"], found["value"]) == (GREY, {"result": "host"})
-    [source] = operator.browser.get(SOURCES_PATH).json()["sources"]
-    assert {line["kind"] for line in source["items"] if line["colour"] != GREEN} == {"host"}
 
 
 def test_an_old_report_is_grey_and_said_once(
@@ -838,7 +578,7 @@ def test_an_evaluation_during_the_read_leaves_neither_the_alert_nor_the_line_out
 
     with watch.hub.pool.connection() as connection:
         found: Any = Between(connection)
-        assert [(line.kind, line.state) for line in alert_lines.items(found, watch.now)] == [("alerts", "ok")]
+        assert [(line.kind, line.state) for line in alert_lines.items(found, watch.now())] == [("alerts", "ok")]
     jobs.store_alerts(context_of(watch.hub))
     assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
 
@@ -926,10 +666,9 @@ def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -
     ("missing", "shown"),
     [
         ("evaluated_at = evaluated_at - interval '1 hour', stale_at = stale_at - interval '1 hour'", "unknown"),
-        ("evaluated_at = evaluated_at + interval '1 hour', stale_at = stale_at + interval '1 hour'", "unknown"),
         (None, "not_judged"),
     ],
-    ids=["ended", "of-the-future", "no-row"],
+    ids=["ended", "no-row"],
 )
 def test_one_measured_rule_without_a_current_row_is_no_all_clear(watch: Watch, missing: str | None, shown: str) -> None:
     """Every other rule was just judged and is in order: the one nobody looked at still keeps the line from green, and

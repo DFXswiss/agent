@@ -10,9 +10,9 @@ is judged here.
 - `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". Only the rules the hub
   measures (`Rule.measure`) decide it, each by its own row, and it is as old as the oldest of these rows: one rule
   evaluated again never makes the others look current. It is green `ok` only while the row of every measured rule
-  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows has ended or is dated in the
-  future, and while there is none. It is grey `not_judged` while they hold and a measured rule has no row yet or a
-  listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no history
+  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows has ended and while
+  there is none. It is grey `not_judged` while they hold and a measured rule has no row yet or a listed one
+  that is `no_data`, for whatever reason - its figures were too old, it has no series or no history
   yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many
   measured rules that are (`not_judged`, `rules`). A rule whose missing series means that all is well is stored as in
   order by the evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires and every
@@ -26,7 +26,6 @@ An alert whose evaluation has ended stays as the last known one, in grey."""
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 
@@ -73,7 +72,7 @@ def evaluation_item(
     """The line of the evaluation (module docstring); None while the alerts speak for themselves. The times are those of
     the oldest measured rule, `not_judged` is the number of measured rules the evaluation could not judge."""
     note = {"elsewhere": ELSEWHERE}
-    if evaluated_at is None or stale_at is None or not holds(evaluated_at, stale_at, now):
+    if evaluated_at is None or stale_at is None or not holds(stale_at, now):
         return Item(EVALUATION, EVALUATION, UNKNOWN, GREY, value=note, measured_at=evaluated_at)
     if not_judged:
         value = {"not_judged": not_judged, "rules": len(MEASURED), **note}
@@ -83,12 +82,10 @@ def evaluation_item(
     return Item(EVALUATION, EVALUATION, OK, GREEN, value=note, measured_at=evaluated_at, stale_at=stale_at)
 
 
-def items(connection: Connection, clock: Callable[[], datetime]) -> list[Item]:
+def items(connection: Connection, now: datetime) -> list[Item]:
     """The firing alerts and the line of the evaluation. A rule that left the catalogue is left out, as on the page of
-    the rules. The time is taken once the rows are read, so an evaluation that ended just before is none of the
-    future."""
+    the rules."""
     states = [row for row in connection.execute(STATES_SQL).fetchall() if row[0] in _BY_ID]
-    now = clock()
     rows = [(row[0], row[1], *row[4:]) for row in states if row[2] and row[3] == FIRING]
     series = [(_key(row[0], row[1]), row) for row in rows if row[2] != rules.MORE_SERIES]
     first: dict[str, str] = {}
@@ -101,15 +98,12 @@ def items(connection: Connection, clock: Callable[[], datetime]) -> list[Item]:
         value: dict[str, Any] = {"since": format_time(since), "labels": labels, "device_name": device}
         if key in more:
             value["more"] = True
-        colour = COLOURS[rule.severity] if holds(evaluated_at, stale_at, now) else GREY
+        colour = COLOURS[rule.severity] if holds(stale_at, now) else GREY
         found.append(
             Item(key, ALERT, FIRING, colour, name, rule.title, value, measured_at=evaluated_at, stale_at=stale_at)
         )
     own = [row for row in states if row[0] in MEASURED and not row[1]]  # the rules' own rows, which have no label
     judged = {row[0] for row in own} - {row[0] for row in states if row[2] and row[3] == NO_DATA}
     oldest, end = (min((row[n] for row in own), default=None) for n in (6, 7))
-    newest = max((row[6] for row in own), default=None)
-    if newest is not None and newest > now:
-        oldest = newest  # a rule evaluated in the future says nothing about now, however old the others are
     line = evaluation_item(oldest, end, len(MEASURED - judged), bool(rows), now)
     return found if line is None else [*found, line]

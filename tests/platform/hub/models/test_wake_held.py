@@ -17,6 +17,7 @@ import pytest
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.db.pool import transaction
 from agent_hub.models import limits
+from agent_hub.notices import model_wake as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.scheduler import settings
 from agent_hub.sessions import failover, model_wake
@@ -24,6 +25,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _further
 from tests.platform.hub.models.test_refused_login import LIMITED, _listed, _on_own
 
 RATE = "model_rate_limit"
@@ -99,6 +101,34 @@ def test_a_continuation_behind_a_limit_names_its_end_and_is_hinted_then(
     assert keys.device.id in [str(entry.audience.id) for entry in published.items() if entry.frame == NOTICE_HINT]
     assert [notice["session_id"] for notice in _listed(keys, fleet)] == [session]
     assert _record(keys, session)[0] == WAITS
+
+
+def _handed(keys: Keys, room: int) -> list[str]:
+    """The sessions whose continuation the device gets into an answer with that much room."""
+    with transaction(keys.hub.pool) as connection:
+        found = notices.listed(connection, UUID(keys.device.id), room, keys.hub.clock())
+    return [item["session_id"] for item in found]
+
+
+@pytest.mark.parametrize("page", [1, 2, 500])
+def test_held_continuations_take_no_room_from_those_behind_them(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, page: int
+) -> None:
+    """The oldest page is held completely, by the answer another session waits for or by a limit: the session on another
+    access is handed all the same, and no page starts a second one on an access."""
+    monkeypatch.setattr(notices, "DUE_PAGE_LIMIT", page)
+    (first, _), (_second, _), (_third, _), (free, _) = _planned(keys, 4)
+    other = _further(keys, keys.bill.scene.reader.id, 20)
+    keys.execute("UPDATE hub.session_access SET source = 'shared', key = %s WHERE session_id = %s", other, free)
+    assert _handed(keys, 4) == [first, free]
+    assert _handed(keys, 1) == [first]
+    with transaction(keys.hub.pool) as connection:
+        key = model_wake.accesses(connection, [UUID(first)])[UUID(first)]
+    now = keys.hub.clock()
+    keys.execute(LIMITED, key, now, now + timedelta(hours=1), now, first)
+    for room in (1, 3):
+        assert _handed(keys, room) == [free]
+    assert _handed(keys, 0) == []
 
 
 @pytest.mark.parametrize("end", ["silent device", "stopped by a person"])

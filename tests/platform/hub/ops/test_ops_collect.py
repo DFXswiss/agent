@@ -293,7 +293,6 @@ def test_a_name_is_cut_to_what_the_table_takes(monkeypatch: pytest.MonkeyPatch) 
     }
     monkeypatch.setattr(fleet, "central_hosts", lambda connection: [])
     monkeypatch.setattr(fleet, "device_rows", lambda *args: [row])
-    answers = {fleet.DEVICE_KEYS_SQL: [(ORG,)], collect.CONNECTED_SQL: []}
-    connection: Any = SimpleNamespace(execute=lambda sql, _values: SimpleNamespace(fetchall=lambda: answers[sql]))
+    connection: Any = SimpleNamespace(execute=lambda *args: SimpleNamespace(fetchall=lambda: [(ORG,)]))
     (found,) = collect.device_items(connection, FIXED_NOW, 60)
     assert (found.name, found.value) == ("d" * collect.NAME_MAX, {"reasons": []})  # never seen: no last contact

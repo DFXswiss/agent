@@ -1,25 +1,26 @@
 """U-HUB-ops (store): the stored items of the operations page (`agent_hub.ops.store`, 08-monitoring.md section 8,
-ADR-4753). Missing or old data is never green - stored as unknown, refused by the table, turned grey by the next pass of
-any writer and served and ordered as grey before it -, and neither is a measurement of the future. A figure found before
+ADR-4753). Missing or old data is never green - refused by the writer and by the table, turned grey by the next pass of
+any writer and served and ordered as grey before it. A figure found before
 the turn of its writer replaces no newer one. The kept numbers per colour follow every write, a search selects among all
 items, and the frame goes once to each platform admin when a pass wrote a change or a renewed measurement, and never
 else."""
 
 from __future__ import annotations
 
-from dataclasses import replace
-from datetime import timedelta
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timedelta
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.ops import alerts, collect, sources, store
+from agent_hub.ops import store
 from agent_hub.ops.store import COLOURS, GREEN, GREY, RED, YELLOW, Item
+from agent_hub.ops.store import clock as postgres_clock
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import FIXED_NOW, HubHarness
-from tests.platform.hub.ops.support import PROBE, colours, item, person, read, stored, told, write
+from tests.platform.hub.ops.support import PROBE, colours, item, person, read, stored, told, write, writers_held
 
 ONE_SECOND = timedelta(seconds=1)
 
@@ -31,14 +32,9 @@ ONE_SECOND = timedelta(seconds=1)
     ids=["never", "no-end", "no-time", "ended-at-once", "ended-before"],
 )
 def test_no_colour_without_a_measurement_and_its_end(hub: HubHarness, colour: str, measured: Any, stale: Any) -> None:
-    """A writer stores it as unknown and the others as they are, and the table refuses it, so no missing data is ever
-    green and no bad time ends a pass."""
-    write(hub, [Item("a", PROBE, "ok", colour, measured_at=measured, stale_at=stale), item("b", RED, hub.clock())])
-    assert [(row["key"], row["state"], row["colour"]) for row in read(hub)["items"]] == [
-        ("b", "ok", RED),
-        ("a", "unknown", GREY),
-    ]
-    assert read(hub)["summary"]["total"] == 2
+    """The writer's value and the table refuse the same rows, so no writer can store missing data as green."""
+    with pytest.raises(ValueError, match="without a measurement"):
+        Item("a", PROBE, "ok", colour, measured_at=measured, stale_at=stale)
     with (
         pytest.raises(psycopg.errors.CheckViolation, match="ops_item_measured"),
         hub.pool.connection() as connection,
@@ -46,7 +42,7 @@ def test_no_colour_without_a_measurement_and_its_end(hub: HubHarness, colour: st
     ):
         connection.execute(
             "INSERT INTO hub.ops_item (key, kind, state, colour, value, measured_at, stale_at, changed_at)"
-            " VALUES ('c', 'probe', 'ok', %s, '{}', %s, %s, now())",
+            " VALUES ('a', 'probe', 'ok', %s, '{}', %s, %s, now())",
             (colour, measured, stale),
         )
 
@@ -258,66 +254,6 @@ def test_the_time_without_a_measurement_ends_a_state(hub: HubHarness) -> None:
     assert stored(hub)["a"] == (GREEN, hub.clock())
 
 
-def test_a_measurement_of_the_future_is_never_a_colour(hub: HubHarness) -> None:
-    """The clock was set back: until it passes the time of the measurement again, every reader and writer shows grey."""
-    write(hub, [item("a", GREEN, hub.clock()), item("b", RED, hub.clock())])
-    hub.clock.advance(-30)
-    now = hub.clock()
-    assert (colours(hub), read(hub)["summary"]) == ({"a": GREY, "b": GREY}, None)
-    assert [row["key"] for row in read(hub)["items"]] == ["a", "b"]  # both stand among the grey ones
-    write(hub, [item("x", YELLOW, now, kind="second")], owns={"second"})
-    assert [(row["key"], row["colour"]) for row in read(hub)["items"]] == [("x", YELLOW), ("a", GREY), ("b", GREY)]
-    assert stored(hub)["a"] == (GREY, now)
-    assert read(hub)["summary"]["green"] == 0
-    write(hub, [item("a", GREEN, now + ONE_SECOND), item("b", GREEN, now)])
-    assert colours(hub) == {"a": GREY, "b": GREEN, "x": YELLOW}
-    assert {row["key"]: row["state"] for row in read(hub)["items"]} == {"a": "unknown", "b": "ok", "x": "ok"}
-
-
-@pytest.mark.parametrize(
-    ("began", "ends"), [(20, 60), (20, 5), (20, -40)], ids=["ahead", "ahead-and-short", "ended-before-it-began"]
-)
-@pytest.mark.parametrize("kind", sorted(collect.KINDS | sources.KINDS | alerts.KINDS | {collect.LOG_ACCESS}))
-def test_an_item_measured_while_the_clock_went_back_is_unknown_and_ends_nothing(
-    hub: HubHarness, kind: str, began: int, ends: int
-) -> None:
-    """Whatever it is: its read began later than now. Every other item of the pass is stored as it was found."""
-    now = hub.clock()
-    good, last = (item(key, GREEN, now, kind=kind) for key in ("good", "last"))
-    began_at, end = now + timedelta(seconds=began), now + timedelta(seconds=ends)
-    for colour in (GREEN, YELLOW, RED, GREY):
-        bad = Item("bad", kind, "ok", colour, measured_at=began_at, stale_at=end)
-        write(hub, [good, bad, last], owns={kind})
-        found = {row["key"]: (row["state"], row["colour"]) for row in read(hub)["items"]}
-        assert found == {"good": ("ok", GREEN), "bad": ("unknown", GREY), "last": ("ok", GREEN)}
-    hub.clock.advance(began)
-    write(hub, [good, Item("bad", kind, "ok", RED, measured_at=began_at, stale_at=began_at + ONE_SECOND)], owns={kind})
-    assert colours(hub) == {"good": GREEN, "bad": RED}  # the clock has passed the time again
-
-
-@pytest.mark.parametrize("outside", [False, True], ids=["renamed", "confirmed"])
-def test_the_numbers_are_never_older_than_an_item_they_count(
-    hub: HubHarness, published: MemoryPublisher, outside: bool
-) -> None:
-    """A green item was measured again five seconds after the numbers, which stayed the same, and the clock is set back
-    between the two: the item is of the future, so grey, and no answer and no search counts it as green."""
-    person(hub)
-    first = item("a", GREEN, hub.clock(), outside=outside)
-    write(hub, [first])
-    end = read(hub)["summary"]["stale_at"]
-    told(published)
-    now = hub.clock.advance(5)
-    later = replace(first, measured_at=now, stale_at=now + timedelta(seconds=60))
-    write(hub, [later if outside else replace(later, name="renamed")])
-    assert len(told(published)) == (0 if outside else 1)
-    counted = read(hub)["summary"]
-    assert (counted["green"], counted["measured_at"], counted["stale_at"]) == (1, format_time(now), end)
-    hub.clock.advance(-2)
-    for search in (None, store.Search("a")):
-        found = read(hub, search=search)
-        assert ([row["colour"] for row in found["items"]], found["summary"]) == ([GREY], None)
-
-
 def test_a_figure_from_outside_the_turn_never_replaces_a_newer_one(hub: HubHarness) -> None:
     """Its writer found it before it had its turn: it waits out what was measured later, also where it knows nothing."""
     old = item("a", GREEN, hub.clock(), outside=True)
@@ -396,9 +332,27 @@ def test_frequent_figures_from_outside_the_turn_renew_the_page_six_times_a_minut
     assert sent == 60 / store.RENEW_SECONDS
 
 
+def test_the_time_of_a_turn_is_that_of_postgresql_once_it_holds_the_lock(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One clock for every hub process; a pass that waited is as late as its turn."""
+    monkeypatch.setattr(store, "clock", postgres_clock)
+
+    def one_turn() -> datetime:
+        with store.turn(hub.app.state.hub) as (_connection, now):
+            return now
+
+    with ThreadPoolExecutor(max_workers=1) as worker, hub.pool.connection() as connection:
+        with writers_held(hub) as until:
+            waited = worker.submit(one_turn)
+            until(1)
+            released = postgres_clock(connection)
+        now = waited.result(timeout=20)
+        assert released < now < postgres_clock(connection)
+
+
 def test_the_result_names_what_moved(hub: HubHarness) -> None:
-    """What `agent_hub.ops.watch` judges: new, changed and gone items as they were found, no renewed one, and every one
-    whose time does not hold, for its row says nothing of it."""
+    """What `agent_hub.ops.watch` judges: new, changed and gone items, no renewed one and none that only came back."""
 
     def moved(*items: Item) -> set[str]:
         return {found.key for found in write(hub, items).moved}
@@ -409,10 +363,6 @@ def test_the_result_names_what_moved(hub: HubHarness) -> None:
     hub.clock.advance(61)
     assert moved(item("a", GREEN, hub.clock()), item("b", YELLOW, hub.clock(), state="warning")) == {"b"}
     assert moved(item("a", GREEN, hub.clock())) == {"b"}
-    written = write(hub, [item("b", GREEN, hub.clock())])
-    assert ({found.key for found in written.moved}, set(written.gone)) == ({"a", "b"}, {"a"})
-    ahead = item("b", GREEN, hub.clock() + ONE_SECOND)
-    assert [write(hub, [ahead]).moved for _ in range(2)] == [(ahead,), (ahead,)]
 
 
 def test_every_item_of_one_name_is_found_by_its_number(hub: HubHarness) -> None:
@@ -441,6 +391,8 @@ def test_the_word_for_a_quiet_evaluation_finds_no_other_state_of_it(hub: HubHarn
         write(hub, items, owns={PROBE, "alerts"})
         assert [row["key"] for row in read(hub, search=search)["items"]] == found, state
         assert [row["key"] for row in read(hub, search=store.Search("nothing", states=["ok"]))["items"]] == ["a"]
+        tool = read(hub, search=store.Search("ok", ["ok"], ["ok", store.QUIET], ["ok"]))  # what the agent's tool sends
+        assert sorted(row["key"] for row in tool["items"]) == ["a", *found], state
 
 
 def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> None:

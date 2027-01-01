@@ -5,8 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.ops import jobs
-from tests.platform.hub.conftest import HubHarness
+from agent_hub.ops import jobs, store
 from tests.platform.hub.monitoring.conftest import desk, fleet, fresh_state, published, watch, world
 from tests.platform.hub.opssources.conftest import network
 
@@ -14,9 +13,15 @@ __all__ = ["desk", "fleet", "fresh_state", "network", "published", "watch", "wor
 
 
 @pytest.fixture(autouse=True)
-def first_passes(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
-    """What a process knows of its events and passes (`agent_hub.ops.told`, `agent_hub.ops.watch`) begins anew with
-    every test and is timed by the hub's clock."""
-    monkeypatch.setattr("agent_hub.ops.told.clock", lambda: hub.clock().timestamp())
+def one_clock(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The writers take the time of the test's hub, not PostgreSQL's."""
+    if "hub" in request.fixturenames:
+        hub = request.getfixturevalue("hub")
+        monkeypatch.setattr(store, "clock", lambda _connection: hub.clock())
+
+
+@pytest.fixture(autouse=True)
+def first_passes() -> None:
+    """What a process knows of its passes (`agent_hub.ops.watch`) begins anew with every test."""
     for found in jobs.WATCHES.values():
         found.reset()

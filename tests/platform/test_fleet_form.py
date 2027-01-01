@@ -195,7 +195,7 @@ def test_a_decertification_ends_the_revoked_keys_before_it_is_laid_over_the_answ
     result = SimpleNamespace(
         state=None,
         decertified=[str(device)],
-        appended=[(4, {"type": "device_decertify", "device": str(device)})],
+        appended=[(4, {"type": "device_decertify"})],
         revoked=[(user, device)],
         hints=["hint"],
         notices=[],

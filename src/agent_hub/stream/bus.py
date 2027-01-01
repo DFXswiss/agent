@@ -16,9 +16,8 @@ Every hub process runs one `Bus` with one dedicated autocommit connection that l
   A rare frame that must not be lost is sent by the transaction of its change (`tell`), with an empty `i`: every
   process delivers it, the sending one included.
 - `hub_job_wake` (`JOB_CHANNEL`): the name of a wakeable job, whose next pass begins in every process
-  (`agent_hub.ops.told.tell`). A command, a process of its own without a bus, sends it inside its transaction
-  (`wake_job`). A channel of its own, so a hub process of a release before it does not listen to it and receives
-  nothing.
+  (`agent_hub.jobs.wake`). A command, a process of its own without a bus, sends it inside its transaction (`wake_job`).
+  A channel of its own, so a hub process of a release before it does not listen to it and receives nothing.
 - `hub_deliveries` (`DELIVERY_CHANNEL`): the content-free message `DELIVERY` for a committed webhook delivery of GitHub
   (`agent_hub.webhooks.store.announce`), sent like an event notification: by the bus of the process that stored it
   right after the commit, kept and sent again until it is out. Every process, the storing one included, calls
@@ -65,7 +64,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.events.notify import Appended, parse
 from agent_hub.http import timing
-from agent_hub.ops import told
+from agent_hub.jobs import wake
 from agent_hub.stream.publish import CLOSE_KEYS, Audience, Published, check
 
 LOG = logging.getLogger("agent_hub.stream")
@@ -339,7 +338,7 @@ class Bus:
                 self._on_event(parse(payload))
                 return
             if channel == JOB_CHANNEL:
-                told.tell(payload)
+                wake(payload)
                 return
             if payload.startswith(self._own):
                 return  # a message of this process, which delivered it at once: skipped before it is parsed

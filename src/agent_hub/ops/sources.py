@@ -10,7 +10,7 @@ ends with the first. A retired source has no item, so its row goes with the next
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 
@@ -56,11 +56,10 @@ def source_item(source: Mapping[str, Any]) -> Item:
         value={"result": deciding["kind"]} if named else {},
         measured_at=measured_at,
         stale_at=stale_at,
-        results={result["kind"]: (result["state"], _times(result, interval)[0]) for result in results},
     )
 
 
-def items(connection: Connection, clock: Callable[[], datetime]) -> list[Item]:
+def items(connection: Connection, now: datetime) -> list[Item]:
     """One item per live source; at most `registered.MAX_LIVE` are live, and the list has them first."""
-    found = registered.listed(connection, clock)["sources"]
+    found = registered.listed(connection, now)["sources"]
     return [source_item(source) for source in found if source["retired_at"] is None]

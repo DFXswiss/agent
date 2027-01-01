@@ -4,13 +4,11 @@ The contract hook of the test client validates every body."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.db import snapshot
 from agent_hub.http import timing
 from agent_hub.ops import store
 from agent_hub.ops.store import GREEN, RED, YELLOW
@@ -105,26 +103,6 @@ def test_the_numbers_and_the_items_are_of_one_pass(watch: Watch, monkeypatch: py
     assert (body["summary"]["total"], body["summary"]["green"]) == (1, 1)
     monkeypatch.undo()
     assert browser.get(PATH).json()["summary"]["red"] == 2
-
-
-@pytest.mark.parametrize("method", ["GET", "POST"])
-def test_a_pass_that_commits_before_the_snapshot_is_not_of_the_future(
-    watch: Watch, monkeypatch: pytest.MonkeyPatch, method: str
-) -> None:
-    """The request waits for its connection while a pass stores its rows: the answer holds them, in their colours and
-    with the numbers, for its time is taken after them."""
-    browser = admin(watch).browser
-
-    def late(pool: Any, work: Any) -> Any:
-        watch.hub.clock.advance(1)
-        write(watch.hub, [item("a", GREEN, watch.now())])
-        return snapshot.read(pool, work)
-
-    monkeypatch.setattr("agent_hub.ops.routes.snapshot", SimpleNamespace(read=late))
-    body = (browser.get(PATH) if method == "GET" else browser.post(SEARCH, json={"q": "device"})).json()
-    assert [(row["key"], row["colour"]) for row in body["items"]] == [("a", GREEN)]
-    assert body["summary"]["green"] == 1
-    assert body["as_of"] == format_time(watch.now())
 
 
 def test_the_search_finds_what_the_list_cuts(watch: Watch) -> None:

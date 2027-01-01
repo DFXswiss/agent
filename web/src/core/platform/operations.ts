@@ -136,7 +136,7 @@ function timeOf(value: unknown): number {
   return Number.isFinite(at) ? at : malformed();
 }
 
-function itemOf(value: unknown, asOf: number, offset: number): OperationsItem {
+function itemOf(value: unknown, offset: number): OperationsItem {
   if (
     !isRecord(value) ||
     !isText(value.key) ||
@@ -151,30 +151,30 @@ function itemOf(value: unknown, asOf: number, offset: number): OperationsItem {
   const { key, kind, ref, name, state } = value;
   const measuredAt = value.measured_at === null ? null : timeOf(value.measured_at);
   const staleAt = value.stale_at === null ? null : timeOf(value.stale_at) + offset;
-  // a colour without an end would hold for good, and one measured after the answer says nothing about now (a hub whose
-  // clock was set back; an older one sends it)
-  const colour = staleAt === null || measuredAt === null || measuredAt > asOf ? 'grey' : (value.colour as Colour);
+  // a colour without an end would hold for good
+  const colour = staleAt === null ? 'grey' : (value.colour as Colour);
   return { key, kind, ref, name, state, colour, value: value.value, measuredAt, staleAt };
 }
 
-/** The numbers; null for those of a measurement after the answer, as for an item. */
-function summaryOf(value: unknown, asOf: number, offset: number): OperationsSummary | null {
+function summaryOf(value: unknown, offset: number): OperationsSummary | null {
   if (value === null) return null;
   if (!isRecord(value)) return malformed();
   const { total, red, yellow, green, grey } = value;
   if (!isCount(total) || !isCount(red) || !isCount(yellow) || !isCount(green) || !isCount(grey)) return malformed();
-  const staleAt = timeOf(value.stale_at) + offset;
-  return timeOf(value.measured_at) > asOf ? null : { total, red, yellow, green, grey, staleAt };
+  return { total, red, yellow, green, grey, staleAt: timeOf(value.stale_at) + offset };
 }
 
 /** The hub's answer to a request of `askedAt` (Unix ms); a malformed one is `unavailable`. */
 export function parseOperations(body: unknown, askedAt: number): Operations {
   if (!isRecord(body) || !Array.isArray(body.items) || typeof body.truncated !== 'boolean') return malformed();
-  const asOf = timeOf(body.as_of);
-  const offset = askedAt - asOf;
+  const offset = askedAt - timeOf(body.as_of);
+  const summary = summaryOf(body.summary, offset);
+  const items = body.items.map((item: unknown) => itemOf(item, offset));
+  // the numbers hold no longer than an item they count in a colour; those of an older hub can outlive one
+  const ends = items.flatMap(({ colour, staleAt }) => (colour === 'grey' || staleAt === null ? [] : [staleAt]));
   return {
-    summary: summaryOf(body.summary, asOf, offset),
-    items: body.items.map((item: unknown) => itemOf(item, asOf, offset)),
+    summary: summary && { ...summary, staleAt: Math.min(summary.staleAt, ...ends) },
+    items,
     truncated: body.truncated,
   };
 }

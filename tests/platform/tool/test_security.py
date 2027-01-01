@@ -352,6 +352,8 @@ def test_platform_operations_search(tool: Tool, hub: HubFake, account: User) -> 
     for text, codes, rules in (("offline", ["offline"], ["offline"]), ("agent-hub-down", [], ["agent-hub-down"])):
         assert tool.run("platform", "operations", "--search", text)[0] == 0
         assert asked.pop()[1] == {"q": text, "order": "state", "kinds": codes, "states": codes, "rules": rules}
+    assert tool.run("platform", "operations", "--search", "ok")[0] == 0
+    assert asked.pop()[1]["states"] == ["ok", "quiet"]  # also the alert rules, which the hub calls quiet
     for bad in ("", "  ", "a\nb", "x" * 129):
         assert tool.run("platform", "operations", "--search", bad)[1]["error"] == "invalid_argument", bad
     assert asked == []

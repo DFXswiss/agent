@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
+from typing import Any
 
 import psycopg
 import pytest
 
 from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.http.context import HubContext
-from agent_hub.ops import told
+from agent_hub.notifications.rules import direct_message_rule, tell_rows
 from agent_hub.stream import bus as bus_module
 from agent_hub.stream import service as service_module
 from agent_hub.stream.bus import GAP, tell, wake_job
@@ -98,7 +99,7 @@ def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
     own: on the shared one, a hub process of the release before would refuse it with an error in its log."""
     assert bus_module.JOB_CHANNEL not in {bus_module.STREAM_CHANNEL, EVENT_CHANNEL}
     woken: list[str] = []
-    monkeypatch.setattr(told, "wake", woken.append)
+    monkeypatch.setattr(bus_module, "wake", woken.append)
     with hub.pool.connection() as connection:
         with connection.transaction(force_rollback=True):
             wake_job(connection, "ops.lost")
@@ -128,6 +129,37 @@ def test_a_frame_a_transaction_sends_reaches_every_hub_with_its_commit(
         for stream in streams:
             frame = stream.frame()
             assert (frame.event, frame.data) == ("pulls", data)  # type: ignore[union-attr]
+            assert stream.quiet() == []
+
+
+def test_a_notice_of_a_transaction_says_the_unread_count_after_its_commit(
+    scene: Scene, hub: HubHarness, live: LiveHub
+) -> None:
+    """`tell_rows`: two transactions that overlap count neither the row of the other nor a marking beside them, the
+    browsers hear the count with both all the same, at every hub process."""
+    person, org = uuid.UUID(scene.reader.id), uuid.UUID(scene.org)
+
+    def writes(connection: psycopg.Connection[Any]) -> None:
+        ids = {"sender": uuid.UUID(scene.writer.id), "message_id": uuid.UUID(new_id())}
+        tell_rows(connection, direct_message_rule(connection, person, org, **ids, at=hub.clock()))
+
+    with live_hub(hub, free_port(15)) as other:
+        streams = [each.stream(browser_key(scene.reader), org=scene.org) for each in (live, other)]
+        for stream in streams:
+            assert stream.frame().event == "hello"  # type: ignore[union-attr]
+        with hub.pool.connection() as one, hub.pool.connection() as two, one.transaction():
+            writes(one)
+            with two.transaction():
+                writes(two)
+        for stream in streams:
+            assert [stream.frame().data["unread"] for _each in range(2)][-1] == 2  # type: ignore[union-attr]
+        with hub.pool.connection() as one, hub.pool.connection() as two, one.transaction():
+            writes(one)
+            with two.transaction():
+                marks = "UPDATE hub.notification SET read_at = %s WHERE recipient_id = %s"
+                two.execute(marks, (hub.clock(), person))
+        for stream in streams:
+            assert stream.frame().data["unread"] == 1  # type: ignore[union-attr]
             assert stream.quiet() == []
 
 

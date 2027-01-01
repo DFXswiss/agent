@@ -996,12 +996,16 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
         # `claimed` and `responsible_task` are derived by the database (20261214231556_core_pull_claimed,
-        # 20261222190503_core_pull_responsible_task): a change of them alone keeps no version
+        # 20261222190503_core_pull_responsible_task), the last four from the row and the stored merge decision
+        # (20261231145500_core_pull_merge_state): a change of them alone keeps no version
         "core_pull": (
             Kept(
                 ORG,
                 ("id",),
-                bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                bumped=(
+                    *("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
+                    *("decision_hold", "merge_hold", "shown_merge_ready", "shown_class"),
+                ),
             ),
         ),
         # the covered repositories and their pull requests (ADR-4518, 20261230120622_covered_pulls): a read, its lane
@@ -1469,6 +1473,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " wg_merge_constraints from the two (20261231214800_merge_constraints_state); what the admins were told is"
             " in notification, what was taken up again in merge_request",
         ),
+        "community_reader": (
+            "3c",
+            "the community figures of each reader, written by the triggers of community_member and community_message"
+            " from the two (20270101140428_community_reader)",
+        ),
         "list_total_due": (
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
@@ -1571,6 +1580,28 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "what the chart of open pull requests says beside its line, replaced when the job pulls.open_history counts"
             " its slots again (20261229140500_pull_figures); derived from the append-only core_pull_open_slot",
+        ),
+        "pull_life": (
+            "3c",
+            "when a pull request of a counted repository was open, replaced when it ends, is reopened or GitHub names"
+            " its times again, and removed once another repository took the name (20261231104300_pull_course); derived"
+            " from GitHub, which the job pulls.lives asks again, and from core_pull and covered_pull, which keep their"
+            " own history",
+        ),
+        "pull_life_repo": (
+            "3c",
+            "when GitHub was last asked for these times and is asked next, replaced by the job pulls.lives"
+            " (20261231104300_pull_course); the state of its reads alone",
+        ),
+        "pull_course": (
+            "3c",
+            "what the course of the open pull requests counts, replaced by every count of the job pulls.course"
+            " (20261231104300_pull_course); derived from pull_life, core_pull and covered_pull",
+        ),
+        "pull_course_line": (
+            "3c",
+            "the lines of that course, replaced when the job pulls.course counts another one and removed once nothing"
+            " counts for one (20261231104300_pull_course); derived as pull_course",
         ),
         "core_pull_acts": (
             "3c",
