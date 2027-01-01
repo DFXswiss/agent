@@ -659,6 +659,7 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     """The record to store (module docstring, step 3)."""
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
+    stopped = (current.category, current.reason) != MODEL_REFUSED  # a stop by the model provider would be a new record
     if derived.category in (PENDING, UNKNOWN):
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
@@ -670,16 +671,13 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         seq = 1 if new else current.seq + int(not same or since != current.since)
     elif new:
         seq, since = 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and _refused_before(current):
-        # the same stop as a hub before ADR-4759 stored it: no new occasion
-        seq, since = current.seq, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and (current.category, current.reason) != MODEL_REFUSED:
+    elif (derived.category, derived.reason) == MODEL_REFUSED and (_refused_before(current) or not step or stopped):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation ended or the task came back to it after a pause
-        seq, since = current.seq + 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
-        # the same record for another stop: the one that held before ended and an older one still holds
-        seq, since = current.seq, read.state_at
+        # continuation ended or the task came back to it after a pause. The same stop as a hub before ADR-4759 stored it
+        # is no new occasion, and neither is the same record for another stop: the one that held before ended and an
+        # older one still holds
+        seq = current.seq + int(stopped and not _refused_before(current))
+        since = captured if step and (stopped or _refused_before(current)) else read.state_at
     elif derived.reason != IDLE and (derived.category, derived.reason) in RESTING:
         # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
         entered = derived.category != current.category or (
