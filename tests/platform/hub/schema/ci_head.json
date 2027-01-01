@@ -18,7 +18,8 @@
     ["post_after", "timestamp with time zone"],
     ["settled_at", "timestamp with time zone"],
     ["created_at", "timestamp with time zone"],
-    ["ended_at", "timestamp with time zone"]
+    ["ended_at", "timestamp with time zone"],
+    ["basis", "text"]
   ],
   "indexes": [
     "(task_id) WHERE (state = 'open'::text)"

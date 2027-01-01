@@ -662,7 +662,7 @@ ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number com
 ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
-  settled_at:time created_at:time ended_at:time
+  settled_at:time created_at:time ended_at:time basis:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
