@@ -9,13 +9,11 @@ import pytest
 
 from agent_doubles.mail.double import MailDouble
 from agent_doubles.mail.testca import DoubleCA
-from agent_runner.store.migrate import migrate
 
 
 @pytest.fixture
-def store_dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def store_dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 @pytest.fixture(scope="session")

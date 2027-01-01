@@ -68,6 +68,7 @@ Status: Accepted (2026-11-22)
     - `subscription_transfer`, `subscription_transfer_item` → **credentials**: a job that moves subscriptions between a person and an organization (ADR-1892); `subscription_transfer.filter` is the filter of the job as text in the clear, such as a mail domain.
     - `topic_move`, `topic_move_scan` → **workflows**: the move of a topic's tasks to another workflow.
     - `step_wake_cursor` → **notifications**: how far the hub looked for the ends of steps nobody told (ADR-4685).
+    - `device_ping_turn` → **notifications**: which pings left out of a device's full page the hub shows it now (ADR-4685 section 4).
     - `ci_handover` → **cichecks**: the hand-over of a check to another device (ADR-631 section 8).
     - `vault_send` → **vault**: the messages the hub held or allowed for an item (ADR-904 stage S2b).
     - `release_approval*`, `release_exception`, `release_request`, `release_review`, `release_todos_due` and `deploy_*` → **deploys**: also `release_fact` and `release_overview`, the facts of the release pull request and what its page shows of it (ADR-1821).

@@ -704,21 +704,24 @@ def write_branch(
     (`BranchWritten.older`; the caller reads the branch again, follow-up of #4731, #4777 and #4838). A branch `known`
     has no entry for was not listed then, and may have been listed again and pushed since: it counts as moved, and so
     does one unlisted and listed again since (`listed_at`), whose pushes in between left no trace in its row (follow-up
-    of #5195). Beside a hub of the version before the count, which neither counts nor compares it, a push that leaves
-    the head and the chain as they were is missed until a read of the branch that began after that hub's last write
-    (ADR-695; follow-up of #5025). No time
-    decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after a push whose
-    delivery was lost such checks would have refused each answer that names the new head. An answer that names the
-    stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back. Without
-    `known` nothing is compared."""
+    of #5195), and one that is unlisted at this write (`unlisted_at`, follow-up of #5265). Beside a
+    hub of the version before the count, which neither counts nor compares it, a push that leaves the head and the
+    chain as they were is missed until a read of the branch that began after that hub's last write (ADR-695; follow-up
+    of #5025). No time decides this: `hub.core_branch.read_at` also moves with every check of the stored head, and after
+    a push whose delivery was lost such checks would have refused each answer that names the new head. An answer that
+    names the stored head writes its checks under their own order (`_write_checks`), and the row's time never goes back.
+    Without `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, listed_at, lists_sha"
-        " FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
+        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, listed_at, lists_sha,"
+        " unlisted_at FROM hub.core_branch WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
-    # a branch `known` lacks was not listed when GitHub was asked: it may have been listed again and pushed since
-    moved_since = row is not None and known is not None and known.get(branch.name) != (row[0], *row[3:7])
+    # a branch `known` lacks was not listed when GitHub was asked: it may have been listed again and pushed since; one
+    # unlisted now may have been pushed since without a trace
+    moved_since = (
+        row is not None and known is not None and (row[8] is not None or known.get(branch.name) != (row[0], *row[3:7]))
+    )
     if row is not None and moved_since and row[0] != branch.head_sha:
         return BranchWritten(False, outdated, older=True)
     if branch.head_sha is None:

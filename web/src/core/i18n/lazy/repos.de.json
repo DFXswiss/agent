@@ -182,6 +182,7 @@
   "open.history.range": "Zeitraum",
   "open.history.loading": "Der Verlauf der offenen Pull Requests wird gelesen…",
   "open.history.failed": "Der Verlauf der offenen Pull Requests konnte nicht gelesen werden: {reason}",
+  "open.history.unsettled": "Die offenen Pull Requests änderten sich während jedes Lesens, darum endet die Linie nicht beim Total der Seite und wird nicht gezeigt.",
   "open.history.building": "Der Hub rechnet die Vergangenheit für diese Auswahl noch aus. Die Linie erscheint hier, sobald sie vollständig ist.",
   "open.history.building-failed": "Seit {time} bekommt der Hub von GitHub dafür keine brauchbare Antwort. Er fragt alle fünf Minuten erneut.",
   "open.history.building-held": "Seit {time} wartet der Hub damit, weil ihm bei GitHub nur noch wenige Anfragen bleiben. Er macht von selbst weiter, sobald es wieder genug sind.",

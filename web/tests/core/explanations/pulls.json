@@ -261,6 +261,7 @@
     "repos.open.history.person-note": "state",
     "repos.open.history.ready-failed": "state",
     "repos.open.history.ready-held": "state",
+    "repos.open.history.unsettled": "error",
     "repos.open.repo.capped": "state",
     "repos.open.repo.none": "empty",
     "repos.open.repo.uncounted": "state",

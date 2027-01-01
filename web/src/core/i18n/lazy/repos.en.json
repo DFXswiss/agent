@@ -183,6 +183,7 @@
   "open.history.range": "Period",
   "open.history.loading": "Reading the history of the open pull requests…",
   "open.history.failed": "The history of the open pull requests could not be read: {reason}",
+  "open.history.unsettled": "The open pull requests changed during every read, so the line does not end at the total of the page and is not shown.",
   "open.history.building": "The hub is still working out the past for this selection. The line appears here as soon as it is complete.",
   "open.history.building-failed": "Since {time} the hub has had no usable answer from GitHub for it. It asks again every five minutes.",
   "open.history.building-held": "Since {time} the hub has been waiting with it, because only a few of its requests to GitHub are left. It goes on by itself once there are enough again.",
