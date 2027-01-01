@@ -65,8 +65,9 @@ older read (`outside._OBSERVED`), and one that failed or showed none stands agai
 
 Two statements per row besides `DUE`: `WRITE` (the row by its primary key) and the question whether it changed the hold
 the page shows (`agent_hub.records.outside_hold`, announced after the commit), in a transaction of its own after the
-call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
-trigger).
+call, so no call holds a row. After that commit the merge looks whether the read leaves a head that lacks nothing but a
+check (`agent_hub.records.outside_merge.unchecked`, in transactions of its own). A change of `read_at` or `read_due_at`
+alone keeps no version of the row (its history trigger).
 """
 
 from __future__ import annotations
@@ -75,7 +76,7 @@ import json
 import logging
 import re
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
@@ -427,12 +428,20 @@ def write_params(
     }
 
 
-async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGET) -> int:
+async def read_due(
+    context: Any,
+    client: Any,
+    scope: Any,
+    budget: Budget = BUDGET,
+    *,
+    after: Callable[[Any, Any], None] | None = None,
+) -> int:
     """One pass of the read (module docstring) with the reader's `client` bound to what the installation reaches and
     the installation's `scope`; the number of rows read, each counted against `budget` (`HOUR_MAX`). Nothing while the
     switches are off, without a client, before GitHub named the installation's repositories (`Scope.known`) or while
     the hour's budget is spent. A read that shows a merge is announced after its commit: a merge request may wait for
-    it."""
+    it. `after` gets the context and the ID of each row once its read is committed
+    (`agent_hub.records.outside_merge.unchecked`, which imports this module)."""
     if client is None or scope is None or not acting_in(context) or not scope.known:
         return 0
     now = context.clock()
@@ -448,4 +457,6 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
             connection.execute(WRITE, write_params(row, state, facts, context.clock(), began=began))
         if state == "merged":
             told.announce(())
+        if after is not None:
+            after(context, row[0])
     return len(rows)

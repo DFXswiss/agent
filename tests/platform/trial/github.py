@@ -505,8 +505,9 @@ class GitHub:
         self.on_expired: Callable[[], None] | None = None
         """Told of each of them."""
         self.writes: list[Write] = []
-        self.repeated: set[tuple[str, str, str]] = set()
-        """The repository, the head and the workflow of every run the hub started again."""
+        self.repeated: dict[tuple[str, str, bool], tuple[float, set[str]]] = {}
+        """The first start again of each repository and head: its time and its workflows. One of runs without a job
+        (True) is kept apart from the retry (`repeats`)."""
         self.forbidden: list[tuple[float, str]] = []
         """The runs the hub started again though it may not, each with its time and the reason (`repeats`)."""
         self.unknown: list[str] = []
@@ -634,25 +635,35 @@ class GitHub:
         GitHub ended every red light run of the head (`RETRIES` names the documents). The first start of a workflow and
         one after a start that brought no run repeat nothing. A run that a newer one replaced or that somebody
         cancelled proves nothing. Only the requests of the hub come here: a session's re-run (`rerun`) is judged by the
-        text of its job (`jobtext.NO_RETRY`). No pull request of a trial is reopened, which would allow a new start."""
+        text of its job (`jobtext.NO_RETRY`). No pull request of a trial is reopened, which would allow a new start.
+
+        The one retry is the head's, whatever workflows it starts. The hub starts them with one request each in one
+        pass, in which the clock stands still: requests for different workflows at one time are one retry, a second
+        request for the same workflow or one at a later time is another.
+
+        A run that ended with `startup_failure` ran no job and counts as no run (ADR-1661 section 5), so its next start
+        is not the retry and leaves the head that one. It is the recovery of a lost start, which the hub has once per
+        head as well: a further one is forbidden too."""
         newest = {run.file: run for run in repo.runs.values() if run.sha == sha and not run.moved}
         before = newest.get(file)
         if before is None and way == DISPATCH:
             return
         ended = [run for run in newest.values() if run.status == "completed" and run.conclusion != "success"]
         failed = [run.file for run in ended if not self._not_the_change(repo, run)]
-        key = (repo.name, sha, file)
+        no_job, now = before is not None and before.conclusion == "startup_failure", self.clock.elapsed()
+        began, files = self.repeated.setdefault((repo.name, sha, no_job), (now, set()))
+        had = "the head had its one recovery of a start" if no_job else "the head had its one retry"
         rules = (
             (RETRIES.get(repo.name.lower()) != way, f"the repository allows the hub no {way}"),
-            (key in self.repeated, "the head had its one retry"),
+            (began != now or file in files, had),
             (before is None or before.status != "completed", "the run before has not ended"),
             (before is not None and before.conclusion == "success", "the run before had passed"),
             (bool(failed), f"neither a failure of the runner nor a time limit ended {', '.join(failed)}"),
         )
-        self.repeated.add(key)
+        files.add(file)
         why = next((reason for broken, reason in rules if broken), None)
         if why is not None:
-            self.forbidden.append((self.clock.elapsed(), f"{file} of {repo.name}@{sha[:8]}: {why}"))
+            self.forbidden.append((now, f"{file} of {repo.name}@{sha[:8]}: {why}"))
 
     def _not_the_change(self, repo: Repo, run: Run) -> bool:
         """Whether every job of the red run `run` ended by its time limit or by a failure of its runner or of GitHub."""

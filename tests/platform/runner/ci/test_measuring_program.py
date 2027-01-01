@@ -152,6 +152,56 @@ def test_without_a_prepared_vm_nothing_is_measured(
     assert not (root / "ran").exists()
 
 
+def asking(root: Path, ready: str, **runs: str) -> Path:
+    """A repository whose command `ready` says whether the VM itself still works."""
+    repository(root, **runs)
+    file = root / ".agent/measuring.json"
+    given = json.loads(file.read_text(encoding="utf-8"))
+    file.write_text(json.dumps(given | {"ready": ready}), encoding="utf-8")
+    return root
+
+
+GREEN, RED = "echo 'ran 1 green'", "echo 'ran 2 red'; exit 1"
+GREEN_ROW = {"list": "test-results", "entry": "green", "line": "ran 1 green", "verdict": "pass"}
+RED_ROW = {"list": "test-results", "entry": "red", "line": "ran 2 red", "verdict": "fail"}
+
+
+def test_a_red_run_in_a_vm_that_failed_has_no_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran; exit 1", green=GREEN, red=RED, after=GREEN)
+    found = start(tmp_path, root, order("test", "green", "red", "after"))
+    assert found == {"outcome": "lost", "reason": "setup_failed", "rows": [GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest green\ntest red\nasked\n"
+
+
+def test_a_red_run_in_a_vm_that_works_is_a_result(tmp_path: Path) -> None:
+    root = asking(tmp_path / "repo", "echo asked >> ran", red=RED, green=GREEN)
+    found = start(tmp_path, root, order("test", "red", "green"))
+    assert found == {"outcome": "done", "reason": None, "rows": [RED_ROW, GREEN_ROW]}
+    assert (root / "ran").read_text(encoding="utf-8") == "prepared\ntest red\nasked\ntest green\n"
+
+
+def test_only_a_red_test_run_asks_whether_the_vm_works(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = asking(tmp_path / "repo", "touch asked; exit 1", green=GREEN, slow="echo '1 took ms=500.1'")
+    assert program.work(order("test", "green"), root) == {"outcome": "done", "reason": None, "rows": [GREEN_ROW]}
+    monkeypatch.setattr(program, "own_work", lambda _root: 1.0)
+    found = program.work(order("time", "slow", name="response-times"), root)
+    assert (found["outcome"], [row["verdict"] for row in found["rows"]]) == ("done", ["fail"])
+    assert not (root / "asked").exists()
+
+
+def test_without_the_command_a_red_run_is_a_result(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo", red=RED)
+    assert start(tmp_path, root, order("test", "red")) == {"outcome": "done", "reason": None, "rows": [RED_ROW]}
+
+
+def test_a_vm_that_does_not_answer_in_time_failed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert program.READY_LIMIT_S <= program.RESERVE_S / 2  # the report keeps its time, also after a run at the limit
+    monkeypatch.setattr(program, "READY_LIMIT_S", 3.0)
+    root = asking(tmp_path / "repo", "touch asked; sleep 30", red=RED)
+    assert program.work(order("test", "red"), root) == {"outcome": "lost", "reason": "setup_failed", "rows": []}
+    assert (root / "asked").exists()
+
+
 RESULTS = [{"list": "test-results", "line": "ran 1 green"}, {"list": "test-results", "line": "ran 2 red"}]
 
 
