@@ -46,7 +46,8 @@ export const LIST_IDS = [
   'platform.alerts',
   // every item of the operations page (ADR-4753; the hub answers at most 500)
   'platform-operations',
-  // every result of every operations source, a hub environment or the live tests (ADR-4755, at most 20 sources)
+  // every result of every operations source, a hub environment or the live tests (ADR-4755, at most 20 sources),
+  // with the single tests of a run below it
   'platform.ops-sources',
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
@@ -57,6 +58,8 @@ export const LIST_IDS = [
   'repos.measuring',
   // every night in which a measured repository got no measuring run, ten a page of the hub (ADR-2852)
   'repos.measuring.nights',
+  // every row of develop that needs a person before it is too old, ten a page of the hub (ADR-2852)
+  'repos.measuring.given',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
   // every maintained repository of a GitHub owner with how much it ignores (ADR-3234)

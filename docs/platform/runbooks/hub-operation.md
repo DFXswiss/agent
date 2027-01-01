@@ -531,22 +531,84 @@ All names here are invented; the real ones are entered with the command and neve
 
 1. A platform operator registers an environment at the hub that shows the page, and the live tests as a source of their own.
    `agent-platform platform source add --kind hub_env --name hub-env-a --origin https://hub-a.example`
-   `agent-platform platform source add --kind live_tests --name live-a`
+   `agent-platform platform source add --kind live_tests --name live-a --interval-seconds 300`
+   - An environment without a log store gets `--no-log-store` in addition; the page then has no result of the log access for it.
+   - `--interval-seconds` says how often the live tests run, from 60 to 86400, a day without it; a run counts for three intervals, at most 26 hours.
+   - Each tested environment is a source of its own.
+   - Neither can be changed later: retire the source and register it again under the same name, with a new token.
+   - A hub from before these two options refuses them, so release the hub first and register the source then.
 2. Each command prints the report token once.
    Put it on the host of that environment into a file only the reporter can read, never into the hub process of that environment or its settings (`AGENT_HUB_*`), a repository or a log.
    It writes the results of this one source and reads nothing, so the rule of section 2 for DEV and STG holds.
 3. The hub reads the public health of the environment by itself within a minute; hub, PostgreSQL, tunnel and backup need no reporter.
 4. A reporter on the host sends the rest to `POST /v1/ops/reports` with the header `Authorization: Bearer <token>`; every time is UTC with milliseconds.
    - The host every 60 seconds: `{"kind":"host","at":"2026-01-01T00:00:00.000Z","cpu_ratio":0.25,"mem_used_bytes":4,"mem_total_bytes":8,"disk_used_bytes":10,"disk_total_bytes":100}`
-   - The log access every 5 minutes: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
+   - The log access every 5 minutes, only where the environment has a log store: `{"kind":"log_access","at":"2026-01-01T00:00:00.000Z","ok":true}`
    - The live tests after each run, from the place that runs them:
      `{"kind":"live_tests","environment":"hub-env-a","started_at":"2026-01-01T00:00:00.000Z","ended_at":"2026-01-01T00:05:00.000Z","exit_code":0,"passed":12,"failed":0}`
+     It may also name its single tests, at most 200 and the failed ones first: `"tests":[{"name":"signs in","group":"sign-in","result":"passed","duration_ms":1200}]`.
+     A hub from before that field answers `400`, or `413` above its limit of 2 KiB; a hub with it answers `413` above 64 KiB.
+     After either answer the reporter sends the same report without `tests`; one that does not may be released only after the hub.
 5. `200` with `stored` is good, and `superseded` means that the hub has a newer measurement.
    `401` means that the token is wrong or ended, or that the source may not send this kind; the answer does not say which.
 6. A token that is lost or read by somebody else: `agent-platform platform source retire <id>`, then register the source again under the same name.
 
 A grey result says that nothing current is known: nothing was reported yet, the last result is too old, or it is not measured there.
 The page is down when its own hub is down, so keep the outside monitor of `GET /v1/health`.
+
+<a id="git-mirror"></a>
+
+### 2.8 The Git mirror of the local network
+
+The Git mirror serves the whole commits of `github.checkout`, `github.bundle` and `github.merge_base` ([ADR-4717](../adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)).
+Two settings of the hub's service environment, read at the start of the hub:
+
+- `AGENT_HUB_GIT_MIRROR_ORIGIN`: the mirror's address as the runner devices and the hub reach it, `https://<host>[:<port>]` without a path.
+  `http://` is refused while the hub's own public address is `https`, and so is a host of more than 253 characters.
+  Without it no ticket is given, no signal is sent and every device reads from GitHub.
+- `AGENT_HUB_GIT_MIRROR_REPOS`: further covered repositories, `owner/name` separated by commas.
+  The coordinated repositories and the names of `AGENT_HUB_CORE_REPO_ALIASES` are covered without it; it may stay set without an origin.
+
+The mirror checks tickets with the public key of the hub's signing key; after a change of that key it needs the new one.
+
+The mirror's TLS key is the one deliberate exception to "no secret on disk", because that rule concerns long-lived secrets of access:
+
+- It authenticates only the mirror's own name in the local network and grants no access to GitHub or to the hub.
+- It lies as `key.pem` in the directory `AGENT_GITMIRROR_TLS_DIR` names in the mirror's VM.
+  The service checks the file itself: it ends at its start with exit code 2 and names the reason unless `key.pem` is a plain file and no symlink, belongs to the service's own user or root, and is closed to its group and others (mode 0600).
+  A renewed key that fails this check is not taken over, and the log says `the renewed certificate is not taken`.
+- That only root can write the directory, and how the key is made, is built by the companion change of the infrastructure repository.
+- It is not backed up and never copied: a rebuild of the VM makes a new key and gets a new certificate.
+  The rebuild does not revoke the old certificate.
+- Whoever holds the key and can pose as the mirror in the local network receives the runners' bearer tickets until the certificate ends, each good at the real mirror for the one repository it names and for at most 300 s.
+  Contents cannot be forged that way: the runner takes only objects that have the IDs it asked for.
+  After a theft have the old certificate revoked where it was issued, and remove `AGENT_HUB_GIT_MIRROR_ORIGIN` until the mirror has a new name or the old certificate has ended, because the runner does not ask whether a certificate was revoked.
+
+Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
+Tickets already given end within 300 seconds.
+
+How to read whether it works:
+
+- **The mirror's metrics** show the age of each repository against GitHub, hits, misses and disk use.
+- **The signals of the hub**: `agent_hub_git_mirror_signals_total` with the outcome `sent` or `failed` in `agent_hub.prom`, and at most one log line `gitmirror.signal` a minute.
+  A lost signal delays a repository only until the mirror's next comparison with GitHub.
+  A repository whose deliveries come from an App's hook alone gets no signal and follows with that comparison.
+- **The runner's log**: `runner.github mirror operation_id=... type=... repo=... outcome=... ms=... bytes=...` for every attempt.
+  `ms` includes the verification.
+- **The stored results** of the three operations: `source` is `mirror` or `github`, and `mirror_fallback` says why GitHub served although the mirror was asked.
+- **The durations** of the three operations before and after the setting, by the size of the repository.
+  A bundle of a very large history gains nothing, because its verification takes most of a minute.
+
+| `mirror_fallback` | What to look at |
+| --- | --- |
+| `unreachable` | the mirror's VM, its forwarded port, the packet filter, the name's address |
+| `slow` | the load of the mirror's VM; for a bundle also the size of the repository |
+| `refused` | the public key at the mirror, the clocks of hub and mirror |
+| `miss` | whether the mirror covers the repository, and its access to GitHub |
+| `busy` | the mirror's limit of reads at once, or a mirror that just started; for `cause=verification` see below |
+| `invalid` | the `cause` in the runner's log line; a certificate shows as `unreachable` |
+
+`busy` with `cause=verification` in the runner's log line comes from the device, not from the mirror: it was checking two bundles already, its bound at once.
 
 ## 3. Database and start
 

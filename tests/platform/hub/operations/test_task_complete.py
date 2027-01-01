@@ -10,11 +10,13 @@ from uuid import UUID
 
 from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.notifications import steps
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops, open_step
+from tests.platform.hub.operations.test_step_wake import delivered
 from tests.platform.hub.orgs.support import new_id
 
 COMPLETE = "task.complete"
@@ -88,9 +90,13 @@ WAKES = (("blocked", "wake_pending"), ("blocked", "wake_unknown"))
 whether the session's device is online."""
 
 
-def _reports_again(ops: Ops, session: str) -> str:
-    """The woken turn: the session works again, reports its task done and ends the turn; the report's operation."""
+def _reports_again(ops: Ops, session: str, ended: str) -> str:
+    """The woken turn: the device reports that it delivered the wake for the `ended` operation, which alone ends the
+    wait for it (`agent_hub.attention.store`, ADR-4685), and the session works again, reports its task done and ends
+    the turn; the report's operation."""
     ops.hub.clock.advance(1)
+    delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(ended)))
+    assert _closes(ops, ops.scene.sessions[session][0]) == []  # the report of the turn before books nothing now
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     again, _answer = ops.decide(session, COMPLETE)
@@ -115,7 +121,7 @@ def test_an_operation_that_still_runs_holds_the_booking_and_its_end_wakes_the_ag
     assert _task(ops, task)[0] == "idle"
     assert _attention(ops, task)[:2] in WAKES
     assert _closes(ops, task) == []
-    again = _reports_again(ops, session)
+    again = _reports_again(ops, session, other)
     assert _task(ops, task) == ("closed", "completed", "agent")
     assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, again)]
 
@@ -129,17 +135,17 @@ def test_the_expiry_of_the_last_running_operation_wakes_the_agent_as_its_end_doe
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"  # nothing carries it out yet: a wait, no work (KONZEPT E-106)
     ops.hub.clock.advance(30 * 60 - 1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 0
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"
     ops.hub.clock.advance(1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 1
     assert ops.state(waiting) == "expired"
     assert _task(ops, task)[0] == "idle"
     assert _attention(ops, task)[:2] in WAKES
     assert _closes(ops, task) == []
-    _reports_again(ops, session)
+    _reports_again(ops, session, waiting)
     assert _task(ops, task) == ("closed", "completed", "agent")
     assert [row[3]["reason"] for row in _closes(ops, task)] == ["agent_done"]
 

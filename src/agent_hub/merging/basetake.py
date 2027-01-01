@@ -628,3 +628,17 @@ def leads(connection: Connection, *, org: UUID, repo: str, number: int, pull: UU
     keys = {"pull": pull, "org": org, "repo": repo.lower(), "number": number, "now": now}
     keys["waits"] = sorted(WAITS - {UNCONFIRMED})
     return bool(cast(tuple[bool], connection.execute(_TAKEN_IN, keys).fetchone())[0])
+
+
+_PLACE_ENDS = (
+    "SELECT min(CASE WHEN p.head_sha = t.head_sha THEN least(t.held_until, t.taken_at + interval '10 minutes')"
+    " ELSE t.held_until END) FROM hub.base_take t JOIN hub.core_pull p ON p.id = t.pull_id"
+    " WHERE t.pull_id = %(pull)s AND " + holds("%(now)s::timestamptz")
+)
+"""When the time alone ends the place of a pull request (`holds`), by the unique key of its rows."""
+
+
+def place_ends(connection: Connection, pull: UUID, now: datetime) -> datetime | None:
+    """Until when `leads` holds by the time alone; None without a place: a waiting request ends with a change of it."""
+    row = connection.execute(_PLACE_ENDS, {"pull": pull, "now": now}).fetchone()
+    return cast(tuple[datetime | None], row)[0]

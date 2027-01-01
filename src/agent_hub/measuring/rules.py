@@ -27,6 +27,9 @@ TEST, TIME, ENTER = "test", "time", "enter"
 MAX_LOSSES = 2
 NOTHING_MEASURED = "nothing_measured"
 """The reason of a run without a single result: it opens no pull request."""
+NIGHT_BEGAN = "night_began"
+"""The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
+rows with all the others (`agent_hub.measuring.night`)."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
 DEFAULT_MAXIMUM = int(DEFAULT_MAX_MS)
@@ -57,6 +60,9 @@ that a run always ends. The first holds for a VM that measures, the second for o
 the next night."""
 NO_DEVICE, TOO_LATE = "no_room", "too_late"
 """The reasons of a job that ended by `NO_ROOM`, and by a last limit."""
+NOT_PLACED = "not_placed"
+"""The reason while no device takes a VM that waits: of a run that stands still (`agent_hub.measuring.standstill`) and
+of a row whose renewal waits for its VM (`agent_hub.measuring.renewal`)."""
 
 
 def after_loss(losses: int, *, complete: bool) -> str:

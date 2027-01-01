@@ -47,7 +47,7 @@ def run(context: Any) -> bool:
     stored = sum(_stored(context, source, measured) for source, measured in zip(found, results, strict=True))
     with transaction(context.pool) as connection:
         stored += store.expire(connection, context.clock())
-        users = store.readers(connection) if stored else []
+        users = store.readers(connection) if stored else None
     store.announce(users)
     return stored > 0
 

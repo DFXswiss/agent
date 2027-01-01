@@ -1314,6 +1314,44 @@ def test_a_cancel_during_the_last_answered_read_ends_by_proof_or_deadline(
     assert (len(reading.reads), reading.calls, off.reads, off.calls) == (1, [], [], [])
 
 
+@pytest.mark.parametrize("marked", [True, False], ids=["marked-before", "marked-during-the-read"])
+@pytest.mark.parametrize("proven", [True, False], ids=["proof", "no-proof"])
+def test_a_marked_request_whose_last_read_finds_no_merge_ends_by_the_facts_of_that_moment(
+    checkpoints: Checkpoints, *, marked: bool, proven: bool
+) -> None:
+    """Review 1 of #5034: the row of the table for an `L` a cancel marked, before its claim (an earlier hub put it back
+    with its mark) or while the claim's read of GitHub runs, whose read at the third attempt finds no merge: `merged` in
+    that pass where the hub's facts prove the merge by then, else `S` from then. Red where `_exhausted` gives its
+    settlement back without `executor._proven` (the proof) or ends the request without regard to the mark."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3120 + 4 * marked + 2 * proven
+    ident = queued(checkpoints, number, engine)
+    desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'lease_expired', cancel_requested = %s WHERE id = %s",
+        executor.MAX_ATTEMPTS,
+        marked,
+        ident,
+    )
+
+    @dataclass
+    class Answered(Counted):
+        """A read of GitHub that finds no merge, during which the cancel and the delivery of the merge may arrive."""
+
+        def merged_at(self, request: Pinned) -> str | None:
+            desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+            if proven:
+                merged_in_facts(checkpoints, number, commit="e" * 40)
+            return super().merged_at(request)
+
+    reading = Answered()
+    run(checkpoints, engine, reading)
+    wanted = ("merged", None) if proven else ("queued", UNCONFIRMED)
+    assert state(checkpoints, ident) == (*wanted, executor.MAX_ATTEMPTS)
+    sha = "SELECT merge_sha FROM hub.merge_request WHERE id = %s"
+    assert desk.rows(sha, ident) == [("e" * 40 if proven else None,)]
+    assert (len(reading.reads), reading.calls) == (1, [])
+
+
 @dataclass
 class CancelledAtTheSend(Counted):
     """A writer during whose preparation of the send the person cancels the request, and whose check right before the
@@ -1498,6 +1536,56 @@ def test_a_cancel_the_second_check_of_a_retry_sees_waits_for_the_late_merge(chec
     assert state(checkpoints, ident) == ("merged", None, 1)
     assert desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
     assert (len(first.calls), retry.reads, retry.calls, off.reads, off.calls) == (1, [ident], [], [], [])
+
+
+@pytest.mark.parametrize("seen", ["look", "dequeue"])
+def test_a_cancel_of_a_retry_in_the_merge_queue_waits_for_the_late_merge(checkpoints: Checkpoints, seen: str) -> None:
+    """Follow-up of #4997: the first write's answer was unclear, and the retry put the pull request into GitHub's merge
+    queue. The person cancels before the look (`look`), or while the writer takes it out for a freeze (`dequeue`).
+    GitHub gives it back unmerged, but the first write may still land, so the request waits for the hub's facts like
+    `S` and ends `merged` with the commit the mirror names, also without a writer. Red for `look` without the repair of
+    #4997: it ended `cancelled` at once and for good."""
+    engine, desk = Engine(), checkpoints.outbox.desk
+    number = 3146 if seen == "look" else 3148
+    ident = queued(checkpoints, number, engine)
+    run(checkpoints, engine, Counted(answer="unclear"))
+    assert state(checkpoints, ident) == ("queued", executor.UNCLEAR, 1)
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, Counted(answer="enqueued"))
+    assert state(checkpoints, ident) == ("queued", executor.ENQUEUED, 1)
+
+    def cancelled() -> None:
+        desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+
+    @dataclass
+    class Leaving(Counted):
+        """The writer takes the request out of the merge queue, in the case `dequeue` while the person cancels it."""
+
+        def dequeue(self, request: Pinned) -> bool:
+            if seen == "dequeue":
+                cancelled()
+            return super().dequeue(request)
+
+    if seen == "look":
+        cancelled()
+    else:
+        desk.execute(
+            "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+            desk.org,
+            checkpoints.scene.admin.id,
+        )
+    leaving = Leaving()
+    later(checkpoints, executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, leaving)
+    assert state(checkpoints, ident) == ("queued", UNCONFIRMED, 1)
+    assert (leaving.dequeued, leaving.calls) == ([ident], [])
+    merged_in_facts(checkpoints, number, commit="e" * 40)  # the first write landed; its delivery comes now
+    off = Counted(on=False)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, off)
+    assert state(checkpoints, ident) == ("merged", None, 1)
+    assert desk.rows("SELECT merge_sha FROM hub.merge_request WHERE id = %s", ident) == [("e" * 40,)]
+    assert (off.reads, off.calls) == ([], [])
 
 
 def test_a_cancel_while_the_first_write_cannot_begin_ends_the_request(checkpoints: Checkpoints) -> None:

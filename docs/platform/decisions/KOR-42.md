@@ -84,7 +84,7 @@ Findings and their handling:
    the task commands use it); one copy of the credential body checks and kinds (`credentials.py`); every event is sent
    through `eventio.post_event`, which checks the answer names it; the `CK` epoch-start weakness is stated in
    `credkey.py` and in `spec-deviations.md` (06 §11 job 5, deviation); a lost claim answer is `pairing_failed`,
-   `reason: claim_lost`, with the step to disconnect that agent; the guide lists every command that prints a secret
+   `reason: claim_lost`, with the step to revoke that agent; the guide lists every command that prints a secret
    (`secret_fields`) and explains the two codes of the remote pairing.
 
 ## Further decisions

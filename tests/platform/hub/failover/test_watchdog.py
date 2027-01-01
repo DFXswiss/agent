@@ -507,7 +507,8 @@ def test_a_report_on_time_and_a_device_without_a_report_have_no_lag(desk: Desk) 
 
 def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: Desk) -> None:
     """`report_lags` names every connected device with what `report_lag` says of it, and no other device: one that is
-    late, one beyond the cap, one on time and, once the report is no longer fresh, none."""
+    late, one beyond the cap, one on time and, once the report is no longer fresh, none. A device whose connection has
+    ended is left out, also while its last heartbeat is recent."""
     _task, first = desk.started()
     device = placed_on(desk, first)
     both = {str(desk.scene.device.id), str(desk.scene.other_device.id)}
@@ -527,6 +528,11 @@ def test_the_delays_of_all_connected_devices_are_read_at_once_as_for_each(desk: 
         old = watchdog.report_lags(connection, now + fresh, now - timedelta(seconds=30))
         assert old == dict.fromkeys(both, timedelta(0))
         assert watchdog.report_lags(connection, now, now) == {}  # no heartbeat after the moment: not connected
+    # its connection ended, its last heartbeat still is after the moment
+    desk.execute("UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s", now, device.id)
+    with desk.hub.pool.connection() as connection:
+        left = watchdog.report_lags(connection, now, now - timedelta(seconds=30))
+        assert left == dict.fromkeys(both - {str(device.id)}, timedelta(0))
 
 
 def test_which_state_is_judged_later_by_the_delay_of_the_reports(desk: Desk) -> None:
