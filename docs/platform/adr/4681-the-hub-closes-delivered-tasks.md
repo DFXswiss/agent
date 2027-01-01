@@ -162,7 +162,12 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
   The agent's own report still does when the agent made it after the stopped turn, whatever the scope of its turn: with it, the agent named the end of the work that stop left open.
   A report made before or in the stopped turn does not close a task with that record.
-- The absence of a case proves nothing by itself: the session may have started without the rule, the guest's process may have started again, the report named an ambiguous time, or the switch `work_through` is off.
+- The guest keeps what the last instruction of a person asked for, as the one word `work` or `only`, in its journal database, so a wake after a suspend, a stop of the VM or a restart of its control process is checked like any other turn.
+  Before, every wake after a stop of the VM for idleness stayed `blocked/end_unchecked`.
+- After a restored checkpoint, and after a start without the rule, that word is unknown, because an instruction may have come elsewhere.
+  The guest then reads the turn as strictly as one of work: a finding is an early stop, and a clean end is checked but settles no earlier early stop.
+  The word was not added to the checkpoint, since runners refuse a checkpoint with a key they do not know.
+- The absence of a case proves nothing by itself: the session may have started without the rule, its guest may be older, the check may have failed, the report named an ambiguous time, or the switch `work_through` is off.
   That switch is on in every environment (`agent_hub/features.json`), and it exists per environment only, so no organization can switch it off.
   The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule, scope}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
 - A turn with neither a case nor that proof is `blocked/end_unchecked` and is not closed as a delivered result.

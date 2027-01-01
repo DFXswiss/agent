@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import relay, sessions
+from agent_guest import early_stop, relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_hub.earlystop import rule as hub_rule
@@ -146,6 +146,19 @@ def test_a_piped_turn_names_the_early_stop_by_rule_and_kind_and_keeps_the_person
     wait_for(lambda: len(idles(context)) == 3)
     # the rule was applied and found nothing: the turn is proven checked (#4681)
     assert idles(context)[-1] == ANSWERED
+    manager.stop(SESSION)
+
+
+def test_a_checked_piped_turn_of_an_unknown_scope_names_none(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    started(manager, [QUESTION, "All tests pass and both reviews are posted."], "Just explain the failure.")
+    wait_for(lambda: len(idles(context)) == 1)
+    with context.journal.transaction() as db:
+        early_stop.forget(db, SESSION)
+    prompted(manager, context, "Go on.", PLATFORM)
+    wait_for(lambda: len(idles(context)) == 2)
+    assert idles(context)[-1] == {"state": "idle", "early_stop_checked": hub_rule.VERSION}
     manager.stop(SESSION)
 
 

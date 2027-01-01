@@ -32,11 +32,11 @@ compaction the client starts after it sends its own ``PreCompact``. The op answe
 hub's moved-target rule the ``idle`` record names the rule's version as ``moved_target`` when the text matches it
 (``agent_guest.moved_target``, ADR-1316 D-5); the text itself is neither journaled nor kept. For a main session
 started with the hub's early-stop rule whose text the moved-target rule did not match, the ``idle`` record names
-``early_stop {rule, cause}`` when the text ends the turn early while the last instruction of a person asked for work
-(``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text. When the
-rule was applied and found nothing, the record names its version as ``early_stop_checked`` (#4681) and as
-``early_stop_scope`` whether that instruction asked for work or only for an answer; a record with neither says that
-nobody checked the turn.
+``early_stop {rule, cause}`` when the text ends the turn early, unless the last instruction of a person asked only for
+an answer (``agent_guest.early_stop``, pull request #2194); again only the rule's version and the kind, never the text.
+When the rule was applied and found nothing, the record names its version as ``early_stop_checked`` (#4681) and, when
+the guest knows it, as ``early_stop_scope`` whether that instruction asked for work or only for an answer; a record
+with neither ``early_stop`` nor ``early_stop_checked`` says that nobody checked the turn.
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from typing import Any
 
-from agent_guest import contexts, delivery, registry, sessions, tmux, turn_rules
+from agent_guest import contexts, delivery, early_stop, registry, sessions, tmux, turn_rules
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import turns
@@ -163,7 +163,7 @@ def mark_idle(
     moved_target: int | None = None,
     *,
     early: dict[str, Any] | None = None,
-    checked: tuple[int, str] | None = None,
+    checked: tuple[int, str | None] | None = None,
 ) -> bool:
     """``working`` -> ``idle`` (journal and cache in one transaction, with the ``stop_error`` of a failed turn, the
     version of the moved-target rule its final text matched, ``moved_target``, the early stop it ended with,
@@ -189,7 +189,7 @@ def mark_idle(
         if early is not None:
             body["early_stop"] = early
         if checked is not None:
-            body["early_stop_checked"], body["early_stop_scope"] = checked
+            body.update(early_stop.proof(checked))
         context.journal.insert(db, "session.state", body, session_id)
     return True
 
