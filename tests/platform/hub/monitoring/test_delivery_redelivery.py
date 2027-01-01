@@ -24,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.deliveryledger import askstore, ledger, listing, redelivery, sources, store
+from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, sources, store
 from agent_hub.features import GITHUB_DELIVERY_LEDGER, GITHUB_DELIVERY_REDELIVERY, Switches
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_delivery_ledger import ADDRESS, APP_ID, HOOK, Scene
@@ -36,11 +36,12 @@ WRONG = b"\x01" * 32
 
 @pytest.fixture
 def stats() -> Iterator[ledger.Stats]:
-    """The process's counts, fresh for each test."""
-    previous = ledger.STATS
-    ledger.STATS = ledger.Stats()
+    """The process's counts and what it knows of the hooks, fresh for each test (not by `monkeypatch`, whose `undo` some
+    tests call themselves)."""
+    previous, armed, read = ledger.STATS, redelivery.ARMED, contents.READ
+    ledger.STATS, redelivery.ARMED, contents.READ = ledger.Stats(), set(), {}
     yield ledger.STATS
-    ledger.STATS = previous
+    ledger.STATS, redelivery.ARMED, contents.READ = previous, armed, read
 
 
 @pytest.fixture
@@ -310,7 +311,8 @@ def test_asks_late_in_an_hour_reach_the_worst_case_of_the_estimate(
 
 def test_a_gap_is_asked_at_its_waits_over_github_s_three_days_and_at_most_max_asks_times(scene: Scene) -> None:
     """A refusal is never asked again in the next pass: the gap waits `WAITS` (2 minutes, 15 minutes, 2 hours, 12
-    hours), and after `askstore.MAX_ASKS` asks it is never due again and stays open."""
+    hours), and after `askstore.MAX_ASKS` asks it is never asked again; it is due once more for the read of its content,
+    which changes nothing while the hub knows no hook of the delivery (`test_delivery_reserve`)."""
     scene.hooks.refuse = 400
     lost = scene.push(drop=True)
     first = scene.watch.hub.clock()
@@ -329,7 +331,8 @@ def test_a_gap_is_asked_at_its_waits_over_github_s_three_days_and_at_most_max_as
         scene.later(1)
         assert len(asks(scene)) == count
     assert len(asks(scene)) == askstore.MAX_ASKS
-    assert gap_state(scene, lost.delivery.delivery_id)[:3] == (askstore.MAX_ASKS, None, None)
+    read_at = scene.watch.hub.clock() + timedelta(seconds=redelivery.CONTENT_SECONDS)
+    assert gap_state(scene, lost.delivery.delivery_id)[:3] == (askstore.MAX_ASKS, read_at, None)
     assert scene.watch.hub.clock() - first < timedelta(seconds=ledger.WINDOW_SECONDS)
     scene.later(86_400)
     assert len(asks(scene)) == askstore.MAX_ASKS
@@ -867,7 +870,9 @@ def test_a_signature_gap_asked_into_a_second_wrong_secret_waits_for_the_next_acc
     assert scene.gaps()[0][3] == "stored"
 
 
-def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Scene) -> None:
+def test_a_signature_gap_whose_asks_are_spent_is_never_asked_again(scene: Scene) -> None:
+    scene.push(after="b" * 40)  # the hook of before and after it is the same, so its content may be judged
+    scene.watch.hub.clock.advance(1)
     refused = scene.push(secret=WRONG)
     scene.run()
     scene.hooks.refuse = 400
@@ -875,11 +880,13 @@ def test_a_signature_gap_whose_asks_are_spent_is_never_made_due_again(scene: Sce
         scene.watch.hub.clock.advance(max(redelivery.WAITS))
         scene.push(after=f"{index + 1:040x}")  # each walk sees a later delivery accepted
         scene.later()
-    assert gap_state(scene, refused.delivery.delivery_id)[:2] == (askstore.MAX_ASKS, None)
+    assert len(asks(scene)) == gap_state(scene, refused.delivery.delivery_id)[0] == askstore.MAX_ASKS
+    assert scene.source.reads == []
     scene.watch.hub.clock.advance(3600)
     scene.push(after=f"{99:040x}")
     scene.later()
     assert len(asks(scene)) == askstore.MAX_ASKS
+    assert scene.source.reads == [refused.id]  # its content is read instead (`test_delivery_reserve`)
 
 
 def test_signature_gaps_are_made_due_in_batches(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1127,7 +1134,7 @@ def test_the_route_shows_the_asks_of_each_gap_the_hold_and_the_budgets(scene: Sc
         scene.later(wait)
     [gap] = mirror(scene)["gaps"]
     assert gap["asks"] == askstore.MAX_ASKS
-    assert "ask_at" not in gap
+    assert "ask_at" in gap  # the read of its content
     scene.push(drop=True, after="e" * 40)
     scene.hooks.refuse = 503
     scene.later()
@@ -1197,6 +1204,8 @@ def test_the_bounds_are_pinned() -> None:
     assert askstore.MAX_ASKS == 5 == len(redelivery.WAITS) + 1
     assert sum(redelivery.WAITS) < ledger.WINDOW_SECONDS
     assert (redelivery.HOLD_SECONDS, redelivery.MAX_HOLD_SECONDS, redelivery.ADDRESS_SECONDS) == (300, 3600, 3600)
+    assert (redelivery.CONTENT_SECONDS, redelivery.CONTENT_AGAIN_SECONDS) == (900, 3600)
+    assert redelivery.CONTENT_SECONDS > ledger.LATE_SECONDS  # what the last ask brought is listed and compared before
     assert redelivery.SENT_CODES == ("timeout", "unreachable", "invalid_answer")
     assert redelivery.HOOK_OUTCOMES == ("rate_limited", "unauthorized", "forbidden", "server_error")
     assert redelivery.PER_PASS * 60 / ledger.PASS_SECONDS <= 80 / 4  # a quarter of a minute's limit
@@ -1210,11 +1219,10 @@ def test_the_bounds_are_pinned() -> None:
     assert 5000 - ledger.HANDED_PER_HOUR >= 2 * ledger.BUDGET_FLOOR  # the room of the mints and the verification
 
 
-@pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, None)])
-def test_the_waits_of_a_gap_and_its_last_ask(asked: int, expected: int | None) -> None:
+@pytest.mark.parametrize(("asked", "expected"), [(0, 120), (1, 900), (2, 7200), (3, 43200), (4, 900)])
+def test_the_waits_of_a_gap_and_its_last_ask(asked: int, expected: int) -> None:
     now = datetime(2026, 12, 23, 10, 17, 5, 123, tzinfo=UTC)
-    found = redelivery.next_ask(asked, now)
-    assert found == (None if expected is None else now + timedelta(seconds=expected))
+    assert redelivery.next_ask(asked, now) == now + timedelta(seconds=expected)
 
 
 def test_the_hour_and_its_rest() -> None:

@@ -1627,6 +1627,23 @@ CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=Tru
 
 
 @pytest.mark.parametrize(
+    ("reason", "stopped", "expected"),
+    [
+        ("superseded", False, ("outdated", None)),  # it gave way to the merge a person asked for
+        ("superseded", True, ("refused", "rights_denied")),  # a person had cancelled it before their own merge
+        ("cancelled", False, ("refused", "rights_denied")),  # a person cancelled it
+    ],
+)
+def test_only_a_request_that_gave_way_refuses_nothing(reason: str, stopped: bool, expected: tuple[Any, ...]) -> None:
+    """ADR-1660 section 4: a cancelled request of the hub refuses its head only where a person cancelled that one."""
+    nothing: Any = None  # no statement: the report read the request before
+    known: Any = (MERGING.attempt, "cancelled", reason, stopped)
+    found = store._executed(nothing, a_link(MERGING), MERGING, gone=False, known=known)
+    assert found is not None
+    assert (found.outcome, found.code) == expected
+
+
+@pytest.mark.parametrize(
     ("state", "changes", "expected"),
     [
         (MERGING, {}, (True, True, True, ("merging", None))),
