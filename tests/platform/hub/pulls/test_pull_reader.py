@@ -723,6 +723,72 @@ def test_a_push_to_a_base_listed_or_unlisted_while_github_was_asked_keeps_the_an
     assert scene.pull(11, STATE) == ("conflict", True, False)
 
 
+def _list_develop(scene: Scene, repo: store.Repo, *branches: str) -> None:
+    """The organization's list names `branches` of the repository from now on (`sync._list_branches`)."""
+    scene.clock.advance(1)
+    with scene.writer.transaction():
+        sync._list_branches(scene.writer, str(repo.org_id), str(repo.id), branches, scene.clock())
+
+
+def _unlisted_pushed_and_listed_again(scene: Scene, repo: store.Repo) -> None:
+    """`develop` leaves the list, a push moves it, and it is listed again: its row is as it was but for `listed_at`."""
+    others = [name for name in repo.branches if name != "develop"]
+    kept = "SELECT head_sha, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch WHERE repo_id = %s"
+    kept += " AND name = 'develop'"
+    before = scene.one(kept, repo.id)
+    _list_develop(scene, repo, *others)
+    hand(scene, push_to("develop", D_SHA, PUSHED))
+    _list_develop(scene, repo, *others, "develop")
+    assert scene.one(kept, repo.id) == before
+
+
+def test_a_base_unlisted_pushed_and_listed_again_keeps_no_older_merge_state(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5195: the read of a pull request begins while its base is listed; GitHub computes its answer, then
+    the base is unlisted, pushed and listed again before the answer is written. The push left the row of the base as it
+    was, so only the time it was listed shows that the merge state of the answer may be that of the head before. Red
+    before: the row said `mergeable_current`."""
+    scene.run()
+    repo = scene.repo()
+    assert scene.pull(11, "mergeable_current") == (True,)
+    answer = scene.github._pull
+    done: list[bool] = []
+
+    def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(fake, variables)
+        if not done:
+            done.append(True)
+            _unlisted_pushed_and_listed_again(scene, repo)
+        return found
+
+    scene.clock.advance(60)
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, False))
+    assert done == [True]
+    assert scene.pull(11, "mergeable_current") == (False,), "the merge state of the head before is current again"
+
+
+def test_a_branch_unlisted_pushed_and_listed_again_refuses_the_older_answer(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5195: the same cycle during a reconciliation that GitHub answered with another head than the row's,
+    the one before the push. The answer writes nothing and no reconciliation is marked. Red before: the row took the
+    older head."""
+    scene.run()
+    repo = scene.repo()
+    scene.github.repos[NAME].branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
+    scene.clock.advance(60)
+    marked = _marks(scene)[1]
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, lambda: _unlisted_pushed_and_listed_again(scene, repo))
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    found = scene.one("SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'", repo.id)
+    assert found == (D_SHA,), "the older answer set the branch's head"
+    assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
+
+
 def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2427,6 +2493,7 @@ def test_a_stale_answer_after_the_delivery_is_corrected(scene: Scene) -> None:
     and GitHub's right answer turns the CI green."""
     pull, branch = first_checks_alone(scene, FAIL_21, LEFT, check_run("lint", 30))
     delivered(scene, pull.head_sha, 22, "success")
+    ended = scene.clock()
     unfinished = ran(22, "SUCCESS") | {"status": "IN_PROGRESS", "conclusion": None, "completedAt": None}
     pull.contexts = [unfinished, LEFT, check_run("lint", 30)]
     branch.contexts = [ran(22, "SUCCESS"), LEFT, check_run("lint", 30)]
@@ -2434,6 +2501,9 @@ def test_a_stale_answer_after_the_delivery_is_corrected(scene: Scene) -> None:
     scene.run(60)
     assert scene.pull(11, "ci") == ("pending",)
     assert reads_of_11(scene, count) == 1
+    # awaited with the result and the end the delivery stored (`store.stored_pulls`)
+    awaited = [row for last in scene.reader.answers.values() for row in last.awaited]
+    assert [(row.github_id, row.conclusion, row.completed_at) for row in awaited] == [(22, "success", ended)]
     pull.contexts = branch.contexts
     for _ in range(8):
         scene.run(60)

@@ -76,7 +76,7 @@
   "waits.reason.organization": "Assigned through the organization only",
   "waits.reason.version": "Program too old",
   "waits.reason.credit": "Was not available to the organization",
-  "waits.reason.refused": "Had refused a VM shortly before",
+  "waits.reason.refused": "Had not taken a VM shortly before",
   "waits.reason.feature": "Does not run the hub's checks",
   "waits.reason.size": "Offers no VM of this size",
   "waits.reason.cpu": "Not enough free cores",

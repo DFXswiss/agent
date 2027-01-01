@@ -414,7 +414,7 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     chain = "SELECT pushed_sha, linear_since, delivered_pushes FROM hub.core_branch WHERE repo_id = %s AND name = %s"
     writer.execute(pulls_handoff.LINEAR, again)
     counted = writer.execute(chain, (repo, BRANCH)).fetchone()
-    _each_call("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
+    _from_the_first("the same push again", lambda: writer.execute(pulls_handoff.LINEAR, again))
     known = writer.execute(chain, (repo, BRANCH)).fetchone()
     assert counted is not None
     assert known is not None
@@ -431,7 +431,19 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     def refused() -> None:
         assert pulls_store.write_branch(writer, kept, answer, now, late=True).older
 
-    _each_call("an older answer refused under the row's lock", refused)
+    _from_the_first("an older answer refused under the row's lock", refused)
+
+
+def _from_the_first[T](label: str, call: Callable[[], T]) -> T:
+    """`_each_call`, whose first call is measured and printed as well (Review 2 of #5195); what that one answered. In
+    the test of every run `_each_call` judges no time, and neither does this (`planned`)."""
+    started = time.perf_counter()
+    found = call()
+    took = time.perf_counter() - started
+    print(f"ms first {label}: {took * 1000:.1f}")
+    assert _each_call is _once or took <= BOUND, f"{label} first call took {took * 1000:.1f} ms (ADR-1191)"
+    _each_call(label, call)
+    return found
 
 
 def _claims(writer: psycopg.Connection[Any], now: datetime) -> None:

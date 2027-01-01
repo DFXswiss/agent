@@ -78,6 +78,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The jobs of the hub that were woken."""
     names: list[str] = []
     monkeypatch.setattr(told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
     monkeypatch.setattr(hubdecide, "wake", lambda name, after=0.0: names.append(name))
     monkeypatch.setattr(merge_asked, "wake", names.append)
     return names
@@ -112,6 +114,28 @@ def test_a_pull_request_the_mirror_process_changed_is_announced_in_the_hub(
         hub.take(text)
     assert list(told.TOLD.known()) == keys
     assert woken.count(told.JOB) == 4
+
+
+def test_views_the_mirror_process_outdated_wake_their_job_in_the_hub_alone(
+    context: SimpleNamespace, writer: psycopg.Connection[Any], woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4848. Red before: they came as an announcement without a key, which begins the builds of the facts
+    and the CI controller too. A message of a mirror process of before still counts as an announcement."""
+    looked: list[str] = []
+    monkeypatch.setattr("agent_hub.evaluation.decide.outdated", lambda: looked.append("views"))
+    writer.execute(f"LISTEN {duty.CHANNEL}")
+    mirror, hub = Link(context, MIRROR), Link(context, HUB)
+    mirror.attach()
+    told.outdated()
+    mirror.detach()
+    [text] = heard(writer, 1)
+    Link(context, MIRROR).take(text)
+    assert looked == []
+    hub.take(text)
+    assert (looked, woken, told.TOLD.known()) == (["views"], [], {})
+    hub.take(json.dumps({"i": "another", "k": "told", "p": []}))
+    assert looked == ["views"] * 2
+    assert told.JOB in woken
 
 
 def test_the_hub_judges_the_branches_the_mirror_process_found_changed(
@@ -292,9 +316,10 @@ def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everyth
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
     with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
         mirror.connected(own)
-        assert woken == []
+        assert (woken, red_told.TOLD.lost()) == ([], False)
         hub.connected(own)
-        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB}
+        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB, red_told.JOB}
+        assert red_told.TOLD.lost() is True
         assert kept() == [((merge_asked.EVERY,), frozenset())]
         texts = heard(writer, 2)
         assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]
