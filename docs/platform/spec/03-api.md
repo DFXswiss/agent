@@ -1523,7 +1523,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and `model_retry`, `paused` = these five,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
-    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
+    `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records whose `since`, the beginning of the reason they name (§4.6.0), is at or after it.
     `total` (contracts/changes/list-pages.md), only in the answer without `before`: the records all filters of the request leave together, counted up to 1,001, which means more than 1,000
 - Endpoint: `GET /v1/orgs/{org}/attention/summary`
   - Right: org:member
@@ -4472,6 +4472,8 @@ The task row of a hosted orchestrator names in `serving_org_id` the organization
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
 a record that shows an open question or approval (`needs_decision/question`, `needs_decision/approval`) does not hold back `task.failed` (ADR-076 addendum 2026-12-14);
+a `blocked` record of a task whose end the hub cannot prove (ADR-4681) holds back no `task.idle`, except `result_unread`;
+a turn of at least 10 s whose end told nobody, because the task then waited or its work went on, is told when that wait ends without a turn, or with the end of the next turn however short, unless a person wrote in between (ADR-4783 section 2), and no end is told twice, also not to a later owner;
 an open step (`needs_decision/assigned`) holds back `task.idle` and `task.failed` only while the agent on it waits for credit, a computer or model quota (`task_attention.need`, ADR-2911 decision 5);
 while unread, the `task.attention` of an open step and the one of what its agent waits for each hold back only a further one of their own kind (ADR-2911 decision 5);
 `task.attention` (KOR-39) to the task owner when the task's attention record enters `needs_decision` or `blocked` (not for a `blocked` record of a failed task, which `task.failed` covers), once per occasion and, for a further occasion of the same task, only once the previous `task.attention` of that task was read (`ref` = `<category>:<reason>:<seq>`;
@@ -6238,7 +6240,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at, light}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests.
-    `blocked` is a red `develop` or `staging`: by the hub's verdict (`light`), by the CI only while there is none **(ADR-4679)**.
+    `blocked` is a red `develop` or `staging`: by the hub's verdict (`light`), by the CI only while there is none **(ADR-4679)**; the job of the verdicts stores it, and the request reads it.
   - `light` of a branch is the hub's stored verdict **(ADR-4679)**: null until there is one, else `{state, since, red}` with `state` `green` or `red`; it stays while the checks of a newer head run, which `ci` shows.
     `red` is null for a green branch, else `{since, checks, checks_total, causes:[{kind, reason, since, entries, entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_total, pulls_unnamed}]}`; the request computes none of it (contracts/changes/ADR-4679.md).
     `checks`, `entries` and `pulls` hold their first 10; `evidence=all` answers every one the hub keeps, at most 200 each.
@@ -6462,11 +6464,12 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - With `form=3` (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md) the answer is another one: `{slot_seconds, days, counts, state, counted_at, failed_since, held_since, points}`, each point `{at, open}`.
     - Query: `days` and `age` as above; `person` means what it means in `open-counts` with `form=3`, also `none` and `hidden`; `wg` is `400 request_invalid`.
     - Every point counts the repositories `open-counts` counts now, for that person and age, at the start of its slot of 1800 seconds; a pull request counts for the person responsible for it today.
-      The last point is the `total` of `open-counts` for the same filter, from the same snapshot of the database.
+      The last point is the `total` of `open-counts` for the same filter at `counted_at`, from the same snapshot of the database; no point is newer.
     - `state` is `ready`; `building` while the hub counts the past for the present repositories and the workgroups the caller reads; `none` while `total` is null.
       `points` is empty in the last two, and holds up to 1,441 entries in the first.
-    - `failed_since` is the time since which the hub's read of a past the course waits for fails, null while none does and unless `state` is `building`; the hub tries again every five minutes.
-      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none and unless `state` is `building`; the read goes on by itself.
+    - `failed_since` is the time since which the hub's read of GitHub fails, null while none does; the hub tries again every five minutes.
+      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none; the read goes on by itself.
+      While `state` is `building` both are of a past the course waits for, while it is `ready` of any repository the points count, whose newest check is missing then; both are null while it is `none`.
     - The job `pulls.course` stores the lines (`hub.pull_course_line`), from the times the job `pulls.lives` reads from GitHub; the request reads one line and adds up nothing.
 - Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
@@ -8611,7 +8614,8 @@ JSON bodies except tar streams.
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
     `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what an export of workspace files into the hub's storage leaves out; no runner orders one since the ADR-631 addendum of 2026-12-12);
     a guest with the change `CHECKPOINT-EXCLUDE` answers an order without it `400 request_invalid` with `detail.cause` `decision_missing`;
-    `trees` `[{dir,files,format?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`: `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
+    `trees` `[{dir,files,format?,executable?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`, and its executable files where the runner knows them, change `CONTEXT-TREE-MODES`:
+    `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
     without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the session folder's key, added before the guest reads (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`);
     transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`, both with `detail.cause` `workspace_clean` or `workspace_unsaved` when `trees` were given and the workspace was counted (REST-CHECKED);
@@ -9731,7 +9735,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: – (idempotency key only)
   - Window: –
   - Result: `{}` – succeeds at once; the hub books the task as completed at the end of the turn (`task.close {by: "agent", reason: "agent_done", operation}`, `completed_by` `agent`) when no pull request of it is open, no prompt waits for delivery, nothing else of it waits and no device of it is silent (ADR-4681 section 6),
-    its attention record is `done/idle` or `blocked` with the reason of an unproven end – `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (`agent_hub.attention.derive.UNPROVEN`) – (a booking after the end of the turn also needs the proof of section 8 that the close loses nothing),
+    its attention record is `done/idle` or `blocked` with the reason of an unproven end – `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` or `files_unknown` (`agent_hub.attention.derive.UNPROVEN`) –,
+    or it is `blocked/ended_early` and the report was requested after the turn that stopped early (`agent_hub.tasks.completion._books_from`, ADR-4681 section 7) (a booking after the end of the turn also needs the proof of section 8 that the close loses nothing),
     no pull request it created lacks its link; a question or an open step from before ADR-2911 holds no booking (only a report of the turn that just ended counts; `attention.recheck` books a waiting report once nothing is open)
   - Changed by ADR-076 addendum 2026-12-14: the newest input of a person ends a question here as in the attention record, the newer of the newest prompt and the newest turn a person typed into the pane of a main session (`agent_hub.attention.store.person_input`).
 - Type: `task.mode`

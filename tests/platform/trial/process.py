@@ -230,11 +230,12 @@ class HubProcess:
     """The app, its database and the scene (module docstring)."""
 
     def __init__(self, clock: VirtualClock, github: GitHub, driver: Driver, *, leads: bool = True) -> None:
-        """`leads`: the hub leads the pull requests of the scene's workgroup, the setting under trial."""
+        """`leads`: the hub leads the pull requests of the scene's workgroup, the setting under trial. The stand-in of
+        GitHub judges the hub's retries by it."""
         self.clock = clock
         self.github = github
         self.driver = driver
-        self.leads = leads
+        self.leads = github.leads = leads
         self.audit_lock = AuditLock(timing.statement_done)
         self.statements, self.calls, self.builds = Statements(), Calls(), Builds()
         driver.on_death = self.restart

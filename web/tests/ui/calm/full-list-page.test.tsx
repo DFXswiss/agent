@@ -559,6 +559,20 @@ describe('FullListPage', () => {
     expect(screen.getByTestId('calm.list.rows.older')).toHaveTextContent('Loading…');
   });
 
+  it('shows another order from its first row on, also to a reader who scrolled', () => {
+    const many = Array.from({ length: 10 }, (_, index) => ({
+      ...SUBS[0]!,
+      id: `m${index}`,
+      name: `Sub ${index}`,
+      used: index,
+    }));
+    mount(page({ items: many, page: 2, maxRows: 4, sorts: SORTS }), 'en', '/all');
+    for (let step = 0; step < 2; step += 1) readOn('calm.list.rows');
+    expect(names()).toEqual(['Sub 4', 'Sub 5', 'Sub 6', 'Sub 7']);
+    fireEvent.change(screen.getByTestId('calm.list.sort'), { target: { value: 'used' } });
+    expect(names()).toEqual(['Sub 9', 'Sub 8', 'Sub 7', 'Sub 6']);
+  });
+
   it('states no number of results while the hub has a further page', () => {
     const props: Partial<FullListPageProps<Sub>> = { text, sorts: SORTS, filters: FILTERS, matches, hasMore: true };
     const view = mount(page(props), 'en', '/all');
