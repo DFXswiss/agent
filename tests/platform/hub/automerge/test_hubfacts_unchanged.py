@@ -573,13 +573,13 @@ def test_facts_from_before_the_base_rule_covered_the_pull_request_are_built_once
     it and ended `base_unknown`. Without the merge executor no build reads the state, so none is asked for."""
     lane = covered(stored, monkeypatch, verified=True, reason="valid")
     monkeypatch.setattr(inputs, "enabled", lambda _switches: on)
-    author = "UPDATE hub.core_pull SET author = %s WHERE number = %s"
-    lane.scene.execute(author, "somebody-else", NUMBER)
+    release = "UPDATE hub.org_release_branches SET branches = %s"
+    lane.scene.execute(release, ["develop"])
     lane.ready()
     lane.due()
-    assert lane.build() == 0  # nobody the rule reaches: renewed without the state
+    assert lane.build() == 0  # its base is a release branch, which the rule leaves out: renewed without the state
     assert basestate.KEY not in lane.kept()[0]
-    lane.scene.execute(author, "dfx-agent[bot]", NUMBER)
+    lane.scene.execute(release, ["main"])
     lane.due()
     assert (lane.build() > 0) is on
     assert (basestate.KEY in lane.kept()[0]) is on
