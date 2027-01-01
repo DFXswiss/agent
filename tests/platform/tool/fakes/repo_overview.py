@@ -32,6 +32,9 @@
   name is `400 params_invalid` at `/person_id` when named on, a new person past `OWNERS_MAX` at the empty pointer. As
   in the hub (`agent_hub.automerge.owners`), an unchanged save writes nothing, the answer names the current persons
   first and the newest save before older ones, and a row counts only while its person is an admin.
+- `PUT /v1/orgs/{org}/repair-owner` (admins, else `403`): the caller, or nobody with `wg_id` null, owns the repair tasks
+  of a repository of `repos(hub).listed`, every other one `404` (ADR-4983); the answer is kept in
+  `repos(hub).repair_owners`.
 - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/merge-release` (members) and `PUT` (admins, else `403`): the release
   of one pull request (`repos(hub).released`; ADR-1153, amendment of 2026-12-30). One the test did not name in
   `repos(hub).releasable` is `404 not_found` to read and `409 conflict` with the reason `not_core` to release; a reason
@@ -94,6 +97,8 @@ class Repos:
     """The person of every save that changed a row, in order: each later save has a later `set_at`."""
     admins: dict[str, list[str]] = field(default_factory=dict)
     """org -> the persons the fake takes as its admins for a merge owner."""
+    repair_owners: list[Json] = field(default_factory=list)
+    """Each answer of `PUT /v1/orgs/{org}/repair-owner`, in order."""
     releasable: dict[str, str | None] = field(default_factory=dict)
     """`owner/name#number` in lower case -> why the hub refuses its release, None for one an admin may release."""
     released: dict[str, Json] = field(default_factory=dict)
@@ -167,7 +172,23 @@ def install(hub: HubFake) -> None:
     _install_merge_rules(hub, role)
     _install_merge_owners(hub, role)
     _install_release_branches(hub, role)
+    _install_repair_owner(hub, role)
     _install_merge_releases(hub, role)
+
+
+def _install_repair_owner(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The route of the owner of the repair tasks (module docstring)."""
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        if body["repo"].lower() not in repos(hub).listed:
+            return 404, {"error": "not_found"}
+        owner = None if body["wg_id"] is None else request.user
+        repos(hub).repair_owners.append({"repo": body["repo"], "owner_id": owner, "wg_id": body["wg_id"]})
+        return 200, repos(hub).repair_owners[-1]
+
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/repair-owner", put)
 
 
 def _install_merge_releases(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:

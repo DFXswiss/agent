@@ -662,10 +662,13 @@ def test_a_head_that_only_now_became_due_is_not_late_for_its_old_change(
 ) -> None:
     """Reviews 1 and 2 of #2576: a pull request without any build whose change is an hour old - it only now became due,
     by a new task link, a merge request or a review record - waits since the reader first found it, not since its old
-    change: neither the measure nor its build calls it late."""
+    change: neither the measure nor its build calls it late. The hub's clock moves on by that hour, since the database
+    never moves the time of a change back."""
     never = support.NUMBER + FINISHED_OPEN
-    replay.change(never, replay.scene.desk.hub.clock() - timedelta(hours=1))
-    replay.changes.pop(never)
+    clock = replay.scene.desk.hub.clock
+    clock.advance(3600)
+    [(changed,)] = replay.scene.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = %s", never)
+    assert clock() - changed == timedelta(hours=1)
     before = _value(metrics.FACTS.lines(), metrics.FACTS_LATE)
     with caplog.at_level(logging.ERROR, logger="agent_hub.automerge"):
         replay.run()

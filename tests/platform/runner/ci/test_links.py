@@ -15,7 +15,6 @@ from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.links import TARGET, HubPulls
 from agent_runner.crypto import context as crypto
 from agent_runner.orgs.keys import store_scope_key
-from agent_runner.store.migrate import migrate
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.workvm.manager import WorkVms
 
@@ -31,9 +30,8 @@ AT = "2026-12-05T12:00:00.000Z"
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Any) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    return World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Any) -> World:
+    return World(dsn=migrated_dsn, tmp=tmp_path)
 
 
 class FakeHub:

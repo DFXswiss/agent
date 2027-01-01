@@ -12,16 +12,23 @@ import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import { RepairLine } from './repair';
 
 const LINK = 'text-blue-800 underline';
 
-/** The causes of a red branch, a word each. */
+/** The causes of a red branch, a word each, with where the repair of each stands (ADR-4983). */
 export function CauseWords({ light }: { readonly light: Light | undefined }) {
   const { t } = useI18n();
   if (light === undefined || !light.red) return null;
   return (
     <span className="block text-xs text-red-800" data-testid="repos.causes" data-branch={light.branch}>
-      {light.causes.map((cause) => t(`repos.cause.${cause.kind}`)).join(', ')}
+      {light.causes
+        .map(({ kind, repair }) =>
+          repair === null
+            ? t(`repos.cause.${kind}`)
+            : `${t(`repos.cause.${kind}`)} (${t(`repos.repair.${repair.state}`)})`,
+        )
+        .join(', ')}
     </span>
   );
 }
@@ -110,7 +117,7 @@ function Origin({ repo, allTo, cause }: Place & { readonly cause: Cause }) {
   );
 }
 
-function CauseLine({ repo, allTo, cause }: Place & { readonly cause: Cause }) {
+function CauseLine({ org, repo, allTo, cause }: Place & { readonly org: string; readonly cause: Cause }) {
   const { t } = useI18n();
   const mine = addressWith(allTo, { [EVIDENCE_KEYS.cause]: cause.kind });
   return (
@@ -127,13 +134,19 @@ function CauseLine({ repo, allTo, cause }: Place & { readonly cause: Cause }) {
         </p>
       )}
       <Origin repo={repo} allTo={mine} cause={cause} />
+      <RepairLine org={org} repo={repo} cause={cause} />
     </li>
   );
 }
 
 /** Every judged branch of the repository; nothing while the hub judged none. `allTo` is the list page of everything
  *  behind the red ones. */
-export function Lights({ repo, lights, allTo }: Place & { readonly lights: readonly Light[] }) {
+export function Lights({
+  org,
+  repo,
+  lights,
+  allTo,
+}: Place & { readonly org: string; readonly lights: readonly Light[] }) {
   const { t } = useI18n();
   if (lights.length === 0) return null;
   const of = (light: Light): string => addressWith(allTo, { [EVIDENCE_KEYS.branch]: light.branch });
@@ -156,7 +169,7 @@ export function Lights({ repo, lights, allTo }: Place & { readonly lights: reado
             {light.causes.length > 0 && (
               <ul className="space-y-2">
                 {light.causes.map((cause) => (
-                  <CauseLine key={cause.kind} repo={repo} allTo={of(light)} cause={cause} />
+                  <CauseLine key={cause.kind} org={org} repo={repo} allTo={of(light)} cause={cause} />
                 ))}
               </ul>
             )}

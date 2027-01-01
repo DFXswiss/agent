@@ -1202,7 +1202,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: platform-operations
   - Screen: screens/platform-operations (the state of every item the hub knows for platform admins, role operator or inviter: the number of items per colour and the ten worst on `/platform/operations`, every item by kind on `/platform/operations/all`; ADR-4753)
-  - Command: `platform operations`
+  - Command: `platform operations [--order] [--search]`
   - State: done
 - Action: platform-device-retire
   - Screen: screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`)
@@ -1567,6 +1567,10 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
 - Action: merge-owners
   - Screen: none yet (whose finished pull requests the hub merges at once, ADR-695, addendum of 2026-12-28: the order that brought the setting named no web page; the routes `GET` and `PUT /v1/orgs/{org}/merge-owners` and the tool carry it, and a page follows as its own order)
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
+  - State: done
+- Action: repair-owner
+  - Screen: none yet (who owns the tasks the hub creates to repair a red branch of a repository, ADR-4983: the route and the tool carry the setting; the card of the branches shows the repair itself)
+  - Command: `repo repair-owner set --org --repo --wg --none`
   - State: done
 - Action: measuring-runs
   - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with state, counts and pull request, since when and why one stands still; start, stop and the task and free share of the VMs for org admins; the nights without a run with their reason, list page `/nights/all`; the rows that need a person, list page `/given/all`; ADR-2852)
@@ -2143,6 +2147,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: release-branches
 - Route: `PUT /v1/orgs/{org}/release-branches`
   - Actions: release-branches
+- Route: `PUT /v1/orgs/{org}/repair-owner`
+  - Actions: repair-owner
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`

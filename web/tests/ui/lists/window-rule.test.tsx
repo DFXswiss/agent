@@ -529,6 +529,18 @@ describe('a board of several columns', () => {
     expect(frame().scrollTop).toBe(scroll);
   });
 
+  // two cards above the view, and the topmost one in view
+  it.each(['c0-0', 'c1-1', 'c7-1'])('holds the cards in view when %s alone changes its column', (card) => {
+    const { list, inSight } = scrolled();
+    const stays = inSight.find((one) => one.dataset.key !== card)!;
+    const place = placed(stays);
+    turned = [card];
+    // the same cards in the same order
+    list.rerender(board(cards));
+    expect(row(stays.dataset.key!)).toBe(stays);
+    expect(placed(stays)).toBe(place);
+  });
+
   it.each([0, 1])('holds the topmost card in view when cards come in above it in column %i', (column) => {
     const { list, inSight } = scrolled();
     const top = inSight[0]!.dataset.key!;
@@ -669,6 +681,13 @@ describe('the focus that waits at the end', () => {
     view.rerender(list(entries('A|X', 'B|X', 'B|Z', 'C|Y'), ['Y', 'X', 'Z'], true));
     // X comes into one more group while the page brings P
     view.rerender(list(entries('A|X', 'B|X', 'B|Z', 'B2|X', 'C|Y', 'D|P'), ['Y', 'X', 'Z', 'P']));
+    expect(document.activeElement).toHaveTextContent('D|P');
+    cleanup();
+    // the group of Z opens in the same update as the page brings P: a task of a collapsed group is a known one, too
+    const opens = render(list(entries('A|X', 'C|Y'), ['Y', 'X', 'Z']));
+    act(() => stop().focus());
+    opens.rerender(list(entries('A|X', 'C|Y'), ['Y', 'X', 'Z'], true));
+    opens.rerender(list(entries('A|X', 'B|Z', 'C|Y', 'D|P'), ['Y', 'X', 'Z', 'P']));
     expect(document.activeElement).toHaveTextContent('D|P');
   });
 
