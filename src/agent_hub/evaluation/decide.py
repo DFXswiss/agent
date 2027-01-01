@@ -117,7 +117,8 @@ ended ones, whichever is longest, never for the sum of several; only the look th
 hub process and so beside a job of their own, and the mirror process (`agent_hub.mirror`) stores no decision. The
 running pass then knows that time without a statement and looks before its next decision, so such a view waits at most
 for the one decision, look or statement that runs then, or for `SPACING_SECONDS`; a job that waits begins its next pass
-at that time. While two hub processes overlap at a release, the job of each looks at every view.
+at that time. So neither a known expiry nor the knowledge that no view ages outlives such a write. A database has one
+hub process (`docs/platform/runbooks/hub-operation.md` section 1), and one that starts knows nothing and looks first.
 
 The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what it finds changed in a
 view that called its facts current is logged.

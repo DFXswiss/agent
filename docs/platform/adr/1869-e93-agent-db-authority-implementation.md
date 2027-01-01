@@ -55,7 +55,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Amended on 2027-01-01 (#5392): before the pass reads its batch and before it ends the decisions of ended pull requests, the step comes first already 0.25 s after the last one.
    So a view that ages during a pass waits at most for 0.1 s and one decision, for 0.35 s and the statement that reads the expiry, or for 0.25 s and the end of the ended decisions, whichever is longest.
    The merge executor and the job `openpulls.step` store views too, and after their commit each tells the job of its own hub process in memory when that view reaches 600 s (`decide.stored`).
-   So such a view waits at most for the one decision, step or statement of the pass that runs at that time, or for the 0.25 s after the last step, and a job that waits begins its pass at that time; no other process stores views.
+   So such a view waits at most for the one decision, step or statement of the pass that runs at that time, or for the 0.25 s after the last step, and a job that waits begins its pass at that time.
+   Neither an expiry the job knows nor its knowledge that no view ages outlives such a write; no other process stores views, and a database has one hub process.
    In every case the step that finds and marks the view comes on top.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of events costs no walk each.
    A reconciliation wakes the job right after the commit of its first page (`Reader._write_first`), not at its end.

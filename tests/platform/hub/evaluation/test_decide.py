@@ -517,21 +517,25 @@ def test_the_time_of_the_statement_that_reads_the_expiry_counts(
     assert marks == [pytest.approx(marked_at, abs=0.001)]
 
 
+BRINGS = 100
+"""The pull request of a simulated batch during whose decision the names of a case arrive (`Simulated.late`)."""
+
+
 class Simulated:
-    """The job on a simulated clock, which every read of the expiry moves by 380 ms, and every look (it marks at its
-    end), every decision, the read of the batch and the end of the ended decisions by what a case names. Without
-    `stores_at` the view stands from the start; with it another writer commits it then, whatever runs."""
+    """The job on a simulated clock, which every read of the expiry, every look (it marks at its end), every decision,
+    the read of the batch and the end of the ended decisions move by what a case names. Without `stores_at` the view
+    stands from the start; with it another writer commits it then, whatever runs."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.at, self.ages_at, self.stores_at = 0.0, 0.0, float("inf")
         self.takes: tuple[float, ...] = ()
-        self.look, self.statements = 0.1, 0.0
+        self.read, self.look, self.statements = 0.38, 0.1, 0.0
         self.over = False
         """The last pull request is not open any more, so a pass without a batch ends decisions too."""
         self.marks: list[float] = []
         self.waits, self.woken = 0.0, float("inf")
         self.pool = FakePool([], {})
-        self.pool.expiry_read = lambda: self.spend(0.38)
+        self.pool.expiry_read = lambda: self.spend(self.read)
         self.pool.batch_read = lambda: self.spend(self.statements)
         self.context = context(self.pool, E93_AGENT_DB_AUTHORITY)
         self.context.clock = lambda: NOW + timedelta(seconds=self.at)
@@ -562,6 +566,11 @@ class Simulated:
         return int(found), []
 
     def one(self, _connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        if number >= BRINGS:
+            self.spend(0.02)
+            for name in range(len(self.takes) if number == BRINGS else 0):
+                decide.again(REPO_ID, name)
+            return "wait"
         self.spend(self.takes[number])
         return "not_open" if self.over and number == len(self.takes) - 1 else "wait"
 
@@ -595,18 +604,26 @@ class Simulated:
         ends: str = "",
         statements: float = 0.0,
         look: float = 0.1,
+        read: float = 0.38,
+        known: bool = False,
+        mid: bool = False,
     ) -> float:
         """The seconds from the age of the view, or from its commit when that comes later, to its mark. The last look
         began at 0 and the pass begins at `begins`; `ends` names what ends decisions in it: its `batch`, or an event
-        of a pull request that is not open any more (`over`)."""
-        self.at, self.marks, self.ages_at, self.takes = begins, [], ages_at, takes
-        self.look, self.statements, self.over = look, statements, ends == "over"
-        self.stores_at = float("inf") if stores_at is None else max(begins, stores_at)
+        of a pull request that is not open any more (`over`). With `known` a pass at 0 already read the next expiry;
+        with `mid` the names arrive during the first decision of the batch."""
+        self.at, self.marks, self.ages_at, self.takes = 0.0 if known else begins, [], ages_at, takes
+        self.read, self.look, self.statements, self.over = read, look, statements, ends == "over"
+        self.stores_at = float("inf") if stores_at is None else max(self.at, stores_at)
         since = max(ages_at, 0.0 if stores_at is None else self.stores_at)
         self.pool.next_built = self.built() if stores_at is None else None
         decide._BATCH_AT[0] = 0.0 if ends == "batch" else decide.INTERVAL_SECONDS
         decide._LOOKED[0], decide._STORED[0] = (0.0, NOW), float("inf")
-        for number in range(len(takes)):
+        self.pool.opened = [(REPO_ID, BRINGS), (REPO_ID, BRINGS + 1)] if mid else []
+        if known:
+            decide.run(self.context)
+            self.spend(begins - self.at)
+        for number in range(0 if mid else len(takes)):
             decide.again(REPO_ID, number)
         self.woken = float("inf")
         decide.run(self.context)
@@ -622,29 +639,34 @@ class Simulated:
 def test_no_order_of_events_marks_a_view_a_second_late(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5355 and of #5374: three decisions of up to 450 ms in every order, begun up to 0.2 s after a look,
     in a pass alone, with its batch and with the end of ended decisions, whose statements take up to 450 ms, and a view
-    that ages at any of the times, there from the start or committed by another writer before, at or after its age.
+    that ages at any of the times, there from the start or committed by another writer before, at or after its age. In
+    further passes the expiry is known before the names come, or they come in the middle of a batch.
     Red before: 1.03 s, when the read of the expiry came before a look that was due or nearly so."""
     job = Simulated(monkeypatch)
     ages_at = (0.001, 0.05, 0.11, 0.2, 0.3, 0.36, 0.45, 0.5, 0.6, 0.75, 0.9, 1.1, 1.4)
     each = (0.0, 0.09, 0.24, 0.349, 0.45)
     late: dict[str, tuple[float, Any]] = {}
     count = 0
-    passes = [(begins, *how) for begins in (0.0, 0.099, 0.2) for how in (("", 0.0, 0.1), ("over", 0.45, 0.1))]
-    passes += [(0.0, "batch", statements, look) for statements, look in ((0.09, 0.02), (0.45, 0.02), (0.45, 0.1))]
-    for (begins, ends, statements, look), ages, takes in product(passes, ages_at, product(each, repeat=3)):
+    passes: dict[str, list[dict[str, Any]]] = {
+        "no end": [{"begins": begins} for begins in (0.0, 0.099, 0.2)],
+        "over": [{"begins": begins, "ends": "over", "statements": 0.45} for begins in (0.0, 0.099, 0.2)],
+        "batch": [
+            {"ends": "batch", "statements": statements, "look": look}
+            for statements, look in ((0.09, 0.02), (0.45, 0.02), (0.45, 0.1))
+        ],
+        "known expiry": [{"begins": begins, "known": True, "read": 0.01, "look": 0.12} for begins in (0.12, 0.2)],
+        "names in a batch": [
+            {"ends": "batch", "statements": 0.09, "mid": True, "read": read, "look": look}
+            for read, look in ((0.01, 0.12), (0.38, 0.1))
+        ],
+    }
+    each_pass = [(name, how) for name, hows in passes.items() for how in hows]
+    for (name, how), ages, takes in product(each_pass, ages_at, product(each, repeat=3)):
         for ahead in (None, 0.2, 0.0, -0.05):
-            found = job.late(
-                ages,
-                takes,
-                begins=begins,
-                stores_at=None if ahead is None else ages - ahead,
-                ends=ends,
-                statements=statements,
-                look=look,
-            )
-            kind = f"{ends or 'no end'}, {'there from the start' if ahead is None else 'another writer'}"
+            found = job.late(ages, takes, stores_at=None if ahead is None else ages - ahead, **how)
+            kind = f"{name}, {'there from the start' if ahead is None else 'another writer'}"
             if found > late.get(kind, (0.0, None))[0]:
-                late[kind] = found, (begins, ages, takes, statements, look, ahead)
+                late[kind] = found, (ages, takes, ahead, how)
             count += 1
     for kind, (seconds, case) in late.items():
         print(f"longest with {kind}: {seconds * 1000:.0f} ms, {case}")
@@ -660,6 +682,22 @@ def test_a_view_another_writer_stored_during_a_pass_waits_for_one_decision(monke
     late = Simulated(monkeypatch).late(0.11, (0.019, 0.45), begins=0.1, stores_at=0.105)
     print(f"stored by another writer: marked {late * 1000:.0f} ms after its time")
     assert late == pytest.approx(0.47, abs=0.005)
+
+
+@pytest.mark.parametrize("mid", [False, True], ids=["names begin the pass", "names come during a batch"])
+def test_no_known_expiry_outlives_the_view_another_writer_stored(monkeypatch: pytest.MonkeyPatch, mid: bool) -> None:
+    """Review 2 of #5355, its counterexample: a look at 0, at 10 ms the answer that no view ages, at 20 ms the merge
+    executor commits a view that ages at 30 ms, three names come at 120 ms, two decisions take 370 and 450 ms, and a
+    look takes 120 ms. Red before: the known answer kept the pass from asking, so the third decision brought the look
+    at 940 ms and the mark came 1.03 s after the age. The same with the names in the middle of a running batch, whose
+    first decision read that answer: 0.915 s."""
+    job = Simulated(monkeypatch)
+    if mid:
+        late = job.late(0.145, (0.34, 0.45, 0.0), stores_at=0.14, ends="batch", mid=True, read=0.01, look=0.12)
+    else:
+        late = job.late(0.03, (0.37, 0.45, 0.0), begins=0.12, stores_at=0.02, known=True, read=0.01, look=0.12)
+    print(f"known before the write, {'mid-pass' if mid else 'new pass'}: marked {late * 1000:.0f} ms after its time")
+    assert late == pytest.approx(0.125 if mid else 0.21, abs=0.001)
 
 
 def test_a_view_another_writer_stored_begins_the_pass_of_a_job_that_waits(monkeypatch: pytest.MonkeyPatch) -> None:
