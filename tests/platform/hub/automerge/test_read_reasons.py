@@ -31,6 +31,7 @@ from tests.platform.hub.automerge.test_decision import (
     full,
     merge_item,
     ready,
+    reported,
     shown,
 )
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
@@ -392,7 +393,7 @@ def test_an_older_devices_read_error_is_taken_in_its_form_and_ignored(checkpoint
 @pytest.mark.parametrize(
     "auto_merge",
     [
-        {"facts": facts(), "attempt": None, "read_error": {"code": "rate_limited"}},
+        {"facts": reported(), "attempt": None, "read_error": {"code": "rate_limited"}},
         {"facts": None, "attempt": None, "read_error": {"code": "Rate Limited"}},
         {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "status": 600}},
         {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "remaining": -1}},
