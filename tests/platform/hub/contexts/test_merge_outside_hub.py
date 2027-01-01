@@ -27,6 +27,8 @@ import asyncio
 import dataclasses
 import importlib
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from datetime import timedelta
 from types import SimpleNamespace
@@ -38,9 +40,11 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub import features, github_access
+from agent_hub.audit.chain import AUDIT_LOCK, wait_audit_lock
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.conditions import Conditions, method_of
+from agent_hub.db.pool import transaction
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine
 from agent_hub.mergepolicy import inputs as merge_inputs
@@ -1302,6 +1306,36 @@ def test_a_hold_the_job_kept_while_github_answered_is_audited_once(
     monkeypatch.setattr(hubfacts, "build", meanwhile)
     assert build(ops) == 1
     assert marks(ops) == [(None, "held:pr_text")]
+    assert holds_audited(ops) == [("pr_text", "hub")]
+
+
+@pytest.mark.parametrize("writer", ["build", "job"])
+def test_a_hold_waits_for_the_audit_lock_before_it_locks_the_row(
+    ops: Ops, answered: dict[str, Any], writer: str
+) -> None:
+    """A registration and a refused write hold the audit lock when they write the row. Before, the build and the job
+    locked the row first and then waited for the audit lock, so both waited for each other and the hold or the refusal
+    could be lost."""
+    answered["facts"] = guardless(wording=False)
+    if writer == "job":
+        ready(ops, guardless(wording=False))
+    else:
+        kept(ops)
+        read(ops, READ)
+    results: list[Any] = []
+    step = threading.Thread(target=lambda: results.append(merged(ops) if writer == "job" else build(ops)))
+    waiting = "SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s AND NOT granted"
+    with transaction(ops.hub.pool) as registration:
+        wait_audit_lock(registration)
+        step.start()
+        deadline = time.monotonic() + 10
+        while not ops.desk.rows(waiting, AUDIT_LOCK):
+            assert time.monotonic() < deadline, "the writer never waited for the audit lock"
+            time.sleep(0.002)
+        # refused at once where the waiting writer holds the row
+        assert registration.execute("SELECT id FROM hub.pull_record_pull FOR UPDATE NOWAIT").fetchall()
+    step.join(timeout=10)
+    assert results == [{"pr_text": 1} if writer == "job" else 1]
     assert holds_audited(ops) == [("pr_text", "hub")]
 
 
