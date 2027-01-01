@@ -289,9 +289,9 @@ former token on a device other than the renewing one was measured 138 s after th
 2026-12-14); 180 s is a margin over that, not a bound. The cost: a freshly written record whose token is really dead
 is not blocked by its refusals for up to this long."""
 LOOK_BACK = GRACE + REACH
-"""How far before an order its session's earlier orders are read (`_ORDERED`): a session that was on the access this long
-before the order is past `GRACE` there, also for an observation the device dates up to `REACH` before the order (its
-clock may run behind the hub's). One dated earlier still may be graced: it then marks nothing."""
+"""How far before an order its session's earlier orders are read (`_ORDERED`): a session that was on the access this
+long before the order is past `GRACE` there, also for an observation the device dates up to `REACH` before the order
+(its clock may run behind the hub's). One dated earlier still may be graced: it then marks nothing."""
 ONE_ACT = timedelta(seconds=600)
 DFX_KEY_TIME = timedelta(seconds=120)
 REFUSED_MODEL_TIME = timedelta(hours=6)
@@ -774,7 +774,7 @@ class Observed:
     another access, or named one and no runner carried it out. False for a session whose earlier orders all named this
     access or none (an order without a kind: a wait, no access) - its first placement above all: no request of it can
     have carried an access before, so a `401`/`403` within `GRACE` is a fact about this access (`_judge`). True as well
-    for a session that was on the access `LOOK_BACK` before the order: nothing earlier is read, and its grace is over."""
+    for a session that was on the access `LOOK_BACK` before the order: nothing earlier is read, its grace is over."""
 
 
 _ORDERED = (

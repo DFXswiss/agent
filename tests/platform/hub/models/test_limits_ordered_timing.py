@@ -8,7 +8,8 @@ and resumes again and again, one whose wait moves while it stays, and one that w
 The volume is an estimate: no production row was read.
 
 The bound is judged only by a measuring run (ADR-3753). What the read takes from the log is judged in every test run
-(`test_the_read_ends_at_the_first_order_that_settles_the_grace`): the same few rows however long the history is."""
+(`test_the_read_ends_at_the_first_order_that_settles_the_grace`): the same few rows however long the history of the
+first two shapes is. Of the third it passes over the whole wait (`limits._ORDERED`), which is measured alone."""
 
 from __future__ import annotations
 
@@ -84,9 +85,10 @@ def _history(keys: Keys, owner: psycopg.Connection[Any], shape: str, count: int,
     session, order = _placed(keys)
     assert order.key == key
     named, step = SHAPES[shape]
-    values = {"session": session, "key": key, "org": keys.org, "device": keys.device.id, "now": _now(keys)}
+    now = _now(keys)
+    values = {"session": session, "key": key, "org": keys.org, "device": keys.device.id, "now": now}
     with statement_budget.fixture_setup("history"):
-        first = values["now"] - timedelta(seconds=(count - 1) * step)
+        first = now - timedelta(seconds=(count - 1) * step)
         owner.execute("UPDATE hub.access_decision SET decided_at = %s WHERE session_id = %s", (first, session))
         owner.execute(_ORDERS.format(named=named), {**values, "count": count, "step": step})
         owner.execute("UPDATE hub.session_access SET seq = %s WHERE session_id = %s", (count, session))
@@ -99,8 +101,8 @@ def _rows(node: dict[str, Any]) -> int:
     """The rows of the log `node` of an analyzed plan and the nodes below it took, those a filter left out included."""
     own = 0
     if node.get("Relation Name") == "access_decision":
-        taken = node["Actual Rows"] + node.get("Rows Removed by Filter", 0) + node.get("Rows Removed by Index Recheck", 0)
-        own = round(taken * node["Actual Loops"])
+        left_out = node.get("Rows Removed by Filter", 0) + node.get("Rows Removed by Index Recheck", 0)
+        own = round((node["Actual Rows"] + left_out) * node["Actual Loops"])
     return own + sum(_rows(child) for child in node.get("Plans", []))
 
 
@@ -121,10 +123,10 @@ def test_the_read_ends_at_the_first_order_that_settles_the_grace(
     ends it, and the refusal counts. Red before: it took every order of the session, twice."""
     keys.kind = subscription_kind
     session, key = _history(keys, owner, shape, 600, 15_000)
+    assert _taken(keys, session, 600) <= READ
     with keys.hub.pool.connection() as connection:
         found = limits.ordered_before(connection, UUID(session), 600)
     assert found == (key, _now(keys) - limits.LOOK_BACK, True)
-    assert _taken(keys, session, 600) <= READ
     # right after the newest order, by a device whose clock runs behind by the margin: past the grace all the same
     at = format_time(_now(keys) - limits.REACH)
     body = {"session_id": session, "seq": 600, "status": "429", "at": at}
@@ -161,8 +163,8 @@ def test_a_refusal_of_a_session_with_thousands_of_orders_answers_within_the_maxi
     for name, figures in (("limits.ordered_before", reads), ("POST /v1/device/outbox (429, client)", pushes)):
         ordered = sorted(figures)
         print(
-            f"\nE-87 {name}, {shape}, {ORDERS} orders, {taken} rows of the log read: slowest {ordered[-1] * 1000:.1f} ms,"
-            f" median {ordered[len(ordered) // 2] * 1000:.1f} ms of {TRIES}"
+            f"\nE-87 {name}, {shape}, {ORDERS} orders, {taken} rows of the log read:"
+            f" slowest {ordered[-1] * 1000:.1f} ms, median {ordered[len(ordered) // 2] * 1000:.1f} ms of {TRIES}"
         )
     assert max(reads) < BOUND, reads
     assert max(pushes) < BOUND, pushes
