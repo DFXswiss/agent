@@ -4531,6 +4531,8 @@ wipe never changes the identity (legacy rule).
     Partial index `operation_pull_seen` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's branch, state and head repository ID with '' for none, `task_id`, `created_at`) WHERE `state` = `succeeded` AND `type` IN (`github.update_issue`,`github.get_pull_request`,`github.get_issue`,`github.merge_base`) and a JSON number.
     It serves the rows of a candidate, a long history by its classes (`contexts.store.ENOUGH`).
     Runner migration `20261230234500_operation_pull_unnamed` (follow-up of #4532): partial index `operation_pull_unnamed` (`lower(params->>'repo')`, `params->>'number'`, `type`, the row's state with '' for none, `created_at`) on the rows of `operation_pull_seen` that name no branch and no head repository ID, the rows of a long history the rule reads without their task (`contexts.store._PICKED`).
+    Runner migration `20270101080000_operation_creation` (follow-up of #5010): partial index `operation_undecided` (`id`) WHERE `type` = `github.create_pull_request` AND `state` = `succeeded` AND `result` has the key `undecided_at`, the undecided finds `operations.creations.settle` judges.
+    Partial index `operation_creation` (`lower(params->>'repo')`, `params->>'head'`, `params->>'base'`) WHERE `type` = `github.create_pull_request`, in every state: the operations that may have opened the same pull request (`operations.creations.OTHER`).
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
 - Table: `credential_cache`
