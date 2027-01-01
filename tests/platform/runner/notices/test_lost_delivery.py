@@ -144,6 +144,156 @@ def test_a_lost_delivery_of_a_job_is_reported_while_its_session_works(
     _run(store_dsn, body)
 
 
+def _order(*covers: str) -> list[Any]:
+    """The listing of one notice of an open pull request: its order `KEY` and the marks of the rows its text names."""
+    return [{**JOB, "kind": "pull", "covers": [KEY, *covers]}]
+
+
+async def _open(pool: AsyncConnectionPool[Any]) -> str | None:
+    """The notice whose `delivered` the runner's store still owes the hub."""
+    async with pool.connection() as conn:
+        query = "SELECT notice_unreported::text FROM runner.platform_prompt WHERE prompt_id = %s"
+        row = await (await conn.execute(query, (PROMPT,))).fetchone()
+    assert row is not None
+    return None if row[0] is None else str(row[0])
+
+
+@pytest.mark.parametrize("restarted", [False, True], ids=["same daemon", "restarted"])
+@pytest.mark.parametrize("answers", [True, False], ids=["registered", "lost answer"])
+@pytest.mark.parametrize("taken", [TAKEN, HubRefusal(404, "not_found")], ids=["taken", "gone"])
+def test_the_delivery_of_an_order_the_hub_took_back_is_reported_until_the_hub_took_it(
+    store_dsn: str, rig: Any, hub: Any, taken: Any, answers: bool, restarted: bool
+) -> None:
+    """The first report does not reach the hub, or the guest's answer did not reach the runner. Meanwhile the guard
+    took the order back, so the hub never lists it again: its own ID and `covers` are reported once the session took the
+    prompt, also by a daemon that remembers nothing, and nothing is handed a second time."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool, answers=answers)
+        rig(Locking(env))
+        first = HubTransportError("unreachable") if answers else {"state": "open"}
+        found = hub([_order(LATE), [], [], []], [first, HubRefusal(503, "unavailable"), taken])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _accepted(pool, PROMPT)
+        for still_open in (KEY, KEY, None):
+            assert await _open(pool) == still_open
+            assert await delivery.run_once(_context() if restarted else ctx) == 0
+        outcomes = ["delivered" if answers else "held", "delivered", "delivered"]
+        assert _reported(found) == [(outcome, [KEY, LATE]) for outcome in outcomes]
+        assert {body["kind"] for body in found.reports} == {"pull"}
+        assert (len(env.prompts), env.refused) == (1, 0)
+
+    _run(store_dsn, body)
+
+
+def test_an_order_its_session_has_not_taken_yet_is_reported_after_a_restart_only_with_the_acceptance(
+    store_dsn: str, rig: Any, hub: Any
+) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_order(), [], []], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        restarted = _context()
+        assert await delivery.run_once(restarted) == 0
+        assert len(found.reports) == 1
+        await _accepted(pool, PROMPT)
+        assert await delivery.run_once(restarted) == 0
+        assert _reported(found) == [("delivered", [KEY])] * 2
+
+    _run(store_dsn, body)
+
+
+def test_an_order_listed_again_is_reported_with_the_rows_its_session_got(store_dsn: str, rig: Any, hub: Any) -> None:
+    """A row refused after the hand-over stands in `covers` by now, and one of the handed text does no more."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_order(LATE), _order(THIRD)], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        await _ended(pool)
+        assert await delivery.run_once(_context()) == 1
+        assert _reported(found) == [("delivered", [KEY, LATE])] * 2
+        assert (len(env.prompts), env.refused, await _open(pool)) == (1, 0, None)
+
+    _run(store_dsn, body)
+
+
+def test_no_number_of_refusals_gives_an_open_report_of_the_store_up(store_dsn: str, rig: Any, hub: Any) -> None:
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        tries = delivery.UNREPORTED_TRIES + 2
+        found = hub([_order(), *[[]] * (tries + 1)], [HubRefusal(503, "unavailable")] * (tries + 1) + [TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        assert await delivery.run_once(ctx) == 1
+        await _accepted(pool, PROMPT)
+        for _fetch in range(tries + 1):
+            assert await _open(pool) == KEY
+            assert await delivery.run_once(ctx) == 0
+        assert (len(found.reports), await _open(pool)) == (tries + 2, None)
+
+    _run(store_dsn, body)
+
+
+def test_a_store_that_cannot_be_read_ends_only_the_reports_it_keeps(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The daemon still reports what it remembers itself."""
+
+    async def broken(_context: Any) -> list[delivery.Notice]:
+        raise RuntimeError("store gone")
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        found = hub([_order(), []], [HubRefusal(503, "unavailable"), TAKEN])
+        await _idle(pool)
+        ctx = SimpleNamespace(log=io.StringIO())
+        monkeypatch.setattr(delivery, "unreported", broken)
+        assert await delivery.run_once(ctx) == 1
+        assert await delivery.run_once(ctx) == 0
+        assert _outcomes(found) == ["delivered", "delivered"]
+        assert ctx.log.getvalue().count("unreported_failed error=RuntimeError") == 2
+
+    _run(store_dsn, body)
+
+
+def test_the_open_reports_are_read_by_their_index_page_by_page(store_dsn: str, rig: Any) -> None:
+    """Many accepted prompts without an open report: the planner as it is reads only the open ones, and each page
+    follows the one before."""
+    page = delivery.BOUND_LIMIT
+    insert = (
+        "INSERT INTO runner.platform_prompt (prompt_id, session_id, cause, accepted_at, notice_unreported)"
+        " SELECT gen_random_uuid(), %s, 'mode', now(), CASE WHEN item <= %s THEN gen_random_uuid() END"
+        " FROM generate_series(1, 20000) item"
+    )
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        rig(Locking(Once(pool)))
+        async with pool.connection() as conn:
+            await conn.execute(insert, (MAIN, page + 1))
+            await conn.execute("ANALYZE runner.platform_prompt")
+            values = (*delivery._FIRST, page)
+            plan = str(await (await conn.execute("EXPLAIN (ANALYZE) " + delivery._UNREPORTED, values)).fetchall())
+        assert "platform_prompt_unreported" in plan
+        assert "Seq Scan" not in plan
+        assert "Rows Removed" not in plan
+        ctx = _context()
+        pages = [await delivery.unreported(ctx) for _ in range(3)]
+        assert [len(found) for found in pages] == [page, 1, page]
+        assert len({notice.id for found in pages[:2] for notice in found}) == page + 1
+        assert all(notice.covers == (notice.id,) for notice in pages[0])
+
+    _run(store_dsn, body)
+
+
 def test_a_job_already_handed_is_not_handed_again_by_the_listing_that_retries_its_report(
     store_dsn: str, rig: Any, hub: Any
 ) -> None:
@@ -1228,3 +1378,5 @@ def test_without_a_deliverer_no_prompt_was_accepted(monkeypatch: pytest.MonkeyPa
     assert notice is not None
     assert asyncio.run(delivery.taken(_context(), notice)) == ()
     assert asyncio.run(delivery.pending(_context(), notice)) is False
+    assert asyncio.run(delivery.unreported(_context())) == []
+    asyncio.run(delivery.cleared(_context(), notice))

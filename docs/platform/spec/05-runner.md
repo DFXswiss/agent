@@ -5646,13 +5646,18 @@ stored for nobody with the cause of its kind (`monitor` for the notices of monit
 Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
-The `delivered` of a job of the coordinator, of an answer to a turn end and of a note is reported so also once the hub no
-longer lists it, as its session works.
+The `delivered` of a job of the coordinator, of an answer to a turn end, of a note and of a notice of an open pull
+request is reported so also once the hub no longer lists it, as its session works.
+The hub may have taken a notice of an open pull request back meanwhile; its delivery counts all the same.
+So its open report also stands in the runner's store (`runner.platform_prompt.notice_unreported`), written before the
+registration goes to the guest: once the guest accepted the prompt, every fetch reports it with its own ID and `covers`
+until the hub took it or answered `404`, also after a restart of the daemon (`delivery.unreported`).
 A notice the hub lists although its session accepted the prompt before (`runner.platform_prompt.accepted_at`) is not
 handed again and reported `delivered`: the guest refuses an accepted prompt, so the notice would stay `held` forever.
 That report covers only the item that names the prompt, since another one may have arrived after it; the hub lists the
 others again.
-For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`).
+For a prompt of the coordinator it covers the jobs the runner kept with the prompt (`notice_covers`), for a notice of an
+open pull request the order and the marks of the refused rows kept the same way.
 A job of the coordinator that another registered prompt holds waits for the guest's answer to that prompt, at most 15
 minutes of the session's rest, added up over its turns (`delivery.pending`).
 The task hears `NOTIFY runner_notices` on its own database connection, sent with the stored acceptance or refusal
