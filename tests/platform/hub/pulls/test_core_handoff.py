@@ -1266,6 +1266,24 @@ def test_a_late_start_of_a_pass_the_mirror_proves_hides_no_failure_github_names(
         writer.execute("UPDATE hub.core_check SET read_at = %s", (FIXED_NOW,))
 
 
+@pytest.mark.parametrize(("workflow", "ci"), [("CI", "success"), ("", "failure"), ("Nightly", "failure")])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_late_start_of_a_pass_the_mirror_proves_supersedes_only_its_own_workflow(
+    writer: Connection, kind: str, workflow: str, ci: str
+) -> None:
+    """Review 1 of #4928: the suite of run 41 names its workflow, `CI`, so 41 is the newer run of a failed 40 of `CI`
+    that GitHub still names, which took its row. A failed 40 of no known or another workflow counts."""
+    repo = branch_too(writer)
+    stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+    deliver(writer, 2, 41, None, TORN, at=1100, later=1)
+    mirrored_end(writer, "success", VENDOR)
+    writer.execute("UPDATE hub.gh_check_run SET suite_id = 500")
+    failed = graphql.Check("check_run", "build", workflow, "completed", "failure", 40, None, None)
+    read_head(writer, repo, kind, named=(failed,))
+    assert stored_ci(writer, kind)[0] == ci  # type: ignore[index]
+    assert ("CI", "build", "completed", "success", 41) in [item[2:] for item in checks(writer)]
+
+
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_failure_counts_whose_place_a_skipped_run_left_after_github_was_asked(writer: Connection, kind: str) -> None:
     """Review 1 of #4865: run 41, which the answer skips, had the place of the failed 40; then a delivery called it

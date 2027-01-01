@@ -240,9 +240,10 @@ def _write_checks(
     (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer; one whose end
     this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds one run
     of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands apart, or
-    one that has another name since. The last two supersede none that GitHub names. A row of an earlier
-    read that the answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check
-    left does not count (`_heavy`)."""
+    one that has another name since. The last two supersede none that GitHub names, but for the first of them where
+    its row was written after GitHub was asked and is of the same workflow (`later`). A row of an earlier read that the
+    answer leaves out for no such reason counts no more. For the pull request `number` what a heavy check left does not
+    count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
     unfinished = [check.github_id for check in answered if check.status != "completed"]
     ended = end_apart(connection, repo.id, head_sha, now, besides=unfinished)
@@ -294,8 +295,13 @@ def _write_checks(
     ]
     # the runs a delivery wrote after GitHub was asked: no older run of the answer takes their row, and none without a
     # row gets one beside it, which nothing would end once the later run loses its proof. One whose end this read took
-    # from the mirror is none of them, also where a delivery wrote its start after that: its workflow is not known
-    later = {row[6] for row, _ in unnamed if row[10] > now and not ended.get(row[6])}
+    # from the mirror is one of them only where its workflow is known (its suite's row) and is that of each run of the
+    # answer in whose place it may stand
+    later = {
+        row[6]
+        for row, places in unnamed
+        if row[10] > now and (not ended.get(row[6]) or (row[2] and all(check.workflow == row[2] for check in places)))
+    }
     past = {
         check.github_id
         for row, places in unnamed
