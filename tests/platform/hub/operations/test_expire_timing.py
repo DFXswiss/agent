@@ -22,7 +22,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.http import maximum
-from agent_hub.operations import jobs
+from agent_hub.operations import jobs, waiting
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, uuid7
 from tests.platform.hub.quiet import quiet
@@ -124,9 +124,12 @@ def _expired(
     timed("_due")
     timed("_expire")
     context = SimpleNamespace(clock=lambda: FIXED_NOW, pool=pool)
-    values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH}
+    values = {**jobs._limits(FIXED_NOW), "skipped": [], "batch": jobs.BATCH, "since": FIXED_NOW}
+    # the job `operations.waiting` reads the waiting operations by the same index
+    unstarted = (jobs.DUE_SQL, waiting.WAITING_SQL, waiting.COMING_SQL)
     with pool.connection() as connection:
-        for sql, index in ((jobs.DUE_SQL, "operation_unstarted"), (jobs.LOST_DUE_SQL, "operation_executing")):
+        for sql in (*unstarted, jobs.LOST_DUE_SQL):
+            index = "operation_unstarted" if sql in unstarted else "operation_executing"
             plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {sql}", values).fetchall())
             assert index in plan, plan
             assert "Seq Scan on operation" not in plan, plan

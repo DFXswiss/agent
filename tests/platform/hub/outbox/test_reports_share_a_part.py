@@ -166,6 +166,45 @@ def test_a_refused_event_leaves_its_step_to_a_part_of_its_own(ops: Ops) -> None:
     assert (ops.outbox.position(), ops.state(operation)) == (1, "executing")
 
 
+@pytest.mark.parametrize("reason", ["device_failed", "runner_not_updated"])
+def test_an_event_behind_the_end_of_its_session_is_judged_by_the_ended_session(
+    ops: Ops, pushes: parts.Pushes, reason: str
+) -> None:
+    """E7: what a device stamped after its session was moved never reaches the task, also when the end of the session
+    stands before it in the same push; what it stamped before the end does, and so does another session's event."""
+    session, other = ops.session()[1], ops.session()[1]
+    early = [ops.outbox.output(seq, session) for seq in (1, 4)]
+    ops.hub.clock.advance(20)
+    late = ops.outbox.output(6, session)
+    ops.hub.clock.advance(-20)
+    items = [
+        early[0],
+        ops.outbox.transition(2, session, "stopping", reason),
+        ops.outbox.transition(3, session, "stopped", reason),
+        early[1],
+        ops.outbox.output(5, other),
+        late,
+    ]
+    expected = [(seq, "ok", None) for seq in range(1, 6)] + [(6, "rejected", "author_not_writer")]
+    assert ops.outbox.statuses(*items) == expected
+    assert ops.desk.session(session)["state_reason"] == reason
+    [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.event WHERE id = %s", late["body"]["event"]["header"]["id"])
+    assert count == 0
+    assert counted(pushes) == {2: 1}
+
+
+def test_an_event_of_another_session_shares_the_part_with_the_end_of_a_session(ops: Ops, pushes: parts.Pushes) -> None:
+    session, other = ops.session()[1], ops.session()[1]
+    items = [
+        ops.outbox.output(1, session),
+        ops.outbox.transition(2, session, "stopping"),
+        ops.outbox.transition(3, session, "stopped"),
+        ops.outbox.output(4, other),
+    ]
+    assert {found[1] for found in ops.outbox.statuses(*items)} == {"ok"}
+    assert counted(pushes) == {1: 1}
+
+
 def test_a_part_with_events_takes_a_bounded_number_of_reports(outbox: Outbox, pushes: parts.Pushes) -> None:
     session = outbox.session()[1]
     alerts = [
