@@ -220,6 +220,33 @@ def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -
     assert found["state"] == "idle"
 
 
+def test_a_due_continuation_of_a_refused_turn_keeps_the_task_open(checkpoints: Checkpoints) -> None:
+    """ADR-4686: the model provider refused the last turn and the platform continues it at a known time. The record is
+    `blocked/model_retry`, one of the overview's "No agent", but neither the device's report of the last pull request
+    nor the job books the task: that would stop the session before its next try. Once no try is due, the job books
+    it."""
+    context, desk = context_of(checkpoints), checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    due = checkpoints.outbox.hub.clock() + timedelta(minutes=10)
+    desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", due, session)
+    desk.execute("UPDATE hub.task SET state_reason = 'model_rate_limit' WHERE id = %s", task)
+    settle(checkpoints, task, session)
+    record = "SELECT category, reason FROM hub.task_attention WHERE task_id = %s"
+    assert desk.rows(record, task) == [("blocked", "model_retry")]
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    assert desk.rows(record, task) == [("blocked", "model_retry")]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    assert desk.rows("SELECT state FROM hub.session WHERE id = %s", session) == [("idle",)]
+    desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
+    desk.execute("UPDATE hub.task SET state_reason = NULL WHERE id = %s", task)
+    settle(checkpoints, task, session)
+    assert candidates(checkpoints) == [UUID(task)]
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+
+
 def test_a_task_whose_agent_is_being_woken_is_not_closed(checkpoints: Checkpoints) -> None:
     """KONZEPT E-106: a step of the task ended and the hub is waking its agent for it. The task rests, but it is not
     finished: the rule waits until the agent worked for that step, and closes it then."""

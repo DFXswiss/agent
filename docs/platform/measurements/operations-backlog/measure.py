@@ -9,9 +9,13 @@ devices that way, beside the other device requests of production (`../device-loa
 
 - the lag of the queues: from the moment a device writes an item to the push that stores it;
 - the time from the registration of an operation to the stored end of it (the operation itself takes `RUN_S`);
-- the items a push stores, and the operations left when the load ends, with the time the hub then needs for them;
+- the operations open every `COURSE_S`, each counted once from before its registration to the push that stored its end
+  as `ok`, and the time the hub needs for the rest when the load ends. The state in the database is read at the end of
+  the phase: an operation whose end the hub refused stays open and is named;
+- the items a push stores;
 - every device request in its parts, as `../device-lane/measure.py` splits it;
-- who holds the global audit lock and how many wait for it, sampled from `pg_locks`.
+- who holds the global audit lock and how many wait for it, sampled from `pg_locks`;
+- the slowest single request and the slowest single statement of the hub, from its own log.
 
 The hub's process runs on two cores and the database on two others, as production's containers do. The database holds the
 rows of `../outbox-push/outbox_push_seed.py` (production's planner estimates), its events cut to `--events`.
@@ -22,6 +26,11 @@ production's process (135 % of a core in all), which this scene does not have. T
 for production only where three figures read there come out together: the processor time of the process, the age of the
 transaction that holds the audit lock (0.7 to 1.34 s when it was idle) and a backlog. `-profile` samples the holder of
 the interpreter lock (`py-spy --gil`); `--database-cores` shows what more processors of the database give.
+
+`--backlog N` begins each phase in the state of that morning: N operations accepted, their steps still in the queues of
+their devices. The course then says whether the hub gets rid of them beside the load. A phase lasts longer than the
+120 s after which the hub names an operation as waiting. One that does not drain ends the run with 1: what it left behind
+would stand in the figures of the next one.
 
 It measures the checkout it is started in, so "before" is a checkout of the commit before the repair. Usage, in the root
 of the checkout to measure as root, in a fresh Ubuntu VM (`checks.sh scene` runs both):
@@ -38,6 +47,7 @@ import argparse
 import contextlib
 import importlib.util
 import json
+import math
 import os
 import random
 import re
@@ -71,7 +81,8 @@ DEVICES = 12
 SESSIONS = 25
 """The working sessions of each device, each with a task of its own: 300 tasks the hub judges again and again."""
 RUN_S = 0.3
-SECONDS = 90
+SECONDS = 300
+COURSE_S = 10.0
 DRAIN_S = 180
 SLICE_S = 0.1
 OTHER_EVERY_S = 2.0
@@ -80,7 +91,8 @@ second, as in production (12,600 in ten minutes on 2026-12-31, 12:42 UTC)."""
 METER_EVERY_S = 5.0
 METERED = 50
 """The runner's meter: every `METER_EVERY_S` one `runtime` item for each holder of a running VM, in one push. So about
-four of five items are of this kind, as in production then (54,080 of 66,700, 81 %)."""
+four of five items are of this kind, as in production then (54,080 of 66,700, 81 %). A runner since #4765 combines
+the intervals of a holder to items of 120 s: `--item-seconds 120`."""
 CHARGED = 6
 """The devices that are platform devices whose VMs are charged; the others are the organization's (`--charged`)."""
 HUB_CORES, DATABASE_CORES = {0, 1}, {2, 3}
@@ -91,6 +103,8 @@ AUDIT_LOCK = 742180101
 EVENTS = 2_000_000
 """The events beside production's rows of the other tables: production's 11,765,396 need more disk than a test VM has."""
 PHASE = re.compile(r"(?P<rate>\d+(?:\.\d+)?)(?:\+(?P<percent>\d+)x(?P<threads>\d+))?(?:-profile)?")
+SLOW = re.compile(r"hub\.slow method=(\S+) route=(\S+) .*? ms=([\d.]+) .*?thread_wait_ms=([\d.]+)")
+STATEMENT = re.compile(r'hub\.statement owner=(".*?"|\S+) ms=([\d.]+) statement=(\S+)')
 HOLDERS = (
     "SELECT l.granted, left(a.query, 90), extract(epoch FROM clock_timestamp() - a.xact_start) * 1000"
     " FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
@@ -138,11 +152,13 @@ class Device:
         self.queue: deque[tuple[float, Json, str | None]] = deque()
         self.registrations: deque[tuple[Json, Json]] = deque()
         self.bundles: deque[list[Json]] = deque()
-        self.position, self.turn = 0, 0
+        self.position, self.turn, self.measured = 0, 0, 0.0
         self.lags: list[float] = []
         self.stored: list[int] = []
         self.ends: list[float] = []
         self.begun: dict[str, float] = {}
+        """The open operations of the phase and when each began."""
+        self.asked: list[str] = []
         self.answers: Counter[str] = Counter()
 
     def prepare(self, operations: int, bundles: int) -> None:
@@ -176,8 +192,9 @@ class Device:
             found.append(outbox.event(0, status))
         return found
 
-    def metered(self) -> list[Json]:
-        """One tick of the runner's meter (`agent_runner.billing.meter`): a `runtime` item for each holder."""
+    def metered(self, covers: float) -> list[Json]:
+        """What one tick of the runner's meter writes (`agent_runner.billing.meter`): a `runtime` item for each holder
+        whose last one is `covers` seconds old, the holders one after the other."""
         from agent_hub.crypto.encoding import format_time
         from tests.platform.hub.outbox.support import item
 
@@ -187,13 +204,14 @@ class Device:
             "cpus": 2,
             "memory_mib": 4096,
             "disk_gib": 30,
-            "from": format_time(end - timedelta(seconds=METER_EVERY_S)),
+            "from": format_time(end - timedelta(seconds=covers)),
             "to": format_time(end),
-            "runtime_ms": int(METER_EVERY_S * 1000),
+            "runtime_ms": int(covers * 1000),
             "triggered_by": self.ops.scene.writer.id,
         }
         found = []
-        for at in range(METERED):
+        begun, self.measured = self.measured, self.measured + METERED * METER_EVERY_S / covers
+        for at in (number % METERED for number in range(math.ceil(begun), math.ceil(self.measured))):
             holder = {"session_id": self.sessions[at % SESSIONS], "vm_id": f"vm-{self.index:04x}{at:04x}"}
             found.append(item(0, "runtime", {**ran, **holder}))
         return found
@@ -219,11 +237,12 @@ class Device:
             kind = items[result["origin_seq"] - self.position - 1]["item_kind"]
             name = f"{kind} {result['status']} {result.get('error', '')}".strip()
             self.answers[name] += 1
+        judged = {result["origin_seq"]: result["status"] for result in body["results"]}
         stored = body["acked_through"] - self.position
-        for _ in range(stored):
+        for at in range(1, stored + 1):
             written, _one, end = self.queue.popleft()
             self.lags.append(now - written)
-            if end is not None:
+            if end is not None and judged.get(self.position + at) == "ok":
                 self.ends.append(now - self.begun.pop(end))
         self.position += stored
         self.stored.append(stored)
@@ -240,26 +259,36 @@ class Device:
                 due = time.perf_counter() + SLICE_S
                 size = self.push(client, size)
 
-    def operate(self, client: Any) -> None:
-        """One operation: registered, begun, done after `RUN_S`, its result and its end reported."""
-        from agent_hub.crypto.encoding import format_time
-        from tests.platform.hub.outbox.support import item
-
+    def register(self, client: Any) -> tuple[str, Json] | None:
+        """The next operation, registered, with its result event; None when the hub did not accept it."""
         body, result = self.registrations.popleft()
-        operation, begun = body["operation_id"], time.perf_counter()
+        operation = body["operation_id"]
+        self.asked.append(operation)
+        self.begun[operation] = time.perf_counter()
         found = client.post("/v1/device/operations", json=body, auth=self.auth)
         state = found.json().get("state") if found.status_code == 200 else found.text[:200]
         self.answers[f"registered {found.status_code} {state}"] += 1
         if state != "accepted":
+            del self.begun[operation]
+            return None
+        return operation, result
+
+    def operate(self, client: Any, runs: float = RUN_S) -> None:
+        """One operation: registered, begun, done after `runs`, its result and its end reported."""
+        from agent_hub.crypto.encoding import format_time
+        from tests.platform.hub.outbox.support import item
+
+        registered = self.register(client)
+        if registered is None:
             return
-        self.begun[operation] = begun
+        operation, result = registered
 
         def step(name: str, **extra: Any) -> Json:
             at = format_time(datetime.now(UTC))
             return item(0, "operation_transition", {"operation_id": operation, "state": name, "at": at, **extra})
 
         self.write(step("executing"))
-        time.sleep(RUN_S)
+        time.sleep(runs)
         event = {"origin_seq": 0, "item_kind": "event", "body": {"event": result}}
         self.write(event, step("succeeded", result_event_id=result["header"]["id"]), ends=operation)
 
@@ -350,6 +379,12 @@ def fill(database: Any, org: str, wg: str, events: int) -> None:
         volume.seed(admin, now=now)
         if events:
             volume.seed_events(admin, 1, events, now=now, org=org, wg=wg)
+            # production's events have their audit rows; else each pass of `audit.event_batch` reads all of these again
+            # and fails, as their authors are no device's ID
+            admin.execute(
+                "INSERT INTO hub.event_audit_cover (scope_id, covered_seq) SELECT scope_id, seq FROM hub.scope_head"
+                " WHERE seq > 0 ON CONFLICT (scope_id) DO UPDATE SET covered_seq = EXCLUDED.covered_seq"
+            )
         admin.execute("VACUUM ANALYZE")
 
 
@@ -442,21 +477,69 @@ def reads(devices: list[Device], done: threading.Event, answers: Counter[str]) -
     return [threading.Thread(target=run, args=(device, name), daemon=True) for device in devices for name in rates]
 
 
-def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> Lock:
-    """`rate` operations a minute for `seconds` beside the other load, then only what is left (`DRAIN_S` at most)."""
+def states(database: Any, operations: list[str]) -> dict[str, int]:
+    """How many of `operations` the hub holds in each state."""
+    import psycopg
+
+    with psycopg.connect(**{**database.admin_params, "dbname": database.name}, autocommit=True) as connection:
+        rows = connection.execute(
+            "SELECT state, count(*) FROM hub.operation WHERE id = ANY(%s::uuid[]) GROUP BY state", (operations,)
+        ).fetchall()
+    return {state: int(count) for state, count in rows}
+
+
+def failures(lines: list[str]) -> Counter[str]:
+    """The errors of the hub's log: of each traceback the exception it ends with and the hub's line that raised it."""
+    found: Counter[str] = Counter()
+    place: str | None = None
+    for line in lines:
+        if line.startswith("Traceback"):
+            place = ""
+        elif place is not None and line.startswith("  "):
+            place = line.strip() if "agent_hub" in line else place
+        elif place is not None and line.strip():
+            found[f"{line[:200]} ({place})"] += 1
+            place = None
+    return found
+
+
+def slowest(lines: list[str]) -> None:
+    """The slowest single requests and statements the hub named in its log during a phase."""
+    requests = [(float(m[3]), float(m[4]), f"{m[1]} {m[2]}") for m in map(SLOW.search, lines) if m]
+    statements = [(float(m[2]), f"{m[1]} {m[3]}") for m in map(STATEMENT.search, lines) if m]
+    print(f"\nRequests over 100 ms in the hub's log: {len(requests)}; statements over the budget: {len(statements)}")
+    for ms, thread, name in sorted(requests, reverse=True)[:5]:
+        print(f"- request {name}: {ms:.0f} ms, {thread:.0f} ms of it the wait for a thread")
+    for ms, name in sorted(statements, reverse=True)[:5]:
+        print(f"- statement {name}: {ms:.0f} ms")
+
+
+def drive(
+    devices: list[Device], rate: float, seconds: float, database: Any, covers: float, backlog: int
+) -> tuple[Lock, bool]:
+    """`rate` operations a minute for `seconds` beside the other load, then only what is left (`DRAIN_S` at most), and
+    whether the hub stored all of it. `covers`: the seconds of a `runtime` item. `backlog`: the operations that wait at
+    the start."""
     import httpx
 
     answers: Counter[str] = Counter()
     stop, written = threading.Event(), threading.Event()
     lock = Lock(database)
     for device in devices:
-        device.lags, device.stored, device.ends = [], [], []
+        device.lags, device.stored, device.ends, device.asked = [], [], [], []
         device.answers.clear()
     limits = httpx.Limits(max_connections=200)
     with (
         httpx.Client(base_url=base.BASE, timeout=120, limits=limits) as client,
         ThreadPoolExecutor(120) as working,
     ):
+        for number in range(backlog):
+            devices[number % len(devices)].operate(client, 0.0)
+
+        def unfinished() -> int:
+            return sum(len(device.begun) for device in devices)
+
+        waited = unfinished()
         threads = reads(devices, stop, answers)
         threads.append(threading.Thread(target=lock.run, args=(stop,), daemon=True))
         pushing = [threading.Thread(target=d.pushes, args=(client, written, stop), daemon=True) for d in devices]
@@ -464,12 +547,15 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
             thread.start()
         gaps, started = random.Random(f"operations {rate}"), time.perf_counter()
         due, others, asked = started, started, []
+        course: list[int] = []
         # the meters of the devices tick apart, as their runners started apart
         ticks = [started + METER_EVERY_S * at / len(devices) for at in range(len(devices))]
         while True:
             now = time.perf_counter()
             if now >= started + seconds:
                 break
+            if now >= started + COURSE_S * len(course):
+                course.append(unfinished())
             if now >= others:
                 for device in devices:
                     if device.bundles:
@@ -477,7 +563,7 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
                 others += OTHER_EVERY_S
             for at, tick in enumerate(ticks):
                 if now >= tick:
-                    devices[at].write(*devices[at].metered())
+                    devices[at].write(*devices[at].metered(covers))
                     ticks[at] += METER_EVERY_S
             if now >= due:
                 device = devices[len(asked) % len(devices)]
@@ -486,14 +572,14 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
                 due += gaps.expovariate(rate / 60)
             time.sleep(max(0.0, min(due, others, *ticks) - time.perf_counter()))
         left = sum(len(device.queue) for device in devices)
-        open_operations = sum(not one.done() for one in asked) + sum(len(device.begun) for device in devices)
+        open_operations = unfinished()
         for one in asked:
             one.result()
         written.set()
         for thread in pushing:
             thread.join(max(0.0, started + seconds + DRAIN_S - time.perf_counter()))
         drained = time.perf_counter() - started - seconds
-        unsent = sum(len(device.queue) for device in devices)
+        unsent, open_at_last = sum(len(device.queue) for device in devices), unfinished()
         stop.set()
         for thread in (*threads, *pushing):
             thread.join(130)
@@ -505,6 +591,11 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     for device in devices:
         answers.update(device.answers)
     stored = [count for device in devices for count in device.stored]
+    if backlog:
+        print(f"\nBegun with {waited} operations accepted whose steps waited in the queues of their devices")
+    print(f"\nOpen operations every {COURSE_S:.0f} s: {course}, at the end {open_at_last}")
+    operations = [operation for device in devices for operation in device.asked]
+    print(f"The states of all {len(operations)} in the database: {dict(sorted(states(database, operations).items()))}")
     print(f"\nOperations asked: {len(asked)}; when the load ended {open_operations} were open and {left} items queued,")
     print(f"which took {drained:.1f} s more. Items a push stored: mean {sum(stored) / max(1, len(stored)):.1f}")
     kinds: Counter[str] = Counter()
@@ -517,7 +608,7 @@ def drive(devices: list[Device], rate: float, seconds: float, database: Any) -> 
     print(f"From the registration to the stored end (it runs {RUN_S} s): {spread(ends)}")
     print(f"Slowest device's largest lag, per device: {sorted(round(max(d.lags, default=0), 1) for d in devices)}")
     print(f"Answers: {dict(sorted(answers.items()))}", flush=True)
-    return lock
+    return lock, unsent == 0 and open_at_last == 0
 
 
 def pin_database(database: Any, cores: set[int]) -> None:
@@ -537,7 +628,9 @@ def main() -> int:
     parser.add_argument("--events", type=int, default=EVENTS, help="the events in the database")
     parser.add_argument("--database-cores", type=int, default=len(DATABASE_CORES), help="the cores of the database")
     parser.add_argument("--charged", type=int, default=CHARGED, help="the devices whose VMs are charged")
+    parser.add_argument("--item-seconds", type=float, default=METER_EVERY_S, help="the seconds a `runtime` item covers")
     parser.add_argument("--seconds", type=float, default=SECONDS)
+    parser.add_argument("--backlog", type=int, default=0, help="the operations that wait when a phase begins")
     parser.add_argument("--phases", nargs="+", default=["65", "65+100x2", "65+100x4"])
     options = parser.parse_args()
     if options.serve is not None:
@@ -550,6 +643,7 @@ def main() -> int:
     rates = [float(found["rate"]) for found in asked_for if found is not None]
     others = [[int(m["percent"] or 0) / 100, int(m["threads"] or 0)] for m in asked_for if m is not None]
     each = int(sum(rate * options.seconds / 60 * 1.3 for rate in rates) / DEVICES) + 5
+    each += math.ceil(options.backlog / DEVICES) * len(rates)
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
         folder = Path(directory)
         bundles = int(options.seconds / OTHER_EVERY_S + 2) * len(rates)
@@ -559,12 +653,13 @@ def main() -> int:
         cores = set(range(min(DATABASE_CORES), min(DATABASE_CORES) + options.database_cores))
         pin_database(database, cores)
         environ, log = folder / "environ.json", folder / "hub.log"
-        named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": org, "AGENT_HUB_SLOW_REQUEST_MS": "500"}
+        named = {"AGENT_HUB_PORT": base.PORT, "AGENT_HUB_CORE_REPOS_ORG": org, "AGENT_HUB_SLOW_REQUEST_MS": "100"}
         environ.write_text(json.dumps(hub_environ(database, **named)), encoding="utf-8")
         with log.open("wb") as sink:
             command = [sys.executable, __file__, "--serve", str(environ)]
             hub = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=sink, stderr=sink)
         assert hub.stdin is not None
+        read, drained = 0, True
         try:
             base.wait_for(base.healthy, hub, "the hub did not start", log)
             os.sched_setaffinity(0, set(range(os.cpu_count() or 8)) - HUB_CORES - cores)
@@ -580,24 +675,31 @@ def main() -> int:
                     asked += ["--rate", "200", "--duration", str(int(options.seconds)), "--output", str(folded)]
                     spy = subprocess.Popen([shutil.which("py-spy") or "py-spy", *asked], stdout=subprocess.DEVNULL)
                 print(f"\n## {options.title}, {phase} operations a minute", flush=True)
-                lock = drive(devices, rate, options.seconds, database)
+                covers = options.item_seconds
+                lock, drained = drive(devices, rate, options.seconds, database, covers, options.backlog)
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
                 base.wait_for(result.exists, hub, "the hub wrote no figures", log)
                 load.report(options.title, phase, json.loads(result.read_text(encoding="utf-8")))
                 lock.report()
+                lines = log.read_text(encoding="utf-8").splitlines()
+                slowest(lines[read:])
+                read = len(lines)
                 if spy is not None and spy.wait(timeout=120) == 0:
                     load.profile(folded, 25)
                 sys.stdout.flush()
+                if not drained:
+                    print(f"\n{phase} did not drain: the run ends, the next phase would start with its rest")
+                    break
             lines = log.read_text(encoding="utf-8").splitlines()
             print("\n" + "\n".join([line[:600] for line in lines if "hub.load" in line][-2:]))
-            print(f"\nThe hub's lines of requests over 500 ms: {sum('hub.slow' in line for line in lines)}")
-            errors = [line for line in lines if "ERROR" in line or "Traceback" in line]
-            print(f"Error lines of the hub: {len(errors)}", *errors[:5], sep="\n")
+            print("\nErrors of the hub's log by their last line:")
+            for text, count in failures(lines).most_common(12):
+                print(f"- {count} x {text}")
         finally:
             hub.terminate()
             hub.wait(timeout=60)
-    return 0
+    return 0 if drained else 1
 
 
 if __name__ == "__main__":

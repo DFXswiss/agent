@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -24,9 +25,11 @@ import psycopg
 import pytest
 
 import agent_hub
+from agent_hub.audit import chain
 from agent_hub.automerge import conditions, hubdecide, owners, store, unlinked
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db import pool as db_pool
 from agent_hub.mergepolicy import engine
 from agent_hub.merging import executor, policy
 from agent_hub.merging import requests as merge_requests
@@ -57,6 +60,7 @@ from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import scene
 from tests.platform.hub.merging.support import Engine, ask, grant
 from tests.platform.hub.operations.test_readying_register import CLEAN, EveryOrg, Fixed
+from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 
 __all__ = ["fresh_memory", "owner", "recorded"]  # the fixtures this module takes from its neighbours
 
@@ -1233,6 +1237,162 @@ def test_an_off_holds_a_pull_request_without_a_link(checkpoints: Checkpoints) ->
     unlink(checkpoints)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
+
+
+def test_a_write_during_a_decision_leaves_nothing_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3829, to-do 24: a write that may let the pull request pass (`forget`, from `hubdecide.again`)
+    commits while a decision reads the state before it; that decision leaves nothing alone, so the next pass decides
+    the pull request again at once (`unlinked._LEFT_GENERATION`). Red before: `_leave` entered the old decision after
+    `forget` emptied `LEFT`, and the pull request waited `LEFT_SECONDS`."""
+
+    @contextmanager
+    def opened(_pool: Any) -> Iterator[None]:
+        yield None
+
+    monkeypatch.setattr(db_pool, "transaction", opened)
+    built, pull = NOW - timedelta(seconds=5), (UUID(int=1), NUMBER)
+
+    def overtaken(*_args: Any, **_kwargs: Any) -> tuple[bool, datetime]:
+        unlinked.forget()  # the write commits after the decision's read
+        return False, built
+
+    monkeypatch.setattr(unlinked, "_decide_one", overtaken)
+    assert unlinked.decide(None, NOW, [pull]) == 0
+    assert unlinked.LEFT == {}
+    monkeypatch.setattr(unlinked, "_decide_one", lambda *_args, **_kwargs: (False, built))
+    assert unlinked.decide(None, NOW, [pull]) == 0  # no write meanwhile: left alone as before
+    left = {pull: (built, NOW + timedelta(seconds=unlinked.LEFT_SECONDS))}
+    assert left == unlinked.LEFT
+
+
+def test_a_reason_whose_audit_was_rolled_back_is_audited_again(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3829, to-do 26: the transaction of a decision that audited why the head waits is rolled back; the
+    reason counts as audited only after a commit (`unlinked._remember`), so the next decision audits it. Red before:
+    `TOLD` was set before the commit and the reason was never audited in this process."""
+    switched(checkpoints, facts(**PROTECTED, checks="failure"))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    audited = chain.append_audit
+
+    def rolled_back(*args: Any, **kwargs: Any) -> None:
+        audited(*args, **kwargs)
+        raise RuntimeError("the transaction of the decision fails after its audit row")
+
+    monkeypatch.setattr(unlinked, "append_audit", rolled_back)
+    assert hub_pass(checkpoints) == 0
+    assert (held_rows(checkpoints), unlinked.TOLD) == ([], {})
+    monkeypatch.setattr(unlinked, "append_audit", audited)
+    hubdecide.WAITING.clear()
+    assert hub_pass(checkpoints) == 0
+    assert held_rows(checkpoints) == [("checks", "hub", "pull")]
+
+
+def test_a_window_is_bounded_by_its_keys_alone(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #3829, to-do 25: stale facts, an unlisted repository and pull requests left alone are asked of the
+    keys of a window, after its bound (`hubdecide._UNLINKED_OK`): a window of `UNLINKED_ASKED_LIMIT` reads that many
+    keys, answers those that do not qualify as none of this path's and the cursor passes them. Red before: they were
+    conditions before the bound, so the window walked past every one of them to find its keys."""
+    monkeypatch.setattr(hubdecide, "UNLINKED_ASKED_LIMIT", 3)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    copies(checkpoints, owner_role, BEHIND)
+    repo, _number = pull_of(checkpoints)
+    hub = checkpoints.outbox.desk.hub
+    owner_role.execute(  # the first three keys have stale facts
+        "UPDATE hub.core_pull_facts SET built_at = %s WHERE repo_id = %s AND number < %s",
+        (hub.clock() - timedelta(days=1), str(repo), NUMBER + 3),
+    )
+    with hub.pool.connection() as connection:
+        [(name, keys, ours), *_rest] = hubdecide._unlinked(connection, hub.clock(), None)[1]
+    assert (name, [number for _repo, number in keys], ours) == ("pulls", [NUMBER, NUMBER + 1, NUMBER + 2], set())
+    hubdecide._advance([(name, keys, ours)], [])
+    assert hubdecide._UNLINKED_AFTER["pulls"] == keys[-1]  # the cursor passes them
+    assert list(hubdecide._UNLINKED_AFTER) == ["pulls"]
+
+
+def branch_write(checkpoints: Checkpoints, task: str) -> None:
+    """`task` pushed another head to the branch of the scene's pull request since it was opened."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
+        " boundaries, base_sha, at) SELECT %s, %s, %s, repo_id, head, %s, false, '{}', %s, created_at"
+        " FROM hub.core_pull WHERE number = %s",
+        str(uuid7()),
+        desk.org,
+        task,
+        "f" * 40,
+        BASE,
+        NUMBER,
+    )
+
+
+def walks(plan: Any) -> list[int]:
+    """The loops of every scan of `unnest` in a plan of `EXPLAIN (ANALYZE, FORMAT JSON)`: the way back of
+    `hub.core_head_chain`, zero where it never ran."""
+    found: list[int] = []
+    nodes = [plan]
+    while nodes:
+        node = nodes.pop()
+        if node.get("Node Type") == "Function Scan" and node.get("Function Name") == "unnest":
+            found.append(int(node["Actual Loops"]))
+        nodes.extend(node.get("Plans", []))
+    return found
+
+
+def test_a_write_of_somebody_else_to_the_branch_costs_no_walk(checkpoints: Checkpoints) -> None:
+    """To-do 60 (security, low): `owners.HEAD_OWN` asks the branch's writes before it walks the way back of the head,
+    with the same answer, so a member's task that records a push to the branch costs no walk of up to `CHAIN_MAX`
+    heads. Red before: the way back ran first, whatever the branch showed."""
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    statement = f"SELECT {owners.HEAD_OWN} FROM hub.core_pull p WHERE p.number = %s"
+    desk = checkpoints.outbox.desk
+    assert desk.rows(statement, NUMBER) == [(True,)]
+    branch_write(checkpoints, worker(checkpoints, "member"))
+    assert desk.rows(statement, NUMBER) == [(False,)]
+    [(plan,)] = desk.rows("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, NUMBER)
+    assert walks(plan[0]["Plan"]) == [0]
+
+
+CHAIN = f"""
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created, boundaries,
+  base_sha, at)
+SELECT {V7}, w.org_id, w.task_id, w.repo_id, w.branch,
+  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END, false,
+  CASE WHEN a < %(heads)s THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
+  w.base_sha, w.at + interval '1 second'
+FROM hub.core_pull p JOIN hub.core_head_write w ON w.repo_id = p.repo_id AND w.head_sha = p.head_sha
+CROSS JOIN generate_series(1, %(heads)s) a WHERE p.number = %(number)s AND w.task_id = %(task)s AND w.created
+"""
+"""A way back of `heads` pushes of `task` below the present head of the scene's pull request, on the base of the
+proof's write and a second newer, so `hub.core_head_chain` takes it instead of the proof's write and follows it: each
+head names the next one, the last names none."""
+
+
+@pytest.mark.parametrize(("heads", "own"), [(owners.CHAIN_MAX, True), (owners.CHAIN_MAX + 1, False)])
+def test_a_way_back_longer_than_its_bound_proves_nothing(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], heads: int, own: bool
+) -> None:
+    """To-do 61: a head whose way back holds `owners.CHAIN_MAX` heads of the owner's task is the owner's; one more and
+    the proof holds none, so the pull request is nobody's (`hub.core_head_chain` reads at most `CHAIN_MAX` + 1)."""
+    switched(checkpoints, facts(**PROTECTED))
+    person = creator(checkpoints)
+    named(checkpoints, person, proved=False)
+    task = proof(checkpoints, person)
+    desk = checkpoints.outbox.desk
+    values = {"task": task, "heads": heads, "number": NUMBER}
+    assert owner_role.execute(CHAIN, values).rowcount == heads
+    walked = (
+        "SELECT hub.core_head_chain(c.repo_id, c.head, c.head_sha) IS NULL FROM hub.core_pull c WHERE c.number = %s"
+    )
+    assert desk.rows(walked, NUMBER) == [(not own,)]  # the walk itself: past its bound it proves nothing
+    statement = f"SELECT {owners.HEAD_OWN} FROM hub.core_pull p WHERE p.number = %s"
+    assert desk.rows(statement, NUMBER) == [(own,)]
 
 
 # ------------------------------------------------------------------ the setting

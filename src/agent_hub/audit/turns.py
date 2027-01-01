@@ -11,18 +11,32 @@ request. The order is that of the calls. It is no limit of what the hub stores: 
 runs behind the lock at a time, and the turns keep the next ones ready.
 
 The two kinds have turns of their own, so a registration, whose session waits for the answer, never waits behind the
-pushes of all devices: `PUSHES` for the outbox pushes that carry reports (`agent_hub.outbox.process.REPORTS`),
-`REGISTRATIONS` for `POST /v1/device/operations`. Together they hold at most half of the device pool.
+pushes of all devices: `PUSHES` for the outbox pushes whose items may take the lock (`agent_hub.outbox.process.audits`),
+`REGISTRATIONS` for `POST /v1/device/operations`. Together they hold at most half of the device pool. A push whose only
+audit row is that of a refused item takes the lock without a turn: nothing says before that an item is refused.
+
+`kept` holds a call together that a cancelled request must not end half way: the transaction runs on, and what follows
+its commit - frames, signals, notifications - goes out with it.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from typing import TypeVar
-from weakref import WeakKeyDictionary
+from collections.abc import Callable, Coroutine
+from typing import Any, TypeVar
 
 T = TypeVar("T")
+_KEPT: set[asyncio.Task[Any]] = set()
+"""The running calls of `kept`: an event loop holds its tasks only weakly."""
+
+
+async def kept[T](call: Coroutine[Any, Any, T]) -> T:
+    """The answer of `call`, which runs as a task of its own to its end, also when the request that waits for it is
+    cancelled."""
+    task = asyncio.get_running_loop().create_task(call)
+    _KEPT.add(task)
+    task.add_done_callback(_KEPT.discard)
+    return await asyncio.shield(task)
 
 
 class Turns:
@@ -30,22 +44,27 @@ class Turns:
 
     def __init__(self, most: int) -> None:
         self.most = most
-        self._loops: WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = WeakKeyDictionary()
-        self._works: set[asyncio.Task[object]] = set()
+        self._loops: dict[asyncio.AbstractEventLoop, asyncio.Semaphore] = {}
 
     async def run(self, work: Callable[[], T]) -> T:
         """`work()` in a worker thread once it is its turn. The work is a task of its own: a request that is cancelled
         leaves it running, so the turn ends with the transaction, not with the request."""
-        turns = self._loops.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(self.most))
+        turns = self._of(asyncio.get_running_loop())
 
         async def held() -> T:
             async with turns:
                 return await asyncio.to_thread(work)
 
-        task = asyncio.get_running_loop().create_task(held())
-        self._works.add(task)
-        task.add_done_callback(self._works.discard)
-        return await asyncio.shield(task)
+        return await kept(held())
+
+    def _of(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
+        """The turns of the loop. A semaphore a call waited for holds its loop, so the closed ones are dropped here."""
+        found = self._loops.get(loop)
+        if found is None:
+            for closed in [one for one in list(self._loops) if one.is_closed()]:
+                self._loops.pop(closed, None)
+            found = self._loops.setdefault(loop, asyncio.Semaphore(self.most))
+        return found
 
 
 PUSHES = Turns(2)

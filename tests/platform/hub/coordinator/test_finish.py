@@ -777,7 +777,7 @@ def test_a_named_check_that_is_green_holds_nothing_among_many_rows(ops: Ops, own
 
 
 @pytest.mark.timing
-def test_the_read_of_a_hold_stays_below_100_ms(
+def test_the_read_of_a_hold_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """`finish.hold_of`, its statements per pass and finished pull request, in every one of `CALLS` calls beside `MANY`

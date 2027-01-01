@@ -65,6 +65,7 @@ from agent_hub.automerge.conditions import (
 from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.automerge.rules.paths import RULES_ONLY
 from agent_hub.mergepolicy import constraints
+from agent_hub.mergepolicy import kept as kept_words
 from agent_hub.mergepolicy.assess import AUTHORIZING, MAIN_DIRECT_ORDER, RELEASE_ORDER, Inputs
 from agent_hub.mergepolicy.contract import Assessment, Rule
 
@@ -122,6 +123,7 @@ PLACES: Mapping[str, str] = {
     NOT_ADMIN: "by_admin",
     # the workgroup
     "merge_criteria": "criteria_kept",
+    **dict.fromkeys(kept_words.BLOCKERS.values(), "criteria_kept"),
     "constraints_unjudged": "criteria_kept",
     "branch_protected": "base_free",
     "merge_verdicts_unread": "verdicts",
@@ -426,6 +428,8 @@ class Source:
     reviews: tuple[Review, ...] = ()
     kept: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.kept_states` of the workgroup."""
+    kept_state: str = kept_words.CURRENT
+    """What the hub keeps for the workgroup's newest settings event (`agent_hub.mergepolicy.kept`)."""
     facts: tuple[tuple[str, bool | None], ...] = ()
     """`constraints.fact_states` of the head."""
     green_asked: bool = False
@@ -1175,6 +1179,8 @@ class Tree:
         if constraints.CRITERIA in source.decision_blockers and self.current:
             # the hub-wide gate of the decision, or the rule of the same name
             kept = Node(kept.kind, OPEN, "criteria_missing", read_at=source.assessed_at, link=SETTINGS)
+        if kept.state == OPEN and source.kept_state in kept_words.REPAIRS:
+            kept = replace(kept, values={"state": source.kept_state})  # why, which names what repairs it
         verdicts = self.judged(constraints.VERDICTS, "not_asked", "verdicts_asked")
         duties = self.judged(constraints.DUTIES, "not_asked", "duties_asked")
         return [

@@ -188,7 +188,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Interfaces, data, authorization, isolation, lifecycle and results are the same on one device and across devices; a VM on another device sees the same workspace with its uncommitted changes, nothing runs twice and nothing is lost, and no placement needs an action of the person.
   What stays: no copy of code at the hub, also not encrypted ([E-67](docs/platform/KONZEPT.md#e-67)); credentials stay where their rules keep them and never appear in a log, in two separate regimes:
   generic platform operations get theirs only through the platform's existing per-task and per-job releases, and DFX's own credentials follow DFX's sole per-device process (age files for the device's attested YubiKey behind its secrets socket), which needs no vault;
-  the frontend reads only the Agent API; every hub request and statement within 100 ms ([E-87](docs/platform/KONZEPT.md#e-87)).
+  the frontend reads only the Agent API; every hub request and statement within its maximum ([E-87](docs/platform/KONZEPT.md#e-87)).
   Moving the session, a smaller disk image or a binding to the session's device is no solution, and the rule chooses no technology.
   Today's bindings are the gaps V1 to V10 of ADR-1774 section 5 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen), never permissions; a change that closes one shows the acceptance of ADR-1774 section 6 (the same run on one device and on two devices).
 - **Only the central synchronizer reads GitHub; the Agent database is the sole source of GitHub data** ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93)): a binding rule for the whole platform.
@@ -360,7 +360,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
 - What a pull request tests and measures, and what a release needs of it, says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) alone.
   The two lists are `docs/platform/test-results.csv` (written by `scripts/last_test_results.py`) and `docs/platform/measurements/response-times.csv` (written by `scripts/response_times.py` from the hub's own request lines).
-  This repository makes one exception to that rule, for the values measured in production: ["Every hub call within 100 ms"](#every-hub-call-within-100-ms) states it.
+  This repository makes one exception to that rule, for the values measured in production: ["Every hub call within its maximum"](#every-hub-call-within-its-maximum) states it.
   The scripts write a renewed row as a new file into the folder of the list, `docs/platform/test-results/` or `docs/platform/measurements/response-times/`, and never into the CSV file, so two branches do not conflict there, but for a rare chance its point 4 names ([ADR-3245](docs/platform/adr/3245-two-branches-never-conflict-in-a-result-list.md)).
   Commit that file, and the removal of older ones the script made, with your change; `--show` of either script prints the whole list.
   The list is the CSV file with these entries, and the newest run of a row counts.
@@ -781,14 +781,14 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   Nothing a page shows is fetched from another system when the page asks for it, neither by the client nor by the hub.
   The hub computes and fetches in the background, stores the result, and the Agent API answers with the stored result alone.
   A place that does not hold this is a priority 1 defect; no exception exists that the owner did not decide.
-- Every Agent API endpoint must always respond within 100 ms on every individual request.
-  Every underlying database statement must also stay within 100 ms.
+- Every Agent API endpoint has its own maximum response time, defined per endpoint in the list of the response times.
+  The default is 500 ms; an endpoint may get a higher maximum when the reason is written down with it.
+  Every individual request stays within the maximum of its endpoint, and so does every underlying database statement.
   Measure at the hub per ADR-1191.
   Averages and percentiles never excuse a violation.
-  Preserve stricter existing limits.
   Move longer work out of the request path and expose its status through the Agent API.
   Treat any overrun as a priority 1 defect.
-  Never conceal it with a timeout, an error response or a raised limit.
+  Never conceal it with a timeout or an error response, and never raise a maximum without a written reason.
 - The Agent platform is never stricter than GitHub for carrying out merges and comparable actions ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102)).
   Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss.
   Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
@@ -798,7 +798,7 @@ Mandatory rules of priority 1 for DFXswiss/agent:
   A wait appears as a wait, with its cause and its beginning, and never as work, as idle or as finished; what the platform does not know appears as unknown.
   The full rule is the section [Hard rule: a wait is never presented as work](#hard-rule-a-wait-is-never-presented-as-work) above.
 
-The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
+The sections "The frontend shows what the database holds", "Every page within its maximum" and "Every hub call within its maximum" below apply these rules.
 
 Open deviation for the owner to decide: the agent pairing, of an existing account and of a new account by invitation, posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1, 5.2 and 8.2), not through the Agent API.
 It stays as it is only until the owner grants it as an exception or orders it rebuilt; being named here is no exemption, and no new frontend access outside the Agent API may follow it.
@@ -829,59 +829,67 @@ Where it does not today, that is a bug.
 - Reviews refuse a change that breaks the rule.
   `web/tests/core/database-truth.test.ts` fails on a module-level cache of hub answers in `web/src/core`; extend it when a new form appears.
 
-## Every page within 100 ms
+## Every page within its maximum
 
-Every page of agent.dfx.swiss loads within 100 ms.
-A page opened inside the app shows its content within 100 ms in the volume gate, and every request it waits for answers within 50 ms at the hub; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
+Every page of agent.dfx.swiss has its own maximum load time, 500 ms by default (ADR-4525).
+A page opened inside the app shows its content within its maximum in the volume gate, and every request it waits for stays within the maximum of its endpoint; the definition, the cold load and the measurement of the held pages are in `docs/platform/spec/06-web.md` section 12.2a.
 The volume gate measures and reports these times, and no test fails on them ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
-The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), judges them for every page of `HELD`: the in-app visit at 100 ms on the desktop and 400 ms on the phone, and the slowest request of the visit at 50 ms at the hub.
-`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its bound.
-A pull request that brings a page under the bound adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
+The list of the page times, [`docs/platform/measurements/page-times.csv`](docs/platform/measurements/page-times.csv), holds the maximum of every page of `HELD` and judges the page by it: the in-app visit on the desktop and on the phone, each with a maximum of its own.
+A maximum above the default needs its reason in the same row, as for an endpoint; `python3 scripts/page_times.py --maximum "<row>" <ms> "<reason>"` sets both.
+The maximum of a page on the phone is never below its maximum on the desktop and never below 400 ms (`PHONE_FLOOR_MS` in `scripts/page_times.py`); a desktop maximum above the phone's is refused until the phone's is raised.
+`python3 scripts/page_times.py` enters the lines `PAGE-TIME` that the one volume test of a page prints, `--pages` gives a page that enters `HELD` its rows with the default, `--ignore` works as for the response times, and `python3 -I scripts/page_times.py --check` names every row that is due or over its maximum.
+A pull request that brings a page within its maximum adds it to `HELD` in `web/e2e/volume/page-budget.ts`, with the numbers before and after, measured the same way.
 A pull request never removes a page from `HELD`.
 A pull request renews the rows of a page when it adds the page to `HELD` or changes what a held page shows or reads at its visit: it runs that page's one volume test for both projects and enters the lines with `python3 scripts/page_times.py`.
-The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its bound, or be ignored with `--ignore`.
+The light check judges the list whenever a change touches `page-budget.ts` or `page-times.csv` (`python3 scripts/page_times.py --touched`, a guard of `scripts/light_consistency.py`): each row must then be measured within 72 hours and lie within its maximum, or be ignored with `--ignore`.
+A missing maximum, a missing reason above the default and a phone maximum that is too low are red on an ignored row too.
 
-## Every hub call within 100 ms
+## Every hub call within its maximum
 
-This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md)) is binding for every API call of the hub and every database work behind it.
+This rule ([KONZEPT E-87](docs/platform/KONZEPT.md#e-87), ADR-4525, [ADR-1191](docs/platform/adr/1191-every-hub-api-call-answers-within-100-ms.md)) is binding for every API call of the hub and every database work behind it.
 
-- No API call of the hub takes longer than 100 ms, and no database statement behind it either.
+- Every endpoint has its own maximum in the column `max_ms` of its row in [`response-times.csv`](docs/platform/measurements/response-times.csv), 500 ms by default.
+  A higher one needs its reason in the column `max_reason` of the same row; that an endpoint is slow today is no reason.
+- No request takes longer than the maximum of its endpoint, and no database statement longer than the default or, behind an endpoint with a higher maximum, than that maximum.
+  A statement of a job or a thread has the default.
 - The measure runs at the hub from the moment its server hands the request (request line and headers) to the application to the last byte of the answer handed to the transport, or, when the client leaves first, to the end of the hub's work on the request; receiving the body and every wait inside the hub count (ADR-1191 section 2).
+  A WebSocket is timed to its accept and a stream to the start of its answer.
   It is taken per route and for every single request; a percentile is a reporting aid, never the bound.
-- Work that needs longer is rebuilt so that the call answers within the bound (ADR-1191 section 4); the bound is never raised.
-- Only the owner exempts a call; until the owner decides, the calls ADR-1191 section 5 lists by name are open in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen).
-  Being listed there is no exemption.
-- A call over the bound is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
-- Such a bug is a priority 1 defect and is never concealed with a timeout, an error response or a raised limit; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
-- Which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6.
+- Work that needs longer is rebuilt so that the call answers within its maximum (ADR-1191 section 4); a maximum is never raised without a written reason that holds.
+- No call is exempt, and no list of exemptions exists: a call that waits by design has a higher maximum with that reason.
+- A call over its maximum is a bug, fixed in a pull request of its own with the figures before and after, never behind a feature switch.
+- Such a bug is a priority 1 defect and is never concealed with a timeout or an error response; longer work leaves the request path and the Agent API shows its status ("Priority 1 owner rules" above).
+- What a pull request that touches a call must show is stated in ADR-1191 section 6: every call has the full duty stated there.
 - The inventory [hub-call-inventory.md](docs/platform/hub-call-inventory.md) lists every route of the hub with its state and every known violation with its figures and the pull request that repairs it (ADR-1191 section 7).
   It keeps one file per entry and one file per route and method in [hub-call-inventory/](docs/platform/hub-call-inventory/README.md), so pull requests that change different calls change different files.
   `tests/platform/test_hub_call_inventory.py` fails on a route it does not list; a pull request that measures or repairs a call updates the call's entry and route file there.
   What it adds to an existing entry goes into a file of its own beside the entry, such as `V7.PR3427.md`, so two pull requests never conflict in it; `scripts/inventory_additions.py` refuses an entry that grew.
 - The rule for the measured response times is in [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md); this repository adds only these commands and one exception, for the values measured in production:
-  - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds or removes its row.
+  - The list is [`docs/platform/measurements/response-times.csv`](docs/platform/measurements/response-times.csv); after adding or removing a route, `python3 scripts/response_times.py --routes` adds its row with the maximum of 500 ms or removes it.
+    `python3 scripts/response_times.py --maximum "<endpoint>" <ms> "<reason>"` changes the maximum of one endpoint; it also writes `src/agent_hub/http/maximum_table.py`, which the hub reads at its start and which is never edited by hand (`--table` writes it anew from the list).
     [Its notes](docs/platform/measurements/response-times.md) name the rows whose time or value is less exact than the others.
-  - A log of the hub fed into `python3 scripts/response_times.py` decides an endpoint by its slowest request, never by its newest one alone, and a log with a request over 100 ms never takes an ignore back.
-    `request-counts.csv` beside the list keeps the requests of the last fed log of more than one and how many were over 100 ms (a single request writes no count); the notes name the command and the window of 24 hours a feed needs.
+  - A log of the hub fed into `python3 scripts/response_times.py` decides an endpoint by its slowest request, never by its newest one alone, and a log with a request over the endpoint's maximum never takes an ignore back.
+    `request-counts.csv` beside the list keeps the requests of the last fed log of more than one and how many were over the endpoint's maximum (`endpoint,requests,over_max,measured_at`; a single request writes no count); the notes name the command and the window of 24 hours a feed needs.
   - `python scripts/response_times_touched.py --list` names the endpoints a change touches; `platform-pr-check` runs it without `--list` as the check.
   - `python scripts/measure_response_time.py "<endpoint>"` measures one endpoint with a PostgreSQL of its own (`apt-get install -y postgresql`) and prints the line that `python3 scripts/response_times.py` enters.
     An endpoint that no test gets a successful answer from has one line in [`tests/platform/hub/calls/lines.py`](tests/platform/hub/calls/lines.py) with its role, path values, query and body, and no test of its own.
-    `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over 100 ms as `--keep-production` does (the test marked `volume` below).
-    It writes each of its values over 100 ms into [`volume-values.csv`](docs/platform/measurements/volume-values.csv) and takes out each route it measured within the bound; `--keep-production` keeps such a row as it keeps a production value and as long, so a small database replaces it only after that time (below).
+    `python scripts/measure_response_time.py --volume` measures the routes of the volume scenes at a volume like production's, each by its slowest request, and keeps a production value over the maximum of its endpoint as `--keep-production` does (the test marked `volume` below).
+    It writes each of its values over the maximum of its endpoint into [`volume-values.csv`](docs/platform/measurements/volume-values.csv) and takes out each route it measured within its maximum; `--keep-production` keeps such a row as it keeps a production value and as long, so a small database replaces it only after that time (below).
   - A figure of the hub that no endpoint row gives, such as a statement of a job or routes at a backlog, has a row `WORK <name>` when [`measured-work.csv`](docs/platform/measurements/measured-work.csv) names it with the test that measures it; `python scripts/measure_response_time.py "WORK <name>"` runs that test and enters its slowest figure (`tests/platform/hub/measured.py`).
-  - `python3 -I scripts/response_times_check.py` names every endpoint that is due; the release gate runs it for `staging` -> `main` as its item `response times`.
+    Its maximum is the default of 500 ms.
+  - `python3 -I scripts/response_times_check.py` names every endpoint that is due, over its maximum, without a maximum or without the reason of a higher one; the release gate runs it for `staging` -> `main` as its item `response times`.
   - `python3 scripts/response_times.py --ignore "<endpoint>" <time>` ignores a row until then, `--unignore "<endpoint>"` takes that back.
+    An ignore covers the measurement alone: a missing maximum or a missing reason is red on an ignored row too.
   - A test's database is mostly smaller than production's, so a measured value can lie below production's.
   - The exception to the rule's sentence that in a conflict of the list of test runs the side that changed a row stays, and the newer run when both did: the list documents production, so a value measured there goes before one of a test VM.
-    A test value is entered only where the row holds no production value or, with `--keep-production` below, where it is slower than a production value over 100 ms or the time that option keeps the row is over.
+    A test value is entered only where the row holds no production value or, with `--keep-production` below, where it is slower than a production value over the maximum of its endpoint or the time that option keeps the row is over.
     Nothing asks again after that: of two entries the newer one counts, and only in a conflict of an older branch does the production value stay.
     An endpoint the pull request touches keeps to the rule: it is measured again, its newer row is entered, and that row stays in a conflict.
     The production values are the rows measured on 2026-12-24 from 08:52 to 08:58 UTC (#2501); a pull request that enters later ones says so in its text.
-    Those over 100 ms also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over 100 ms adds it there.
+    Those over the maximum of their endpoint also stand in [`production-values.csv`](docs/platform/measurements/production-values.csv), and a pull request that enters a later one over it adds it there.
     `python3 scripts/response_times.py --keep-production` enters values of a test VM for endpoints no change touches: it leaves the row and the ignore of such a value, or of one of `volume-values.csv`, as they are, unless the test VM was slower, and names it with both values.
     It does so only while the row holds nothing back until the next night's values can be merged: the ignore still holds 48 hours ahead, or the value is at most 24 hours old.
     After that the value of the test VM is entered, so no row waits for a person; `python3 -I scripts/response_times_check.py` goes on naming the slow value of production, and that of `volume-values.csv`, whatever the row holds.
-- The rule "Every page within 100 ms" above stays as it is and is the stricter bound for the requests a held page waits for.
 
 ## Complete test coverage is mandatory
 
@@ -935,8 +943,8 @@ Tests marked `timing` assert wall-clock bounds.
 A test of the software never fails for a time over a bound ([docs/a38.md](docs/a38.md#tests-result-lists-and-coverage), [ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)).
 So every test marked `timing` is skipped in every test run, legacy and platform, light and heavy (`skip_time_bounds` of `tests/platform/timing_guard.py`, called by `tests/conftest.py` and `tests/platform/conftest.py`).
 It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
-A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
-The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
+A hub statement over its maximum in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
+The maximum of an endpoint is judged by the list of the response times alone (["Every hub call within its maximum"](#every-hub-call-within-its-maximum)).
 No job of the workflow files of GitHub is there for these tests alone.
 The runs of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` and `scripts/agent_ci_check.py platform` select them among the others and skip them.
 `scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
@@ -954,19 +962,19 @@ Run the coverage measurement locally with:
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
 ```
 
-The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over 100 ms.
+The test marked `volume` (`tests/platform/hub/volume`) measures every call of its table at a volume like production's by the hub's own recording of each request and statement (`agent_hub.http.timing`) and reports every one over its maximum.
 No test of it fails for a time over a bound ([ADR-3753](docs/platform/adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md)): a request, a statement or a step of a job over its bound is reported at the end of the output (`tests/platform/hub/volume/overrun.py`) and in the JSON reports (`AGENT_HUB_VOLUME_REPORT`, `AGENT_HUB_V39_REPORT`).
-The measurement of the response times alone judges the rule of 100 ms.
+The measurement of the response times alone judges the maxima.
 What still fails it is a check of what the software does: a wrong answer, a scene or a declared state that is not as built, a row of `KNOWN_OVER` that stands for no known violation, and a failure of the hub's measurement itself.
 It does not measure the other routes (it measures only the calls of its table `CALLS` in `tests/platform/hub/volume/test_hub_calls_at_volume.py`), cold cells with an empty page cache, or the tables its scene leaves empty.
-A call that is not in its list of known violations (`KNOWN_OVER`) is named at the end of the output with one request or statement over 100 ms: strict, no retry, no percentile, no threshold above 100 ms.
-Every run measures a listed call with 370 warm requests (a call over 100 ms in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
+A call that is not in its list of known violations (`KNOWN_OVER`) is named at the end of the output with one request or statement over its maximum: strict, no retry and no percentile.
+Every run measures a listed call with 370 warm requests (a call over its maximum in one request of 80 is then seen with probability 0.99) and reports it at the end of the output and in the JSON report (`AGENT_HUB_VOLUME_REPORT`), "over in this run: k of n" with the worst request and its statements, or "held in this run: 0 of n".
 The figures hold for the machine the run was on: on head 8286b60 run 1 ran every statement slower (the 30 reads of context objects of V1's slowest request 84.3 ms in all, against 7.4 ms in run 2) and showed four unlisted calls over, and run 2 none.
 So an overrun in the report names either the code or the machine; the machine baseline at the top of the report and in its JSON document (a trivial statement and a small indexed read through the hub's pool, median and worst, CPUs, memory, PostgreSQL settings) lets a reader tell, and relaxes or skips nothing; an overrun means the code only on a dedicated machine.
 A run of this test in CI on a dedicated runner is no longer owed: under ADR-3753 the separate measurement of the response times takes the place of the CI test of ADR-1191 section 7.
 The separate measurement must also cover routes outside the test's table, calls listed in `KNOWN_OVER`, cold cells with an empty page cache and the tables the test leaves empty.
 That measurement is `python scripts/measure_response_time.py --volume`: it runs the scenes of `tests/platform/hub/volume` as one measuring run and enters every route they answer with the slowest of its requests in the list of the response times, the calls of `KNOWN_OVER` included.
-In that run a scene fails for every statement over 100 ms, of a request or of a job, and for every overrun its report names (`overrun.py`: a request, a step of a job, a lock hold, a run's maximum).
+In that run a scene fails for every statement over its maximum, of a request or of a job, and for every overrun its report names (`overrun.py`: a request, a step of a job, a lock hold, a run's maximum).
 It does not yet cover cold cells with an empty page cache, the tables the scenes leave empty or a route no scene calls, and a step of a job or a statement outside a request has no row of the list: the failed run names it.
 Like the test, it builds millions of rows and needs the machine alone, so a person starts it.
 A call is listed when `docs/platform/hub-call-inventory.md` names it a violation and a run of the test, on the path the call's row measures, showed it over; some went over only on a machine that was slow overall, and the inventory says for each what is not known (the code or the machine).
@@ -1161,6 +1169,8 @@ The review gate requests the same `check` for a documentation-only change as for
 A task in the working mode `coordinator` has the same budget: its light jobs start after Review 1 as well (ADR-1478 as amended on 2026-12-24).
 The gate matches the repository, workflow, branch, requested commit in the run title and actual commit before skipping a duplicate dispatch.
 On DFXswiss/agent the hub sends a failed check directly to investigation and leaves any retry on the same head to a person (ADR-1467 section 2).
+From the merge of #4983 on, one bounded re-run on `develop`, `staging` and `main` themselves is left to no person: when a light check there failed by the infrastructure, without a result of its own, the hub runs its failed jobs again, once per commit and workflow.
+Every other retry stays as this section says, and no retry starts a heavy check in the CI.
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
 For such a failure it looks first whether the pull request's text names the same cause already.
 When it does not, the session writes the failed check, the full SHA of the failed head, the cause and the line of the log that proves it into the text, then brings the base in or, with nothing to bring in, makes one empty commit: at most one new head per cause, never a loop.
@@ -1407,8 +1417,8 @@ Otherwise (another repository, or a switch pull request that changes only its sw
 In every case it is also reported on the pull request of the task's job, as rule 5 of the pull request quality rules of [docs/a38.md](docs/a38.md) asks.
 Its repair starts only when a person or the orchestrator orders it as a job of its own, and an answer to a task's question is no such order.
 This does not narrow the job's own work: a bug found while working on the pull request, by its author or a review, is reported on it, and the reviewer decides in writing whether it is fixed in it or deferred (A38 rules 4 and 5).
-The 100 ms rule of this repository is applied fully strictly.
-A call over the bound is no side finding to leave: it is repaired as "Every hub call within 100 ms" above and ADR-1191 say, and this section changes nothing of that rule.
+The rule of the maximum response times is applied fully strictly in this repository.
+A call over its maximum is no side finding to leave: it is repaired as "Every hub call within its maximum" above and ADR-1191 say, and this section changes nothing of that rule.
 A task that finds one beside its job records it in [hub-call-inventory.md](docs/platform/hub-call-inventory.md) as that file says, in the pull request of its job when that pull request is in this repository and its scope allows a document change, otherwise it names the call and its figures in its answer and on the pull request of its job.
 It reports it at once, and a person or the orchestrator orders the repair at once as a job of its own (priority 1).
 The finding task does not open the repair pull request itself.

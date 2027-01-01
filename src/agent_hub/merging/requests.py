@@ -71,6 +71,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy import kept
 from agent_hub.merging import ENDED_SHOWN, REPO_NAME, basewait, freeze, grants, is_release, pages, policy
 from agent_hub.orgs import rights
 from agent_hub.personacts.outcomes import WROTE_NOTHING
@@ -85,6 +86,8 @@ READ_AUDIT = "read.workgroup.merge_requests"
 OUTSIDE = policy.OUTSIDE
 """The origin of the hub's merge of a pull request outside the core repositories (`agent_hub.records.outside_merge`,
 switch `pull_records_outside_hub`): its facts are the row of `hub.pull_record_pull` (`OUTSIDE_PULL`), not `PULL`."""
+API = "api"
+"""The origin of a merge a person ordered through the Agent API (`create`, `for_task`)."""
 COORDINATOR = "coordinator"
 """The origin of a merge the hub's pull request orchestration hands over (ADR-1661 step 4, `agent_hub.prflow.handoff`):
 its assessor reads no link, so the executor checks what a link asks for (`coordinator_hold`)."""
@@ -124,6 +127,8 @@ REASON_TEXTS: dict[str, str] = {
     "policy_changed": "The hub's merge policy changed since the request; ask again.",
     "assessment_failed": "The hub's merge assessment does not pass this head.",
     "merge_criteria": "The hub keeps no current, undisputed merge criteria of the workgroup.",
+    # why, and what repairs it: named behind `merge_criteria` (`merging.executor._with_cause`)
+    **{code: kept.REPAIRS[state] for state, code in kept.BLOCKERS.items()},
     "branch_protected": "The workgroup's settings protect the base branch.",
     "merge_verdicts_unread": "The workgroup's criteria ask for passed verdicts, which the hub cannot count.",
     "separate_duties_unread": "The workgroup asks for separate duties, which the hub cannot show for its merges.",
@@ -168,8 +173,9 @@ REASON_TEXTS: dict[str, str] = {
         " run again before the merge."
     ),
     "base_place": (
-        "The hub merges the base into another pull request that changes one of the same files; this one follows. Each"
-        " such place is held for 30 minutes at most."
+        "Another pull request that changes one of the same files goes first: the hub ordered the merge of the base into"
+        " it, and its light checks have to pass again. This one follows by itself; each such place is held for 30"
+        " minutes at most."
     ),
     "base_session": (
         "The base changed files this pull request changes too; the hub merges the base into it once the session or the"
@@ -177,8 +183,9 @@ REASON_TEXTS: dict[str, str] = {
     ),
     "base_unread": "The hub could not read whether the base changed the same files; it reads again every minute.",
     "base_unconfirmed": (
-        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes; the hub"
-        " goes on once the pull request or its base moves, for 30 minutes from the order at most."
+        "The hub ordered the merge of the base into this pull request, but no new head came within 10 minutes. It"
+        " orders nothing more until the pull request or its base moves; 30 minutes after the order the merge request"
+        " ends, and the base has to be merged into the pull request."
     ),
     "base_rounds": (
         "The base changed the same files again after the hub merged it into this pull request three times; the merge"
@@ -1429,7 +1436,7 @@ def _request(
         base=base,
         head=head_sha,
         actor=user,
-        origin="api",
+        origin=API,
         grant=grant,
         order=None,
         key=key,

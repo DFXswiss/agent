@@ -221,7 +221,13 @@ AUTO_MERGE_NEXT = {
     "ready_unread": (
         "the hub reads the draft hold, the approval rules and the heavy test runs again, or a person marks it ready"
     ),
-    "refused": "the hub tries again when the pull request changes",
+    "refused": (
+        "the hub tries again when the pull request changes, since GitHub or a check of the hub refused the merge"
+    ),
+    "outdated": (
+        "the hub checks again by itself: the last attempt ended without a decision on this head, or another merge"
+        " request or a merge freeze comes first"
+    ),
     "stopped": "a person sets auto-merge again (pr auto-merge), or a new head comes",
 }
 """What comes next and who does it - the hub, the task, a person - for a reason a pull request waits or is stopped for

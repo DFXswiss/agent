@@ -23,8 +23,10 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the task
    entered its category (a phase change inside `working` changes neither) - inside `done` the time it entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
-   agent (HOT-53, "Finished today"), of `blocked/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
+   agent (HOT-53, "Finished today"), of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
+   ADR-4581) or `blocked/model_retry` (ADR-4686), of `blocked/model_access_missing` for a subagent the beginning
+   of its wait (`Attention.since`),
+   of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
    `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), and of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last
@@ -98,7 +100,13 @@ from agent_hub.billing import credit
 from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import RESUMING, STARTUP, retry_until_sql
+from agent_hub.sessions.derive import (
+    RESUMING,
+    STARTUP,
+    instruction_waits_sql,
+    retry_until_sql,
+    unserved_subagents_sql,
+)
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
 from agent_hub.supervision.rules import OF_TODOS
@@ -180,9 +188,11 @@ worked."""
 _RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
 _RUNNING = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({_RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
+    f" AND o.state IN ({_RUNNING_LIST}) AND NOT {instruction_waits_sql('o')}"
+    " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
 )
-"""The task has a running operation (`operation_task_running`, whose predicate names the same literal states)."""
+"""The task has a running operation (`operation_task_running`, whose predicate names the same literal states); an
+instruction that waits behind a subagent that stands still is none (ADR-4686)."""
 _LINK_OPEN = (
     "(SELECT true FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL"
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
@@ -277,6 +287,8 @@ _INPUTS = (
     # the same wake while the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it)
     " EXISTS (SELECT 1 FROM hub.device v WHERE v.id = m.device_id"
     " AND (v.offline_since IS NOT NULL OR v.retired_at IS NOT NULL)),"
+    # rules 3d and 6 (ADR-4686): the subagents that stand still without a model access
+    " u.missing_since, u.instruction_until,"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
     f" {silent('t.id', 'm.id')}, s.subagent_login"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
@@ -292,13 +304,14 @@ _INPUTS = (
     # never reports its end, and such a passed time must not hide a later wait of another session)
     " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
     " AS github_wait_until,"
-    # the earliest continuation of a turn a model error ended that has not passed (FIX-02 amendment 2026-12-11)
+    # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until,"
     # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
     # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
     " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
     f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login"
     " FROM hub.session WHERE task_id = t.id) s"
+    f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u"
     " WHERE t.id = %(task)s"
 )
 # Rule 3a: the task's open question - the newest question or approval of any of its main sessions (an earlier one too:
@@ -549,7 +562,7 @@ def _read(
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     github_wait, retry_until = row[20:22]
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[25:33]
-    wake_undelivered, wake_since, device_away, silent_since, subagent_login = row[33:38]
+    wake_undelivered, wake_since, device_away, missing_since, instruction_until, silent_since = row[33:39]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -573,11 +586,13 @@ def _read(
         # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
         # HOT-52 stage 3b), and the operation is checked again at that time anyway
         github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
-        # the query keeps only a time that has not passed
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=subagent_login),
+        # the query keeps only a time that has not passed, or that the turn is starting at (`retry_until_sql`)
+        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[39])),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
+        access_missing_since=missing_since,
+        instruction_until=instruction_until,
         pulls_unheard=silent_since,
         ended_early=bool(ended_early),
         end_unchecked=bool(end_unchecked),
@@ -637,15 +652,17 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
     """The record to store (module docstring, step 3)."""
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
+    began = read.state_at if derived.since is None else derived.since
+    stopped = derived.since is not None or (derived.category, derived.reason) in (MODEL_REFUSED, MODEL_RETRY)
     if new:
-        seq, since = 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and (current.category, current.reason) != MODEL_REFUSED:
+        seq, since = 1, captured if step else began
+    elif stopped and (derived.category, derived.reason) != (current.category, current.reason):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation ended or the task came back to it after a pause
-        seq, since = current.seq + 1, captured if step else read.state_at
-    elif (derived.category, derived.reason) == MODEL_REFUSED and not step:
+        # continuation began or ended or the task came back to it after a pause; a missing access with its first order
+        seq, since = current.seq + 1, captured if step else began
+    elif stopped and not step:
         # the same record for another stop: the one that held before ended and an older one still holds
-        seq, since = current.seq, read.state_at
+        seq, since = current.seq, began
     elif derived.reason != IDLE and (derived.category, derived.reason) in RESTING:
         # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
         entered = derived.category != current.category or (
@@ -692,8 +709,8 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
 def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
     """The reasons of the occasions that start with the record `stored` (module docstring, step 4): its own when it
     entered it or its ref changed, and the need of an agent on an open step when that starts. None for an end the hub
-    cannot prove, and none for the wait for an agent's wake: it ends by itself, and `blocked/wake_undelivered` tells the
-    people when it does not."""
+    cannot prove, and none for a wait that ends by itself (`QUIET_WAITS`): `blocked/wake_undelivered` and
+    `needs_decision/model_refused` tell the people when it does not."""
     if stored.category not in OCCASIONS or stored.reason in UNPROVEN:
         return []
     if (stored.category, stored.reason) in QUIET_WAITS:

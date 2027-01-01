@@ -79,8 +79,8 @@ export const AUTO_MERGE_REASONS = [
   'stopped',
 ] as const;
 /** The reasons whose line also says what comes next and who does it – the hub, the task, a person
- *  (`pulls.auto-merge.next.<reason>`; the agent tool says the same, its `AUTO_MERGE_NEXT`). The words of `refused` say
- *  it themselves. */
+ *  (`pulls.auto-merge.next.<reason>`; the agent tool says the same, its `AUTO_MERGE_NEXT`). The words of `refused`
+ *  and `outdated` say it themselves. */
 export const AUTO_MERGE_NEXT = [
   'draft',
   'draft_hold',

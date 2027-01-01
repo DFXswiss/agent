@@ -1,9 +1,9 @@
 """U-HUB-coordinator (timing, ADR-1191, ADR-1417 addendum "The hand-back"): the statements the hand-back adds to the
 sweep's decision of a task - the task's newest main session (`store.newest_main`), the open pull requests it takes part
 in (`store._INVOLVED`), the pull requests the machine drives for it (`store._DRIVEN`) and the reason of one place
-(`store._WHY` narrowed) - and the whole decision (`store.step`) each stay below 100 ms in every one of `CALLS` calls,
-beside `INVOLVEMENT` involvement rows of another task and `LINKS` task links of other tasks in the repository, on a real
-PostgreSQL."""
+(`store._WHY` narrowed) - and the whole decision (`store.step`) each stay below the maximum in every one of `CALLS`
+calls, beside `INVOLVEMENT` involvement rows of another task and `LINKS` task links of other tasks in the repository, on
+a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], task: str) -> str:
 
 
 @pytest.mark.timing
-def test_the_hand_back_decision_stays_below_100_ms(
+def test_the_hand_back_decision_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """Each statement of the hand-back and the whole decision, written (the state cleared outside the timer before
@@ -150,7 +150,7 @@ def test_the_hand_back_decision_stays_below_100_ms(
 
 
 @pytest.mark.timing
-def test_the_hand_back_ordered_again_stays_below_100_ms(
+def test_the_hand_back_ordered_again_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """While the hub leads (ADR-3398): the pull requests whose hand-back ends (`store._DRIVABLE`), and the decision that
@@ -218,13 +218,13 @@ every second one has an open pull request the machine drives."""
 
 
 @pytest.mark.timing
-def test_the_turn_rules_of_the_device_state_stay_below_100_ms(
+def test_the_turn_rules_of_the_device_state_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Round 5 of #2144: the statement of the section `task_modes` of `GET /v1/device/state` (`device_state.MODES`),
     which now reads for each task in the mode whether it gets the turn rules of a task without the mode
-    (`store.normal_turns`), and the whole route, each below 100 ms in every one of `CALLS` calls, with `TASKS` tasks in
-    the mode on the device beside the volume of `_seed` (`INVOLVEMENT` involvement rows, `LINKS` links)."""
+    (`store.normal_turns`), and the whole route, each below the maximum in every one of `CALLS` calls, with `TASKS`
+    tasks in the mode on the device beside the volume of `_seed` (`INVOLVEMENT` involvement rows, `LINKS` links)."""
     measured, session = _on(ops)
     _session(ops, session, "idle")
     repo = _seed(ops, owner, measured)

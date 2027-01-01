@@ -1,7 +1,7 @@
 """U-HUB-github-installation-locks (timing, ADR-1191 sections 2, 3 and 6, rule E-87, V52): every single request of
-`PUT /v1/github-identities/{id}/installation` and every single statement under it answers within 100 ms while another
-transaction holds the global audit lock (`AUDIT_LOCK`) 500 ms at a time, again and again, as the production figures of
-[V52] showed. The hold, its holder and the probe are those of the sibling route's test
+`PUT /v1/github-identities/{id}/installation` and every single statement under it answers within the maximum while
+another transaction holds the global audit lock (`AUDIT_LOCK`) 500 ms at a time, again and again, as the production
+figures of [V52] showed. The hold, its holder and the probe are those of the sibling route's test
 (`test_head_read_installation_lock_timing.py`), so both routes are measured alike.
 
 Each kind is measured with its own figures, `CALLS` requests each, at the hub (`agent_hub.http.timing`):
@@ -64,7 +64,7 @@ def _over(found: timing.Timings, kind: str, lines: list[str]) -> float:
     snapshot = found.snapshot()
     [route] = [item for item in snapshot.routes if item.method == "PUT" and item.route == ROUTE]
     assert route.count == CALLS, (route.count, CALLS)
-    lines.append(f"{kind}: {route.count} requests, slowest {route.largest * 1000:.1f} ms, {route.over} over 100 ms")
+    lines.append(f"{kind}: {route.count} requests, slowest {route.largest * 1000:.1f} ms, {route.over} over maximum")
     own = [item for item in snapshot.statements if item.owner == f"PUT {ROUTE}"]
     assert own, [item.owner for item in snapshot.statements]
     for item in own:

@@ -657,7 +657,7 @@ def count_tasks(
     `joined` is the same condition with its derived sources as joins of the statement
     (`agent_hub.tasks.query.joined_condition`), taken instead of `where` when given: the attention record is then read
     with the statement's join of the tasks, not by a sub-select per task, so a tree over `situation` or `overview`
-    stays within 100 ms on a large workgroup (ADR-1191)."""
+    stays within its maximum on a large workgroup (ADR-1191)."""
     clauses_of, params_of, joins = (*where, []) if joined is None else joined
     clauses = ["t.wg_id = ANY(%s)", *clauses_of]
     params: list[Any] = [wgs, *params_of]
@@ -754,7 +754,7 @@ def urgency_hold(connection: Connection, task: UUID, now: datetime) -> dict[str,
     return urgency.task_hold(connection, task, now)
 
 
-STOP_SQL = f"SELECT {retry_until_sql('%s')}, {main_stop_sql('%s')} FROM hub.session WHERE task_id = %s"
+STOP_SQL = f"SELECT {retry_until_sql('%(now)s')}, {main_stop_sql('%(task)s')} FROM hub.session WHERE task_id = %(task)s"
 """The statement of `retry_at` and `main_stop`: one aggregate over the sessions of the task (`session_task`), however
 many it has, and beside it one lookup of the task's main session (the same index, from the newest) with the newest
 deciding entry of that one session's transitions (`session_transition_pkey`, from the newest). Always one row."""
@@ -764,9 +764,9 @@ def stop_facts(connection: Connection, task: UUID, now: datetime) -> dict[str, s
     """`retry_at` and `main_stop` of `GET /v1/tasks/{task}` (ADR-4581 section 2, contracts/changes/TASK-WORKS.md), in
     one statement for the task, never one per session.
 
-    `retry_at`: the time the runner continues by itself the turn of a live session of the task that a model error
+    `retry_at`: the time the platform continues by itself the turn of a live session of the task that a model error
     ended, the earliest that has not passed at `now`; null without one. It is the time the attention record
-    `working/model_retry` names (`agent_hub.sessions.derive.retry_until_sql`), served whatever record wins: under a
+    `blocked/model_retry` names (`agent_hub.sessions.derive.retry_until_sql`), served whatever record wins: under a
     quota wait or a blocking operation, which come first in the rules of the record, the continuation is still due,
     and a client reads here that the task goes on by itself.
 
@@ -775,7 +775,7 @@ def stop_facts(connection: Connection, task: UUID, now: datetime) -> dict[str, s
     and whatever reason the session row names, so a client does not depend on the row - which names the reason of a
     pause or a wake while that lasts - nor on the newest transitions the answer serves. It says how a turn ended, a
     rest after an ended turn; it names no work and no wait, and nothing of the task's state is derived from it."""
-    found = connection.execute(STOP_SQL, (now, task, task)).fetchone()
+    found = connection.execute(STOP_SQL, {"now": now, "task": task}).fetchone()
     retry, stop = (None, None) if found is None else found
     return {"retry_at": rows.as_json(retry), "main_stop": stop}
 

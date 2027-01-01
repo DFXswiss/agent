@@ -1,6 +1,6 @@
 """U-HUB-task-counts-volume (ADR-1191, rule E-87; ADR-108 section 1b; inventory M-PR2196 and V67): the task counters
-the kept counts serve answer within 100 ms at the volume of `TASKS` tasks in one workgroup, and so does every statement
-behind them, and `GET /v1/orgs/{org}/tasks/counts/status` as well.
+the kept counts serve answer within the maximum at the volume of `TASKS` tasks in one workgroup, and so does every
+statement behind them, and `GET /v1/orgs/{org}/tasks/counts/status` as well.
 
 **The scene.** One workgroup seeded by `tests/platform/hub/tasks/query_cost_scene.seed` (every state, status, urgency
 and situation, 40 topics, one task of eleven without an attention record), its tasks spread over `PEOPLE` persons
@@ -22,7 +22,7 @@ worker thread while a burst of jobs holds them all (inventory M-PR2196: 155.6 ms
 the job runner's, not the counters', and not part of this test.
 
 **The cells**, each `FIRST` requests on the fresh hub and then `WARM` warm ones, every request and statement over
-100 ms reported (a failure of the hub's measurement fails the test): the counters without a
+the maximum reported (a failure of the hub's measurement fails the test): the counters without a
 filter, with `work_state=done`, with `state=closed&urgency=high`, with `tz=Europe/Zurich`, `GET /v1/me/tasks/counts`,
 the status route, and (part 2, inventory V67) with `assignee=<person>`, `assignee=none`, `topic=<topic>`,
 `mine=1`, `people=1`, `people=1&status=todo`, `people=1` with the `members` of a page of a table, and
@@ -422,7 +422,7 @@ def _scene(desk: Desk, database: HubDatabase, *, spread: bool = False) -> None:
     print(f"PostgreSQL {version[0] if version else '?'}; {os.cpu_count()} CPUs")
 
 
-def test_the_kept_counters_answer_within_100_ms(
+def test_the_kept_counters_answer_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
@@ -517,14 +517,14 @@ def _many_agents(database: HubDatabase, desk: Desk) -> None:
     assert found[0] >= AGENTS, found
 
 
-def test_the_counters_answer_counting_within_100_ms_while_the_kept_counts_cannot_answer(
+def test_the_counters_answer_counting_within_the_maximum_while_the_kept_counts_cannot_answer(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2239 at b4948d6, finding 1: the requests the kept counts serve, through the served hub, while the
     kept counts cannot answer them exactly - before the job's first pass (`building`), and while a long transaction
     holds the watermark back and `MARKED` tasks stay marked (`marked`). Each answers `counting` and no figure, and
     reads no task (the present read of the scene took up to 185.1 ms, V67). Then, the job having folded them, the
-    finding 3 cell: `mine=1` of a reader with `AGENTS` agents. Every request and statement over 100 ms is reported,
+    finding 3 cell: `mine=1` of a reader with `AGENTS` agents. Every request and statement over the maximum is reported,
     never a failure (ADR-3753)."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     _scene(desk, migrated_db)
@@ -659,14 +659,14 @@ def _catching(desk: Desk, database: HubDatabase, steps: list[float], monkeypatch
     print(_steps_line(f"counting again, {CATCH_WRITES} tasks written before every step", steps), flush=True)
 
 
-def test_the_status_route_answers_within_100_ms_over_many_workgroups(
+def test_the_status_route_answers_within_the_maximum_over_many_workgroups(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #2239 at 7204770, finding 3: the status route as part 2 answers it - each workgroup's
     `catch_rounds` among its columns - measured through the served hub for a reader of `kept.WORKGROUPS_MAX`
     workgroups (`_spread`), while the scene's workgroup counts again and has ended `CATCH_ROUNDS` rounds of its
     catch-up without `ready` and more of its tasks are marked than the route counts (`_catching`); and for the writer
-    of the scene's workgroups. The answer is that state, asserted; every request and statement over 100 ms is
+    of the scene's workgroups. The answer is that state, asserted; every request and statement over the maximum is
     reported, never a failure (ADR-3753)."""
     monkeypatch.setitem(limits.PER_MINUTE, "session", SESSION_REQUESTS)
     _scene(desk, migrated_db, spread=True)

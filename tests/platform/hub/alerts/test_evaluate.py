@@ -13,7 +13,7 @@ import pytest
 
 from agent_hub.alerts import evaluate, inputs, rules
 from agent_hub.alerts.figures import TIMESTAMP, Figures, grouped, increase, labels_of, parse, quantile
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.mirror import server
 from agent_hub.storage import textfile
 from tests.platform.hub.alerts.support import EPOCH, Hub, cases, expand, replay, rule, tests
@@ -341,19 +341,57 @@ def test_series_are_grouped_by_their_labels() -> None:
     assert grouped(series, (), "sum") == {(): 6}
 
 
-def test_only_the_longest_durations_of_requests_are_kept() -> None:
-    [requests] = [kept for kept in rules.KEPT if kept.metric == rules.REQUESTS]
-    [statements] = [kept for kept in rules.KEPT if kept.metric == rules.STATEMENTS]
-    many = {labels_of({"route": f"/v1/{index}"}): index / 1000 for index in range(400)}
-    picked = requests.pick(many)
+def kept_of(metric: str, series: dict[str, dict[tuple[tuple[str, str], ...], float]]) -> dict[str, float]:
+    """What is kept of `metric` from one measurement of `series`, by the first label value of each series."""
+    [kept] = [kept for kept in rules.KEPT if kept.metric == metric]
+    figures = Figures(0.0, frozenset(series), series)
+    return {labels[0][1]: value for labels, value in kept.values(figures).items()}
+
+
+def test_only_the_longest_durations_over_their_maximum_are_kept_with_it() -> None:
+    limit = maximum.DEFAULT_SECONDS
+    many = {labels_of({"route": f"/v1/{index:03}"}): limit + index / 1000 for index in range(400)}
+    measured = {rules.REQUESTS: many, rules.REQUEST_LIMITS: dict.fromkeys(many, limit)}
+    picked = kept_of(rules.REQUESTS, measured)
     assert len(picked) == rules.OVER_KEPT
-    assert min(picked.values()) == pytest.approx(0.2)
-    owners = {labels_of({"owner": owner, "statement": "s"}): 0.5 for owner in ("GET /v1/x", "job a.b")}
-    assert [dict(labels)["owner"] for labels in statements.pick(owners)] == ["GET /v1/x"]
+    assert min(picked.values()) == pytest.approx(limit + 0.2)
+    assert kept_of(rules.REQUEST_LIMITS, measured) == dict.fromkeys(picked, limit)
+    # each series by its own maximum: one within a higher one is not kept, one over a lower one is, and a duration of
+    # exactly its maximum or without one is within it
+    routes = {"held": (2 * limit, 3 * limit), "low": (limit / 2, limit / 4), "bound": (limit, limit)}
+    durations = {labels_of({"route": route}): seconds for route, (seconds, _) in routes.items()}
+    maxima = {labels_of({"route": route}): most for route, (_, most) in routes.items()}
+    unsaid = {**durations, labels_of({"route": "unsaid"}): 9 * limit}
+    both = {rules.REQUESTS: unsaid, rules.REQUEST_LIMITS: maxima}
+    assert kept_of(rules.REQUESTS, both) == {"low": limit / 2}
+    assert kept_of(rules.REQUEST_LIMITS, both) == {"low": limit / 4}
+    owners = {labels_of({"owner": owner, "statement": "s"}): 2 * limit for owner in ("GET /v1/x", "job a.b")}
+    statements = {rules.STATEMENTS: owners, rules.STATEMENT_LIMITS: dict.fromkeys(owners, limit)}
+    assert kept_of(rules.STATEMENTS, statements) == {"GET /v1/x": 2 * limit}
+    assert kept_of(rules.STATEMENT_LIMITS, statements) == {"GET /v1/x": limit}
+
+
+def test_a_request_is_judged_by_the_largest_maximum_of_its_window() -> None:
+    hub = Hub(rule("agent-hub-request-over-budget"))
+    labels = labels_of({"method": "GET", "route": "/v1/x", "kind": "plain"})
+    limit = maximum.DEFAULT_SECONDS
+    hub.measure(0, {rules.REQUESTS: {labels: 2 * limit}, rules.REQUEST_LIMITS: {labels: limit}})
+    assert hub.firing() == [dict(labels)]
+    assert (hub.row.state, hub.row.value) == ("firing", 2 * limit)
+    # a quiet minute later the request is still the longest of its 15 minutes
+    hub.measure(1, {rules.REQUESTS: {labels: limit / 10}, rules.REQUEST_LIMITS: {labels: limit}})
+    assert hub.firing() == [dict(labels)]
+    # its endpoint got a higher maximum since: the request is within the largest one of the window
+    hub.measure(2, {rules.REQUESTS: {labels: limit / 10}, rules.REQUEST_LIMITS: {labels: 3 * limit}})
+    assert (hub.firing(), hub.row.state, hub.row.value) == ([], "ok", None)
 
 
 def test_a_statement_whose_text_is_not_known_any_more_is_left_out() -> None:
     hub = Hub(rule("agent-hub-statement-over-budget"))
     labels = labels_of({"owner": "GET /v1/x", "statement": "0123456789ab"})
-    hub.measure(0, {rules.STATEMENTS: {labels: 0.5}, rules.STATEMENT_INFO: {}})
+    limit = maximum.DEFAULT_SECONDS
+    over = {rules.STATEMENTS: {labels: 2 * limit}, rules.STATEMENT_LIMITS: {labels: limit}}
+    hub.measure(0, {**over, rules.STATEMENT_INFO: {}})
     assert hub.row.state == "ok"
+    hub.measure(1, {**over, rules.STATEMENT_INFO: {labels_of({"statement": "0123456789ab", "sql": "SELECT ?"}): 1}})
+    assert hub.firing() == [{**dict(labels), "sql": "SELECT ?"}]

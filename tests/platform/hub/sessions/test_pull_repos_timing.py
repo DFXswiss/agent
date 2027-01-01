@@ -30,6 +30,7 @@ import psycopg
 import pytest
 
 from agent_hub.device.state import StateRequest
+from agent_hub.http import maximum
 from agent_hub.sessions import device_state, pull_repos
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import World, new_id
@@ -37,8 +38,8 @@ from tests.platform.hub.quiet import quiet
 from tests.platform.hub.sessions.test_device_state import org_desk
 
 RUNS = 50
-FEW_S = 0.020
-"""Every single run: a fifth of the call's 100 ms (ADR-1191 section 1), which the call's other statements share; the
+FEW_S = maximum.of_seconds("GET /v1/device/state") / 5
+"""Every single run: a fifth of the call's maximum (ADR-1191 section 1), which the call's other statements share; the
 statement and the pass over the listed sessions' entries together, on one core."""
 MEDIAN_S = 0.010
 """The median of the runs: the typical cost, apart from a pause of the scheduler or the collector of one run."""
