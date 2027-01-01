@@ -2398,10 +2398,10 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    After a creation without an answer the controller asks the hub (`POST /v1/device/github-mirror/{owner}/{name}/ci-reports`), never GitHub, and does what the hub decides: it takes up the run the hub names, waits, or sends the creation once more.
    It has no time limit and no rule of its own for this, so without a decision it creates nothing and asks again.
    That holds for a later state of the check as well: it goes out only when the hub lets the open creation be sent once more.
-   Where the hub does not decide for the device (`403 forbidden`, `409 id_conflict`), the report goes out as a commit status (`ci.check_run_undecided`).
+   Where the hub does not decide for the device, or GitHub refuses check runs (`403`, `ci.check_run_forbidden`), the hub answers `status`: the report goes out as a commit status (`ci.check_run_as_status`), and the unfinished check run of the name gets the same report.
+   Without that answer the controller changes the form of no report.
    A check the definition no longer names ends as `neutral`.
    After every poll the controller ends each unfinished run that no followed head and no last word reports, with "no result: this head is no longer checked".
-   Where GitHub refuses check runs (`403`), the report goes out as a commit status (`ci.check_run_forbidden`).
    Where a status of the app stands on the commit already, from before the change of the setting, it is kept up to date beside the check run until the next push.
 7. **Merge gate** (`github/merge.py`, `ci/tasks.py`): per repository in `<HOME>/ci/area.json`, key `merge_gate` (list
    of repositories, default empty).

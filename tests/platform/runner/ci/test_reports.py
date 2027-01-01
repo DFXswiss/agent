@@ -39,7 +39,9 @@ CREATION = {
     "sent": "queued",
     "report": "in_progress",
 }
-DECIDED = {"id": IDENT, "attempts": 1, "decision": "adopt", "run": 9, "reason": None}
+DECIDED = {"id": IDENT, "attempts": 1, "decision": "adopt", "run": 9, "reason": None, "report": None}
+REFUSED = {"name": "agent/unit", "report": "queued"}
+AS_STATUS = {**REFUSED, "decision": "status", "reason": "github_refused"}
 ANSWER: dict[str, Any] = {
     "kept": True,
     "current": True,
@@ -47,6 +49,7 @@ ANSWER: dict[str, Any] = {
     "check_runs": [RUN, {**RUN, "id": 9, "status": "waiting", "conclusion": None}],
     "statuses": [{"context": "agent/ci", "state": "pending"}],
     "creations": [DECIDED],
+    "refused": None,
 }
 
 
@@ -55,10 +58,11 @@ def _area(hub: FakeHub, clock: list[float]) -> Area:
     return Area(workvms=None, enqueue_audit=None, log=[].append, reports=reports)  # type: ignore[arg-type]
 
 
-def test_the_area_relays_the_hubs_answer() -> None:
+@pytest.mark.parametrize("refused", [None, REFUSED])
+def test_the_area_relays_the_hubs_answer(refused: dict[str, str] | None) -> None:
     hub = FakeHub()
     hub.answers = [ANSWER]
-    asked = {"age": 7, "creations": [CREATION]}
+    asked = {"age": 7, "creations": [CREATION], "refused": refused}
     assert asyncio.run(_area(hub, [0.0]).handle("reports", {**BODY, **asked})) == ANSWER
     assert hub.calls == [("POST", "/v1/device/github-mirror/dfxswiss/agent/ci-reports", {"head_sha": SHA, **asked})]
 
@@ -68,7 +72,7 @@ def test_a_controller_from_before_the_decisions_gets_the_record() -> None:
     hub = FakeHub()
     hub.answers = [ANSWER]
     assert asyncio.run(_area(hub, [0.0]).handle("reports", BODY)) == ANSWER
-    assert hub.calls[0][2] == {"head_sha": SHA, "age": 0, "creations": []}
+    assert hub.calls[0][2] == {"head_sha": SHA, "age": 0, "creations": [], "refused": None}
 
 
 def test_a_hub_from_before_the_route_is_left_alone_for_a_while() -> None:
@@ -82,19 +86,17 @@ def test_a_hub_from_before_the_route_is_left_alone_for_a_while() -> None:
     assert asyncio.run(area.handle("reports", BODY)) == ANSWER
 
 
-@pytest.mark.parametrize("error", [HubRefusal(403, "forbidden"), HubRefusal(409, "id_conflict")])
-def test_a_hub_that_does_not_decide_is_told_apart_from_one_that_does_not_answer(error: Exception) -> None:
-    """And the next question is asked at once: another repository may be served."""
-    hub = FakeHub()
-    hub.answers = [error, ANSWER]
-    area = _area(hub, [0.0])
-    refused = asyncio.run(area.handle("reports", BODY))
-    assert reports_of(refused) == Reports(False, False, (), {}, {}, refused=True)
-    assert asyncio.run(area.handle("reports", BODY)) == ANSWER
-
-
-@pytest.mark.parametrize("error", [HubRefusal(503, "unavailable"), HubTransportError("timeout")])
-def test_a_hub_that_does_not_answer_is_unavailable(error: Exception) -> None:
+@pytest.mark.parametrize(
+    "error",
+    [
+        HubRefusal(403, "forbidden"),
+        HubRefusal(409, "id_conflict"),
+        HubRefusal(503, "unavailable"),
+        HubTransportError("timeout"),
+    ],
+)
+def test_a_hub_that_does_not_decide_is_unavailable(error: Exception) -> None:
+    """A refusal names no decision, so the device draws none from it (KONZEPT E-76)."""
     hub = FakeHub()
     hub.answers = [error]
     with pytest.raises(LinkRefused, match="hub_unavailable"):
@@ -110,6 +112,7 @@ def test_a_hub_that_does_not_answer_is_unavailable(error: Exception) -> None:
         {"age": -1},
         {"age": True},
         {"creations": {}},
+        {"refused": "agent/unit"},
         {"creations": [CREATION] * (CREATIONS_MAX + 1)},
     ],
 )
@@ -143,9 +146,10 @@ def test_an_answer_that_does_not_say_is_none(answer: object) -> None:
 
 
 def test_a_repository_the_hub_does_not_mirror_has_no_record_but_its_decisions() -> None:
-    decided = {**DECIDED, "decision": "create", "run": None, "reason": "unproven"}
-    kept = {"kept": False, "settled": False, "creations": [decided]}
-    assert reports_of(kept) == Reports(False, False, (), {}, {IDENT: Decision(1, "create", None, "unproven")})
+    decided = {**DECIDED, "decision": "create", "run": None, "reason": "unproven", "report": "success"}
+    kept = {"kept": False, "settled": False, "creations": [decided], "refused": None}
+    told = Decision(1, "create", None, "unproven", "success")
+    assert reports_of(kept) == Reports(False, False, (), {}, {IDENT: told})
     assert reports_of({"kept": False}) == Reports(False, False, (), {}, {})  # a hub from before the route
 
 
@@ -165,6 +169,23 @@ def test_an_answer_with_an_entry_that_does_not_fit_settles_no_commit(change: dic
     assert 5 in {run.number for run in found.runs}
 
 
+@pytest.mark.parametrize(
+    ("refused", "read"),
+    [
+        (AS_STATUS, ("agent/unit", "queued")),
+        ({**AS_STATUS, "decision": "wait"}, None),
+        ({**AS_STATUS, "report": None}, None),
+        (None, None),
+        (True, None),
+    ],
+)
+@pytest.mark.parametrize("kept", [True, False])
+def test_only_the_hubs_word_lets_a_refused_report_go_out_as_a_status(refused: object, read: object, kept: bool) -> None:
+    found = reports_of({**ANSWER, "kept": kept, "refused": refused})
+    assert found is not None
+    assert found.as_status == read
+
+
 @pytest.mark.parametrize("entry", [5, {}, {**DECIDED, "attempts": True}, {**DECIDED, "decision": None}])
 def test_a_decision_that_does_not_fit_is_none(entry: object) -> None:
     found = reports_of({**ANSWER, "creations": [entry]})
@@ -176,7 +197,8 @@ def test_the_largest_answer_fits_one_line_of_the_socket() -> None:
     name = "agent/" + "x" * 40
     run = {**RUN, "id": 2**53 - 1, "name": name, "status": "in_progress", "conclusion": "action_required"}
     largest = {**ANSWER, "check_runs": [run] * 200, "statuses": [{"context": name, "state": "pending"}] * 100}
-    largest["creations"] = [{**DECIDED, "attempts": 10**6, "run": 2**53 - 1, "reason": "unproven"}] * CREATIONS_MAX
+    decided = {**DECIDED, "attempts": 10**6, "run": 2**53 - 1, "reason": "unproven", "report": "in_progress"}
+    largest |= {"creations": [decided] * CREATIONS_MAX, "refused": {**AS_STATUS, "name": name, "report": "in_progress"}}
     assert len(json.dumps({**largest, "id": "x" * 64, "ok": True}, separators=(",", ":"))) < LINE_MAX
 
 
@@ -185,5 +207,5 @@ def test_the_controller_waits_when_the_runner_does_not_say(tmp_path: Path, error
     """An older runner refuses the operation: the controller knows nothing then, it does not take it for "none"."""
     control, link, _github, _clock, logs = _controller(tmp_path)
     link.fail["reports"] = [error]
-    assert asyncio.run(control.mirrored("example-org/example-repo", SHA, 7, [CREATION])) is None
+    assert asyncio.run(control.mirrored("example-org/example-repo", SHA, 7, [CREATION], None)) is None
     assert logs[-1].startswith("ci.reports_unknown error=")

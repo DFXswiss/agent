@@ -9,6 +9,7 @@
     ["sent_at", "timestamp with time zone"],
     ["attempts", "integer"],
     ["attempted_at", "timestamp with time zone"],
+    ["sent", "text"],
     ["granted", "integer"],
     ["reason", "text"],
     ["unproven", "ARRAY"]
@@ -17,7 +18,8 @@
     "head_sha",
     "name",
     "reason",
-    "repo"
+    "repo",
+    "sent"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {

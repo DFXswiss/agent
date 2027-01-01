@@ -365,7 +365,8 @@ def _beside(writes: Writes, turn: Turn, entry: Entry, url: str) -> NotShown | No
 def _say(writes: Writes, turn: Turn, target: Target) -> None:
     """Every write the head owes; `Later` or `NotShown` at the first that does not get through. A status GitHub refuses
     holds up no check run, so it is told last. A creation nothing proves anything about (`checkruns.UNPROVEN`) holds up
-    its own name and the aggregate, which comes last and says no more than the checks do; the other checks go on."""
+    its own name and the aggregate, which comes last and says no more than the checks do; the other checks go on, and
+    so do the ends of the ones the head no longer names."""
     refused: NotShown | None = None
     held: NotShown | None = None
     for entry in turn.entries:
@@ -380,14 +381,12 @@ def _say(writes: Writes, turn: Turn, target: Target) -> None:
                 held = error
                 continue
         refused = _beside(writes, turn, entry, target.url) or refused
+    named, gone = {entry.context for entry in turn.entries}, turn.gone
+    held = checkruns.each(gone, lambda run: checkruns.retire(writes, target, run)) or held
+    left = [run for run in turn.owed if run.name not in named and run not in gone]
+    held = checkruns.each(left, lambda run: checkruns.end(writes, target, run)) or held
     if held is not None:
         raise held
-    named, gone = {entry.context for entry in turn.entries}, turn.gone
-    for run in gone:
-        checkruns.retire(writes, target, run)
-    for run in turn.owed:
-        if run.name not in named and run not in gone:
-            checkruns.end(writes, target, run)
     if refused is not None:
         raise refused
 

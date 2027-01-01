@@ -67,8 +67,8 @@ class Creation:
     unproven: bool = False
     """The hub let it be sent again without a proof that the attempts before made no run: one of theirs may turn up."""
     over: bool = False
-    """The hub settled nothing for a day, or does not decide for this device. Nothing is created for it either way; it
-    may be forgotten once nobody follows its commit."""
+    """The hub answered `done` or `status`: nothing is created for it, and it may be forgotten once nobody follows its
+    commit."""
 
     def entry(self) -> dict[str, Any]:
         sent = None if self.sent is None else self.sent.entry()

@@ -5,9 +5,10 @@
 -- `hub.ci_creation`: one row per creation of a check run whose answer never reached the CI controller of a device, from
 -- the controller's first question about it (`POST /v1/device/github-mirror/{{owner}}/{{name}}/ci-reports`,
 -- `agent_hub.ghmirror.cireports`). `id` is the controller's own, given before it sent the creation. `attempts` is how
--- often the controller sent it, `attempted_at` when the hub first heard of the newest of them, `granted` how often it
--- may send it, `reason` why the last of these was granted (`absent`: the record proved that no check run exists;
--- `unproven`: it did not) and `unproven` the reports a creation without a proof was granted for, each once. So the hub
+-- often the controller sent it, `attempted_at` when the hub first heard of the newest of them, `sent` what that one said
+-- (NULL where no controller named it, as after an older file was put back), `granted` how often it may send it, `reason` why the last of these was granted (`absent`: the record proved that no check run exists;
+-- `unproven`: it did not) and `unproven` the reports a creation without a proof was granted for, each once; the last one
+-- while it is not spent goes over to the report the controller has to say by then. So the hub
 -- alone decides on a second creation (KONZEPT E-76), and an authorization outlasts a restart of either side. `org_id` is
 -- the organization for which the device served the repository; only a device that serves it for the same one takes the
 -- creation over, and the row then names that device.
@@ -30,6 +31,7 @@ CREATE TABLE hub.ci_creation (
   sent_at       timestamptz NOT NULL,
   attempts      integer     NOT NULL CHECK (attempts > 0),
   attempted_at  timestamptz NOT NULL,
+  sent          text        CHECK (sent IN ('queued', 'in_progress', 'success', 'failure', 'cancelled', 'neutral')),
   granted       integer     NOT NULL,
   reason        text        CHECK (reason IN ('absent', 'unproven')),
   unproven      text[]      NOT NULL DEFAULT ARRAY[]::text[]

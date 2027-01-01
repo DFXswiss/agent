@@ -1689,8 +1689,8 @@ class Estate:
                 # a check run creation of the device's CI controller without an answer, sent once more, every column
                 # filled (migration 20261231083000_ci_creation)
                 "INSERT INTO hub.ci_creation (id, org_id, device_id, repo, head_sha, name, sent_at, attempts,"
-                " attempted_at, granted, reason, unproven) VALUES (%s, %s, %s, 'invented-org/core', %s, 'agent/light',"
-                " %s, 1, %s, 2, 'unproven', ARRAY['queued'])",
+                " attempted_at, sent, granted, reason, unproven) VALUES (%s, %s, %s, 'invented-org/core', %s,"
+                " 'agent/light', %s, 1, %s, 'queued', 2, 'unproven', ARRAY['queued'])",
                 (new_id(), org, device.id, "a" * 40, now, now),
             ),
             (

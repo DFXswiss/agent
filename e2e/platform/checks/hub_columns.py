@@ -656,7 +656,7 @@ ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_i
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
   priority:number result:json waits:json
 ci_creation: cichecks | id:uuid org_id:uuid device_id:uuid repo:code head_sha:code name:code sent_at:time
-  attempts:number attempted_at:time granted:number reason:code unproven:codes
+  attempts:number attempted_at:time sent:code granted:number reason:code unproven:codes
 ci_report: cichecks | id:uuid head_id:uuid org_id:uuid name:code n:number check_run_id:number phase:code said:clear
   asked_at:time ended_at:time failure:code
 ci_start: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:number head_sha:code checks:clear actor_id:uuid

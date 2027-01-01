@@ -1,6 +1,6 @@
 # ADR-4550: The checks of the CI controller show as running on the pull request
 
-Status: Accepted (2026-12-30), amended twice on 2026-12-31 (the last two sections; each replaces what the text above it says otherwise).
+Status: Accepted (2026-12-30), amended twice on 2026-12-31 and once on 2027-01-01 (the last three sections; each replaces what the text above it says otherwise).
 It carries out for the repositories of the CI controller what [ADR-3794](3794-a-run-that-is-running-shows-as-running.md) decided for the runs of GitHub Actions.
 It amends [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) section 10: a check that starts is a new check run, no update of the queued one.
 It amends [ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3 and ADR-3794 point 5: the role `coordinator` gets the operation `ci.checks`, which writes the check runs of the hub's own CI controller and nothing else.
@@ -240,7 +240,7 @@ The review of #4629 found that the device still decided when to repeat a creatio
      The same grant is answered until the controller names one attempt more, so neither a lost answer nor a restart of either side makes a second one.
    - The controller sends an attempt again only after its file says so.
    - **Only a device that serves the repository may ask:** it is assigned to a workgroup of the organization that lists the repository and has the hub coordinate it.
-     Every other one gets `403 forbidden` before anything is stored, the same for a repository the hub does not know, so the answer tells nothing.
+     For every other one nothing is stored or granted, and the answer is the same for a repository the hub does not know, so it tells nothing (amendment 3).
      Before, only the read was bound to the device's organizations, and an unrelated device got a grant after 10 minutes.
      "The mirror cannot tell" is another answer: `kept` false with decisions.
    - **A creation keeps its ID until it is settled:** the hub names its run, or GitHub answers a creation the hub granted.
@@ -250,8 +250,8 @@ The review of #4629 found that the device still decided when to repeat a creatio
    - A run that ended otherwise than the controller sent it is not taken up: it is an older one of the same name.
    - **Fewer attempts than the hub knows** come from an older file: the hub answers `wait` with its own number, and the controller goes on with that one.
    - **After a new enrollment** the open creations belong to the device that asks, when it serves the repository for the same organization; the row before stays in the history.
-     An ID of another organization or another creation is `409 id_conflict`.
-   - Where the hub refuses to decide (`403`, `409`), the controller does not send the open creation again and reports that check as a commit status until the hub decides again, so no commit waits for good.
+     For an ID of another organization or another creation nothing is kept (amendment 3).
+   - Where the hub does not decide on a creation, it answers what the controller does instead (amendment 3).
    - The route is a `POST` beside the `GET`, which stays for older runners, because a read may not record what it grants.
 2. **A delivery that waits is no proof.**
    `current` is false while any stored delivery of the repository, or one whose repository is not known, waits for the projector, however short it waits.
@@ -274,3 +274,49 @@ The review of #4629 found that the device still decided when to repeat a creatio
      Only that name and the aggregate `agent/ci`, which must not pass before it, are held back; the other checks of the head go on.
      A delivery sent after the creation that GitHub can never deliver again leaves the head so until a new commit or a new definition.
      The merge waits then; it never passes by it.
+
+## Amendment 3 (2027-01-01, #4670)
+
+The review of #4670 found that the device still held a fallback of its own ([E-76](../KONZEPT.md#e-76)): after a refusal of the hub, and after GitHub's `403`, the controller itself chose the commit status in place of the check run.
+It also left a check run that was unfinished already beside that status for as long as the hub refused.
+
+1. **That a report goes out as a commit status is a decision of the hub** (it replaces point 6 of the decision).
+   `ci-reports` answers `status` with a reason, and the controller carries it out:
+
+   | Reason | When |
+   |---|---|
+   | `not_served` | The hub does not decide on creations for this device |
+   | `id_conflict` | The ID stands for a creation of another organization, commit or name |
+   | `github_refused` | GitHub answered `403` to a write of a check run, and the controller named that report (`refused`) |
+
+   - `not_served` holds where the device serves the repository for no organization of its own, and where the hub does not know or coordinate the repository.
+   - After `id_conflict` the other creations of the question are decided as always.
+   - `status` means: create no check run, post this report as a commit status, bring the unfinished check run of the name up to the report, and ask again.
+     The next report tries the check run first after `github_refused`, so the check runs come back by themselves.
+   - GitHub's `403` is the same defect: which form a report takes after a refusal is a choice between two ways, so it is the hub's as well.
+     The hub stores nothing for it, since GitHub alone says whether the right is there.
+   - The choice of the setting `reports` stays with the configuration; `both` posts each status without asking.
+2. **Without that answer the controller does nothing by itself.**
+   A refusal (`403`, `409` or any other), a hub that does not answer and one from before the route decide nothing: no check run is created, no report changes its form, and the controller asks again.
+   So on a repository where the App lacks the right "Checks" the hub is released before the runner.
+3. **No check run stays unfinished beside a status.**
+   A check run the controller knows, or one the hub's record names, says every phase of the report and ends with the result.
+
+   | What happens | Who ends the run, and when |
+   |---|---|
+   | The hub answers `status` | The controller with the report of the end; a refused end is sent again at every poll |
+   | Nobody follows the commit any more | The controller at the next poll, `cancelled` |
+   | A lost creation made a run after all | The controller, once the hub decides again and names it |
+   | GitHub refuses every write of a check run | The controller, once GitHub takes them again |
+   | The controller is gone | The hub while it leads, in the repositories it checks |
+   | None of these ever happens | GitHub, after 14 days |
+
+4. **A creation without a proof is granted for one report.**
+   The answer names it (`report`), and the controller sends nothing else with it.
+   A grant that was not spent goes over to what the controller has to say by then, so a grant for `queued` whose answer was lost is never used for `success` beside a second one for `success`.
+   An answer the controller keeps for 10 seconds decides only on the same attempt and the same report; for another one it asks at once.
+5. **The hub's number of attempts comes before anything else.**
+   A controller with an older file gets `wait` with that number first, and only then its run.
+   The hub keeps what the newest attempt said (`hub.ci_creation`, `sent`), so the ended run of that attempt is taken up although the file does not know it, and the same result is not created a second time.
+6. **A lost creation holds up its own name and `agent/ci` alone, also where a head is over** (`cicontrol/statuses.py`; point 6 of amendment 2).
+   The checks a new definition no longer names end all the same, and so do the older runs of a name on a head that is over for more than an hour.

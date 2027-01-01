@@ -22,5 +22,9 @@
       "sent": null,
       "report": "success"
     }
-  ]
+  ],
+  "refused": {
+    "name": "agent/ci",
+    "report": "success"
+  }
 }

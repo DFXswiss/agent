@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-github-mirror-ci-reports-post.response.json",
   "title": "POST /v1/device/github-mirror/{owner}/{name}/ci-reports response",
-  "description": "The record of the commit as in device-github-mirror-ci-reports.response.json (kept, and with kept true current, check_runs and statuses), settled and one decision per creation asked for. settled: the record is whole for everything the App wrote before the controller began. decision: adopt (run is the check run of that creation), wait (create nothing, ask again), create (the creation may be sent once more, with what is to be said now; reason absent: the record proves it made none, unproven: nothing proves it, granted once per creation and report), stop (that one is spent: create nothing, ask again), done (the same after a day; the controller may forget the creation once it no longer follows the commit, and looks no more for the run of one that was given_up). attempts: how often the creation was sent as far as the hub knows. A controller that sent it more often does not follow the decision; one that names fewer has an older file, gets wait and goes on with this number. With kept false the hub mirrors no checks there, and nothing is adopted or proven. A device that does not serve the repository gets 403 forbidden and nothing is kept.",
+  "description": "The record of the commit as in device-github-mirror-ci-reports.response.json (kept, and with kept true current, check_runs and statuses), settled and one decision per creation asked for. settled: the record is whole for everything the App wrote before the controller began. decision: adopt (run is the check run of that creation), wait (create nothing, ask again), create (the creation may be sent once more, with what is to be said now; reason absent: the record proves it made none, unproven: nothing proves it, granted once per creation and report), stop (that one is spent: create nothing, ask again), done (the same after a day; the controller may forget the creation once it no longer follows the commit, and looks no more for the run of one that was given_up), status (create nothing, say the report as a commit status, bring the unfinished check run of the name that the controller knows or the record names up to the report in every phase so it ends with the result, ask again; the creation may be forgotten as after done). reason of status: not_served, the hub does not decide on creations for this device, also for a repository it does not know: kept is false and nothing is kept; id_conflict, the ID stands for a creation of another organization, commit or name: nothing is kept for it. report: what a create or a status is for, null otherwise; a controller that has something else to say by now asks again. refused: what becomes of the report GitHub refused as a check run, always a commit status; the next report tries the check run first; null when none was named. attempts: how often the creation was sent as far as the hub knows. A controller that sent it more often does not follow the decision; one that names fewer has an older file, gets wait and goes on with this number. With kept false the hub mirrors no checks there, and nothing is adopted or proven. A refusal of the hub or an answer without a decision decides nothing: the controller creates nothing, says nothing in another form and asks again.",
   "type": "object",
   "properties": {
     "kept": {
@@ -40,7 +40,8 @@
               "wait",
               "create",
               "stop",
-              "done"
+              "done",
+              "status"
             ]
           },
           "run": {
@@ -59,6 +60,19 @@
             "enum": [
               "absent",
               "unproven",
+              "not_served",
+              "id_conflict",
+              null
+            ]
+          },
+          "report": {
+            "enum": [
+              "queued",
+              "in_progress",
+              "success",
+              "failure",
+              "cancelled",
+              "neutral",
               null
             ]
           }
@@ -68,16 +82,57 @@
           "attempts",
           "decision",
           "run",
-          "reason"
+          "reason",
+          "report"
         ],
         "additionalProperties": false
       }
+    },
+    "refused": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "pattern": "^agent/[a-z0-9][a-z0-9_-]{0,39}$"
+            },
+            "decision": {
+              "const": "status"
+            },
+            "reason": {
+              "const": "github_refused"
+            },
+            "report": {
+              "enum": [
+                "queued",
+                "in_progress",
+                "success",
+                "failure",
+                "cancelled",
+                "neutral"
+              ]
+            }
+          },
+          "required": [
+            "name",
+            "decision",
+            "reason",
+            "report"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [
     "kept",
     "settled",
-    "creations"
+    "creations",
+    "refused"
   ],
   "additionalProperties": false
 }

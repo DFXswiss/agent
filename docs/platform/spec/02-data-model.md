@@ -1334,8 +1334,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Never deleted (E-66); an overwritten row is kept in `row_history`, but for a creation that is only sent again
 - Table: `ci_creation` (migration `20261231083000_ci_creation`, [ADR-4550](../adr/4550-the-ci-controllers-checks-show-as-running.md), amendment 2)
   - Columns: `id` PK (the controller's own ID of the creation), `org_id` (for which the device serves the repository), `device_id` → `device` (the one that asked last), `repo` (`owner/name`, lower case), `head_sha`, `name` (`agent/<check>`, `agent/ci` or `agent/migrations`), `sent_at`,
-    `attempts`, `attempted_at` (when the hub first heard of the newest attempt), `granted` (how often it may be sent), `reason` NULL (`absent`, `unproven`: why the last one was granted),
-    `unproven` (the reports a creation without a proof was granted for)
+    `attempts`, `attempted_at` (when the hub first heard of the newest attempt), `sent` NULL (what that attempt said), `granted` (how often it may be sent), `reason` NULL (`absent`, `unproven`: why the last one was granted),
+    `unproven` (the reports a creation without a proof was granted for; the last one, while it is not spent, is that of the open grant)
   - Keys: CHECK `granted` >= `attempts`
   - Notes: one check run creation of a device's CI controller whose answer never came (`agent_hub.ghmirror.cireports`).
     The hub alone authorizes another attempt: any number of times once its record proves that no check run exists, and once per row and report without a proof (`unproven`).

@@ -49,7 +49,7 @@ class Reports(Checks):
         return found
 
     def post(self, *creations: dict[str, Any], age: int = 0, name: str = NAME, **change: Any) -> Any:
-        body = {"head_sha": HEAD, "age": age, "creations": list(creations), **change}
+        body = {"head_sha": HEAD, "age": age, "creations": list(creations), "refused": None, **change}
         return self.client.post(f"/v1/device/github-mirror/{name}/ci-reports", json=body)
 
     def decided(self, *creations: dict[str, Any], **change: Any) -> list[tuple[str, int | None, str | None]]:
@@ -352,6 +352,43 @@ def test_a_later_phase_gets_one_creation_without_a_proof_of_the_same_one(scene: 
     assert rows(scene) == [(3, 3, "unproven", ["queued", "in_progress"])]
 
 
+def test_a_grant_not_spent_goes_over_to_the_report_of_now(scene: Reports) -> None:
+    """The answer for `queued` was lost, and the check passed since. Red on the old state: the grant for `queued` was
+    answered for `success` too, which then got one of its own as well."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked = creation()
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    for report in ("queued", "in_progress", "success"):
+        [told] = scene.post({**asked, "report": report}).json()["creations"]
+        assert (told["decision"], told["reason"], told["report"]) == ("create", "unproven", report)
+        assert rows(scene) == [(1, 2, "unproven", [report])]
+    asked = {**asked, "attempts": 2, "sent": "success", "report": "success"}
+    assert scene.decided(asked) == [WAIT]
+    scene.later(GIVEN_UP)
+    assert scene.decided(asked) == [STOP]
+    assert scene.decided({**asked, "report": "queued"}) == [UNPROVEN]  # that one never went out
+    scene.write("UPDATE hub.gh_position SET checks_since = 0 WHERE name = 'projector'")
+    assert scene.decided({**asked, "report": "queued"}) == [ABSENT]  # the proof came before it was used
+    assert rows(scene) == [(2, 3, "absent", ["success"])]
+
+
+def test_the_hub_keeps_what_the_newest_attempt_said(scene: Reports) -> None:
+    """An older file does not know it: the ended run of that attempt is taken up all the same, and no other one."""
+    scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
+    asked = creation(age=10**8)
+    assert scene.decided(asked) == [WAIT]
+    assert scene.decided({**asked, "attempts": 2, "sent": "success", "report": "success"}) == [WAIT]
+    scene.send(own(11, "agent/lint", "success"))
+    [told] = scene.post({**asked, "report": "success"}).json()["creations"]
+    assert (told["decision"], told["attempts"], told["run"]) == ("wait", 2, None)  # its number first
+    lost_word = {**asked, "attempts": 2, "sent": None}
+    assert scene.decided({**lost_word, "report": "success"}) == [("adopt", 11, None)]
+    assert scene.decided({**lost_word, "report": "failure"}) == [("adopt", 11, None)]
+    kept = scene.owner.execute("SELECT sent FROM hub.ci_creation").fetchall()
+    assert kept == [("success",)]
+
+
 def test_fewer_attempts_than_the_hub_knows_get_no_grant_that_was_spent(scene: Reports) -> None:
     """An older file was put back. Red on the old state: the grant of the second attempt was answered again."""
     scene.write("UPDATE hub.gh_position SET checks_since = 1 WHERE name = 'projector'")
@@ -374,7 +411,8 @@ def test_a_mirror_that_cannot_tell_is_no_missing_right(scene: Reports, monkeypat
     asked = creation()
     assert scene.decided(asked, age=SETTLED) == [WAIT]
     body = scene.post(asked, age=SETTLED).json()
-    assert {name: body[name] for name in body if name != "creations"} == {"kept": False, "settled": False}
+    rest = {name: body[name] for name in body if name != "creations"}
+    assert rest == {"kept": False, "settled": False, "refused": None}
     scene.later(GIVEN_UP)
     assert scene.decided(asked) == [UNPROVEN]
 
@@ -390,9 +428,11 @@ def test_the_record_is_settled_for_a_controller_that_runs_long_enough(scene: Rep
 NOW = datetime(2026, 12, 31, 6, tzinfo=UTC)
 
 
-def heard(seconds: float, *, granted: int = 1, reason: str | None = None, unproven: bool = False) -> cireports.Heard:
+def heard(
+    seconds: float, *, granted: int = 1, reason: str | None = None, unproven: bool = False, attempts: int = 1
+) -> cireports.Heard:
     since = NOW - timedelta(seconds=seconds)
-    return cireports.Heard(since, 1, since, granted, reason, ("queued",) if unproven else ())
+    return cireports.Heard(since, attempts, since, granted, reason, ("queued",) if unproven else ())
 
 
 def listed(
@@ -422,6 +462,11 @@ SKEW = int(cireports.SKEW.total_seconds())
         ({"sent": "failure"}, heard(5), True, (listed(9, ended="success"),), WAIT),  # not the one that was sent
         ({"sent": "failure"}, heard(SETTLED), True, (listed(9, ended="success"),), ABSENT),
         ({"sent": None}, heard(5), True, (listed(9, ended="success"),), WAIT),
+        ({"sent": None, "report": "success"}, heard(5), True, (listed(9, ended="success"),), ("adopt", 9, None)),
+        ({}, heard(5, granted=2, attempts=2), True, (listed(9),), WAIT),  # an older file: the hub's number first
+        ({}, heard(SETTLED, granted=2, attempts=2), True, (), WAIT),
+        ({}, heard(SETTLED, granted=2, reason="unproven", unproven=True), True, (), ABSENT),
+        ({}, heard(5, granted=2, reason="absent", unproven=True), False, (), ABSENT),  # proven when it was granted
         ({"given_up": True}, heard(SETTLED - 1), True, (listed(9),), WAIT),
         ({"given_up": True}, heard(SETTLED), True, (listed(9),), DONE),  # the controller ends what the record names
         ({"given_up": True}, heard(GIVEN_UP), False, (), WAIT),
@@ -439,7 +484,7 @@ def test_the_decision(
     assert cireports.decide(asked, row, cireports.Record(True, current, runs), NOW) == decision
 
 
-CONFLICT = (409, {"error": "id_conflict"})
+CONFLICT, NOT_SERVED = ("status", None, "id_conflict"), ("status", None, "not_served")
 
 
 def owners(scene: Reports) -> list[str]:
@@ -449,13 +494,16 @@ def owners(scene: Reports) -> list[str]:
 def test_an_id_stands_for_one_creation_of_one_organization(scene: Reports) -> None:
     asked = creation()
     assert scene.decided(asked) == [WAIT]
-    assert error(scene.post({**asked, "name": "agent/ci"})) == CONFLICT
-    assert error(scene.post(asked, head_sha=NEXT_HEAD)) == CONFLICT
-    assert error(scene.post({**asked, "attempts": 5}, creation(), head_sha=NEXT_HEAD)) == CONFLICT
-    assert rows(scene) == [(1, 1, None, [])]  # and nothing of such a question is kept
+    assert scene.decided({**asked, "name": "agent/ci"}) == [CONFLICT]
+    assert scene.decided(asked, head_sha=NEXT_HEAD) == [CONFLICT]
+    assert rows(scene) == [(1, 1, None, [])]
+    # what is told is what the device said, never the other row, and the rest of the question is decided
+    assert scene.decided({**asked, "attempts": 5}, creation(), head_sha=NEXT_HEAD) == [CONFLICT, WAIT]
+    assert rows(scene) == [(1, 1, None, [])] * 2
     scene.write("UPDATE hub.ci_creation SET org_id = gen_random_uuid()")
-    assert error(scene.post(asked)) == CONFLICT
-    assert owners(scene) == [str(scene.ops.device.id)]
+    [told] = scene.post({**asked, "report": "success"}).json()["creations"]
+    assert (told["decision"], told["reason"], told["report"]) == ("status", "id_conflict", "success")
+    assert set(owners(scene)) == {str(scene.ops.device.id)}
 
 
 def test_a_new_enrollment_over_the_same_file_goes_on_with_the_creation(scene: Reports) -> None:
@@ -481,9 +529,6 @@ def test_a_new_enrollment_over_the_same_file_goes_on_with_the_creation(scene: Re
     assert kept[0] >= 3
 
 
-FORBIDDEN = (403, {"error": "forbidden"})
-
-
 def foreign(scene: Reports, *, assigned: bool) -> Any:
     """The client of a device that has nothing to do with the repository: `assigned` to a workgroup of an organization
     of its own, or to none at all."""
@@ -497,8 +542,9 @@ def foreign(scene: Reports, *, assigned: bool) -> Any:
     ["no_workgroup", "its_own_organization", "taken_over", "overview_only", "no_longer_listed", "unknown_repository"],
 )
 def test_a_device_that_does_not_serve_the_repository_gets_nothing_and_leaves_nothing(scene: Reports, why: str) -> None:
-    """Security: red on the old state, where only the read was bound to the device's organizations, so that each of
-    these was stored and granted a creation after ten minutes."""
+    """Security: red on the first state, where only the read was bound to the device's organizations, so that each of
+    these was stored and granted a creation after ten minutes. The hub says what the controller does then (KONZEPT
+    E-76), the same for a repository it does not know."""
     name = NAME
     if why in ("no_workgroup", "its_own_organization"):
         scene.client = foreign(scene, assigned=why == "its_own_organization")
@@ -510,12 +556,27 @@ def test_a_device_that_does_not_serve_the_repository_gets_nothing_and_leaves_not
         scene.repository(unlisted_at=scene.now)
     else:
         name = "invented-org/unknown"
-    asked = creation()
+    asked, refused = creation(attempts=3), {"name": "agent/ci", "report": "success"}
+    told = {"id": asked["id"], "attempts": 3, "decision": "status", "run": None, "reason": "not_served"}
+    nothing: dict[str, Any] = {"kept": False, "settled": False, "creations": [], "refused": None}
     for wait in (0, GIVEN_UP, cireports.LATE.total_seconds()):
         scene.later(wait)
-        assert error(scene.post(asked, name=name)) == FORBIDDEN
-    assert error(scene.post(name=name)) == FORBIDDEN  # also a question without a creation
+        body = error(scene.post(asked, name=name, age=SETTLED))
+        assert body == (200, {**nothing, "creations": [{**told, "report": "queued"}]})
+    assert error(scene.post(name=name)) == (200, nothing)  # also a question without a creation
+    as_status = {**refused, "decision": "status", "reason": "github_refused"}
+    assert error(scene.post(name=name, refused=refused)) == (200, {**nothing, "refused": as_status})
     assert rows(scene) == []
+
+
+@pytest.mark.parametrize("report", cireports.REPORTS)
+def test_the_hub_says_what_becomes_of_a_report_github_refused(scene: Reports, report: str) -> None:
+    refused = {"name": "agent/lint", "report": report}
+    asked = creation()
+    body = scene.post(asked, refused=refused).json()
+    assert body["refused"] == {**refused, "decision": "status", "reason": "github_refused"}
+    assert [one["decision"] for one in body["creations"]] == ["wait"]
+    assert scene.post(asked).json()["refused"] is None
 
 
 @pytest.mark.parametrize("assigned", [True, False])
@@ -524,7 +585,7 @@ def test_a_creation_is_not_taken_over_by_a_device_without_the_right(scene: Repor
     assert scene.decided(asked) == [WAIT]
     first, scene.client = scene.client, foreign(scene, assigned=assigned)
     scene.later(GIVEN_UP)
-    assert error(scene.post({**asked, "attempts": 3})) == FORBIDDEN
+    assert scene.decided({**asked, "attempts": 3}) == [NOT_SERVED]
     assert (owners(scene), rows(scene)) == ([str(scene.ops.device.id)], [(1, 1, None, [])])
     scene.client = first
     assert scene.decided(asked) == [ABSENT]
@@ -541,10 +602,13 @@ def test_a_creation_is_not_taken_over_by_a_device_without_the_right(scene: Repor
         {"creations": [{**creation(), "report": None}]},
         {"creations": [creation(id="01a2c799-91c2-7f6d-a505-a03c691cf5f3")] * 2},
         {"creations": [creation() for _ in range(cireports.CREATIONS_MAX + 1)]},
+        {"refused": {"name": "test", "report": "queued"}},
+        {"refused": {"name": "agent/lint", "report": "completed"}},
+        {"refused": {"name": "agent/lint"}},
     ],
 )
 def test_a_question_out_of_form_keeps_nothing(scene: Reports, change: dict[str, Any]) -> None:
-    body = {"head_sha": HEAD, "age": 0, "creations": [], **change}
+    body = {"head_sha": HEAD, "age": 0, "creations": [], "refused": None, **change}
     answer = scene.client.post(f"/v1/device/github-mirror/{NAME}/ci-reports", json=body, extensions=NOT_CONTRACT)
     assert answer.status_code == 400, answer.text
     assert rows(scene) == []

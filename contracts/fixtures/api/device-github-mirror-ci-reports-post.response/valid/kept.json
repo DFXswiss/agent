@@ -23,14 +23,17 @@
       "attempts": 1,
       "decision": "adopt",
       "run": 12,
-      "reason": null
+      "reason": null,
+      "report": null
     },
     {
       "id": "01940000-0000-7000-8000-000000000003",
       "attempts": 2,
       "decision": "create",
       "run": null,
-      "reason": "absent"
+      "reason": "absent",
+      "report": "in_progress"
     }
-  ]
+  ],
+  "refused": null
 }

@@ -669,6 +669,59 @@ def test_without_a_proof_nothing_is_ever_sent_again(scene: Scene, spoiled: str) 
     assert [run.name for run in scene.github.runs.values()] == ["agent/format"]
 
 
+LOSE = (
+    "UPDATE hub.ci_report r SET check_run_id = NULL, failure = 'unclear:timeout', ended_at = NULL WHERE name = %s"
+    " AND n = (SELECT max(l.n) FROM hub.ci_report l WHERE l.head_id = r.head_id AND l.name = r.name)"
+)
+"""The creation of the newest check run of a name got no answer, and nothing proves what became of it."""
+OTHER = [{"name": "other", "kind": "light", "command": "make other", "cpus": 1}]
+
+
+def test_a_lost_creation_holds_up_no_other_end_of_a_head_that_is_over(scene: Scene) -> None:
+    """The new definition names neither check, and the creation of the first one is lost. Red on the old state: the
+    second one stayed `queued` for as long as nothing was proven about the first."""
+    unanswered(scene)
+    assert scene.write(AGAIN_S) == 1
+    assert scene.github.unfinished() == [("agent/format", HEAD)]
+    scene.github.raw = document(OTHER)
+    scene.turn()
+    scene.write(AGAIN_S)
+    scene.write(AGAIN_S)
+    assert scene.github.last("agent/format") == ("neutral", texts.REMOVED)
+    assert scene.github.named("agent/checks") == []  # nothing is sent for that one
+    assert {name for name, _sha in scene.github.unfinished()} == {"agent/other", "agent/ci"}
+
+
+def test_a_lost_creation_leaves_no_removed_check_red(scene: Scene) -> None:
+    orders = running(scene)
+    scene.report(orders["format"], "ended", state="failed", exit_code=1)
+    scene.turn()
+    assert scene.github.last("agent/format")[0] == "failure"  # type: ignore[index]
+    scene.desk.execute(LOSE, "agent/checks")
+    scene.github.raw = document(OTHER)
+    scene.turn()
+    scene.write(AGAIN_S)
+    scene.write(AGAIN_S)
+    assert scene.github.last("agent/format") == ("neutral", texts.REMOVED)
+
+
+def test_on_a_head_that_is_over_for_long_the_older_check_run_ends_beside_the_lost_one(scene: Scene) -> None:
+    running(scene)
+    waited, runs = scene.github.named("agent/checks")
+    waited.status, waited.conclusion = "queued", None  # GitHub had not taken its end
+    scene.desk.execute("UPDATE hub.ci_report SET ended_at = NULL, phase = 'queued' WHERE check_run_id = %s", waited.id)
+    scene.desk.execute(LOSE, "agent/checks")
+    scene.set(state="closed")
+    jobs.plan(scene.context)
+    scene.github.answer = "held:unreachable"
+    scene.write(int(statuses.GIVE_UP.total_seconds()))
+    scene.github.answer = checkrun.DONE
+    scene.write(int(statuses.SELDOM.total_seconds()))
+    assert waited.shown == REPLACED
+    assert ("agent/format", HEAD) not in scene.github.unfinished()
+    assert runs.status == "in_progress"  # the hub does not know it yet
+
+
 def test_a_change_without_an_answer_is_sent_again(scene: Scene) -> None:
     orders = running(scene)
     scene.report(orders["checks"], "ended")

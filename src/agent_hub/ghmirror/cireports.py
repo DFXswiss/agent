@@ -21,8 +21,9 @@ for the statuses that stand beside its check runs (`agent_runner.ci.github`). It
   also needs that no delivery sent since that creation is lost, also one of more than `LOST_WITHIN` ago (`missing`).
 
 `POST` of the same path is what a controller sends since that conclusion is the hub's: the commit (`head_sha`), how long
-the controller runs (`age`) and its creations without an answer (`creations`), and it answers the same with `settled`
-(the record is whole for everything the App wrote before the controller began) and one decision per creation:
+the controller runs (`age`), its creations without an answer (`creations`) and the report GitHub refused as a check run
+with `403` (`refused`), and it answers the same with `settled` (the record is whole for everything the App wrote before
+the controller began) and one decision for each of them:
 
 | `decision` | The controller |
 |---|---|
@@ -31,10 +32,21 @@ the controller runs (`age`) and its creations without an answer (`creations`), a
 | `create` | may send it once more; `reason` `absent`: the record proves that it made none; `unproven`: it does not |
 | `stop` | creates nothing and asks again; the report it names had its creation without a proof |
 | `done` | the same, after `LATE`; a controller that no longer follows the commit may forget the creation |
+| `status` | creates nothing and says the report as a commit status; asks again, and may forget as after `done` |
 
-**Who may ask** (`SERVED`): a device assigned to a workgroup of the organization that lists the repository and has the
-hub coordinate it. For every other one the answer is `403 forbidden` before anything is stored, so nothing is ever
-granted to it. That is another thing than `kept` false, which says that the mirror cannot tell.
+**Where the report is a commit status** the hub says so, with its `reason`; a controller never falls back to one by
+itself (E-76), and without this answer it sends nothing and asks again. It also brings the unfinished check run of the
+name, one it knows or this record names, up to that report in every phase, so it ends with the result and never stays
+behind the status:
+
+- `not_served`: the hub does not decide on creations for this device (`SERVED`). It serves only a device assigned to a
+  workgroup of the organization that lists the repository and has the hub coordinate it. For every other one, and for a
+  repository the hub does not know, the answer is the same, `kept` false, and nothing is stored or granted.
+- `id_conflict`: the ID stands for a creation of another organization, commit or name, as after a file was copied.
+  Nothing is kept for it; the other creations of the question are decided as always.
+- `github_refused`: GitHub does not let the App write check runs there. The next report tries the check run first again.
+
+`status` is another thing than `kept` false, which says that the mirror cannot tell.
 
 The controller holds no time and no rule of its own: `SETTLED`, `GIVEN_UP`, `LATE` and `SKEW` are only here. Each
 creation is a row of `hub.ci_creation` under the ID the controller gave it before it sent it. It keeps that ID until
@@ -42,10 +54,13 @@ the hub answers `adopt` or a creation GitHub answered: also a report that says s
 only on a `create` for that ID. So an authorization outlasts a restart of either side and an answer that is lost: while
 the controller names the attempts the hub knows, the same `create` is answered again, and it is spent when the
 controller names one attempt more. `unproven` is granted once per report (`REPORTS`), a bounded number for good. After
-it only a proof lets the same report be sent again.
+it only a proof lets the same report be sent again. Such a grant is for one report (`report` of the answer): while it is
+not spent it goes over to what the controller has to say by then, so it is never used for one report and counted for
+another (`grant`).
 
-A controller that names fewer attempts than the hub knows works from an older file: it gets `wait` with the hub's
-number (`attempts`), which it goes on with, and never a grant that was spent. A creation of another device of the same
+A controller that names fewer attempts than the hub knows works from an older file: before anything else it gets `wait`
+with the hub's number (`attempts`), which it goes on with, and never a grant that was spent. What the newest attempt
+said the file does not know then, so the hub keeps it (`Heard.sent`). A creation of another device of the same
 organization, as after a new enrollment over the same file, belongs to the device that asks from then on (`HEAR`); the
 row before it stays in `hub.row_history`."""
 
@@ -53,7 +68,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -62,7 +77,6 @@ import psycopg
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.dfx_app import ci_checks, display
-from agent_hub.errors import HubError
 from agent_hub.ghmirror import losses
 
 MIGRATIONS, APPROVAL = "agent/migrations", "agent/approval"
@@ -131,16 +145,17 @@ SERVED = (
     "SELECT r.org_id FROM hub.core_repo r WHERE r.full_name = %(repo)s AND r.org_id = ANY(%(orgs)s::uuid[])"
     " AND r.unlisted_at IS NULL AND r.coordinated ORDER BY r.org_id LIMIT 1"
 )
-"""The organization for which the device may ask about the repository (module docstring, "Who may ask")."""
+"""The organization for which the hub decides on creations of the device there (module docstring, `not_served`)."""
 HEAR = (
     "INSERT INTO hub.ci_creation AS c (id, org_id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at,"
-    " granted) SELECT a.id, %(org)s, %(device)s, %(repo)s, %(sha)s, a.name, %(now)s - make_interval(secs => a.age),"
-    " a.attempts, %(now)s, a.attempts"
-    " FROM unnest(%(ids)s::uuid[], %(names)s::text[], %(ages)s::bigint[], %(attempts)s::integer[])"
-    " AS a (id, name, age, attempts) ORDER BY a.id"
+    " sent, granted) SELECT a.id, %(org)s, %(device)s, %(repo)s, %(sha)s, a.name,"
+    " %(now)s - make_interval(secs => a.age), a.attempts, %(now)s, a.sent, a.attempts"
+    " FROM unnest(%(ids)s::uuid[], %(names)s::text[], %(ages)s::bigint[], %(attempts)s::integer[], %(sents)s::text[])"
+    " AS a (id, name, age, attempts, sent) ORDER BY a.id"
     " ON CONFLICT (id) DO UPDATE SET device_id = excluded.device_id,"
     " attempts = greatest(c.attempts, excluded.attempts),"
     " attempted_at = CASE WHEN c.attempts < excluded.attempts THEN excluded.attempted_at ELSE c.attempted_at END,"
+    " sent = CASE WHEN c.attempts < excluded.attempts THEN excluded.sent ELSE c.sent END,"
     " granted = greatest(c.granted, excluded.attempts)"
     " WHERE (c.attempts < excluded.attempts OR c.device_id <> excluded.device_id)"
     " AND (c.org_id, c.repo, c.head_sha, c.name) = (excluded.org_id, excluded.repo, excluded.head_sha, excluded.name)"
@@ -148,15 +163,16 @@ HEAR = (
 """Keep every creation of the question, in the order of their IDs, and lock its row until the answer is committed: a
 second question for the same creation then decides on what the first one wrote. The device that asks owns it."""
 HEARD = (
-    "SELECT id, org_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted, reason, unproven"
+    "SELECT id, org_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted, reason, unproven, sent"
     " FROM hub.ci_creation WHERE id = ANY(%(ids)s::uuid[])"
 )
 GRANT = (
     "UPDATE hub.ci_creation c SET granted = c.attempts + 1, reason = g.reason,"
-    " unproven = CASE WHEN g.reason = 'unproven' THEN c.unproven || g.report ELSE c.unproven END"
-    " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[], %(reports)s::text[]) AS g (id, reason, report)"
+    " unproven = string_to_array(g.unproven, ',')"
+    " FROM unnest(%(ids)s::uuid[], %(reasons)s::text[], %(unproven)s::text[]) AS g (id, reason, unproven)"
     " WHERE c.id = g.id"
 )
+"""Keep a grant (`_grant`); `unproven` is one text per creation, its `REPORTS` joined by commas."""
 STATEMENTS = (READ, SERVED, HEAR, HEARD, GRANT)
 """`tests/platform/hub/contexts/test_mirror_ci_reports_timing.py` times them."""
 
@@ -182,6 +198,14 @@ class Asked:
 
 
 @dataclass(frozen=True)
+class Refused:
+    """The report GitHub refused as a check run of `name` with `403`: the App has no right to write any there."""
+
+    name: str
+    report: str
+
+
+@dataclass(frozen=True)
 class Heard:
     """What the hub keeps of a creation (`hub.ci_creation`)."""
 
@@ -191,7 +215,20 @@ class Heard:
     granted: int
     reason: str | None
     unproven: Sequence[str]
-    """The reports a creation without a proof was granted for."""
+    """The reports a creation without a proof was granted for; the last one is that of a grant not spent yet."""
+    sent: str | None = None
+    """What the newest attempt said, None where no controller named it."""
+
+    @property
+    def unspent(self) -> bool:
+        """The hub let the creation be sent once more, and the controller has not named that attempt."""
+        return self.granted > self.attempts
+
+    @property
+    def spent(self) -> tuple[str, ...]:
+        """The reports sent without a proof."""
+        cut = self.unspent and self.reason == "unproven"
+        return tuple(self.unproven[:-1] if cut else self.unproven)
 
 
 @dataclass(frozen=True)
@@ -291,15 +328,19 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
     """The hub's decision on one creation: `decision`, `run` and `reason` (module docstring). A `create` that `heard`
     does not grant yet is a new authorization, which the caller keeps.
 
-    A run that ended otherwise than the newest attempt said is not taken up: it is one from before a lost file, or
-    somebody else ended it. The record names it, so it stands against no proof that the report is not there."""
+    An older file is told so before anything else: what it says of the newest attempt is not what was sent. A run that
+    ended otherwise than that attempt said is not taken up: it is one from before a lost file, or somebody else ended
+    it. The record names it, so it stands against no proof that the report is not there. Where nobody knows what was
+    sent, the run counts that ended as the controller would say now."""
     waited = now - heard.attempted_at
     proven = missing(found.current, found.lost_at, sent_at=heard.sent_at, waited=waited)
     if asked.given_up:
         return ("done" if proven or waited >= LATE else "wait"), None, None
-    since = heard.sent_at - SKEW
+    if asked.attempts < heard.attempts:
+        return "wait", None, None
+    since, sent = heard.sent_at - SKEW, asked.sent or heard.sent or asked.report
     for number, name, status, conclusion, as_of in found.runs:  # newest first
-        said = status != "completed" or conclusion == asked.sent
+        said = status != "completed" or conclusion == sent
         if name == asked.name and number > asked.known and as_of >= since and said:
             return "adopt", number, None
     return _again(asked, heard, waited, proven=proven)
@@ -307,27 +348,27 @@ def decide(asked: Asked, heard: Heard, found: Record, now: datetime) -> tuple[st
 
 def _again(asked: Asked, heard: Heard, waited: timedelta, *, proven: bool) -> tuple[str, None, str | None]:
     """Whether a creation whose run the record does not name may be sent once more (`decide`)."""
-    if asked.attempts < heard.attempts:
-        return "wait", None, None  # an older file: the grant it asks for may be spent
-    if heard.granted > heard.attempts:
-        return "create", None, heard.reason
-    if proven:
+    if proven or (heard.unspent and heard.reason == "absent"):
         return "create", None, "absent"
-    if waited < GIVEN_UP:
+    if waited < GIVEN_UP and not heard.unspent:
         return "wait", None, None
-    if asked.report not in heard.unproven:
+    if asked.report not in heard.spent:
         return "create", None, "unproven"
     return ("done" if waited >= LATE else "stop"), None, None
 
 
-def _served(connection: psycopg.Connection[Any], repo: str, orgs: Sequence[str]) -> UUID:
-    """The organization for which the device may ask (`SERVED`); `403 forbidden` for every other device, the same for a
-    repository the hub does not know."""
+def grant(asked: Asked, heard: Heard, reason: str) -> Heard:
+    """The row of a creation the hub lets be sent once more for `reason`: the same one while the grant stands already.
+    One without a proof is for the report the controller has to say now; one for another report that was not spent goes
+    over to it."""
+    unproven = (*heard.spent, asked.report) if reason == "unproven" else heard.spent
+    return replace(heard, granted=heard.attempts + 1, reason=reason, unproven=unproven)
+
+
+def _served(connection: psycopg.Connection[Any], repo: str, orgs: Sequence[str]) -> UUID | None:
+    """The organization for which the hub decides for the device (`SERVED`), None where it does not."""
     row = connection.execute(SERVED, {"repo": repo, "orgs": list(orgs)}).fetchone()
-    if row is None:
-        raise HubError("forbidden")
-    found: UUID = row[0]
-    return found
+    return None if row is None else row[0]
 
 
 def _hear(
@@ -337,8 +378,8 @@ def _hear(
     asked: Sequence[Asked],
     now: datetime,
 ) -> dict[UUID, Heard]:
-    """Keep the creations of the question and lock their rows; `of` is the organization and the device that asks. An ID
-    that stands for another creation, or for one of another organization, is `409 id_conflict`."""
+    """Keep the creations of the question and lock their rows; `of` is the organization and the device that asks. One
+    whose ID stands for another creation, or for one of another organization, is left out: its row stays as it is."""
     (org, device), (repo, sha) = of, commit
     named = {
         "org": org,
@@ -350,13 +391,32 @@ def _hear(
         "names": [one.name for one in asked],
         "ages": [one.age for one in asked],
         "attempts": [one.attempts for one in asked],
+        "sents": [one.sent for one in asked],
     }
     connection.execute(HEAR, named)
     rows = connection.execute(HEARD, named).fetchall()
-    known = {row[0]: tuple(row[1:5]) for row in rows}
-    if any(known.get(one.id) != (org, repo, sha, one.name) for one in asked):
-        raise HubError("id_conflict")
-    return {row[0]: Heard(*row[5:]) for row in rows}
+    names = {one.id: one.name for one in asked}
+    return {row[0]: Heard(*row[5:]) for row in rows if tuple(row[1:5]) == (org, repo, sha, names[row[0]])}
+
+
+def told(one: Asked, attempts: int, decision: str, run: int | None = None, reason: str | None = None) -> dict[str, Any]:
+    """A decision in the form of the answer; `report` is the one it lets go out."""
+    report = one.report if decision in ("create", "status") else None
+    found = {"id": str(one.id), "attempts": attempts, "decision": decision, "run": run, "reason": reason}
+    return {**found, "report": report}
+
+
+def without_check_run(refused: Refused | None) -> dict[str, str] | None:
+    """What becomes of the report GitHub refused as a check run (`github_refused`)."""
+    if refused is None:
+        return None
+    return {"name": refused.name, "decision": "status", "reason": "github_refused", "report": refused.report}
+
+
+def not_served(creations: Sequence[Asked], refused: Refused | None) -> dict[str, Any]:
+    """The answer for a device the hub does not decide for: nothing is known, kept or granted."""
+    decisions = [told(one, one.attempts, "status", reason="not_served") for one in creations]
+    return {"kept": False, "settled": False, "creations": decisions, "refused": without_check_run(refused)}
 
 
 def judged(
@@ -369,25 +429,32 @@ def judged(
     age: int,
     creations: Sequence[Asked],
     enabled: bool,
+    refused: Refused | None = None,
 ) -> dict[str, Any]:
     """The answer of the `POST` for `commit`, the repository in lower case and the SHA (module docstring), in the
-    caller's transaction: the right first (`_served`), then the rows of the creations, locked before the mirror is read,
-    so what is decided is decided on a record that is no older."""
+    caller's transaction: whether the hub decides for the device at all (`_served`), then the rows of the creations,
+    locked before the mirror is read, so what is decided is decided on a record that is no older."""
     repo, sha = commit
     org = _served(connection, repo, orgs)
+    if org is None:
+        return not_served(creations, refused)
     kept = _hear(connection, (org, device), commit, creations, now) if creations else {}
     found = record(connection, repo, sha, orgs, now, enabled=enabled)
     decisions, granted = list[dict[str, Any]](), list[tuple[UUID, str, str]]()
     for one in creations:
-        heard = kept[one.id]
+        heard = kept.get(one.id)
+        if heard is None:
+            decisions.append(told(one, one.attempts, "status", reason="id_conflict"))
+            continue
         decision, run, reason = decide(one, heard, found, now)
-        if decision == "create" and heard.granted <= heard.attempts and reason is not None:
-            granted.append((one.id, reason, one.report))
-        decisions.append(
-            {"id": str(one.id), "attempts": heard.attempts, "decision": decision, "run": run, "reason": reason}
-        )
+        if decision == "create" and reason is not None:
+            given = grant(one, heard, reason)
+            if given != replace(heard, unproven=tuple(heard.unproven)):
+                granted.append((one.id, reason, ",".join(given.unproven)))
+        decisions.append(told(one, heard.attempts, decision, run, reason))
     if granted:
-        ids, reasons, reports = zip(*granted, strict=True)
-        connection.execute(GRANT, {"ids": list(ids), "reasons": list(reasons), "reports": list(reports)})
+        ids, reasons, unproven = zip(*granted, strict=True)
+        connection.execute(GRANT, {"ids": list(ids), "reasons": list(reasons), "unproven": list(unproven)})
     settled = found.current and age >= SETTLED.total_seconds()
-    return {**found.body(), "settled": settled, "creations": decisions}
+    whole_answer = {**found.body(), "settled": settled, "creations": decisions}
+    return {**whole_answer, "refused": without_check_run(refused)}

@@ -11,5 +11,6 @@
       "given_up": false,
       "sent": "queued"
     }
-  ]
+  ],
+  "refused": null
 }

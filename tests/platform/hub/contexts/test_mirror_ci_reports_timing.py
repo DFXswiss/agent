@@ -4,8 +4,8 @@ every single call within 100 ms in the hub's process, and its statement stays wi
 Measured as `test_mirror_session_checks_timing` does, over its tables (`VOLUME`: the checks of a large organization's
 other commits and 100,000 deliveries the hub never stored). The commit read has more check runs and statuses of the App
 than one answer names, beside as many of others; the second one has none. The `POST` names 50 creations beside 100,000
-kept ones: heard of, granted, answered again and spent. Marked `timing`: it runs only in a measuring
-run (CONTRIBUTING, "Tests marked `timing`")."""
+kept ones: heard of, granted, answered again, granted for another report and spent. Marked `timing`: it runs
+only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ SELECT 9000000 + k, 7, %(sha)s, 'agent/check-' || mod(k, 40), 'success',
   FROM generate_series(1, 2 * %(own)s) k
 """
 ASKED = 25
-"""Rounds of four questions with `CREATIONS_MAX` creations each."""
+"""Rounds of five questions with `CREATIONS_MAX` creations each."""
 CREATED = """
 INSERT INTO hub.ci_creation (id, org_id, device_id, repo, head_sha, name, sent_at, attempts, attempted_at, granted)
 SELECT gen_random_uuid(), %(org)s, %(device)s, %(repo)s, %(sha)s, 'agent/check-' || mod(k, 40), now(), 2, now(), 2
@@ -92,9 +92,10 @@ def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
             told = [scene.post(*asked, head_sha=sha)]
             scene.write("UPDATE hub.ci_creation SET attempted_at = attempted_at - interval '1 hour' WHERE attempts = 1")
             told += [scene.post(*asked, head_sha=sha) for _ in range(2)]
+            told.append(scene.post(*({**one, "report": "success"} for one in asked), head_sha=sha))
             told.append(scene.post(*({**one, "attempts": 2} for one in asked), head_sha=sha))
             decisions = [{one["decision"] for one in answer.json()["creations"]} for answer in told]
-            assert decisions == [{"wait"}, {"create"}, {"create"}, {"wait"}]
+            assert decisions == [{"wait"}, {"create"}, {"create"}, {"create"}, {"wait"}]
         print("timing ci-reports post", runs, "ms", [round(value, 1) for value in figures(timer.seen)])
         late += [(sha, value) for value in timer.seen if value >= BOUND_SECONDS]
     statements = [item for item in figures_now.snapshot().statements if "ci-reports" in item.owner]

@@ -36,7 +36,7 @@ Each write takes its room from the one budget the hub's writes to GitHub share (
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -381,13 +381,32 @@ def _found(writes: Writes, target: Target, run: Run) -> Run:
     return replace(run, failure="held:never_arrived")
 
 
+def each(runs: Sequence[Run], act: Callable[[Run], None]) -> NotShown | None:
+    """`act` for every one of `runs`: one whose creation nothing proves anything about (`UNPROVEN`) holds up none of the
+    others, and is answered at the end."""
+    held: NotShown | None = None
+    for run in runs:
+        try:
+            act(run)
+        except NotShown as error:
+            if error.code != UNPROVEN:
+                raise
+            held = error
+    return held
+
+
 def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, create: bool) -> None:
     """Bring the check runs of a name on the head (`runs`, newest first) to `words` and end every older one. Without
-    `create` the head is over, and only what stands there is ended."""
-    current = _found(writes, target, runs[0]) if runs and runs[0].lost else (runs[0] if runs else None)
+    `create` the head is over, and only what stands there is ended: also while nothing is known of the newest one."""
+    older = [run for run in runs[1:] if run.owed]
+    try:
+        current = _found(writes, target, runs[0]) if runs and runs[0].lost else (runs[0] if runs else None)
+    except NotShown:
+        if not create:
+            each(older, lambda run: end(writes, target, run))
+        raise
     phase, conclusion, began = _due(words, current)
     began = began if create else None
-    older = [run for run in runs[1:] if run.owed]
     shown = began is None and _says(current, phase, words)
     if not shown and began is None and current is not None and current.open and phase in (current.phase, COMPLETED):
         shown = _change(writes, target, current, words, phase, conclusion=conclusion)
@@ -402,8 +421,9 @@ def show(writes: Writes, target: Target, words: Words, runs: Sequence[Run], *, c
         older = [current, *older] if current is not None and current.open else older
     elif not shown and current is not None and current.ident is None:
         _keep(writes, replace(current, phase=COMPLETED))
-    for run in older:
-        end(writes, target, run)
+    held = each(older, lambda run: end(writes, target, run))
+    if held is not None:
+        raise held
 
 
 def end(writes: Writes, target: Target, run: Run) -> None:

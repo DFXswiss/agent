@@ -83,6 +83,7 @@ CALLS: dict[str, Call] = {
                     "report": "queued",
                 }
             ],
+            "refused": None,
         },
         answer={"kept": True, "creations": ...},
     ),

@@ -634,13 +634,13 @@ def test_answers_lost_in_a_row_get_one_creation_without_a_proof(tmp_path: Path) 
         scene.tick(after=LATE_S / 2)
         scene.start()
         scene.ticks(30)
-        # `unit` starts again after the first of these restarts: "queued" is a report not granted before
-        assert scene.created() == 10
+        # both checks wait again after the first of these restarts: "queued" is a report not granted before
+        assert scene.created() == 12
     assert scene.record.decided[-1] == ("done", None)
-    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 7
+    assert [reason for decision, reason in scene.record.decided if decision == "create"] == ["unproven"] * 9
     # one creation for each name, whatever it said, and each report granted once
-    ended = ("in_progress", "success")
-    assert sorted(tuple(row.unproven) for row in scene.record.rows.values()) == [ended, ended, (*ended, "queued")]
+    said = ("in_progress", "success", "queued")
+    assert [tuple(row.unproven) for row in scene.record.rows.values()] == [said] * 3
     scene.double.faults.clear()
     scene.record.current = True
     scene.ticks(2 * SETTLED_S)
@@ -748,20 +748,20 @@ def test_an_older_file_goes_on_with_the_number_of_the_hub(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("closed", [False, True])
-def test_where_the_hub_does_not_decide_the_report_is_a_status(tmp_path: Path, closed: bool) -> None:
+@pytest.mark.parametrize("why", ["served", "foreign"])
+def test_the_hub_lets_the_report_go_out_as_a_status(tmp_path: Path, why: str, closed: bool) -> None:
     """The device does not serve the repository for the hub, or the file names another creation: waiting changes
-    nothing, and no creation is sent without a decision. Red on the old state: the controller waited on that commit
-    for good."""
+    nothing, and the hub says so. Red on the first state: the controller waited on that commit for good."""
     scene = Scene(tmp_path)
     scene.double.faults["check_runs"] = [(502, {})] * 3
     scene.poll()
-    scene.record.refused = True
+    setattr(scene.record, why, why == "foreign")
     scene.tick()
     scene.finish()
     scene.tick()
     assert (scene.created(), scene.double.check_runs) == (3, {})
     assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
-    assert f"ci.check_run_undecided context={UNIT} state=success" in scene.logs
+    assert f"ci.check_run_as_status context={UNIT} state=success" in scene.logs
     posted = len(scene.double.statuses)
     if closed:
         scene.open = []
@@ -771,9 +771,151 @@ def test_where_the_hub_does_not_decide_the_report_is_a_status(tmp_path: Path, cl
     if closed:
         assert scene.app.runs.places == {}
         return
-    scene.record.refused = False  # the hub lists the repository again
+    setattr(scene.record, why, why == "served")  # the hub decides again
     scene.ticks(2 * SETTLED_S)
     assert [scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+
+
+@pytest.mark.parametrize("why", ["served", "foreign"])
+def test_the_run_that_waits_ends_with_the_result_beside_the_status(tmp_path: Path, why: str) -> None:
+    """The check run `queued` stands at GitHub, the creation of the one that runs is lost, and the hub answers `status`:
+    the waiting one says every phase and ends with the result. Red on the old state: it stayed `queued` for as long as
+    the hub did not decide."""
+    scene = Scene(tmp_path)
+    scene.poll()
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.tick(poll=False)
+    setattr(scene.record, why, why == "foreign")
+    scene.tick()
+    assert scene.runs(UNIT) == [("in_progress", "running")]
+    scene.finish()
+    scene.tick()
+    assert scene.unfinished() == []
+    assert (scene.created(), len(scene.double.check_runs)) == (6, 3)
+    for name in (UNIT, LINT, ALL):
+        assert (scene.runs(name)[-1][0], scene.statuses(name)[-1]) == ("success", "success")
+    writes = len(scene.double.run_writes)
+    scene.ticks(30)
+    assert len(scene.double.run_writes) == writes
+
+
+def test_an_end_github_does_not_take_beside_the_status_is_sent_again(tmp_path: Path) -> None:
+    scene = Scene(tmp_path)
+    scene.poll()
+    scene.double.faults["check_runs"] = [(502, {})] * 3
+    scene.tick(poll=False)
+    scene.record.served = False
+    scene.finish()
+    scene.double.faults["check_run"] = [(500, {})] * 100
+    scene.tick()
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert len(scene.unfinished()) == 3
+    scene.double.faults.clear()
+    scene.ticks(20)
+    assert scene.unfinished() == []
+
+
+def test_a_run_whose_answer_was_lost_ends_once_the_hub_decides_again(tmp_path: Path) -> None:
+    """GitHub made the runs while the hub did not decide for the device: the result is a status meanwhile, and the runs
+    end with it as soon as the hub names them."""
+    scene = Scene(tmp_path)
+    scene.lost = ["POST"] * 3
+    scene.record.served = False
+    scene.poll()
+    scene.tick()
+    scene.finish()
+    scene.tick()
+    assert [scene.statuses(name)[-1] for name in (UNIT, LINT, ALL)] == ["success"] * 3
+    assert len(scene.unfinished()) == 3
+    scene.record.served = True
+    scene.ticks(20)
+    assert (scene.unfinished(), len(scene.double.check_runs)) == ([], 3)
+    assert {scene.runs(name)[-1][0] for name in (UNIT, LINT, ALL)} == {"success"}
+
+
+@pytest.mark.parametrize("why", ["down", "old"])
+def test_a_refusal_without_a_decision_turns_no_report_into_a_status(tmp_path: Path, why: str) -> None:
+    """KONZEPT E-76: neither what the hub refuses nor what GitHub refuses is a rule for the device. It asks again."""
+    scene = Scene(tmp_path, pull_requests="write", contents="read", statuses="write")
+    setattr(scene.record, why, True)
+    scene.tick()
+    scene.ticks(60)
+    assert (scene.double.statuses, scene.double.check_runs) == ([], {})
+    setattr(scene.record, why, False)
+    scene.ticks(20)
+    assert scene.statuses(UNIT)[-1] == "pending"
+    assert {"name": UNIT, "report": "in_progress"} in scene.record.without
+
+
+def _asks(scene: Scene, state: str, text: str) -> None:
+    """The report of `unit` while the hub's answer gets lost."""
+    scene.record.unheard = 1
+    _reports(scene, state, text, AWAITED)
+
+
+def test_a_grant_for_one_report_is_never_used_for_another(tmp_path: Path) -> None:
+    """The grant for `queued` is kept and its answer lost; by then the check passed. The grant goes over to `success`,
+    and once that is sent there is none left. Red on the old state: `success` went out with the grant for `queued`, and
+    a second time with one of its own."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})] * 100
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued", AWAITED)
+    scene.time += GIVEN_UP_S
+    _asks(scene, "pending", "queued")
+    [row] = scene.record.rows.values()
+    assert (row.granted, row.unproven) == (2, ("queued",))
+    _reports(scene, "success", "passed", "server_error")  # at once: the answer lost was one for `queued`
+    [row] = scene.record.rows.values()
+    assert (scene.created(), row.unproven) == (2, ("success",))
+    for _ in range(4):
+        scene.time += GIVEN_UP_S
+        _reports(scene, "success", "passed", AWAITED)
+    [row] = scene.record.rows.values()
+    assert (scene.created(), row.attempts, row.unproven) == (2, 2, ("success",))
+
+
+def test_a_kept_answer_decides_nothing_for_another_report(tmp_path: Path) -> None:
+    """The answer for `queued` is a few seconds old when the check passes: the hub is asked again before anything goes
+    out."""
+    scene = Scene(tmp_path)
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "pending", "queued", "server_error")
+    _reports(scene, "pending", "queued", AWAITED)
+    asked = len(scene.record.asked)
+    _reports(scene, "pending", "queued", AWAITED)
+    assert len(scene.record.asked) == asked  # the same question within `ASK_S`
+    scene.time += 1
+    _reports(scene, "success", "passed", AWAITED)
+    assert len(scene.record.asked) == asked + 1
+
+
+@pytest.mark.parametrize("state", ["success", "failure"])
+def test_an_older_file_takes_up_the_ended_run_of_the_newest_attempt(tmp_path: Path, state: str) -> None:
+    """The spool of before the second attempt is put back, and that one did make the run with the result. The hub's
+    number comes first, then its run, and nothing is created beside it. Red on the old state: the older file got the
+    run at once, did not know what was sent, and sent the same result a second time."""
+    scene = Scene(tmp_path)
+    scene.record.current = False
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, state, "ended", "server_error")
+    before = scene.book.read_text(encoding="utf-8")
+    _reports(scene, state, "ended", AWAITED)
+    scene.time += GIVEN_UP_S
+    scene.lost = ["POST"]
+    scene.record.delay = 30.0
+    _reports(scene, state, "ended", "unreachable")
+    scene.time += 10
+    _reports(scene, state, "ended", AWAITED)
+    scene.book.write_text(before, encoding="utf-8")
+    scene.start()
+    scene.time += 30
+    _reports(scene, state, "ended", AWAITED)
+    assert scene.record.decided[-1] == ("wait", None)
+    _reports(scene, state, "ended")
+    assert scene.record.decided[-1] == ("adopt", None)
+    assert (scene.created(), scene.runs(UNIT)) == (2, [(state, "ended")])
 
 
 def test_a_grant_whose_answer_is_lost_is_the_same_grant(tmp_path: Path) -> None:

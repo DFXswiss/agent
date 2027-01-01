@@ -771,7 +771,8 @@ What to expect and to look for:
 
 - **A head from before the change** keeps its statuses, which nobody can delete.
   The controller keeps them up to date beside the check runs, so the yellow dot stays there until the check ends or the next push.
-- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository, and the result went out as a status.
+- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository.
+  The controller asks the hub, and the result goes out as a status on its word (`ci.check_run_as_status`).
   The installation needs Checks: Read and write (section 5, and ADR-871 section 10); the check runs come back by themselves after that.
 - **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
@@ -789,15 +790,19 @@ What to expect and to look for:
   The hub makes no second one; the causes to look at are the same as in the point before.
   It holds back that check and `agent/ci`; the other checks of the head are reported.
   When GitHub cannot deliver the lost delivery again, a new commit gets check runs of its own.
-- **`ci.check_run_undecided context=<name>`** in `agent-ci.log`, with **`runner.ci reports_refused code=<code>`** in the runner's log: the hub does not decide on check runs for this device, and the result went out as a status.
-  - `forbidden`: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository.
+- **`ci.check_run_as_status context=<name> state=<state>`** in `agent-ci.log`: the hub answered `status`, so the result went out as a commit status in place of a check run.
+  A check run of the name that was unfinished gets the same report and ends with it.
+  - After `ci.check_run_forbidden`: the point above.
+  - Without it: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository.
     Assign the device or list the repository.
-  - `id_conflict`: the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
+  - Or the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
   - The check runs come back by themselves once the hub decides again.
+- **`ci.github_failed … error=hub_awaited`** right after `ci.check_run_forbidden`: the hub did not answer what becomes of the report, so GitHub shows nothing new, and the controller asks again.
+  Look at the two points below.
 - **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).
   It is asked again after 5 minutes, and until then a check run whose creation got no answer is not created again.
   Release the hub first.
-- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again and creates nothing meanwhile.
+- **`runner.ci reports_failed`**: the hub did not answer it, or refused it (`code=<code>`); the controller asks again and creates nothing meanwhile.
 - **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
   It holds no merge.
 - **Back to statuses:** set `"reports": "statuses"` and restart.
