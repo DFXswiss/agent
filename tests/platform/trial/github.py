@@ -1255,7 +1255,8 @@ def _update_branch(github: GitHub, repo: Repo, found: re.Match[str], asked: Aske
     repo.take_base(pull, BOT)
     github.pushed(repo, pull.head)
     github._wrote("base", target, head, True)
-    return 202, {"message": "Updating pull request branch.", "url": f"https://github.com/{repo.name}/pull/{pull.number}"}
+    url = f"https://github.com/{repo.name}/pull/{pull.number}"
+    return 202, {"message": "Updating pull request branch.", "url": url}
 
 
 @route("GET", r"/pulls/(?P<number>\d+)/files")
