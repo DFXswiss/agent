@@ -486,6 +486,10 @@ def _merge_jobs(ops: Ops, took: dict[str, list[float]]) -> None:
         found, ms = _timed(partial(connection.execute, outside_merge.UNCHECKED, (row[0],)))
         assert found.fetchone() == ("hold",)
         took.setdefault("unchecked, to hold", []).append(ms)
+        later = {"org": row[1], "limit": outside_merge.LIMIT}
+        found, ms = _timed(partial(connection.execute, outside_merge.FINISHED_LATER, later))
+        assert row[0] in {one for one, _later in found.fetchall()}
+        took.setdefault("finished later", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.BARE, {"id": row[0], "now": now}))
         took.setdefault("bare", []).append(ms)
         _cursor, ms = _timed(partial(connection.execute, outside_merge.CHECKED, (row[0],)))

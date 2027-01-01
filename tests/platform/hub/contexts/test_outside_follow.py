@@ -6,7 +6,8 @@ and its job in `agent_hub.records.outside_merge`) on a real PostgreSQL, the find
   job looks again within a second until the row is free, never at its timer;
 - what only the timed pass corrects is logged, and nothing else is;
 - the hold of a pull request of no admin ends with the role of its person, without a build;
-- a hold no judgement of who can merge it is kept of is judged again from the facts of its row."""
+- a hold no judgement of who can merge it is kept of is judged again from the facts of its row;
+- a head without any check is held right after the review record that finished it (Review 2 of #5207)."""
 
 from __future__ import annotations
 
@@ -42,9 +43,11 @@ from tests.platform.hub.contexts.test_merge_outside_hub import (
     set_to,
     shown,
 )
-from tests.platform.hub.contexts.test_ready_outside_hub import Installation, by_admin, context, kept, read
+from tests.platform.hub.contexts.test_ready_outside_hub import NUMBER, Installation, by_admin, context, kept, read
+from tests.platform.hub.contexts.test_records_outside import REPO
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.operations.test_review_records import ACCEPTED, told, verdict
 
 __all__ = ["core_org", "frames_sent"]  # the fixtures of the modules they come from
 
@@ -303,6 +306,101 @@ def test_the_first_pass_of_a_process_logs_nothing(ops: Ops, new_process: Followe
         new_process()
     assert shown(ops) == ("pr_text", "person")
     assert (new_process.lost(), new_process.retried) == ([], [])
+
+
+UNCHECKED = {**READ, "checks": "none"}
+"""The hub's read of a pull request ready for its merge for whose head GitHub names no check."""
+
+
+def finishes(ops: Ops, session: str) -> None:
+    """The Review 2 record that finishes the head."""
+    ops.hub.clock.advance(1)
+    recorded = ops.register(verdict(ops, session, repo=REPO, number=NUMBER, run=2, findings=[])).json()
+    assert told(recorded) == ACCEPTED
+
+
+def test_the_record_that_finishes_a_head_without_checks_shows_its_hold_at_once(
+    ops: Ops, job: Follower, frames_sent: list[str]
+) -> None:
+    """Review 2 of #5207 (KONZEPT E-105): only a read of GitHub wrote this hold, so the page named no reason until the
+    next one. The record wakes the job, which reads nothing of GitHub."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    job()
+    assert shown(ops) is None  # its Review 2 is still missing
+    frames_sent.clear()
+    woken = wakes(outside_hold.FOLLOW_JOB)
+    finishes(ops, session)
+    assert wakes(outside_hold.FOLLOW_JOB) > woken
+    job()
+    assert (shown(ops), frames_sent) == (("no_checks", "hub"), [str(ops.desk.org)])
+    for _pass in range(2):
+        job()
+    assert frames_sent == [str(ops.desk.org)]
+    assert holds_audited(ops) == [("no_checks", "hub")]
+    assert (job.retried, job.lost()) == ([], [])
+
+
+@pytest.mark.parametrize("facts", [READ, {**READ, "checks": "pending"}, {**UNCHECKED, "draft": True}, None])
+def test_a_record_holds_no_head_for_a_check_it_has_or_that_lacks_more(
+    ops: Ops, job: Follower, facts: dict[str, Any] | None
+) -> None:
+    _task, session = kept(ops, review2=False)
+    read(ops, facts)
+    finishes(ops, session)
+    job()
+    assert shown(ops) is None
+
+
+def test_a_finished_head_another_transaction_holds_is_held_right_after_it(ops: Ops, job: Follower) -> None:
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+    with row_held(ops):
+        job()
+        outside_merge.unchecked(context(ops, ON), ops.desk.rows("SELECT id FROM hub.pull_record_pull")[0][0])
+        assert (shown(ops), job.retried) == (None, [outside_merge.RETRIES[0]])
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    job()
+    assert job.lost() == []
+
+
+@pytest.mark.parametrize("finished_by", ["record", "read"])
+def test_a_head_without_checks_only_the_timed_pass_holds_is_a_lost_event(
+    ops: Ops, job: Follower, finished_by: str
+) -> None:
+    """A record nobody announced is named; a row the reader has just written is its own work and no lost event."""
+    _task, session = kept(ops, review2=False)
+    read(ops, UNCHECKED)
+    finishes(ops, session)
+    if finished_by == "read":
+        ops.hub.clock.advance(1)
+        read(ops, UNCHECKED)
+    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as if the record had woken nobody
+    for _pass in range(2):
+        job()
+    assert shown(ops) == ("no_checks", "hub")
+    assert len(job.lost()) == int(finished_by == "record")
+
+
+def test_every_finished_head_without_checks_is_held_in_one_pass(ops: Ops, job: Follower) -> None:
+    kept(ops)
+    read(ops, UNCHECKED)
+    more = outside_merge.LIMIT + 1
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record_pull SELECT (jsonb_populate_record(p, jsonb_build_object("
+        "'id', gen_random_uuid(), 'number', p.number + n))).* FROM hub.pull_record_pull p, generate_series(1, %s) n",
+        more,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pull_record SELECT (jsonb_populate_record(r, jsonb_build_object('id', gen_random_uuid(),"
+        " 'pull_id', p.id, 'number', p.number))).* FROM hub.pull_record r, hub.pull_record_pull p"
+        " WHERE r.pull_id <> p.id"
+    )
+    job()
+    counted = "SELECT hold, count(*) FROM hub.pull_record_pull GROUP BY 1"
+    assert ops.desk.rows(counted) == [("held:no_checks", more + 1)]
 
 
 @pytest.mark.parametrize("checks", ["success", "pending"])
