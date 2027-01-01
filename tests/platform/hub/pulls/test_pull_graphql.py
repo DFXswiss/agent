@@ -816,6 +816,10 @@ def test_a_run_that_passed_was_opened_again_and_failed_ends_red(first: bool) -> 
         reads, _extra = model.reads(found)
         assert model.ci == "failure"
         assert reads <= 2, "one that names the last result and one that confirms it"
+        # the tries may be used up by then: the read after `AGAIN_SECONDS` settles the run at the latest
+        model.read()
+        model.remember(found)
+        assert model.ci == "failure"
         assert not found.answers[KEY].awaited
     finally:
         found.loop.close()
