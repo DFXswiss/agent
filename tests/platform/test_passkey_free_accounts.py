@@ -19,8 +19,8 @@ WEB = REPO_ROOT / "web" / "src"
 TABLES = re.compile(r"\bhub\.(?:passkey|browser_session)\b")
 REVIEWED = {
     "agents/passkeys.py": (
-        "excludes the person's passkeys and refuses their credential IDs for an agent's own passkey (ADR-5003): an agent"
-        " account has none to exclude"
+        "excludes the person's passkeys and refuses their credential IDs for an agent's own passkey (ADR-5003): an"
+        " agent account has none to exclude"
     ),
     "agents/store.py": "has_passkey: the one test 'account of a person or of an agent alone'; the gesture session",
     "auth/approval_keys.py": (
