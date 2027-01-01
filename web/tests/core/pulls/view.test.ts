@@ -7,6 +7,8 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, WG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { pullLabel } from '../../../src/core/pulls/address';
 import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
@@ -542,6 +544,29 @@ describe('fixConflicts', () => {
       const opened = JSON.parse(fromUtf8(await openEvent(key, (call.body as { event: never }).event, sig)));
       expect(opened.text).toBe(fixConflictsInstruction(REF));
     }
+    expect(t.store.getState().followups.failed).toEqual([]);
+  });
+
+  it('names a refused record of the request, and the next attempt sends the same row', async () => {
+    // red on the old state: the refusal was `false`, which nobody read
+    const t = await taskWorld();
+    const route = `POST /v1/workgroups/${t.wg}/pr-involvement`;
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client
+      .on(`POST /v1/tasks/${TASK}/prompts`, () => ({ session_id: 's1', scope_seq: 3 }))
+      .on(route, () => {
+        throw new HubError('forbidden', 403);
+      });
+    expect(await fixConflicts(t.context, TASK, REF, { org: t.org, wg: t.wg })).toBe('s1');
+    const failed = () => t.store.getState().followups.failed;
+    expect(failed()).toMatchObject([{ kind: 'ask', about: pullLabel(REF), code: 'forbidden' }]);
+    t.client.on(route, () => ({ created: true, involvement: {} }));
+    await failed()[0]!.again();
+    expect(failed()).toEqual([]);
+    const [first, second] = t.client.of(route).map((call) => (call.body as { id: string }).id);
+    expect(second).toBe(first);
+    // the instruction itself went out once
+    expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1);
   });
 });
 

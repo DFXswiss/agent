@@ -263,8 +263,10 @@ def test_an_admin_renames_notes_logs_out_and_removes_a_record(routes: Routes, pr
     removed = _run(found, "remove", "--id", rid)
     assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert list(routes.hub.program) == [other]
-    # a repeat is no failure; nobody knows any more whose login it was, so no provider's page is named
-    assert _run(found, "remove", "--id", rid) == {"subscription_id": rid, "status": "removed"}
+    # a repeat finds nothing to remove and says so (ADR-4749)
+    with pytest.raises(PlatformError) as gone:
+        _run(found, "remove", "--id", rid)
+    assert (gone.value.code, gone.value.fields["subscription_id"]) == ("not_found", rid)
 
 
 @BOTH_KINDS

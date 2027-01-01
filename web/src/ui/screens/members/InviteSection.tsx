@@ -29,6 +29,7 @@ import { Card } from '../../calm/Card';
 import { Info, InfoField } from '../../calm/Info';
 import { Overview } from '../../calm/Overview';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
+import { FailedStep, useFailedStep } from '../../followups/FailedStep';
 import { DialogActions } from '../../responsive/Sheet';
 import { AccessPicker } from './AccessPicker';
 import { BUTTON, FIELD, LABEL, PRIMARY } from './ActionDialog';
@@ -47,11 +48,18 @@ export function expiryLabel(hours: number): { key: string; count: number } {
     : { key: 'members.invite.expiry.hours', count: hours };
 }
 
+/** A created invitation, the name entered for its person, and why that name could not be saved (null: it was). */
+export interface Invited {
+  readonly created: CreatedInvite;
+  readonly name: string;
+  readonly unnamed: string | null;
+}
+
 interface InviteFormProps {
   readonly org: string;
   readonly state: OrgState;
   readonly directory: Directory;
-  readonly onCreated: (created: CreatedInvite) => void;
+  readonly onCreated: (invited: Invited) => void;
   readonly onCancel: () => void;
 }
 
@@ -81,9 +89,9 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
         hubKey: app.config.hub_key,
         origin,
       });
-      // the invitation stands; a name that could not be saved can be entered in the list
-      await giveName(app.tasks, org, created.inviteId, name).catch(() => null);
-      onCreated(created);
+      // the invitation stands; the result says that its name could not be saved, and tries again
+      const unnamed = await giveName(app.tasks, org, created.inviteId, name).then(() => null, actionErrorCode);
+      onCreated({ created, name, unnamed });
     } catch (failure) {
       setCode(actionErrorCode(failure));
     }
@@ -196,10 +204,13 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
   );
 }
 
-/** The created invitation in the member dialog: the warning, the link and the code with their copy buttons. Its one
- *  closing button ("Done") is the dialog's. */
-export function InviteResult({ created }: { readonly created: CreatedInvite }) {
+/** The created invitation in the member dialog: the warning, the link and the code with their copy buttons, and that its
+ *  name could not be saved, with another attempt. Its one closing button ("Done") is the dialog's. */
+export function InviteResult({ org, invited }: { readonly org: string; readonly invited: Invited }) {
+  const { app } = useAppEnv();
   const { t } = useI18n();
+  const { created, name } = invited;
+  const naming = useFailedStep(invited.unnamed, () => giveName(app.tasks, org, created.inviteId, name));
   const [copied, setCopied] = useState<string | null>(null);
   const copy = (what: string, text: string) => {
     clipboardWrite(text).then(
@@ -236,6 +247,15 @@ export function InviteResult({ created }: { readonly created: CreatedInvite }) {
           {copied === 'code' ? t('members.invite.copied') : t('members.invite.copy-code')}
         </button>
       </div>
+      {naming.code !== null && (
+        <FailedStep
+          kind="invite-name"
+          about={displayName(name)!}
+          code={naming.code}
+          again={naming.again}
+          testId="members.invite.unnamed"
+        />
+      )}
     </div>
   );
 }

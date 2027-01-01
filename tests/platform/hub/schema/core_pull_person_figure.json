@@ -20,6 +20,10 @@
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
+    "writer": [
+      "a figure that fell to nothing and every figure of a reach no member has any more is removed, since the table holds",
+      "the present figures alone (migration 20261231092500_pull_person_figures)"
+    ],
     "columns": [
       "the figures of the page Pull Requests per responsible person over every workgroup a reader reads (ADR-1516",
       "section 16, KONZEPT E-101, migration 20261231092500_pull_person_figures)"

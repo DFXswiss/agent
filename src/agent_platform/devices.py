@@ -35,7 +35,7 @@ import argparse
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from agent_platform import credkey, deviceretire, membership
+from agent_platform import credkey, deviceretire, membership, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.batch import build_batch
 from agent_platform.commands import Context, Tree
@@ -235,7 +235,7 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
     `device.profile` event counts as labelled, also one that cannot be verified (`labelled`). A device that gets a
     label between that read and the write keeps it: directly before each write the labels are read again and the
     device is named only while it still has none. A write that fails (no current org key, a refusal) is left for the
-    next list. The devices named; twin of the web client's `labelUnnamedDevices`."""
+    next list and named in `refused`. The devices named; twin of the web client's `labelUnnamedDevices`."""
     if not account.org_log(org).state.is_admin(account.user_id):
         return []
     known = labelled(account, org)
@@ -251,7 +251,8 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
             continue
         try:
             device_rename(account, row["device_id"], name, org)
-        except PlatformError:
+        except PlatformError as error:
+            refusals.refuse("label", error, org_id=org, device_id=row["device_id"])
             continue
         row["label"] = name
         named.append(row["device_id"])
@@ -300,8 +301,10 @@ def unassign_org(account: Account, org: str, device: str) -> dict[str, Any]:
     """`device_unassign_org` with the rotations it owes (one batch), then the follow-ups of a removal: the pending
     rotation and the credential-key check (the device held the credential keys of the members, ADR-075 section 5)."""
     result = device_unassign_org(account, org, device)
-    result["pending_rotation"] = membership.follow_up(lambda: membership.rotate_pending(account, org))
-    result["credentials"] = membership.follow_up(lambda: credkey.rotate_if_owed(account))
+    result["pending_rotation"] = membership.follow_up(
+        "pending_rotation", lambda: membership.rotate_pending(account, org), org_id=org
+    )
+    result["credentials"] = membership.follow_up("credentials", lambda: credkey.rotate_if_owed(account))
     return result
 
 
