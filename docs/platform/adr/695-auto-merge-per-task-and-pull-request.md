@@ -413,6 +413,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    A report with an outcome, a Ready or a failed Ready of its own tells that first and hands the kept notice over at the report after it; a newer outcome of the hub replaces a kept notice of the same or a lower rank, and so does a newer outcome a report takes itself, so an old refusal is never told after a later merge.
    A closed task is told nothing: its kept notice keeps no link assigned.
    So a head refused because it was pushed over (`stale_head`) no longer holds the new finished head until a device reports.
+   Where the hub itself moved the head with its merge of the base, that end is no refusal: the attempt is `outdated`, and the task is told nothing ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "No model turn").
    A refusal of the same facts still orders nothing again, and `MAX_REFUSALS` of one head stop the link, which stays stopped for that head until a person sets it again; a new head is decided anew (point 6).
    Since #4209 finding and order are two things.
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).

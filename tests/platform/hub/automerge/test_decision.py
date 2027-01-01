@@ -1645,7 +1645,7 @@ CLASSED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, classed=Tru
 def test_only_a_request_that_gave_way_refuses_nothing(reason: str, stopped: bool, expected: tuple[Any, ...]) -> None:
     """ADR-1660 section 4: a cancelled request of the hub refuses its head only where a person cancelled that one."""
     nothing: Any = None  # no statement: the report read the request before
-    known: Any = (MERGING.attempt, "cancelled", reason, stopped)
+    known: Any = (MERGING.attempt, "cancelled", reason, stopped, False)
     found = store._executed(nothing, a_link(MERGING), MERGING, gone=False, known=known)
     assert found is not None
     assert (found.outcome, found.code) == expected

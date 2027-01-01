@@ -104,7 +104,7 @@ What existed before this decision:
   Judged (`constraints.judged`, section 5): kept, current, undisputed constraints without passed verdicts and without separate duties.
   The link's organization must also be one the merge writer can write for now (`merging.policy.hand_over_orgs`: the shared provider's organization while it is ready, read from memory once per report), since the executor claims only their requests (`executor._BASES`); a link of another organization, and every link while the provider is not ready, waits `executor_unavailable` (WP-29a).
   A repository outside the organization's authorized scope waits `out_of_scope`, a workgroup that is not judged `constraints_unjudged`; each is decided again at its next report, and no device gets the order.
-  Only a refusal of exactly the head and a person's cancel count as `refused` (a request that gave way to a person's is `outdated`, section 4), and a refusal or end of the executor never gives the attempt to a device instead.
+  Only a refusal of exactly the head and a person's cancel count as `refused` (a request that gave way to a person's, and one whose head the hub itself moved with its base merge, is `outdated`, section 4), and a refusal or end of the executor never gives the attempt to a device instead.
   A freeze, any other live request on the pull request (a person's, another workgroup's, or one of the hub's own still being let go or from another path), or a pull request whose lock the report cannot take within 20 ms (a report waits so at most once) orders nothing that round; every other refusal or end of the hub's side counts as unclear.
   One report tries at most two hand-overs; its later ordered links order nothing and are decided at their next report, so a report of many finished links keeps its cost.
   A report reads its organization's freeze and the live requests on its pull requests at most once each; a link of a held pull request is taken back without a try and uses no turn, so held pull requests never starve a report's later links, and every try counts, a refused one as well.
@@ -484,6 +484,9 @@ What existed before this decision:
   Without a waiting request nothing begins: each pass asks the database whether one still waits, and stops asking when none does.
   The first pass after a restart asks as well, and for ten minutes one pass a minute asks again, since during a deploy the process before may still put a request back.
 - **No model turn**: the new head ends the old request `stale_head`, which tells nobody, and the guard of open pull requests leaves the pull request alone meanwhile ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 11).
+  For auto-merge that end is no refusal where the hub sent its call for exactly this request and head (the row `sent` with `sent_at`; `automerge.store._BASE_TAKEN`): the attempt is `outdated`, no refusal is counted, and the new head is decided as every other.
+  The old head is not ordered again, also by a report that read its facts before the new head came.
+  Every other `stale_head`, for example after a person's push or a call GitHub refused, still refuses the head and tells the task.
 - **Audit**: each base merge is a row `pr.merge_request` with its reason, the head, the base tip and its count (`head_sha`, `base_tip`, `base_round`).
 
   | Reason | The request | What the hub does |
