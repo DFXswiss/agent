@@ -51,11 +51,43 @@ describe('readOpsSources', () => {
         id: 's1',
         name: 'hub-env-a',
         retired: false,
-        items: [{ kind: 'hub', state: 'not_reported', colour: 'grey', value: {}, measuredAt: null, staleAt: null }],
+        items: [
+          {
+            kind: 'hub',
+            state: 'not_reported',
+            colour: 'grey',
+            value: {},
+            failedTests: [],
+            passedTests: [],
+            measuredAt: null,
+            staleAt: null,
+          },
+        ],
       },
       { id: 's2', name: 'live-a', retired: true, items: [] },
     ]);
     expect(request).toHaveBeenCalledWith('GET', '/v1/platform/ops-sources');
+  });
+
+  it('reads the single tests of a run, the failed ones apart', async () => {
+    const single = (name: string) => ({ name, group: 'pages', duration_ms: 5 });
+    const value = { failed_tests: [single('a')], passed_tests: [single('b'), single('c')] };
+    const [found] = await read({ sources: [source({ items: [item({ value })] })] });
+    expect(found!.items[0]!.failedTests).toEqual([{ name: 'a', group: 'pages', durationMs: 5 }]);
+    expect(found!.items[0]!.passedTests.map(({ name }) => name)).toEqual(['b', 'c']);
+  });
+
+  it.each([
+    ['no list', {}],
+    ['a test that is none', ['a']],
+    ['a test without a name', [{ group: 'g', duration_ms: 5 }]],
+    ['a test without a group', [{ name: 'a', duration_ms: 5 }]],
+    ['a test without its duration', [{ name: 'a', group: 'g' }]],
+  ])('refuses single tests that are %s', async (_, tests) => {
+    for (const value of [{ failed_tests: tests }, { passed_tests: tests }])
+      await expect(read({ sources: [source({ items: [item({ value })] })] })).rejects.toMatchObject({
+        code: 'unavailable',
+      });
   });
 
   it.each([
@@ -91,6 +123,8 @@ describe('shownResult', () => {
     state: 'ok',
     colour,
     value: {},
+    failedTests: [],
+    passedTests: [],
     measuredAt: 0,
     staleAt,
   });

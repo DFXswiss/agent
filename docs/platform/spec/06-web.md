@@ -1879,6 +1879,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `end_unchecked` (category `blocked`, the same section) says that nobody knows whether the work is finished, because the end of the agent's last turn was not checked.
   `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown` (category `blocked`, sections 2 and 8) say why the hub leaves a task open whose close may lose something, and what ends that.
   `pulls_unheard` (category `blocked`, ADR-1517 section 10) says that the computer of the agent takes no notice of the hub, so nobody knows whether the agent still works; the page shows it as "Unknown" with the beginning of the silence, never as failed, and it offers nothing but the link to its task.
+  A failed task whose record carries `pulls_unfinished` (ADR-1517 section 10) shows after its reason, as a second one, that the platform's reminders for its open pull request are used up.
   `wake_undelivered` (category `blocked`, ADR-4685) says that a step the task waited for ended and that the platform could not wake its agent for it; it too offers nothing but the link to its task.
   `wake_pending` and `wake_unknown` (category `blocked`, ADR-4685) say that such a step ended and the platform is still waking the agent; `wake_unknown` that the agent's computer is not reachable, so whether the agent works is unknown.
   Both have the state word "Paused", count as `open_paused`, continue by themselves and send no notification.
@@ -4046,6 +4047,7 @@ It also reads it every 20 s while it is visible, since the hub sends no frame fo
 The page itself reads that first page alone; its list page also reads an older page again that shows a run under way.
 A run shows its repository, its state, who or what started it, the counts of its VMs and values as the hub has them, why it failed and the link to its pull request.
 A run that stands still also says since when nothing moved it, when the hub noticed, and why, in the tone of a warning (`stands`, ADR-2852 point 20).
+While the hub cannot record that, the run says so with since when, in the same tone, and shows the code of the error on demand (`stands_failed`).
 The hub reads the reason that one time, so its sentence is in the past tense and stands behind that time.
 A reason without a sentence of its own says so and shows its code on demand.
 The line of the setting shows the task, the share of memory that stays free and how many VMs with how many cores run at the same time, on one device and in all; an admin changes them in its dialog, which offers the defaults first and refuses a number outside its range.
@@ -5365,6 +5367,9 @@ It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_o
 The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
 From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
 The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
+The single tests a run of the live tests named are rows of the same list, directly below their result: the failed ones always, the passed ones once the button of the result asks for them.
+Such a row has the group and the name of the test, its state and how long it took; once the result is out of date the row is grey like it.
+An environment without a log store has no row for the log access.
 A retired source is not on the page; `agent-platform platform source list` names it.
 Without a source the page says so.
 It has no form: a visible sentence says that sources are registered and retired with a command of the agent tool and links the guide (§12.3c C11, [hub-operation.md](../runbooks/hub-operation.md#27-the-operations-sources-adr-4755) section 2.7).

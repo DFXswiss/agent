@@ -64,13 +64,17 @@ from tests.platform.trial.driver import Driver, Passes
 from tests.platform.trial.github import (
     ACTIONS,
     BOT,
+    CANCELLED_RUN,
     DEFAULT,
+    FAILED_STEP,
     LOGIN,
     LOST_RUNNER,
     OUR_APP,
     OUTSIDE,
     PER_HOUR,
+    REPLACED_RUN,
     REPO,
+    TIME_LIMIT,
     Check,
     GitHub,
     Pull,
@@ -573,6 +577,7 @@ def _result(**changed: Any) -> dict[str, Any]:
     load: dict[str, Any] = {"statements_ms": {}, "routes_ms": {}, "job_pass_ms": {}}
     nothing: dict[str, Any] = {
         "doubled_writes": [],
+        "forbidden_reruns": [],
         "writes_outside": [],
         "mixed_up": [],
         "wrong_jobs": [],
@@ -1847,6 +1852,7 @@ def test_a_review_recorded_twice_fails() -> None:
     ("changed", "line"),
     [
         ({"doubled_writes": ["1s merge"]}, "doubled write: 1s merge"),
+        ({"forbidden_reruns": ["x (at 1m)"]}, "forbidden re-run: x (at 1m)"),
         ({"writes_outside": ["status x"]}, "write outside the core repositories: status x"),
         ({"mixed_up": ["x#1"]}, "mixed up: x#1"),
         ({"wrong_jobs": ["x"]}, "wrong job: x"),
@@ -1957,6 +1963,129 @@ def test_the_annotations_tell_a_lost_runner_from_a_run_a_newer_one_replaced() ->
     assert (outside(old.checks[-1]), outside(new.checks[-1])) == (False, True)
 
 
+TESTS, STATIC = "platform-pr-check.yml", "platform-static.yml"
+NEITHER = "neither a failure of the runner nor a time limit ended"
+
+
+def _started(github: GitHub, repo: Repo, file: str, head: str | None = None) -> Run:
+    """The hub starts `file` on the tip of the branch, for `head` where another one is named."""
+    inputs = {"head": head or repo.branches[BRANCH], "pr": "5001"}
+    path = f"/repos/{repo.name}/actions/workflows/{file}/dispatches"
+    assert _ask(github, "POST", path, json={"ref": BRANCH, "inputs": inputs}).status_code == 204
+    return list(repo.runs.values())[-1]
+
+
+def _open(name: str = REPO) -> tuple[GitHub, Repo]:
+    """A pull request of the repository `name` without any run."""
+    github = GitHub(VirtualClock(), TREE, (OUTSIDE,))
+    repo = github.repos[name.lower()]
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    github.open_pull(repo, BRANCH, "One", "", "dev-one")
+    return github, repo
+
+
+def _whys(github: GitHub) -> list[str]:
+    return [text.partition(": ")[2] for _at, text in github.forbidden]
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "notes", "whys"),
+    [
+        ("failure", FAILED_STEP, [f"{NEITHER} {TESTS}"]),
+        ("cancelled", REPLACED_RUN, [f"{NEITHER} {TESTS}"]),
+        ("cancelled", CANCELLED_RUN, [f"{NEITHER} {TESTS}"]),
+        ("success", (), ["the run before had passed"]),
+        ("cancelled", LOST_RUNNER, []),
+        ("cancelled", TIME_LIMIT, []),
+        ("startup_failure", (), []),
+    ],
+)
+def test_the_hub_repeats_only_what_a_runner_or_a_time_limit_ended(
+    conclusion: str, notes: tuple[str, ...], whys: list[str]
+) -> None:
+    """Red before: the trial passed whatever run the hub started again."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), conclusion, notes)
+    assert github.forbidden == []
+    github.clock.advance(120)
+    _started(github, repo, TESTS)
+    assert _whys(github) == whys
+    head = repo.branches[BRANCH][:8]
+    assert figures.forbidden(github) == [f"{TESTS} of {REPO}@{head}: {why} (at 2m)" for why in whys]
+
+
+def test_a_head_gets_one_retry_and_none_while_its_run_goes() -> None:
+    """Red before: a hub that started a lost run again and again passed."""
+    github, repo = _open()
+    for _ in range(2):
+        github.end_run(repo, _started(github, repo, TESTS), "cancelled", LOST_RUNNER)
+    assert github.forbidden == []
+    _started(github, repo, TESTS)
+    assert _whys(github) == ["the head had its one retry"]
+    github, repo = _open()
+    _started(github, repo, STATIC)
+    _started(github, repo, STATIC)
+    assert _whys(github) == ["the run before has not ended"]
+
+
+def test_a_lost_runner_excuses_no_retry_beside_a_check_that_failed() -> None:
+    """Red before: a head with a failed check got a second start instead of its fix, and the trial passed."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "failure")
+    github.end_run(repo, _started(github, repo, STATIC), "cancelled", LOST_RUNNER)
+    _started(github, repo, STATIC)
+    assert _whys(github) == [f"{NEITHER} {TESTS}"]
+
+
+@pytest.mark.parametrize("verb", ["rerun", "rerun-failed-jobs"])
+@pytest.mark.parametrize("name", [REPO, OUTSIDE])
+def test_a_re_run_the_repository_forbids_fails_whatever_ended_the_run(name: str, verb: str) -> None:
+    """Red before: the stand-in took such a re-run of the hub like any other."""
+    github, repo = _open(name)
+    run = github.start_run(repo, TESTS, BRANCH, "workflow_dispatch")
+    github.end_run(repo, run, "cancelled", LOST_RUNNER)
+    assert _ask(github, "POST", f"/repos/{name}/actions/runs/{run.id}/{verb}").status_code == 201
+    assert (_whys(github), run.attempt) == (["the repository allows the hub no re-run"], 2)
+
+
+def test_a_judge_of_the_hub_that_errs_excuses_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule is the trial's own: a hub that takes every failure for a lost runner still fails."""
+    monkeypatch.setattr(checks, "outside", lambda *_params: True)
+    monkeypatch.setattr(light, "manual_retry", lambda _repo: False)
+    github, repo = _open()
+    run = _started(github, repo, TESTS)
+    github.end_run(repo, run, "failure")
+    _started(github, repo, TESTS)
+    _ask(github, "POST", f"/repos/{REPO}/actions/runs/{run.id}/rerun")
+    assert _whys(github) == [f"{NEITHER} {TESTS}", "the repository allows the hub no re-run"]
+
+
+def test_a_first_start_one_for_a_left_head_and_a_re_run_of_a_session_are_no_retry_of_the_hub() -> None:
+    github, repo = _open()
+    left = repo.branches[BRANCH]
+    repo.push(BRANCH, {"a.py": "2\n"}, "Again.", "dev-one")
+    assert _started(github, repo, TESTS, left).moved
+    run = _started(github, repo, TESTS)
+    github.end_run(repo, run, "failure")
+    _started(github, repo, TESTS, left)
+    github.rerun(repo, run)
+    assert (github.forbidden, run.attempt) == ([], 2)
+
+
+def test_a_forbidden_retry_is_a_breach_with_a_time() -> None:
+    """Red before: the search for the first cause knew nothing of it."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "failure")
+    github.clock.advance(60)
+    _started(github, repo, TESTS)
+    quiet: dict[str, Any] = {"refusals": [], "explained": [], "failing": {}, "wrong_jobs": []}
+    crew = cast(Any, SimpleNamespace(github=github, **quiet))
+    process = cast(Any, SimpleNamespace(notes=SimpleNamespace(errors=[])))
+    found = figures.first_breaches(cast(Any, SimpleNamespace(failed_at=[])), process, crew)
+    head = repo.branches[BRANCH][:8]
+    assert found == [(60.0, f"forbidden re-run: {TESTS} of {REPO}@{head}: {NEITHER} {TESTS}")]
+
+
 def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     work, repo = _merged(CLEAN)
     work.longest_unnamed = 11 * 60
@@ -1966,7 +2095,7 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     assert "longest wait for ended checks: 0 min (max 10 min)" in found
     assert "slowest call: 0 ms, no call (max 500 ms) NOT JUDGED" in found
     assert "slowest statement: 0 ms, no statement (max 500 ms) NOT JUDGED" in found
-    assert (len(found), len({line.partition(":")[0] for line in found})) == (23, 23)
+    assert (len(found), len({line.partition(":")[0] for line in found})) == (24, 24)
 
 
 def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:

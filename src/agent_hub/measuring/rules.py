@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 
 from agent_hub.pulls.derive import storable
 from agent_hub.pulls.list_entries import DEFAULT_MAX_MS
-from agent_hub.pulls.lists import MAX_DURATION, one_line
+from agent_hub.pulls.lists import MAX_DURATION, RUN, Row, one_line
 
 LISTING, MEASURING, ENTERING, PUBLISHING = "listing", "measuring", "entering", "publishing"
 DONE, FAILED, STOPPED = "done", "failed", "stopped"
@@ -30,6 +30,8 @@ NOTHING_MEASURED = "nothing_measured"
 NIGHT_BEGAN = "night_began"
 """The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
 rows with all the others (`agent_hub.measuring.night`)."""
+NO_ORDER = "no_order"
+"""The hub itself gave a placed VM back: it had no order for it (`agent_hub.measuring.orders.order`)."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
 DEFAULT_MAXIMUM = int(DEFAULT_MAX_MS)
@@ -92,6 +94,18 @@ def fits(line: str, verdict: str) -> bool:
 def duration(milliseconds: float | None) -> float | None:
     """A reported duration the hub can keep, else None."""
     return milliseconds if milliseconds is not None and 0 <= milliseconds <= MAX_DURATION else None
+
+
+def limit(row: Row) -> float:
+    """The maximum in ms the row is judged by, in every repository: its own, or the default for one that names none."""
+    return DEFAULT_MAX_MS if row.maximum is None else row.maximum
+
+
+def good(row: Row | None) -> bool:
+    """Whether a row holds a good result: a run that passed, or a response time within its maximum (`limit`)."""
+    if row is None or row.state != RUN:
+        return False
+    return row.result == "pass" if row.duration is None or row.result else row.duration <= limit(row)
 
 
 def replaces(was: str, becomes: str) -> bool:

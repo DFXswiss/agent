@@ -149,13 +149,16 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
 from agent_hub.sessions.derive import unserved_subagents_sql
-from agent_hub.stream.publish import Audience, publish
+from agent_hub.stream.bus import tell
+from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
 from agent_hub.whiteboards.projection import TASK as TASK_LEVEL
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.notifications")
+FRAME = "notification"
+"""The stream frame of a row (`agent_hub.stream.publish`)."""
 WHITEBOARD, TASK_IDLE, TASK_FAILED = "whiteboard.entry", "task.idle", "task.failed"
 TASK_ATTENTION = "task.attention"
 INVITE_ACCEPTED, ROTATION_REQUIRED = "invite.accepted", "rotation.required"
@@ -828,15 +831,30 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
         return True
     try:
         with pool.connection() as connection:
-            counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+            counted = _counted(connection, listed)
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
-    counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
     for notification in counted:
-        publish(Audience("user", notification.recipient_id), "notification", notification.frame())
+        publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver(counted)
     return True
+
+
+def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
+    """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
+    commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
+    rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
+    transaction, so a row another transaction commits at the same moment is missing in it until the next frame or
+    `GET /v1/me`; a count that cannot be read fails the transaction, which its caller does again."""
+    for notification in _counted(connection, list(rows)):
+        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
+
+
+def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipients, each read once."""
+    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    return [replace(notification, unread=counts[notification.recipient_id]) for notification in rows]
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:
