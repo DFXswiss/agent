@@ -156,6 +156,12 @@ def test_a_new_source_answers_its_token_once_and_begins_grey(watch: Watch) -> No
         {"kind": "live_tests", "name": "live-a", "log_store": False},
         {"kind": "live_tests", "name": "live-a", "interval_seconds": 59},
         {"kind": "live_tests", "name": "live-a", "interval_seconds": 86_401},
+        # a null is no value and not the default: neither for the kind that has the field nor for the other one
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "log_store": None},
+        {"kind": "hub_env", "name": "hub-env-a", "origin": ORIGIN, "interval_seconds": None},
+        {"kind": "live_tests", "name": "live-a", "interval_seconds": None},
+        {"kind": "live_tests", "name": "live-a", "log_store": None},
+        {"kind": "live_tests", "name": "live-a", "origin": None},
     ],
 )
 def test_a_source_out_of_form_is_refused_without_naming_it(watch: Watch, body: dict[str, Any]) -> None:
@@ -254,6 +260,8 @@ def test_a_report_out_of_form_is_refused(watch: Watch) -> None:
         live(watch, tests=[single("a" * 121)]),
         live(watch, tests=[single("a", group="g" * 61)]),
         live(watch, tests=[single("a\x00b")]),
+        *(live(watch, tests=[single(f"a{control}b")]) for control in ("\x7f", "\x80", "\x85", "\x9f")),
+        *(live(watch, tests=[single("a", group=f"g{control}h")]) for control in ("\x1f", "\x80", "\x85", "\x9f")),
         live(watch, tests=[single("a", duration_ms=-1)]),
         live(watch, tests=[single("a", address="x")]),
         live(watch, tests=[single("a", "failed")]),  # more failed ones than the run counted
@@ -363,14 +371,18 @@ def test_a_run_names_its_single_tests(watch: Watch) -> None:
     operator = admin(watch)
     source = add(operator, "live-a", "live_tests", interval_seconds=300)
     token = source["token"]
-    run = [single("signs in"), single("opens the page", "failed", duration_ms=30_000), single("schließt", group="ä b")]
+    run = [
+        single("signs in"),
+        single("opens the page", "failed", duration_ms=30_000),
+        single("schließt", group="ä\xa0b"),
+    ]
     assert send(watch, token, live(watch, 1, 7, 1, tests=run)).json() == {"status": "stored"}
     found = items(operator)["live_tests"]["value"]
     assert (found["passed"], found["failed"]) == (7, 1)  # the whole run, of which the report may name a part
     assert found["failed_tests"] == [{"name": "opens the page", "group": "pages", "duration_ms": 30_000}]
     assert found["passed_tests"] == [
         {"name": "signs in", "group": "pages", "duration_ms": 1200},
-        {"name": "schließt", "group": "ä b", "duration_ms": 1200},
+        {"name": "schließt", "group": "ä\xa0b", "duration_ms": 1200},  # the first character after the refused ones
     ]
     # the next run replaces both lists; the history keeps the failed tests, and the passed ones are not in it
     watch.hub.clock.advance(300)

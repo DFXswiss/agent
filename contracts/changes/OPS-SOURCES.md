@@ -18,6 +18,11 @@ Added on 2027-01-01, all optional for a client and a reporter:
 - The report `live_tests` takes `tests`, up to 200 single tests `{name, group, result, duration_ms}`; the list answers them in `value` as `failed_tests` and `passed_tests`, each absent where the report named none.
 - A report may have 64 KiB instead of 2 KiB.
 
+Narrowed on 2027-01-01, both as `400 request_invalid`:
+
+- `name` and `group` of a single test hold none of the control characters U+0080 to U+009F either.
+- `POST /v1/platform/ops-sources` refuses a null for an optional field, as its schema always did.
+
 Decisions:
 
 - The audit details name the kind of a source, never its name or origin.
@@ -30,3 +35,4 @@ A report without `tests` stays valid, so the hub may be released before its repo
 A hub from before the addition refuses a report with `tests` as `400 request_invalid`, or as `413 size_exceeded` above 2 KiB.
 A reporter may be released before the hub only if it sends the report again without `tests` after either answer.
 Such a hub also refuses `log_store` and `interval_seconds` as `400 request_invalid`, so a source that needs one is registered after the release of the hub.
+A reporter that names single tests replaces U+0080 to U+009F before the hub that refuses them is released; otherwise a report with such a name is refused, and one sent again without `tests` loses all its single tests.
