@@ -146,9 +146,11 @@ class Untold:
     since: datetime | None
 
 
-_UNTOLD: dict[UUID, Untold] = {}
-"""The error of each run under way whose frame is missing (`_failing`). It is set and read while the run is held. A
-restart ends the open connections of its browsers, which then read the page anew, so nothing of it is stored."""
+_UNTOLD: dict[UUID, tuple[Untold, ...]] = {}
+"""The errors of each run under way whose frame is missing (`_failing`): the one in its row, and one whose commit gave
+no answer. It is set and read while the run is held. An error another hub replaced and put back reads as the one kept
+here, so the page may hear of that one twice. A restart ends the open connections of its browsers, which then read the
+page anew, so nothing of it is stored."""
 _MARKS = threading.Lock()
 """Held for every change of `_UNTOLD`."""
 
@@ -265,18 +267,19 @@ def _code(error: Exception) -> str:
     return _CAMEL.sub("_", type(error).__name__.strip("_")).lower()[:64]
 
 
-def _keep_code(context: Any, run: Run, code: str | None, times: dict[str, Any], *, tells: bool) -> None:
+def _keep_code(context: Any, run: Run, code: str | None, times: dict[str, Any], *, tells: bool) -> bool:
     """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction, also for the same
-    code while its frame is missing (`_UNTOLD`). Nothing is written once anything of the run changed since this look
-    read it: what another look kept is newer, and a movement may have ended what this one could not write."""
+    code while its frame is missing (`_UNTOLD`). Nothing is written, and False returned, while another transaction holds
+    the run or once anything of it changed since this look read it: what another look kept is newer, and a movement may
+    have ended what this one could not write."""
     with transaction(context.pool) as connection:
         held = connection.execute(_HELD, {**times, "run": run.id}).fetchone()
         if held is None or Run(*held) != run:
-            return
-        mark = _UNTOLD.get(run.id)
-        missing = mark is not None and (mark.code, mark.since) == (run.failed, run.failed_at)
+            return False
+        marks = _UNTOLD.get(run.id, ())
+        missing = tuple(mark for mark in marks if (mark.code, mark.since) == (run.failed, run.failed_at))
         if run.failed == code and not (tells and missing):
-            return
+            return True
         [(since,)] = connection.execute(
             "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
             " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s"
@@ -285,32 +288,40 @@ def _keep_code(context: Any, run: Run, code: str | None, times: dict[str, Any], 
         ).fetchall()
         if tells:
             store.page_changed(connection, run.org_id)
-        else:  # before the commit: its answer may be lost, and a mark too many costs one frame
+        else:  # before the commit, which may fail or lose its answer: then the error of before is still in the row
             with _MARKS:
-                _UNTOLD[run.id] = Untold(code, since)
+                _UNTOLD[run.id] = (*missing, Untold(code, since))
     if tells:
-        _forget(run.id, mark)
+        _forget(run.id, marks)
+    return True
 
 
-def _forget(run: UUID, mark: Untold | None) -> None:
-    """The page was told of `mark`, or that it is over; one that another look set since then stays."""
+def _forget(run: UUID, told: tuple[Untold, ...]) -> None:
+    """The page was told of `told`, or that they are over; one that another look set since then stays."""
     with _MARKS:
-        if _UNTOLD.get(run) is mark:
-            _UNTOLD.pop(run, None)
+        left = tuple(mark for mark in _UNTOLD.pop(run, ()) if mark not in told)
+        if left:
+            _UNTOLD[run] = left
 
 
-def _failing(context: Any, run: Run, code: str | None, times: dict[str, Any]) -> None:
+def _failing(context: Any, run: Run, code: str | None, times: dict[str, Any]) -> bool:
     """Keep at the run by which error the hub cannot write its standstill, since the first failure, or with None that it
     can again, and tell its page with the same commit. Nothing is written while the code stays the same, another
     transaction holds the run or it changed meanwhile: the next pass comes again. Where that transaction fails, None is
     left to the next pass, which finds the code still there. A code is then kept without the frame, since the frame may
-    be what fails; the next look with the same code sends the frame, once. An error here is logged and no more."""
+    be what fails; the next look with the same code sends the frame, once. An error here is logged and no more.
+
+    A movement that commits while the error of a begin is kept finds no error to take back, so the hub looks once more
+    after that commit (`moved`), as it does after a begin. True when the run was left because it was held or changed."""
     for tells in (True, False) if code is not None else (True,):
         try:
-            _keep_code(context, run, code, times, tells=tells)
-            return
+            kept = _keep_code(context, run, code, times, tells=tells)
+            if code is not None and run.stands_since is None:
+                moved(context, run=run.id)
+            return not kept
         except Exception:
             LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
+    return False
 
 
 def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: bool = False) -> tuple[int, bool]:
@@ -331,7 +342,7 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
         over = moved_on and not settling
         if not begins and not over:
             if run.failed is not None and not moved_on and not stands:
-                _failing(context, run, None, times)  # nothing is left to write
+                left = _failing(context, run, None, times) or left  # nothing is left to write
             continue
         try:
             with transaction(context.pool) as connection:
@@ -347,7 +358,7 @@ def _write(context: Any, runs: Iterable[Run], times: dict[str, Any], *, job: boo
             pass
         except Exception as error:  # one run's failure never holds the others
             LOG.exception("measuring: the standstill of run %s failed", run.id)
-            _failing(context, run, _code(error), times)
+            left = _failing(context, run, _code(error), times) or left
             continue
         LOG.info("measuring: the standstill of run %s is left to a later look", run.id)
         left = True

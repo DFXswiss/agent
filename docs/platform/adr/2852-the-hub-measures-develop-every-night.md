@@ -248,6 +248,8 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
     It is written without the notice, and the transaction that writes or empties it sends the frame of the page.
     When that fails, the kind is written without the frame, so it stands there also when the frames themselves fail; the next look of that hub tells the page then, once.
+    Where another hub replaced that error and put it back meanwhile the page hears of it twice, and reads the same again.
+    After it kept the error of a begin the hub looks once more, for a movement that committed beside it; a run another transaction holds is tried again after an event, as for an end.
     The hub writes either only while nothing of the run changed since that look read it, so it never covers a newer kind of another hub and none comes back after a movement.
     An event that moves the run takes the kind back at once as well, also where the standstill was never written.
     Which runs still wait for that frame the hub process knows alone, as no column says what was told ("Alternatives considered"); one that stops in between leaves it to the next change.
