@@ -556,6 +556,46 @@ def test_the_loop_fetches_at_the_end_of_the_wait(
     _run(store_dsn, body)
 
 
+def test_the_loop_fetches_again_at_once_when_the_wait_ended_during_the_fetch(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A second of the wait is left when the fetch looks at it, and the hand-over of another notice then takes 30: the
+    job is handed with one more fetch at once, not after a tick, and the ended wait makes the loop spin no further."""
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Once(pool)
+        rig(Locking(env))
+        clock = [1000.0]
+        monkeypatch.setattr(delivery, "_now", lambda: clock[0])
+        late = _jobs(LATE, prompt=LATE)
+        slow = {**JOB, "id": NEWEST, "kind": "pull", "prompt_id": NEWEST, "covers": [NEWEST]}
+        hub([_jobs(KEY, LATE), [*late, slow], late, []], [HubRefusal(503, "unavailable"), TAKEN, TAKEN])
+        await _idle(pool)
+        assert await delivery.run_once(_context()) == 1
+        reach = env.client
+
+        async def slowly(row: Any) -> Any:
+            clock[0] += 30
+            return await reach(row)
+
+        monkeypatch.setattr(env, "client", slowly)
+        slept: list[float] = []
+        ctx = SimpleNamespace(log=io.StringIO(), stopping=asyncio.Event())
+
+        async def sleep(seconds: float) -> None:
+            slept.append(seconds)
+            if len(slept) == 3:
+                ctx.stopping.set()
+
+        ctx.host = SimpleNamespace(sleep=sleep)
+        delivery.memory(ctx).waits[PROMPT] = delivery.Wait(MAIN, since=clock[0] - (delivery.PENDING_S - 1))
+        await delivery.run(ctx)
+        assert slept == [1, 0, events.TICK_S]
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, NEWEST, LATE]
+
+    _run(store_dsn, body)
+
+
 def test_a_prompt_handed_before_its_jobs_were_kept_is_reported_by_its_own_id(
     store_dsn: str, rig: Any, hub: Any
 ) -> None:

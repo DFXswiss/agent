@@ -148,6 +148,7 @@ How these waits stand to the bounds of the turns and of the rounds is decided in
   The runner cannot tell a lost prompt from an acceptance it could not read for that long because the link to the guest was down, so the session can then get the job twice.
   An older runner reports the prompt's `id` alone then, and its further jobs are handed again.
   The wait ends to the second: the fetch sleeps no longer than to the end of the first such wait (`agent_runner.notices.delivery._pause`).
+  A wait that ends while the fetch that left its job still runs is followed by another fetch at once.
   A session that begins to rest while a job waits wakes the fetch, so a rest shorter than the tick is not missed.
   The rest counted so far changes only with a committed transaction of the journal (`agent_runner.sessions.consume.VmJournal.after_commit`).
   The jobs are found by the job and not by the session (index `platform_prompt_jobs`), so a session with a long history costs no more.

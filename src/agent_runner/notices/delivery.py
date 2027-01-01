@@ -144,6 +144,9 @@ class Wait:
     newest: float = -math.inf
     """The time of the newest state seen. Each is read under the lock of the session's row, and the journal tells its
     own only after its commit: one that comes late is older than what a fetch read meanwhile."""
+    holds: bool = False
+    """The newest fetch left a notice because this wait had not ended yet (`pending`); `_pause` then looks again at its
+    end, also when that passed during the same fetch."""
 
     def seen(self, resting: bool, now: float) -> float:
         """The session rests or works at `now`: the seconds it rested so far. A state older than `newest` changes
@@ -753,7 +756,10 @@ async def pending(context: Any, notice: Notice) -> bool:
         session = await records.get(conn, notice.session_id, lock=True)
         prompts = [str(row[0]) for row in await (await conn.execute(_PENDING, values)).fetchall()]
         resting = session is not None and session.state in RESTING
-        rested = [_wait(context, notice, prompt).seen(resting, _now()) for prompt in prompts]
+        waits = [_wait(context, notice, prompt) for prompt in prompts]
+        rested = [wait.seen(resting, _now()) for wait in waits]
+    for wait in waits:
+        wait.holds = wait.holds or wait.rested < PENDING_S
     return bool(prompts) and (not resting or min(rested) < PENDING_S)
 
 
@@ -840,10 +846,12 @@ async def run_once(context: Any) -> int:
     whose platform prompt is bound is never handed again, whatever page of `bound` its binding is on. A failure of one
     notice is logged and ends only that notice's round. Jobs a report left over are fetched again at once
     (`_follow`)."""
+    kept = memory(context)
+    for wait in kept.waits.values():
+        wait.holds = False  # before the fetch, so one that fails never makes the loop spin (`_pause`)
     notices = await fetch(context)
     if notices is None:
         return 0
-    kept = memory(context)
     kept.tried.clear()
     kept.told.clear()
     given = tuple(kept.unreported.values())  # the hub made this listing before it took any of their reports
@@ -1021,10 +1029,11 @@ def wake(context: Any) -> None:
 
 def _pause(context: Any) -> float:
     """The seconds the loop sleeps without a `wake`: to the end of the first wait of a resting session (`pending`), at
-    most the tick. A wait that ended already shortens nothing: its notice was handed, or is not listed now."""
+    most the tick. One that ended during the newest fetch, after that had left its notice (`Wait.holds`), is followed by
+    another fetch at once. Any other wait that ended shortens nothing: its notice was handed, or is not listed now."""
     now = _now()
-    left = [wait.left(now) for wait in memory(context).waits.values()]
-    return min([events.TICK_S, *(seconds for seconds in left if seconds > 0)])
+    left = [(wait.left(now), wait.holds) for wait in memory(context).waits.values()]
+    return min([events.TICK_S, *(max(seconds, 0.0) for seconds, holds in left if holds or seconds > 0)])
 
 
 async def run(context: Any) -> None:
