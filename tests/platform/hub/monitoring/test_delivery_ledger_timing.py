@@ -249,7 +249,7 @@ HELD_FROM = 900_000
 HELD = (
     "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
     " fact_digest, seq, as_of, written_at, source) SELECT %(from)s + g, 'dfx-org', 70, 'dfx-org', 'dfx-org/held-' || g,"
-    " false, false, false, 'main', sha256('r'), g, now(), now(), 'delivery' FROM generate_series(0, %(n)s - 1) g"
+    " false, false, false, 'main', sha256('r'), g + 1, now(), now(), 'delivery' FROM generate_series(0, %(n)s - 1) g"
 )
 
 
@@ -553,7 +553,8 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
     assert _scans(connection, *first.asked) == []  # a page of refusals first seen opens its gaps and reads none
     repos = _scans(connection, *first.asked, "gh_repo")  # the repositories the mirror holds, as few as GitHub has
     assert repos, first.asked
-    assert {found for kind, found, _ in repos if "Index" in kind} <= {"gh_repo_pkey"}, repos
+    # either index that starts with GitHub's ID finds the one repository; the planner may read the small table whole
+    assert {found for kind, found, _ in repos if "Index" in kind} <= {"gh_repo_pkey", "gh_repo_newest"}, repos
 
 
 def test_every_gap_statement_reads_only_the_hook_s_own_rows(watch: Watch, owner: psycopg.Connection[Any]) -> None:
