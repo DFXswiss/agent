@@ -6,7 +6,8 @@ goes through its pull requests in pages of `PAGE` by an index, each page read an
 (`mergereleases.store`), and sends the frame `pulls` after these commits: to the organizations of which an answer
 changed, and to the one a saved setting named in any case. So a page that reads again on the frame finds the new level.
 It also names the pull requests to the job of the stored decisions, which keep the release they were taken with
-(`agent_hub.evaluation.decide.again`): those whose answer changed, and every one of a release (`_RELEASED`).
+(`agent_hub.evaluation.decide.again`): those whose answer changed, and every one of a release (`_RELEASED`). Where the
+safety net stored a changed answer first, it names them itself (`agent_hub.coordinator.nextstore`).
 
 An ask that failed is kept at the end of the queue, and the pass ends; the next one begins with the next event or after
 `INTERVAL_SECONDS`. Without an ask a pass runs no statement.

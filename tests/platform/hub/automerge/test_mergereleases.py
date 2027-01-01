@@ -375,14 +375,16 @@ def test_a_changed_release_orders_the_next_stored_decision_at_once(
     nothing. Red before: the save only woke the job, which decides between two batches what was named alone."""
     waiting_for_review_2(checkpoints)
     told(checkpoints)
-    named: list[tuple[UUID, int]] = []
-    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append((repo_id, number)))
+    stored(checkpoints)
+    named: set[tuple[UUID, int]] = set()  # the safety net may name it as well (`decide.again` keeps one of each)
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.add((repo_id, number)))
     pull = (UUID(str(pull_of(checkpoints)[0])), NUMBER)
-    for wanted, count in (("inherit", 0), ("review1", 1), ("review1", 1), ("inherit", 2)):
+    for wanted, changes in (("inherit", False), ("review1", True), ("review1", False), ("inherit", True)):
         assert save(checkpoints, path_of(checkpoints, level), wanted)[0] == 200
         stored(checkpoints)
         told(checkpoints)
-        assert named == [pull] * count
+        assert named == ({pull} if changes else set())
+        named.clear()
     assert [job.wakeable for job in jobs.JOBS if job.name == decide.JOB] == [True]
 
 

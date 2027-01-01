@@ -328,10 +328,10 @@ def test_the_pages_an_event_asks_for_are_measured(
     durations: list[float] = []
     page = mergestore._page
 
-    def timed(*args: Any) -> Any:
+    def timed(*args: Any, **kwargs: Any) -> Any:
         started = time.perf_counter()
         try:
-            return page(*args)
+            return page(*args, **kwargs)
         finally:
             durations.append(time.perf_counter() - started)
 

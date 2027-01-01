@@ -2,7 +2,7 @@
 `agent_hub.automerge.mergestore`): every event that may change by which level Review 2 follows the merge of a pull
 request has the answer stored at once, outside the request and in bounded pages, and tells the browsers only then.
 
-Only the test of the safety net runs the job `coordinator.next_steps`. Each other one lets the event happen through the
+Only the tests of the safety net run the job `coordinator.next_steps`. Each other one lets the event happen through the
 hub's own entry point and runs one pass of the job the event wakes. `Page` reads the pull request as a browser does when
 the frame `pulls` reaches it: so a frame before the new level is stored shows as an old level in `Page.told`.
 
@@ -26,9 +26,11 @@ from agent_doubles.github.repos import Pull, Repo
 from agent_hub.automerge import asked, heads, jobs, mergereleases, mergestore, selfmerge
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.ids import uuid7
+from agent_hub.evaluation import decide
 from agent_hub.pulls import core_repos, frames, handoff, sync
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.queue import DirtyQueue
+from agent_hub.pulls.shown import Contended
 from agent_hub.webhooks import relay
 from agent_hub.webhooks import store as webhook_store
 from tests.platform.hub.automerge.support import NUMBER, creation, merge_rule
@@ -380,6 +382,80 @@ def test_what_only_the_safety_net_finds_is_logged_as_a_defect_of_the_event_path(
     merge_rule(checkpoints.outbox.desk, OTHER, "both")
     nextstore.run_job(page.context)
     assert (page.shown(), found in caplog.text) == ((None, True), True)
+
+
+@pytest.mark.parametrize("net_first", [True, False])
+@pytest.mark.parametrize("changed", ["rule", "owner"])
+def test_a_changed_level_orders_the_next_stored_decision_whichever_job_stores_it_first(
+    checkpoints: Checkpoints,
+    owner_role: psycopg.Connection[Any],
+    page: Page,
+    monkeypatch: pytest.MonkeyPatch,
+    changed: str,
+    *,
+    net_first: bool,
+) -> None:
+    """KONZEPT E-105: after a change of the organization's merge rule or of a merge owner the pull request is named to
+    the job of the stored decisions once, by the job that stored the new level and after its commit. Red before where
+    the safety net came first: it named nothing, and the event's own pass found no change any more, so the stored
+    decision waited for the 60-second batch."""
+    before: Shown = (None, True)
+    after: Shown = ("org", True)
+    if changed == "rule":
+        waiting_for_review_2(checkpoints)
+        page.settle()
+    else:
+        owners_own(checkpoints, owner_role, page)
+        before, after = after, before
+    nextstore.run_job(page.context)
+    named: list[tuple[tuple[UUID, int], Shown]] = []
+    # the page reads on a connection of its own, so it sees only what was committed before the pull request was named
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: named.append(((repo_id, number), page.shown())))
+    if changed == "rule":
+        assert put_rule(checkpoints, repo=OTHER)[0] == 200
+    else:
+        assert put_owner(checkpoints, checkpoints.scene.admin.id, False)[0] == 200
+    assert (page.shown(), named) == (before, [])
+    expected = [((UUID(str(pull_of(checkpoints)[0])), NUMBER), after)]
+    for net in (net_first, not net_first):
+        if net:
+            nextstore.run_job(page.context)
+        else:
+            page.run()
+        assert named == expected
+
+
+def test_the_safety_net_names_what_it_stored_after_its_commit_alone(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A page of `coordinator.next_steps` names a changed level after its commit; of a page taken again one by one only
+    what could be worked out, and nothing where another hub holds the organization and the page rolls back."""
+    fine, failing, org, repo = uuid4(), uuid4(), uuid4(), uuid4()
+    held = [False]
+    seen: list[object] = []
+
+    def keep(_connection: Any, pulls: Sequence[UUID], _now: Any, *, records: bool) -> nextstore.Kept:
+        del records
+        if failing in pulls:
+            raise ValueError("cannot work it out")
+        return {fine: org}, set(pulls), [(repo, NUMBER)]
+
+    def written(_context: Any, _orgs: Any, work: Any) -> Any:
+        found = work(None)
+        if held[0]:
+            raise Contended
+        seen.append("commit")
+        return found
+
+    monkeypatch.setattr(nextstore, "keep", keep)
+    monkeypatch.setattr(nextstore, "_written", written)
+    monkeypatch.setattr(decide, "again", lambda repo_id, number: seen.append((repo_id, number)))
+    features = SimpleNamespace(enabled=lambda _name: False)
+    context = SimpleNamespace(config=SimpleNamespace(features=features), clock=lambda: None)
+    assert nextstore._page(context, {fine: org, failing: org}) == ({fine: org}, {fine})
+    assert seen == ["commit", (repo, NUMBER)]
+    held[0] = True
+    seen.clear()
+    assert nextstore._page(context, {fine: org}) == ({}, set())
+    assert seen == []
 
 
 def test_an_ask_that_failed_is_kept_and_told_later(
