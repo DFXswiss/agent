@@ -1,5 +1,6 @@
 """CI checks and test runs go before the measuring VMs (`agent_hub.measuring.precedence`, ADR-2852): the devices each
-kind of wait holds, that a waiting check is placed first, and that the guaranteed share of a run is placed all the same.
+kind of wait holds, that a waiting check is placed first, that the guaranteed share of a run is placed all the same, and
+that an urgent renewal goes before the test runs on one device.
 
 The scene of `test_place`: `S` (`scene.short`) runs the main session of the organization's task, `R` (`scene.room`) runs
 nothing. Both serve its workgroup, host measuring VMs and announced every placement of the hub."""
@@ -7,7 +8,7 @@ nothing. Both serve its workgroup, host measuring VMs and announced every placem
 from __future__ import annotations
 
 from collections.abc import Iterable
-from datetime import timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -17,7 +18,8 @@ from agent_hub import vm_size
 from agent_hub.billing import credit
 from agent_hub.ciplace import store as ciplace
 from agent_hub.device.features import RUN_PLACED, WORK_PLACED
-from agent_hub.measuring import place, plan, precedence, repositories, rules
+from agent_hub.measuring import place, plan, precedence, repositories, rules, settings, store
+from agent_hub.pulls import owner
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.ciplace import test_routes as checks
 from tests.platform.hub.device.support import Fleet
@@ -62,7 +64,7 @@ def held(scene: Moves) -> set[str]:
     """The devices that get no measuring VM beyond the guaranteed share now."""
     names = {scene.short.id: "S", scene.room.id: "R"}
     with scene.desk.hub.pool.connection() as connection:
-        return {names[device] for device in precedence.held(connection, place.FEATURE, scene.now())}
+        return {names[device] for device in precedence.held(connection, place.FEATURE, scene.now()).devices}
 
 
 def session(scene: Moves) -> tuple[str, str]:
@@ -439,3 +441,184 @@ def test_an_organization_without_credit_holds_nothing(scene: Moves, monkeypatch:
     monkeypatch.setattr(credit, "exhausted_orgs", exhausted)
     assert held(scene) == set()
     assert asked == [{scene.desk.org}]
+
+
+SECOND = "invented-org/second"
+
+
+def renews(
+    scene: Moves, hours: dict[str, int], *, name: str = CORE, cores: int = 2, night: date | None = None
+) -> UUID:
+    """A run the hub started, for a `night` or to renew rows: one VM per row of develop, which is too old in so many
+    hours."""
+    run = run_of(scene, *(vm(cores, ("test-results", entry)) for entry in hours), name=name)
+    now = scene.now()
+    scene.desk.execute("UPDATE hub.measuring_run SET started_by = NULL, night = %s WHERE id = %s", night, run)
+    scene.desk.execute(
+        "INSERT INTO hub.core_list (org_id, repo_id, branch, list, path, seen_sha, seen_at, blob_sha, written_at)"
+        " SELECT org_id, repo_id, 'develop', 'test-results', 'docs/test-results.csv', head, %s, head, %s"
+        " FROM hub.measuring_run WHERE id = %s",
+        now,
+        now,
+        run,
+    )
+    for entry, left in hours.items():
+        scene.desk.execute(
+            "INSERT INTO hub.core_list_row (org_id, repo_id, branch, list, entry, state, at, result)"
+            " SELECT org_id, repo_id, 'develop', 'test-results', %s, 'run', %s, 'pass'"
+            " FROM hub.measuring_run WHERE id = %s",
+            entry,
+            now + timedelta(hours=left) - owner.MAX_AGE,
+            run,
+        )
+    return run
+
+
+def measured(scene: Moves) -> dict[str, str]:
+    """The rows whose VMs are placed, each with its device."""
+    found = scene.desk.rows(
+        "SELECT r.entry, j.device_id::text FROM hub.measuring_job j JOIN hub.measuring_row r ON r.job_id = j.id"
+        " WHERE j.state = 'placed'"
+    )
+    return {entry: device for entry, device in found}
+
+
+def test_an_urgent_renewal_is_placed_next_beside_many_waiting_test_runs(scene: Moves) -> None:
+    """Another run has used the guaranteed share, which is one VM here."""
+    in_all(scene, 2)
+    run_of(scene, *vms(6, 2))
+    for _ in range(30):
+        started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
+    assert (held(scene), placed(scene), placed(scene)) == (BOTH, 1, 0)
+    renews(scene, {"soon": 5}, name=SECOND)
+    assert placed(scene) == 1
+    assert "soon" in measured(scene)
+
+
+def test_urgent_rows_are_placed_in_the_order_they_expire(scene: Moves) -> None:
+    """Over two repositories, and without the pause after a VM on a device a test run waits for."""
+    device = one_host(scene)
+    in_all(scene, 1)
+    started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
+    renews(scene, {"last": 9, "first": 3})
+    renews(scene, {"second": 6}, name=SECOND)
+    for entry in ("first", "second", "last"):
+        assert placed(scene) == 1
+        assert measured(scene) == {entry: device.id}
+        finish(scene, device)
+
+
+def test_an_urgent_renewal_takes_no_second_device_from_the_test_runs(scene: Moves) -> None:
+    """A VM of 4 cores is all a device gives here. Without a test run that waits the next one has the other device."""
+    in_all(scene, 2)
+    ticket = started(scene, "run")
+    renews(scene, {"first": 3, "second": 4, "third": 5}, cores=4)
+    assert (placed(scene), placed(scene)) == (1, 0)
+    assert measured(scene).keys() == {"first"}
+    scene.desk.execute("UPDATE hub.work_start SET closed_at = %s WHERE ticket = %s", scene.now(), ticket)
+    assert placed(scene) == 1
+    assert len(set(measured(scene).values())) == 2
+
+
+def test_the_vms_of_an_urgent_renewal_share_their_device(scene: Moves) -> None:
+    in_all(scene, 2)
+    started(scene, "run")
+    renews(scene, {"first": 3, "second": 4})
+    assert placed(scene) == 2
+    found = measured(scene)
+    assert found["first"] == found["second"]
+
+
+@pytest.mark.parametrize(
+    ("hours", "night"), [(3, date(2027, 1, 14)), (settings.RENEW_HOURS + 1, None)], ids=["the night", "not soon"]
+)
+def test_no_other_run_of_the_hub_goes_before_a_test_run(scene: Moves, hours: int, night: date | None) -> None:
+    """It has the guaranteed share, one VM here, and comes after every urgent one."""
+    in_all(scene, 2)
+    started(scene, "run")
+    renews(scene, {"one": hours, "other": hours}, night=night)
+    assert (placed(scene), placed(scene)) == (1, 0)
+    renews(scene, {"soon": 20}, name=SECOND)
+    assert placed(scene) == 1
+    assert "soon" in measured(scene)
+
+
+def test_an_urgent_renewal_comes_before_the_night_where_nothing_waits(scene: Moves) -> None:
+    in_all(scene, 1)
+    renews(scene, {"of the night": 1}, night=date(2027, 1, 14))
+    renews(scene, {"soon": 20}, name=SECOND)
+    assert placed(scene) == 1
+    assert measured(scene).keys() == {"soon"}
+
+
+def test_an_urgent_renewal_keeps_to_the_limits_of_a_device_and_ends_nothing(scene: Moves) -> None:
+    """Beside a VM of 2 cores 62.5 % of the memory stay free, and one measuring VM is all the setting allows at last."""
+    started(scene, "run")
+    renews(scene, {"soon": 3})
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 63")
+    assert placed(scene) == 0
+    scene.desk.execute("UPDATE hub.measuring_setting SET free_percent = 62")
+    assert placed(scene) == 1
+    in_all(scene, 1)
+    renews(scene, {"sooner": 1}, name=SECOND)
+    assert placed(scene) == 0
+    assert measured(scene).keys() == {"soon"}
+
+
+def test_a_ci_check_goes_before_an_urgent_renewal(scene: Moves) -> None:
+    """Also on a device a test run waits for as well."""
+    one_host(scene)
+    in_all(scene, 2)
+    run_of(scene, *vms(1, 2))
+    assert placed(scene) == 1  # the guaranteed share
+    requested(scene)
+    started(scene, "run")
+    renews(scene, {"soon": 3}, name=SECOND)
+    assert placed(scene) == 0
+    scene.desk.execute("UPDATE hub.ci_placement SET cancel = 'closed'")
+    assert placed(scene) == 1
+
+
+def test_the_results_of_an_urgent_renewal_are_entered_before_test_runs(scene: Moves) -> None:
+    device = one_host(scene)
+    in_all(scene, 1)
+    started(scene, "run", expires_at=scene.now() + ALL_THE_TIME)
+    renews(scene, {"soon": 3})
+    assert placed(scene) == 1
+    [job] = listed(scene, device)
+    assert start(scene, device, job) is not None
+    assert end(scene, device, job, rows=[line(("test-results", "soon"))])
+    assert placed(scene) == 1  # without the pause
+    [job] = listed(scene, device)
+    assert start(scene, device, job)["kind"] == rules.ENTER
+
+
+def test_the_waits_of_checks_and_of_test_runs_are_told_apart(scene: Moves) -> None:
+    started(scene, "run")
+    running(scene)
+    started(scene, "work")
+    with scene.desk.hub.pool.connection() as connection:
+        found = precedence.held(connection, place.FEATURE, scene.now())
+        assert (len(found.devices), found.runs) == (2, found.devices)
+        started(scene, "ci")
+        found = precedence.held(connection, place.FEATURE, scene.now())
+    assert (found.checks, found.runs) == ({scene.short.id}, {scene.room.id})
+
+
+@pytest.mark.parametrize(
+    ("urgent", "hosts", "devices"),
+    [
+        (True, "", {"a", "b"}),
+        (True, "a", {"a"}),
+        (True, "c", set()),  # a CI check waits for it
+        (True, "d", set()),  # nothing waits for it
+        (True, "ab", set()),
+        (False, "", set()),
+    ],
+)
+def test_a_renewal_has_one_device_before_the_test_runs(urgent: bool, hosts: str, devices: set[str]) -> None:
+    run, due_at = UUID(new_id()), datetime(2027, 1, 14, tzinfo=UTC) if urgent else None
+    job = store.Job(UUID(new_id()), run, UUID(new_id()), rules.TEST, 2, (), None, due_at)
+    hosted = {"b": place.Hosted(runs=(UUID(new_id()), None))} | {name: place.Hosted(runs=(run,)) for name in hosts}
+    awaited = precedence.Held(frozenset("abc"), frozenset("c"))
+    assert place._preferred(job, hosted, awaited) == devices

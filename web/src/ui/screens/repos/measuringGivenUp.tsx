@@ -1,7 +1,7 @@
 // The rows of develop that need a person (ADR-2852, "The renewal between the nights"), as both of their places show
 // them: the card of `MeasuringScreen.tsx` the first ones, `AllGivenUpScreen.tsx` every one. They are about to be too old
 // or are already, and either their new result waits in a pull request for its merge, or every try to renew them failed,
-// or the hub does not hold the lists a run begins with.
+// or the hub does not hold the lists a run begins with, or no device takes the test VM of their run.
 // The hub counts the rows and the tries and names the pull request and the reason; the page only says it in a sentence.
 import '../../../core/i18n/lazy/measuring';
 import { formatNumber } from '../../../core/i18n';
@@ -30,6 +30,7 @@ const KNOWN: ReadonlySet<string> = new Set([
   'stopped',
   'lists_not_read',
   'lists_refused',
+  'not_placed',
 ]);
 
 /** The key of the sentence of a reason. */

@@ -1646,13 +1646,15 @@ The hub leads it from start to end; no session and no model takes part.
 Its setting bounds the VMs that run at the same time, by day and by night: 2 with 4 cores on one device and 8 with 24 cores in all, until an org admin sets other values.
 The cores in all are at least 16, those of the largest VM a run may need.
 While a check of a pull request or a `test.run` waits for a device, no measuring VM is placed there.
-Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
+Half of the VMs in all, 4 of 8, are an exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
 Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
 A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
 A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
 Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+The VMs of a run for rows that are soon too old go before every other measuring VM and, on one device per repository at a time, before a `test.run` that waits, but never before a check of a pull request.
+They still need room beside the free share; when no device took one for an hour, `given_up` names its rows with `not_placed`, and the hub goes on trying.
 One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
