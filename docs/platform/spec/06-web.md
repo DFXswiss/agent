@@ -388,6 +388,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/measuring/nights/all`
   - Screen: every night without a measuring run of a measured repository, the newest or the oldest first, with search and the filters repository and reason (§5.5b, ADR-2852)
   - Right: org:member
+- Route: `/o/:org/repos/measuring/given/all`
+  - Screen: every row of develop that needs a person before it is too old, the first that is too old first, with search and the filters repository and kind (§5.5b, ADR-2852)
+  - Right: org:member
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
@@ -4036,6 +4039,12 @@ Beside the repositories, on the phone below them, stand the three newest nights 
 "Show all nights without a run" leads to their list page `/o/:org/repos/measuring/nights/all`, with the search and the filters repository and reason over the nights read so far.
 Its orders are the newest first and the oldest first, both the hub's over every night, and each brings its own further pages (`nights_sort`, 03-api.md §4.22); a hub from before the second one offers none to choose.
 The page states no number of the nights, because the hub names none ([E-101](../KONZEPT.md#e-101)).
+Below them stand the values of develop that wait for a person (`given_up`), only while there are some: the three that are too old first, each with its list and its repository.
+One whose new value waits for its merge has the link to the pull request and the deadline of the merge, also once that has passed; one the hub starts no further run for has the time from which it is too old, the number of tries and why the last one failed, or that no run can start because the hub refused a list of the repository or could not read them.
+The card and the list page read these rows again on the live frame `pulls` with `measuring` and after the live channel reconnected.
+The times are relative, and a click or tap shows the exact one.
+"Show all {n}" with the total of the hub leads to their list page `/o/:org/repos/measuring/given/all`, with the search, the filters repository and kind and the orders too old first and repository, all over the rows read so far; the next ten come while scrolling.
+A run of the hub between the nights says that it renews values soon too old, and the line of the setting names how many hours before that the hub measures a value again.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
@@ -5115,6 +5124,7 @@ all still shown, in these places:
   Failed starts are no reason of the state and set no "needs attention" (08-monitoring.md §1.2, contracts/changes/FLEET-STATE-STARTS.md); the code `start_failures` of an older hub reads "Another reason".
   The hub's `start_failures` is a detail of the scheduling, apart from the state: while the hub counted any in its window, the i symbol "Starts that did not come up" / "Nicht zustande gekommene Starts" beside the row's active work, and on the page of one device a value of that name beside the active work, say their count, the window and what they mean for new work.
   While the hub counts operations that wait for their start (`operations_waiting`, 03-api.md §4.5), the page of one device and the device card of the organization show the badge "Operations waiting" / "Operationen warten" with their number and the age of the oldest; it is no reason of the state either.
+  The badge comes, changes and goes with the live frame `device_waiting` (03-api.md §5); after a reconnect both pages read their list again.
   For example "4 starts did not come up in the last 30 minutes – new sessions go to another device while one can take them" ("4 Starts kamen in den letzten 30 Minuten nicht zustande – neue Sessions gehen an ein anderes Gerät, solange eines sie übernehmen kann").
   Below the threshold "… – it keeps getting new sessions below 3" ("… – unter 3 bekommt es weiter neue Sessions"), and on the device's page without any "None in the last 30 minutes".
   The words are neutral, never "its VMs fail to start": the hub also counts starts without a model access because of the device (`agent_hub.scheduler.health`).

@@ -29,7 +29,8 @@
     "(repo_id) WHERE (ended_at IS NULL)",
     "(repo_id, night) WHERE (night IS NOT NULL)",
     "(org_id, created_at DESC, id DESC)",
-    "(repo_id, number) WHERE (number IS NOT NULL)"
+    "(repo_id, number) WHERE (number IS NOT NULL)",
+    "(org_id, repo_id, created_at) WHERE ((night IS NULL) AND (started_by IS NULL))"
   ],
   "closed": [
     ["state", ["listing", "measuring", "entering", "publishing", "done", "failed", "stopped"]],

@@ -57,6 +57,8 @@ export const LIST_IDS = [
   'repos.measuring',
   // every night in which a measured repository got no measuring run, ten a page of the hub (ADR-2852)
   'repos.measuring.nights',
+  // every row of develop that needs a person before it is too old, ten a page of the hub (ADR-2852)
+  'repos.measuring.given',
   // the test runs, endpoints and ignored entries behind the figures of the page of a GitHub owner, 100 a page of the hub
   'github-owner.entries',
   // every maintained repository of a GitHub owner with how much it ignores (ADR-3234)

@@ -47,7 +47,7 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
-3. the excluded columns (secrets): never written;
+3. the excluded columns (secrets, and what the hub derives from other kept rows): never written;
 4. the watched columns: an update writes a row only when one of them changed (empty: every column);
 5. the digested columns: written as `<column>_sha256`, the hex SHA-256 of the UTF-8 text, instead of the value;
 6. optional (migration `20261212095639_row_history_bumps`, task 01a2699c): the bump columns, a time the writer sets
@@ -907,8 +907,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "measuring_row": (Kept(ORG, ("run_id", "list", "entry")),),
         # 20261227073000_measuring_sources: a link opens a private repository for some minutes, so it is never kept
         "measuring_source": (Kept(ORG, ("job_id", "placement"), excluded=("links",)),),
-        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change
-        "measuring_setting": (Kept(ORG, ("org_id",)),),
+        # 20261226190000_measuring_placements: the setting is overwritten by an admin's next change; the rows the hub
+        # stores beside it for the pages (20261231184500_measuring_renewal) follow from tables with a history of their
+        # own, and each change would copy the whole list
+        "measuring_setting": (Kept(ORG, ("org_id",), excluded=("given_up", "given_up_at")),),
         # 20261230102058_measuring_nights: a night is opened, gets what its passes found and is closed
         "measuring_night": (Kept(ORG, ("id",)),),
         # the notes of tasks about a pull request (ADR-2925, 20261226153000_pull_note): only their delivery to the
