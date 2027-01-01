@@ -30,6 +30,7 @@ from tests.platform.hub.contexts.test_core_writer_read import (
     OTHER_APP,
     core,
     covered,
+    mirrored,
     path,
     pulled,
     reach,
@@ -48,7 +49,16 @@ COVERED_PULLS, COVERED_OPEN = 10_000, 500
 WRITES, APPS, REPOS = 50_000, 20, 500
 """The writes of branches the hub keeps, the further Apps of the workgroup, and what the installation reaches."""
 OUTSIDE = "someone-else/tool"
-SEEDED = ("hub.core_pull", "hub.core_pull_facts", "hub.covered_pull", "hub.core_head_write", "hub.installation_reach")
+SEEDED = (
+    "hub.core_pull",
+    "hub.core_pull_facts",
+    "hub.covered_pull",
+    "hub.core_head_write",
+    "hub.core_branch_place",
+    "hub.gh_repo",
+    "hub.gh_pull",
+    "hub.installation_reach",
+)
 _PULLS = """
 INSERT INTO hub.{table} SELECT (jsonb_populate_record(p, jsonb_build_object('id', gen_random_uuid(), 'number', 100 + i,
   'head', 'branch-' || i, 'author', 'person-' || i %% 40, 'state', CASE WHEN i <= %s THEN 'open' ELSE 'closed' END,
@@ -66,6 +76,17 @@ FROM hub.core_head_write w, generate_series(1, %s) i WHERE w.repo_id = %s
 """
 
 
+_PLACES = """
+INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at)
+SELECT r.id, CASE WHEN i = 0 THEN 'feature' ELSE 'branch-' || i END, r.org_id, i = 0, now()
+FROM hub.core_repo r, generate_series(0, %s) i WHERE r.id = %s
+"""
+_MIRROR = """
+INSERT INTO hub.gh_pull SELECT (jsonb_populate_record(p, jsonb_build_object('id', 10000 + i, 'number', 100 + i,
+  'head_ref', 'branch-' || i))).* FROM hub.gh_pull p, generate_series(1, %s) i WHERE p.repository_id = 70
+"""
+
+
 def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
     """A volume above production's in every table the statement reads (`SEEDED`)."""
     for table, open_, every, found in (
@@ -75,6 +96,9 @@ def _filled(ops: Ops, repo_id: str, outside: str) -> None:  # noqa: F811
         ops.desk.execute(_PULLS.format(table=table), open_, open_, every, found)
     ops.desk.execute(_FACTS, PULLS, repo_id)
     ops.desk.execute(_WRITES, WRITES, repo_id)
+    ops.desk.execute(_PLACES, WRITES, repo_id)
+    mirrored(ops, 70)
+    ops.desk.execute(_MIRROR, COVERED_PULLS)
     for index in range(APPS):
         record(ops, app=OTHER_APP + index, slug=f"other-app-{index}")
     reach(ops, *(f"someone-else/repo-{index}" for index in range(REPOS)), OUTSIDE, REPO.lower())
@@ -117,6 +141,7 @@ def test_the_account_that_writes_and_each_statement_stay_below_100_ms(
         path(session, act="pull", branch="feature"),
         path(session, act="change", number=7),
         path(session, OUTSIDE, branch="feature", login="another"),
+        path(session, OUTSIDE, act="pull", branch="branch-1", login="person-1", here=1),
         path(session, OUTSIDE, act="change", number=7),
     ]
 

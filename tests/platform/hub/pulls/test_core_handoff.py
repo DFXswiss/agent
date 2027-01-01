@@ -2379,3 +2379,35 @@ def test_enqueue_puts_the_reads_into_the_queue(monkeypatch: pytest.MonkeyPatch) 
         (Key.pull(repo, 1), frozenset({"check"})),
         (Key.repo(repo), frozenset({"issues"})),
     ]
+
+
+def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
+    """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
+    made the pushes in, whatever order they are delivered in."""
+    listed(writer)
+    gone = "0" * 40
+
+    def moved(name: str, after: str, seconds: int, pushed: int | None = None) -> None:
+        payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
+        if pushed is not None:
+            payload = {**payload, "repository": {**payload["repository"], "pushed_at": pushed}}
+        hand(writer, "push", payload, at=seconds)
+
+    def places() -> dict[str, tuple[bool, int]]:
+        rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
+        return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
+
+    moved("work", NEW_HEAD, 1, 5000)
+    moved("develop", DEVELOP_NEXT, 2)
+    assert places() == {"work": (True, 1), "develop": (True, 2)}
+    moved("work", gone, 3, 5100)
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
+    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 5)  # no time of GitHub: the order of the deliveries
+    assert places()["work"] == (True, 5)
+    moved("work", gone, 6, 5200)
+    assert places()["work"] == (False, 6)
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
+    assert set(places()) == {"work", "develop"}

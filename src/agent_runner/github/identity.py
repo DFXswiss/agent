@@ -255,8 +255,6 @@ class Writer:
 
     identity: str
     login: str
-    installed: bool = True
-    """The hub knows that the App's installation reaches the repository; else `writes` looks first."""
 
 
 class WriterNeeded(Exception):
@@ -686,15 +684,6 @@ async def app_writes(context: Any, found: app.App, repo: str) -> bool:
     return app.may_write(granted)
 
 
-async def app_operates(context: Any, found: app.App, operation: Any, repo: str) -> bool:
-    """The App's installation that reaches `repo` itself (`AppTokens.reached`) grants what the operation writes there
-    (`app.may_operate`); `app.NotInstalled` when none reaches it, also one on selected repositories of the owner."""
-    settings = settings_for(context)
-    async with ops.jwt_client(context, found) as signer:
-        _number, granted = await app.tokens_for(settings).reached(signer, found, repo, settings.wall())
-    return app.may_operate(granted, app.scope_of(operation))
-
-
 async def signs_for(context: Any, operation: Any, item: Keyed, account: object) -> bool:
     """The keyed record lends its key to commits of GitHub account `account`: it names that account and its token is
     that account's at GitHub (`check_account`), as `commit.account_signer` requires (FIX-02)."""
@@ -832,34 +821,6 @@ async def _record(request: PrecheckRequest, cause: str, writer: Writer) -> Resol
             raise CheckFailed("github_not_connected", message=late) from None
         raise _no_writer(cause) from None
     return Resolved(record.id, record.owner, record.owner_kind, False, source, user, record.version)
-
-
-async def writes(request: PrecheckRequest, writer: Writer, repo: str) -> bool:
-    """Whether the App of the record the hub named may write `repo`, asked with that App alone (`app_operates`) where
-    the hub keeps no answer of GitHub about its installation (`Writer.installed`). A record this device may not use, or
-    never opens, does not. A failure of the moment is no answer: the operation is held, or `upstream_error` without the
-    hub."""
-    context, operation = request.context, request.operation
-    try:
-        found = await _hub_answered(_record(request, "", writer))
-        data = found.data()
-        await check_account(context, operation, data, found.version)
-        async with ops.identity_body(context, operation, data) as body:
-            installed = app.app_of(body)
-            return installed is not None and await app_operates(context, installed, operation, repo)
-    except AccountUnread:
-        quota.unavailable()
-        raise
-    except CheckFailed as failed:
-        if failed.code == "upstream_error" or failed.message == KEY_LATE.format(identity=writer.identity):
-            raise
-    except GitHubError as error:
-        if error.retryable:
-            quota.unavailable()
-            raise CheckFailed("upstream_error", message=ACCOUNT_FAILED) from None
-    except (ops.NotConnected, app.NotInstalled):
-        pass
-    return False
 
 
 def _no_writer(cause: str) -> CheckFailed:

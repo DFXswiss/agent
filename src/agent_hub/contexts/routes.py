@@ -1238,13 +1238,12 @@ async def get_core_writer(
     chosen: str | None = None,
     login: str | None = None,
     opened: str | None = None,
-    passed: str | None = None,
 ) -> dict[str, Any]:
     """The company account that writes a repository in place of the acting account of the device's session
     `session`, which may only read it (`pulls.device_writer`, HOT-33 addendum of 2026-12-31): a malformed owner or name
     names nothing (`404 not_found`), as for the device's pull route. `act` is `branch`, `pull` or `change`; `pull` needs
     `branch` and `change` needs `number`. `fork`, `here` and `chosen` are absent or `1`, `login` is a GitHub login,
-    `opened` and `passed` are the ID of a record. Anything else is `400 request_invalid` with its pointer."""
+    `opened` is the ID of a record. Anything else is `400 request_invalid` with its pointer."""
     if not (pull_routes.OWNER_RE.fullmatch(owner) and pull_routes.NAME_RE.fullmatch(name)):
         raise HubError("not_found")
     named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
@@ -1262,7 +1261,6 @@ async def get_core_writer(
         "/chosen": chosen in (None, "1"),
         "/login": login is None or device_writer.LOGIN_RE.fullmatch(login) is not None,
         "/opened": opened is None or UUID7_RE.fullmatch(opened) is not None,
-        "/passed": passed is None or UUID7_RE.fullmatch(passed) is not None,
     }
     wrong = [pointer for pointer, valid in checks.items() if not valid]
     if wrong:
@@ -1277,7 +1275,6 @@ async def get_core_writer(
         chosen=chosen is not None,
         login=login,
         opened=None if opened is None else UUID(opened),
-        passed=None if passed is None else UUID(passed),
     )
     return await _device_read(
         context,

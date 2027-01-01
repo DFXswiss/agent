@@ -767,6 +767,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_branch_place": ("entity", "one per branch name of a core repository pushed or deleted, kept (HOT-33)"),
         "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),
         "core_branch_red_cause": (

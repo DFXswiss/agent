@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-core-writer.response.json",
   "title": "GET /v1/device/core-writer/{owner}/{name} response",
-  "description": "The company account that writes a repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: the acting account goes on as before, with the reason (session: another device's or an unknown session; fork: the branch is in a fork and stays there; chosen: a pull request of a chosen account from a branch of the repository; author: no account of the workgroup opened the pull request to change; no_writer: the workgroup has no company account left that could write the repository; unknown: nobody is known to have written the head of a new pull request in the repository, or a commit or push goes to the head of an open pull request of the acting account outside the core repositories, so the device looks for it there and asks again with here=1, or takes the way of the acting account).",
+  "description": "The company account that writes a repository in place of the acting account, which may only read it (docs/platform/decisions/HOT-33.md, addendum of 2026-12-31, agent_hub.pulls.device_writer). writer null: no account is named, with the reason. With fork (the branch is in a fork and stays there), chosen (the acting identity was chosen, and a pull request from a branch of the repository or a gap of the hub needs no other), author (no account of the workgroup opened the pull request to change) and no_writer (the workgroup has no company account that could write the repository) the acting account goes on as before. With session (another device's or an unknown session), unread (the hub does not know whether an App the workgroup may use reaches the repository) and unknown (the hub does not know whether the head of the pull request is in the repository or in a fork) nothing is decided: the device writes nothing and says so.",
   "oneOf": [
     {
       "type": "object",
       "properties": {
         "writer": {
           "type": "object",
-          "description": "identity: the record the device acts with; login: the account GitHub shows for it; installed: the hub knows that its App's installation reaches the repository. False: the hub keeps no such answer, so the device looks whether exactly this App may write the repository and asks again with passed when it may not",
+          "description": "identity: the record the device acts with; login: the account GitHub shows for it; installed: always true, the hub names only an App whose installation reaches the repository; kept for runners of before",
           "properties": {
             "identity": {
               "$ref": "../common.json#/$defs/uuid"
@@ -49,6 +49,7 @@
             "chosen",
             "author",
             "no_writer",
+            "unread",
             "unknown"
           ]
         }

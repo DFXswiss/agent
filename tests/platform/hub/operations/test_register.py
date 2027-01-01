@@ -488,6 +488,9 @@ CORE_PULL_TABLES = (
     # set), branch and SHAs only
     "core_head_write",
     "core_default_head",
+    # HOT-33, addendum of 2026-12-31 (migration `20270101060000_core_branch_place`): whether a branch is in a listed
+    # core repository after its last delivered push or deletion (`repo_id` references `hub.core_repo`, `org_id` set)
+    "core_branch_place",
     # ADR-695, addendum of 2026-12-30 (migration `20261230100000_core_default_ancestry`): whether GitHub names a commit
     # a push was built on contained in the default branch of a listed core repository (`repo_id` references
     # `hub.core_repo`, `org_id` set), with the number of the pull request whose walk asked, SHAs and times only

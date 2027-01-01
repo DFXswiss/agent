@@ -316,8 +316,8 @@ async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[s
 PULL_TYPE = "github.create_pull_request"
 _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
 PUSH_TYPE = "github.push"
-_PUSH_URL_RE = re.compile(r"https?://[^/]+/[A-Za-z0-9-]{1,39}/([A-Za-z0-9._-]{1,100})/tree/")
-"""The page of a pushed branch; the group is the repository's name without its owner (`branch_fork`)."""
+_PUSH_URL_RE = re.compile(r"https?://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/tree/")
+"""The page of a pushed branch; the group is the repository it was pushed to (`_pushed_for`)."""
 
 
 async def task_pulls(
@@ -422,20 +422,34 @@ async def commit_result(
     return made
 
 
+def _pushed_for(result: Mapping[str, Any]) -> str:
+    """The repository (`owner/name` in lower case) the branch of a `github.push` belongs to, from the signed result
+    alone: a push to a fork names it (`fork_of`), one to the repository itself was pushed there (`url`). `Unread` for a
+    fork's push of a runner of before `fork_of`: neither the fork's owner nor its name says what it is a fork of."""
+    if "fork" in result:
+        found = result.get("fork_of")
+    else:
+        match = _PUSH_URL_RE.match(str(result["url"]))
+        found = None if match is None else match.group(1)
+    if not isinstance(found, str):
+        raise Unread
+    return found.lower()
+
+
 async def branch_fork(
     context: Any, pool: Any, task_id: str, repo: str, branch: str, *, wg_id: str, storage_key: bytes
 ) -> bool | None:
     """The task's newest write of `branch` was made in a fork of `repo`: a fact for the hub, which decides where the
     branch goes on (`github.branch_home`). The newest counts on whichever device it ran: a session that came back to a
     device finds its older rows here (`records.branch_fork`), so the pushes on another device that ended later are read
-    first, newest first, each from its attested signed result (`_attested_results`). Those name the branch and where it
-    was pushed, not the repository: the one whose name, without its owner, is that of `repo` counts, as a fork keeps
-    it. None without any write; `Unread` when the hub does not name them or a later one could not be read before the
-    newest write of the branch was found."""
+    first, newest first, each from its attested signed result (`_attested_results`), which names the repository the
+    branch belongs to (`_pushed_for`): another repository's branch of that name decides nothing. None without any
+    write; `Unread` when the hub does not name them, or a later one could not be read or does not name its repository
+    before the newest write of the branch was found."""
     async with store_session(pool) as conn:
         found = await records.branch_fork(conn, task_id, repo, branch)
     since = "" if found is None else found[1]
-    types, name = (PUSH_TYPE,), repo.partition("/")[2].lower()
+    types = (PUSH_TYPE,)
     for item in reversed(await _elsewhere(context, pool, task_id, types)):
         if item.result_event_id < since:
             break
@@ -447,7 +461,6 @@ async def branch_fork(
         if not read:
             raise Unread
         result = read[0][1]
-        match = _PUSH_URL_RE.match(str(result["url"]))
-        if result["branch"] == branch and match is not None and match.group(1).lower() == name:
+        if result["branch"] == branch and _pushed_for(result) == repo.lower():
             return "fork" in result
     return None if found is None else found[0]

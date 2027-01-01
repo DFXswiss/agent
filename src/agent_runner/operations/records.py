@@ -399,7 +399,7 @@ RESULT_KEYS = {
     ),
     "github.push": (
         frozenset({"branch", "sha", "url"}),
-        frozenset({"fork", "commits", "before", "boundaries", "base"}),
+        frozenset({"fork", "fork_of", "commits", "before", "boundaries", "base"}),
     ),
     "review.verdict": (
         frozenset({"verdict_id", "repo", "number", "head_sha", "outcome", "profile"}),

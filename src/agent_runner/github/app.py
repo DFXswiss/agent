@@ -367,13 +367,6 @@ def may_write(granted: Mapping[str, Any]) -> bool:
     return granted.get("contents") in ("write", "admin")
 
 
-def may_operate(granted: Mapping[str, Any], scope: Scope) -> bool:
-    """The installation's permissions include `contents: write` and everything the operation of `scope` writes: a token
-    that lacks one of them would fail only at GitHub, after the operation was taken."""
-    wants = {name: level for name, level in wanted(scope.type, scope.extra).items() if level == "write"}
-    return may_write(granted) and not lacking(wants, narrowed(wants, granted))
-
-
 @dataclass(frozen=True)
 class Scope:
     """What the running operation needs of an App client: its type, its repository (`owner/name`), the permissions a
@@ -504,9 +497,9 @@ class AppTokens:
 
     async def installation(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
         """The installation of a repository and its granted permissions (module docstring)."""
-        cached = self._kept(app, repo, now)
-        if cached is not None:
-            return cached
+        cached = self.repos.get((app.app_id, repo.lower()))
+        if cached is not None and cached[2] > now:
+            return cached[0], cached[1]
         listed = app.installation_of(repo.split("/", 1)[0])
         if listed is not None:
             try:
@@ -516,16 +509,6 @@ class AppTokens:
                     raise
             # the installation the record names is gone: GitHub says whether another one took its place
         return await self.located(jwt, app, repo, now)
-
-    def _kept(self, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]] | None:
-        """What GitHub named for the repository itself (`located`), while it is kept."""
-        cached = self.repos.get((app.app_id, repo.lower()))
-        return None if cached is None or cached[2] <= now else (cached[0], cached[1])
-
-    async def reached(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
-        """The installation that reaches `repo` and its permissions, never the one the record names for the owner: an
-        installation on selected repositories may leave this one out, and then GitHub answers `NotInstalled`."""
-        return self._kept(app, repo, now) or await self.located(jwt, app, repo, now)
 
     async def located(self, jwt: GitHubClient, app: App, repo: str, now: float) -> tuple[int, dict[str, Any]]:
         """The installation GitHub itself names for `repo` and its permissions, both kept: the only source of

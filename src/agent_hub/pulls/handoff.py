@@ -56,6 +56,9 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   `changed_at` moves in every repository, since it alone tells a read under way that the base moved (`store.Seen`). A
   listed branch also keeps its chain of pushes (`LINEAR`): the head the newest delivered push left and since when each
   push was not forced and started where the one before it ended, which proves that the branch was not rewritten since.
+- `push` to any branch of a listed repository, its deletion included: whether the branch is there
+  (`hub.core_branch_place`, `PLACE`), the order GitHub's time of the push (`repository.pushed_at`) where both name
+  one, else the deliveries'; the account that writes the branch is chosen by it (`agent_hub.pulls.device_writer`).
 - `pull_request_review` (every action), and `issue_comment` `edited` or `deleted` while the review comments decide (the
   switch `records_decide` off): the open pull request's `changed_at` alone (`OUTDATED`), so the kept facts from before
   the delivery decide nothing any more and no Ready keeps them (ADR-3487); what it says is read by the queued read.
@@ -126,6 +129,7 @@ LOGIN_MAX = 100
 BRANCH_MAX = 255
 GITHUB_ID_MAX = 2**63 - 1
 NUMBER_MAX = 2**31 - 1
+SECONDS_MAX = 2**32 - 1
 FINAL_STATUSES = frozenset({"success", "failure", "error"})
 _HEX = frozenset("0123456789abcdef")
 
@@ -967,6 +971,23 @@ second hook's copy of the newest push changes nothing. It is a chain of its own 
 moves without a push."""
 
 
+PLACE = (
+    "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
+    " VALUES (%(repo)s, %(name)s, %(org)s, %(present)s, %(now)s, %(pushed)s) ON CONFLICT (repo_id, name) DO UPDATE"
+    " SET present = EXCLUDED.present, at = EXCLUDED.at, pushed_at = EXCLUDED.pushed_at"
+    " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
+)
+"""The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`): `at` is the hub's
+time, the clock of `hub.core_head_write.at` it is compared with. A push GitHub made before the kept one changes
+nothing, whenever it is delivered."""
+
+
+def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
+    """GitHub's time of the newest push of the repository: a push names it in seconds, every other event as text."""
+    seconds = _int(_obj(payload.get("repository")).get("pushed_at"), SECONDS_MAX)
+    return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
+
+
 def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> None:
     """The signs a delivery gives of the default branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of
     2026-12-30, `heads.doubted`), for every listed core repository it names, before anything else of the delivery and
@@ -1023,6 +1044,9 @@ def _push(hand: Hand) -> list[Read]:
     before = _sha(hand.payload.get("before"))
     reads: list[Read] = []
     locks.lock_heads(connection, repo.id)
+    place = {"repo": repo.id, "name": branch, "org": repo.org_id, "now": hand.now}
+    gone = hand.payload.get("deleted") is True
+    connection.execute(PLACE, {**place, "present": not gone, "pushed": _pushed_at(hand.payload)})
     listed = branch in repo.branches
     if listed:
         plain = hand.payload.get("forced") is False and after is not None

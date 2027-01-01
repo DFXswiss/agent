@@ -866,20 +866,29 @@ def ended(at: int) -> str:
 def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
     rig: Rig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`results.branch_fork`: the newest write of the branch counts, this device's or an attested push of another one
-    to a repository of the same name. A session that came back to this device (A, B, A) finds older rows here."""
+    """`results.branch_fork`: the newest write of the branch counts, this device's or an attested push of another one.
+    A session that came back to this device (A, B, A) finds older rows here."""
 
     async def body(env: Any) -> None:
         kit_ = await setup(env)
         sid = await kit_.session()
         repo = "Example-Org/Example-Repo"
-        forked = {"fork": "octo-user/example-repo"}
+        forked = {"fork": "octo-user/example-repo", "fork_of": repo}
         there, here = push_result("work", "octo-user/example-repo", **forked), push_result("work", repo)
         pushes = [
             there,
             push_result("back", "octo-user/example-repo", **forked),
             push_result("back", repo, commits=[], before=None, boundaries=None, base=None),
-            push_result("else", "octo-user/other", fork="octo-user/other"),
+            push_result("else", "octo-user/other", fork="octo-user/other", fork_of="example-org/other"),
+            # the same bare name of another owner, each newer than the branch of this repository
+            push_result("twin", repo),
+            push_result(
+                "twin", "octo-user/example-repo", fork="octo-user/example-repo", fork_of="other-org/example-repo"
+            ),
+            push_result("twin", "other-org/example-repo"),
+            push_result("mine", "octo-user/example-repo-1", fork="octo-user/example-repo-1", fork_of=repo.lower()),
+            push_result("older", repo),
+            push_result("older", "octo-user/example-repo", fork="octo-user/example-repo"),
         ]
         remote = [
             remote_result(kit_, seq, succeeded(made), event_id=ended(seq * 16)) for seq, made in enumerate(pushes, 1)
@@ -907,7 +916,11 @@ def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
 
         assert await found("work") is True
         assert await found("back") is False  # its newest push went to the repository
-        assert await found("else") is None  # a repository of another name
+        assert await found("else") is None  # another repository
+        assert await found("twin") is False  # neither push for the other owner's repository decides
+        assert await found("mine") is True  # the fork has a name of its own
+        with pytest.raises(results.Unread):  # a runner of before `fork_of`: a fork of which repository?
+            await found("older")
         assert await found("none") is None
 
         assert every is not None
@@ -915,7 +928,7 @@ def test_where_a_branch_was_written_last_is_read_on_whichever_device_it_was(
         assert await found("work") is True  # pushed here first, then on the other device
         every.append(await local(here, 100))
         assert await found("work") is False  # and here again, without an event of this device to open
-        unread = records.Attested(uuid7(), "github.push", ended(50))
+        unread = records.Attested(uuid7(), "github.push", ended(90))
         every.append(unread)
         assert await found("work") is False  # older than this device's: it changes nothing
         every[-1] = records.Attested(unread.operation_id, "github.push", ended(200))

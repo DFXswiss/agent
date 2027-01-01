@@ -83,7 +83,9 @@ The App was used only where a session named it as `github_identity`.
 11. **The fork is the last way.**
     Before `fork.route` and `fork.pull_route`, a device whose acting identity may only read the repository asks the hub which account writes it (point 16).
     With an account named, `github.create_branch`, `github.commit`, `github.push` and `github.create_pull_request` act with exactly that one, by the rules of ADR-078 (addendum of 2026-12-31).
-    Without one, points 2 to 8 hold as before.
+    Without one, because the workgroup has no App that writes the repository or the branch belongs to a fork, points 2 to 8 hold as before.
+    Everything else is no decision of the hub, and then nothing is written and nothing goes to a fork (E-76, ADR-820): a hub that does not know the branch's place or which App reaches the repository, one that does not know the session and one of before the route are `upstream_error` with what is missing.
+    Naming an account as `github_identity` is the way out where the hub lacks data.
     A failure of the moment is no answer, and the operation is not sent to a fork for it: a hub that gives none is `upstream_error`, and an account check GitHub did not answer is held and repeated (HOT-52).
     An operation is held as well while the credential key of the named record is still on its way to the device.
     A named record this device may not use, or never opens, makes the operation `repo_read_only` with what is missing.
@@ -96,15 +98,19 @@ The App was used only where a session named it as `github_identity`.
     After such a move only the pushes count, because the result of a new branch does not name its repository.
     The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.
     When that pull request is the task's own, only a later write of the task itself counts: a branch the task made again in the repository goes on there, also while its old pull request from the fork is open.
-    Outside the core repositories the hub keeps an open pull request and its author, but not whether it comes from a fork: the device then looks for the branch in the repository, and goes on in the fork where it is not there.
-    So a pull request there from a fork's branch whose name the repository has as well, such as `main`, gets a later task's commits in the repository.
+    Outside the core repositories the mirror of ADR-2032 names the repository of the head of an open pull request, so the branch goes on exactly there; while the mirror does not know it, the operation is refused.
+    A branch of a listed core repository is there after its last delivered push and gone after its deletion (`hub.core_branch_place`).
+    A write of a task counts only until such a deletion, so a name that is used again in a fork alone is not taken for the repository's.
+    Deletions delivered before migration `20270101060000_core_branch_place` are not known.
     Another account's pull request comes from another fork and decides nothing, also one the task took over.
     A fork copies the branches of its repository, so a branch of the same name alone says nothing.
     A new branch always goes to the repository.
     So does the commit or the push of a branch nobody is known to have written: the write makes the branch in the repository, with every commit below it, also when a person pushed a branch of that name into the fork alone and no pull request the hub keeps is open for it.
     A pull request outside the core repositories that neither the platform opened nor the hub has read yet is not kept.
     Only a new pull request needs a head that exists.
-    When neither the hub nor the task knows where it is, the device looks for it in the repository first and then, as before, in the acting account's fork.
+    When neither the hub nor the task knows where it is, the operation is refused; no device asks GitHub for it (E-93).
+    The result of a push to a fork names the repository the fork is of (`fork_of`), so a push for another owner's repository of the same name decides nothing.
+    A fork push of a runner of before that field leaves the place unknown.
 13. **No silent dead end.**
     The results of `github.create_branch` and `github.create_pull_request` carry `fork_notice` beside `fork`: what will not run for the branch, and what helps.
     The hub marks the open pull request on its row (`fork: true`, `contracts/changes/PR-LINK-FORK.md`), which the page of the task shows, an open one at once.
@@ -123,10 +129,9 @@ The App was used only where a session named it as `github_identity`.
 16. **The hub decides, the device carries it out.**
     `GET /v1/device/core-writer/{owner}/{name}` (`agent_hub.pulls.device_writer`, `contracts/changes/CORE-WRITER.md`) names the account from the hub's database alone, by the rules of points 11, 12 and 15.
     The account that writes a branch is a GitHub App of the task's organization, enabled for the session's workgroup, in every repository, coordinated or not.
-    First comes the platform's own App where its installation reaches the repository, as the hub keeps it.
-    The hub keeps no installation of another App or of another organization (E-93), so it names those records one after the other, in the order of their IDs, and says so (`installed` false).
-    The device then asks GitHub with exactly the named App for the installation of this repository and passes an App that has none there or may not write what the operation writes; an installation the record lists for the owner proves neither.
-    The device decides nothing here (E-76): the hub names the accounts and their order.
-    The look for a head nobody knows (point 12) is the read `fork.pull_route` always made to open a pull request, with the repository before the fork.
-    The first form of points 11, 12 and 15 of the same day had the device look for an account, for the branch's tips and for the author at GitHub; it broke both rules and is replaced by this one.
+    It is the platform's own App, where its installation reaches the repository as the hub keeps it.
+    The hub keeps no installation of another App or of another organization (E-93), so it does not name such a record by itself: the operation is refused and the session names that account as `github_identity`.
+    The App's identity is read and checked once, when the hub starts.
+    The device decides nothing here (E-76) and reads nothing at GitHub for it: neither an installation nor a branch.
+    Two earlier forms of the same day had the device look at GitHub for an account, an installation or the branch, and go to the fork for a hub of before the route; they broke both rules and are replaced by this one.
     A second own account of the task owner is no longer looked for: it can be named as `github_identity`.
