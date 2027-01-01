@@ -17,6 +17,7 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.measuring import jobs, night, place, plan, publish, renewal, rules, settings, store, writer
 from agent_hub.pulls import handoff, lists, owner, reader, sync
 from agent_hub.pulls import store as pulls
@@ -957,6 +958,26 @@ def test_a_row_without_a_result_or_a_red_one_starts_nothing(desk: Desk, seed: Se
     row(seed, core, TESTS, "released too", at=RUN, branch="staging")
     assert renewed(desk) == 0
     assert renewed(desk, RED + 6 * HOUR) == 0
+
+
+@pytest.mark.parametrize(
+    ("duration", "limit", "starts"),
+    [
+        (maximum.DEFAULT_MS, None, 1),
+        (maximum.DEFAULT_MS + 1, None, 0),
+        (900.0, 1000.0, 1),
+        (1000.1, 1000.0, 0),
+        (90.0, 50.0, 0),
+    ],
+)
+def test_a_response_time_over_its_maximum_is_not_renewed_for_its_age(
+    desk: Desk, seed: Seed, core: str, duration: float, limit: float | None, starts: int
+) -> None:
+    """It is red for its value, by the maximum its own row names, else by the default; one within it is in order."""
+    seed.run("UPDATE hub.core_list_row SET gone_at = %(now)s WHERE entry = %(row)s", {"now": NOON, "row": ROW})
+    row(seed, core, TIMES, "GET /slow", at=RUN, duration=duration, maximum=limit)
+    assert renewed(desk) == starts
+    assert rows_of(desk) == ({(TIMES, "GET /slow")} if starts else set())
 
 
 def test_an_ignored_row_is_renewed_before_its_ignore_ends(desk: Desk, seed: Seed, core: str) -> None:

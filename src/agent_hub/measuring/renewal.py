@@ -4,8 +4,8 @@
 - A row is too old at `owner.MAX_AGE` after its run, an ignored one only once its ignore ends as well (`_ENDS`). A run
   starts when a row that is in order is that far within the lead time of the organization (`Setting.renew_hours`), also
   when the hub was down and the row is too old already. It takes along what follows within `TOGETHER`, so that rows of
-  the same night give one run. A red row, one nobody measured and one the hub cannot read are not renewed here: they are
-  not red for their age, and the night measures them.
+  the same night give one run. A red row, also a response time over its maximum, one nobody measured and one the hub
+  cannot read are not renewed here: they are not red for their age, and the night measures them.
 - The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
   It has neither a night nor a person, which is how the hub knows it (`measuring_run_cause`).
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the night's run is
@@ -46,8 +46,9 @@ from psycopg.types.json import Jsonb
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.measuring import night, plan, publish, rules, settings, store
-from agent_hub.pulls import frames, owner
+from agent_hub.pulls import frames, lists, owner
 from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -83,9 +84,10 @@ _ENDS = (
 """When a row turns the branch red by its age (`owner.JUDGED`): an ignore that is valid keeps it until it ends."""
 _SOUND = (
     "l.branch = 'develop' AND l.gone_at IS NULL AND l.state = 'run' AND l.at <= %(now)s"
-    " AND l.result IS DISTINCT FROM 'fail'"
+    f" AND l.result IS DISTINCT FROM 'fail' AND NOT (l.list = '{lists.TIMES}'"
+    " AND coalesce(l.duration > coalesce(l.maximum, %(maximum)s), false))"
 )
-"""A row that is in order but for its age."""
+"""A row that is in order but for its age: a red run and a response time over its maximum are red for their result."""
 _DUE = (
     f"SELECT l.list, l.entry, {_ENDS} AS due_at FROM hub.core_list_row l WHERE l.repo_id = %(repo)s AND {_SOUND}"
     f" AND {_ENDS} <= %(until)s AND (%(repaired)s::boolean OR NOT EXISTS (SELECT FROM hub.entry_repair q"
@@ -174,7 +176,7 @@ class NotPlanned(Exception):
 
 
 def _asked(now: datetime) -> dict[str, Any]:
-    return {"now": now, "age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD}
+    return {"now": now, "age": owner.MAX_AGE, "ahead": owner.IGNORE_AHEAD, "maximum": maximum.DEFAULT_MS}
 
 
 def _due(

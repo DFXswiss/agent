@@ -1652,6 +1652,8 @@ An org admin starts and stops it by hand; while one runs for a repository, a sec
 Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
 A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
 A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
+Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
@@ -1662,6 +1664,7 @@ agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admi
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
+agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 

@@ -269,7 +269,7 @@ The job `measuring.renew` does so every five minutes (`agent_hub.measuring.renew
   It has neither a night nor a person, by which the hub and the pages know it, and only the hub of production starts it, as it does the nights.
 - It starts when a row in order would be too old within the lead time, and takes along the rows that follow within 6 hours, so that rows of the same night give one run.
   The hub takes the maximum age from the rule of the branch (`agent_hub.pulls.owner.MAX_AGE`), and an ignored row is due only once its ignore ends as well.
-  A red row, one nobody measured and one the hub cannot read stay with the night: they are not red for their age.
+  A red row, also a response time over its maximum, one nobody measured and one the hub cannot read stay with the night: they are not red for their age.
 - The lead time is a number of the setting, `renew_hours`, from 4 to 48 and 24 at first.
   A person merges the pull request (point 16), so the lead time has to leave that person a part of a working day, whatever the hour of the expiry.
   With 12 hours the run for a row that expires in the morning would begin in the evening, and its pull request would have to be merged at night.
