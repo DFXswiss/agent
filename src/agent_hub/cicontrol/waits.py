@@ -33,18 +33,30 @@ WAITING_PAGE = 10
 
 _FROM = (
     " FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id JOIN hub.ci_head h ON h.id = c.head_id"
-    " JOIN hub.core_repo r ON r.id = h.repo_id WHERE h.task_id = %(task)s AND h.wg_id = %(wg)s"
+    " WHERE h.task_id = %(task)s AND h.wg_id = %(wg)s"
 )
 _PLACE = f"SELECT p.priority, p.created_at{_FROM} AND p.id = %(before)s"
 """Where the check a page goes on behind stands in the queue, also once it has a device."""
 _PAGE = (
-    f"SELECT p.id, h.id::text, r.full_name, h.number, h.head_sha, c.name, p.cpus, p.created_at, p.waits{_FROM}"
-    # the predicate of `ci_placement_open` named as it stands, so a generic plan uses that index as well
-    " AND p.state IN ('requested', 'placed', 'running') AND p.state = 'requested'"
-    " AND (%(run)s::uuid IS NULL OR h.id = %(run)s::uuid) AND (%(before)s::uuid IS NULL"
-    " OR (p.priority, p.created_at, p.id) > (%(priority)s::integer, %(asked_at)s::timestamptz, %(before)s::uuid))"
-    " ORDER BY p.priority, p.created_at, p.id LIMIT %(count)s"
+    f"WITH own AS MATERIALIZED (SELECT p.id, p.priority, p.created_at{_FROM}"
+    # the predicates of `ci_head_open_task`, `ci_check_open` and `ci_placement_check` named as they stand
+    " AND h.state = 'open' AND c.state IN ('queued', 'running') AND p.check_id IS NOT NULL AND p.state = 'requested'"
+    " AND (%(run)s::uuid IS NULL OR h.id = %(run)s::uuid)),"
+    " page AS MATERIALIZED (SELECT id, priority, created_at FROM own WHERE %(before)s::uuid IS NULL"
+    " OR (priority, created_at, id) > (%(priority)s::integer, %(asked_at)s::timestamptz, %(before)s::uuid)"
+    " ORDER BY priority, created_at, id LIMIT %(count)s)"
+    " SELECT p.id, h.id::text, r.full_name, h.number, h.head_sha, c.name, p.cpus, p.created_at, p.waits FROM page"
+    " JOIN hub.ci_placement p ON p.id = page.id JOIN hub.ci_check c ON c.id = p.check_id"
+    " JOIN hub.ci_head h ON h.id = c.head_id JOIN hub.core_repo r ON r.id = h.repo_id"
+    " ORDER BY page.priority, page.created_at, page.id"
 )
+"""The way goes from the open heads of the task over their open checks to the placement of each, so it reads the checks
+of this task alone, however long the queue of the hub is. Its own step (`MATERIALIZED`), since the order and the limit
+would else let the planner walk the whole queue (`ci_placement_open`), to its end for a task without a waiting check. A
+check that waits has an open head: the end of a head ends its placements (`store.end_head`). Of all of them it reads
+only their place in the queue, and what a page shows, with the reason of every device, for the rows of the page alone:
+also when one task bears the whole queue it stays within the maximum
+(`tests/platform/hub/contexts/test_lists_timing.py`)."""
 _TASKS = (
     "SELECT DISTINCT org_id, wg_id, task_id FROM hub.ci_head WHERE id IN (SELECT unnest(%(heads)s::uuid[])"
     " UNION ALL SELECT c.head_id FROM hub.ci_placement p JOIN hub.ci_check c ON c.id = p.check_id"

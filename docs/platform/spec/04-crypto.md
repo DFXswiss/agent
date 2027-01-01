@@ -2386,6 +2386,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
   - Purpose: the lists, figures and charts of that page, which reads the stored values
+- Data: When each pull request of the repositories that page counts was open (ADR-1516 section 17, `hub.pull_life`, `hub.pull_life_repo`, `hub.pull_course`, `hub.pull_course_line`), also of a private one:
+  the repository's ID, the number, the times of its creation, closings and reopenings and the ID of its responsible task, and the counts over time per person, age and workgroups a member reads; never a title or a text
+  - Purpose: the chart of that page over time for exactly the filter that is set
 - Data: By which level Review 2 follows the merge of a pull request of a core repository (ADR-1153, `hub.core_pull_merge_after`): the level, the ID of the admin whose release holds and its time, and the IDs of the released task and its workgroup
   - Purpose: the page of the pull request, which reads the stored value and names the task only to a reader of its workgroup
 - Data: The other repositories of a GitHub owner with an active webhook, also private ones, and their pull requests, and in every further repository the pull requests the platform created (ADR-4518, ADR-4675, `hub.covered_repo`, `hub.covered_pull`, `hub.covered_pull_shown`, `hub.covered_cursor`):

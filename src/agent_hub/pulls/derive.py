@@ -40,6 +40,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import NamedTuple, TypeGuard
 
 FAILURE = frozenset({"failure", "timed_out", "cancelled", "action_required", "startup_failure", "error"})
@@ -70,13 +71,15 @@ def apart(github_id: int) -> str:
 
 
 class CheckRow(NamedTuple):
-    """The fields of a row of `hub.core_check` the rollup reads."""
+    """The fields of a row of `hub.core_check` the rollup reads, and when the check ended where a caller compares two
+    results of one run (`reader._ended_last`); None everywhere else."""
 
     kind: str
     workflow: str
     name: str
     github_id: int
     conclusion: str | None
+    completed_at: datetime | None = None
 
 
 CheckState = tuple[str, int, str | None]

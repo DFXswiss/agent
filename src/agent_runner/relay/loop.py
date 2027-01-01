@@ -18,7 +18,8 @@ One `Relay` per central executor (`relay.tasks.executor_named`, with `RELAY_URL`
    the owner's record, the further subscription with its sealed use, the operator's pool, the platform key). A
    check that fails is reported once per order as `access_refused {session_id, seq, reason}` and the session is served
    nothing until the next order; the relay takes no other access.
-5. **Replace** the book the HTTP threads read (`book.Book.replace`).
+5. **Replace** the book the HTTP threads read (`book.Book.replace`). It counts as loaded once a pass came here with the
+   grants of the placed test runs read as well (`runs_read`); before, a token it does not name is not judged.
 6. **Report** what the HTTP threads observed (`book.Reports`): `access_observation` (the body of
    `model.orders.observation`, also with `retry_after`) and, at most once per access per `WINDOW_S`, a `quota`
    reading of the windows an answer carried, which names the record whose token was sent (`read_copy`,
@@ -173,6 +174,8 @@ class Relay:
     runs: placed.Runs | None = None
     """The grants of the placed test runs (ADR-2970); None: this relay serves sessions only."""
     run_entries: placed.Entries = field(default_factory=lambda: ({}, {}))
+    runs_read: bool = False
+    """`run_entries` come from a whole pass of `runs` since the start or the last `unload`."""
     desired: Mapping[str, Any] | None = None
     """The desired state of the last pass."""
     newest: Callable[[], Mapping[str, Any] | None] | None = None
@@ -211,10 +214,17 @@ class Relay:
         await self._report_refusals(served)
         run_grants, run_served = await self._run_entries(desired, now)
         session_grants = {value[2]: (grant_id, value[0]) for grant_id, value in live.items()}
-        self.book.replace({**run_grants, **session_grants}, {**run_served, **served})
+        complete = self.runs is None or self.runs_read
+        self.book.replace({**run_grants, **session_grants}, {**run_served, **served}, complete=complete)
         self.refused = {session_id: seq for session_id, seq in self.refused.items() if session_id in listed}
         self.windows = {key: at for key, at in self.windows.items() if self.clock() - at < WINDOW_S}
         await self.flush()
+
+    def unload(self) -> None:
+        """No certificate names this device (any more): nothing is served, and no entry of a run comes back. No grant
+        ended by this, and the store keeps them all: the book is not loaded until the next complete pass."""
+        self.run_entries, self.runs_read = ({}, {}), False
+        self.book.unload()
 
     async def withdraw(self, desired: Mapping[str, Any] | None) -> None:
         """Take what `desired` withdraws from the placed test runs out of the book at once (`runs.Runs.withdrawn`),
@@ -242,6 +252,7 @@ class Relay:
 
         try:
             self.run_entries = await self.runs.run_pass(desired, served, now)
+            self.runs_read = True
         except Exception as exc:
             self.log(f"relay.runs_failed error={type(exc).__name__}")
         return self.run_entries
