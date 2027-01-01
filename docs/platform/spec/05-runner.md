@@ -2271,6 +2271,8 @@ other hook or state record of the session and by a one-second ticker (ADR-086 §
 setting `limits.HookLimits`; 0 turns it off).
 Denies, blocks, faults, `UserPromptSubmit`, `Stop` and every other
 event stay single records in their place.
+The runner sends to the hub only the records with a refusal or a reason, `Stop`, `StopFailure` and `UserPromptSubmit`
+(ADR-3022 point 3).
 `SessionStart` is not delivered over HTTP in
 2.1.330; the session start is journaled by control when the unit starts.
 `SubagentStart` must never occur (tools
@@ -7114,7 +7116,7 @@ workgroup only, within the profile's reach; ADR-636), then the runner asks the h
 workgroup (03-api.md §6.1) and keeps only rows of the session's organization and that workgroup in the contract's
 form; an audit row's `detail` keeps only flat tokens and an untokenised `target_id` becomes null.
 Every call is a
-`platform.read` event and a `read.session.<tool>` audit item with `read_wg_id` and `triggered_by` (the hub counts
+`platform.read` event, which the hub does not store (ADR-3022 point 3), and a `read.session.<tool>` audit item with `read_wg_id` and `triggered_by` (the hub counts
 identical reads within 300 s in one `audit.repeat` row instead of a row each, ADR-063 §3).
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.

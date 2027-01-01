@@ -4213,7 +4213,7 @@ counts and a closed code only), context checkpoints (ADR-072: `session.context_s
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
-Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is stored, so it counts none of them.
+Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run`, `workvm.state` or (since 2027-01-01) `platform.read` is stored, so it counts none of them.
 `detail` schemas per action list only metadata fields.
 
 ### 2.10 Kept history (E-66)

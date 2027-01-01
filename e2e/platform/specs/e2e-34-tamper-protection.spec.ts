@@ -70,8 +70,8 @@ test('@E2E-34 @R-10.5 @R-10.8 @R-P.5 @needs-vm with the hooks failing, managed s
       ['Bash', true],
     ]);
     const hooks = await taskBodies(page, orchestrator, onboarded, task, 'session.hook');
-    expect(hooks.filter((body) => body.event === 'PreToolUse').length).toBeGreaterThan(0);
-    expect(hooks.filter((body) => body.decision !== 'none')).toEqual([]);
+    // the routine hooks reach no event (ADR-3022): none of the calls was refused
+    expect(hooks.filter((body) => body.decision === 'deny' || body.decision === 'block')).toEqual([]);
     expect(await auditRows(orchestrator, task, 'hook.denied')).toEqual([]);
 
     // The configuration is unchanged: managed settings, rules and MCP config as before, the session's harness still

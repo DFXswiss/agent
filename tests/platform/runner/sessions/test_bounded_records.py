@@ -145,7 +145,10 @@ def test_the_patch_of_an_older_guest_never_reaches_the_hub(rig: Rig) -> None:
     run(rig, scenario)
 
 
-def test_hook_summaries_pass_as_events_without_audit(rig: Rig) -> None:
+def test_only_hooks_that_say_something_become_events(rig: Rig) -> None:
+    """ADR-3022, amendment of 2027-01-01: the summary of the routine tool calls and every other hook without a refusal
+    or a reason leave the runner nowhere; refusals, faults, turn ends and accepted prompts do."""
+
     async def scenario(env: Any) -> None:
         found, reader = await started(env)
         sid = session_id()
@@ -157,11 +160,28 @@ def test_hook_summaries_pass_as_events_without_audit(rig: Rig) -> None:
             "from": "2026-11-24T10:00:00.000Z",
             "to": "2026-11-24T10:00:09.000Z",
         }
-        found.guest.emit(sid, "session.hook", summary)
+        kept = [
+            {"event": "UserPromptSubmit", "decision": "allow"},
+            {"event": "PreToolUse", "decision": "deny", "tool": "Read", "rule": 6, "reason": "no"},
+            {"event": "UserPromptSubmit", "decision": "block", "reason": "unregistered"},
+            {"event": "PostToolUse", "decision": "none", "tool": "Read", "reason": "fault"},
+            {"event": "Stop", "decision": "none"},
+            {"event": "StopFailure", "decision": "none"},
+        ]
+        routine = [
+            summary,
+            {"event": "PreToolUse", "decision": "allow", "tool": "Read"},
+            {"event": "PostToolUse", "decision": "none", "tool": "Read"},
+            {"event": "PreCompact", "decision": "none"},
+            {"event": "Notification", "decision": "none"},
+        ]
+        for record in [*routine, *kept, *routine]:
+            found.guest.emit(sid, "session.hook", record)
         await consume(found, reader)
         assert reader.skipped == 0
         hooks = [body for header, body in await found.pushed_events() if header["kind"] == "session.hook"]
-        assert hooks == [summary]
-        assert [audit for audit in await found.of_kind("audit") if audit["action"] == "hook.denied"] == []
+        assert hooks == kept
+        denied = [audit for audit in await found.of_kind("audit") if audit["action"] == "hook.denied"]
+        assert [audit["detail"] for audit in denied] == [{"tool": "Read", "rule": 6}]
 
     run(rig, scenario)

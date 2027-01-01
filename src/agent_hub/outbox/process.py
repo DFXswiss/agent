@@ -94,10 +94,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    an item that is refused. Such an item ends the part (`SavepointsFirst`), which is rolled back and runs again with
    a savepoint per item, so it is answered, logged and audited as before; an item whose chain runs no statement is
    refused in its place.
-3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
-   ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
-   handler runs, no scope head is taken for it and it ends no part. A runner from before that rule still sends such
-   items; refusing them would write an audit row each and keep the push from rule 2a.
+3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged and
+   the audit holds every read of a session, ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else:
+   it is neither checked nor stored, no handler runs, no scope head is taken for it and it ends no part. Every runner
+   sends `platform.read`, one from before that rule also the others; refusing them would write an audit row each and
+   keep the push from rule 2a.
 3b. **Tasks once.** The tasks of the operation steps the part applied are settled after its last item, each once
    (`ItemContext.settles`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the
    scope heads. Settled per step they were most of the statements of a part, and the whole hub waits for that lock.
@@ -543,8 +544,9 @@ Candidates = list[tuple[int, dict[str, Any]]]
 """The parsed `event` items of a part, each with its `origin_seq`, in request order."""
 
 
-UNLOGGED_KINDS = frozenset({"workvm.run", "workvm.state"})
-"""The event kinds a push may still carry but the hub no longer keeps (rule 3a, ADR-3022). Their stored events stay and
+UNLOGGED_KINDS = frozenset({"platform.read", "workvm.run", "workvm.state"})
+"""The event kinds a push may still carry but the hub no longer keeps (rule 3a, ADR-3022): the records of a work VM, and
+`platform.read`, a second record of a read the audit holds as `read.session.<tool>`. Their stored events stay and
 stay readable, so the kinds stay in the kind matrix (`agent_hub.log.events`)."""
 
 

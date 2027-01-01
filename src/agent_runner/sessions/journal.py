@@ -36,6 +36,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   hub refuses the kind (`client_outdated`).
 - Text only (E-46): there is no handler for a screen or terminal recording. A `session.terminal` record of an older
   guest image has no handler, so it only moves the cursor - it is never stored, sealed or sent.
+- `session.hook`: only a refusal (`deny`, `block`), a record with a `reason` and the records of `TOLD_HOOKS` become an
+  event; every other one, the summary of the routine tool calls included, is not sent (ADR-3022, amendment of
+  2027-01-01). The tool calls themselves are `session.tool` events.
 - `session.hook` with a PreToolUse `deny`: additionally the audit `hook.denied` with tool name and rule number only
   (never the path).
 - `session.tools_ready {tools, at}` (HOT-09): the session's agent listed the platform tools; only measured - the start
@@ -100,6 +103,9 @@ from agent_runner.sessions.records import AGENT_READY, WAKE_REASONS, LocalSessio
 from agent_runner.sync import outbox as deferred
 
 EVENT_KINDS = ("session.output", "session.tool", "session.hook", "session.file")
+TOLD_HOOKS = frozenset({"Stop", "StopFailure", "UserPromptSubmit"})
+"""The hooks whose every record becomes an event: the end of a turn, which the result of a subagent reads
+(`agent_runner.subagents.results`), and the accepted prompt, which `agent_platform.tasks.turn_ended` reads."""
 CONTEXT_FACT = "session.context_fact"
 """The outbox audit action of the facts of a conversation that no longer fits (module docstring)."""
 TARGET_MOVED = "session.target_moved"
@@ -518,14 +524,23 @@ def _hook_denied(body: Mapping[str, Any]) -> dict[str, object] | None:
     return {"tool": tool, "rule": rule}
 
 
+def _routine_hook(body: Mapping[str, Any]) -> bool:
+    """A hook record the hub keeps nothing of (ADR-3022, amendment of 2027-01-01): every one but a refusal (`deny`,
+    `block`), one with a `reason` (a fault, a wait) and those of `TOLD_HOOKS`."""
+    refused = body.get("decision") in ("deny", "block") or body.get("reason") is not None
+    return not refused and body.get("event") not in TOLD_HOOKS
+
+
 def event_handler(kind: str) -> Callable[[Any, AsyncConnection[Any], JournalRecord], Any]:
     async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord) -> None:
         session = await journal.session(conn, record)
         if session is None:
             return
-        body = clip(kind, cap(kind, contentfree.record_body(kind, record.body)))
-        ref = contentfree.MARK if kind in contentfree.KINDS else ""
-        await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=_ts(record, journal), ref=ref)
+        if kind != "session.hook" or not _routine_hook(record.body):
+            body = clip(kind, cap(kind, contentfree.record_body(kind, record.body)))
+            ref = contentfree.MARK if kind in contentfree.KINDS else ""
+            at = _ts(record, journal)
+            await session_event(conn, journal.env.outbox, session, kind=kind, body=body, ts=at, ref=ref)
         if kind == "session.hook":
             detail = _hook_denied(record.body)
             if detail is not None:
