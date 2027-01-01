@@ -40,6 +40,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db import kept
 from agent_hub.db.arrays import uuid_array
 from agent_hub.sessions.derive import STOPPING, WORKING
 from agent_hub.stream import presence
@@ -74,11 +75,13 @@ def pending_interrupts(connection: Connection, session_ids: Sequence[str]) -> di
     docstring), by session ID."""
     if not session_ids:
         return {}
+    return {str(row[0]): row[1] for row in kept.rows(connection, pending_interrupts_read(session_ids))}
+
+
+def pending_interrupts_read(session_ids: Sequence[str]) -> kept.Read:
+    """The read of `pending_interrupts`."""
     interruptible = list(INTERRUPTIBLE)
-    rows = connection.execute(
-        INTERRUPTS_SQL, (interruptible, uuid_array(sorted(set(session_ids))), interruptible)
-    ).fetchall()
-    return {str(row[0]): row[1] for row in rows}
+    return kept.Read(INTERRUPTS_SQL, (interruptible, uuid_array(sorted(set(session_ids))), interruptible))
 
 
 def _stopped_by_hub(connection: Connection, session_id: UUID | str) -> datetime | None:

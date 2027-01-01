@@ -181,7 +181,6 @@
         "counted_at": {
           "type": "integer",
           "minimum": 1,
-          "maximum": 9007199254740991,
           "description": "when unread was counted (counted_at of POST /v1/notifications/read); absent when the hub could not count after the commit, unread is then the count of the transaction that wrote the row"
         }
       },

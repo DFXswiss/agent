@@ -61,7 +61,8 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
   needs a dispatched run of its own in the time of the intent, all within `LEFT_WITHIN` of the first one. A start the
   hub repeats after an answer that may pass (`refused:again`) sends only the workflows that lack one, so the runs since
   the claim of the first of those attempts count, but for a start marked `records` (`_since`), which leaves out every
-  workflow that had a run of the head before it, the second one after a time limit every one that had passed (`_ran`).
+  workflow that had a run of the head before it, the second one after a time limit every one that had passed or still
+  ran (`_ran`).
   A run whose event the mirror does not keep may be such a run or not, as may one without a kept begin: it proves no
   agreement and no difference (`event_not_kept`), and only a light workflow without any run says that the start did not
   follow whole.
@@ -1820,31 +1821,36 @@ def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
 def _ran(runs: Iterable[Run], intent: Intent, since: datetime) -> tuple[set[str], set[str]]:
     """The light workflows with a run of the head from before `since`, which a start marked `records` leaves out
     (`live._ran`), and those with one that may be from before; none for any other start. The second one after a time
-    limit leaves out only those that had passed (`_had_passed`)."""
+    limit leaves out only those that had passed or still ran (`_kept_going`)."""
     if intent.detail.get("records") != "true":
         return set(), set()
     known = [run for run in runs if run.head == intent.head]
     if _reason(intent) is not None:
         files = {run.file for run in known}
-        said = {file: _had_passed([run for run in known if run.file == file], since) for file in files}
+        said = {file: _kept_going([run for run in known if run.file == file], since) for file in files}
         return {file for file in files if said[file]}, {file for file in files if said[file] is None}
     left = {run.file for run in known if run.made.by < since}
     return left, {run.file for run in known if run.made.known is None} - left
 
 
-def _had_passed(runs: Iterable[Run], since: datetime) -> bool | None:
-    """The newest of the `runs` of one workflow on a head that was not skipped had succeeded before `since`
-    (`live._passed`); None where the kept rows do not tell: which run was the newest, or whether a further attempt of it
-    had begun by then."""
+def _kept_going(runs: Iterable[Run], since: datetime) -> bool | None:
+    """The newest of the `runs` of one workflow on a head that was not skipped had succeeded before `since` or still ran
+    then (`live._kept_going`); None where the kept rows do not tell: which run was the newest, whether there was one, or
+    whether a further attempt of a red one had begun by then. One that still ran although a job of it was lost is sent
+    again; no row says so, but such a start has its run, so it is whole either way."""
     there = [run for run in runs if run.conclusion != "skipped" and run.made.until(since) is not False]
     tries = list(_tries(there).values())
-    last = _last(tries, [own[0].id for own in tries if own[0].made.by < since])
-    said: set[bool] = set()
+    sure = [own[0].id for own in tries if own[0].made.by < since]
+    last = _last(tries, sure)
+    said: set[bool] = set() if sure or not tries else {False}
     for own in tries:
         if own[0].id in last:
-            over = [run for run in own if run.ended < since]
-            said.add(bool(over) and over[-1].conclusion == "success")
-            said |= {False} if len(over) < len(own) else set()
+            over = [run for run in own if run.status == "completed" and run.ended < since]
+            later = own[len(over) :]
+            said |= {over[-1].conclusion == "success"} if over else set()
+            said |= {True} if later else set()
+            # an attempt nobody kept lies before the next one, and may have ended red by then
+            said |= {False} if later and later[0].attempt > (over[-1].attempt if over else 0) + 1 else set()
     return None if len(said) > 1 else said == {True}
 
 

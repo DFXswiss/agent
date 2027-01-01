@@ -11,6 +11,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.audit.chain import append_audit
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.notifications import routes
 from agent_hub.push import store
@@ -107,7 +108,7 @@ def test_the_answer_of_a_marking_counts_after_its_commit(
     _notify(board, 1)
     reader, asked = board.scene.reader, "SELECT (extract(epoch FROM clock_timestamp()) * 1000000)::bigint"
     written: list[int] = []
-    append = routes.append_audit
+    append = append_audit
 
     def noted(connection: Any, row: Any) -> Any:
         found = append(connection, row)

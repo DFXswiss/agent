@@ -112,8 +112,8 @@ KEYS_OWNER = "live.keys"
 """The owner of the lookups of the keys after a gap (`task live.keys`, `StreamService._check_keys`)."""
 KEYS_RETRY_SECONDS = 1.0
 RECOUNT_SECONDS = 1.0
-"""The longest the listener waits for a connection to count a person's unread notifications (`StreamService._recounted`):
-every other frame of the process waits behind it."""
+"""The longest the listener waits for a connection to count a person's unread notifications
+(`StreamService._recounted`): every other frame of the process waits behind it."""
 ENDS_OWNER = "live.ends"
 """The owner of the admissions of the ends of a stream (`task live.ends`, `StreamService._judged`)."""
 ROWS_OWNER = "live.audit"
