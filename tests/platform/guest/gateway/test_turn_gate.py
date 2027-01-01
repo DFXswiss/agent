@@ -614,7 +614,7 @@ def test_an_answer_finishing_while_the_overflow_is_journaled_is_reported_after_i
     call = gateway_module._Call(SESSION_ID, DEEPSEEK, b"{}", record_usage=True, acts=True)
     meter = UsageMeter()
     gateway._usage(call, 200, 0, meter, outside=False)  # the session's first answer since the process started
-    overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
+    overflow = threading.Thread(target=gateway.overflowed, args=(SESSION_ID,))
     overflow.start()
     assert journal.entered.wait(10)  # the overflow is being journaled right now
     answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
@@ -664,7 +664,7 @@ def test_an_overflow_while_an_answer_is_journaled_is_reported_after_it() -> None
     answer = threading.Thread(target=gateway._usage, args=(call, 200, 0, meter), kwargs={"outside": False})
     answer.start()
     assert journal.entered.wait(10)  # the first answer is being journaled right now
-    overflow = threading.Thread(target=gateway._overflowed, args=(SESSION_ID,))
+    overflow = threading.Thread(target=gateway.overflowed, args=(SESSION_ID,))
     overflow.start()
     try:
         assert not journal.journaled["guest.error"].wait(0.5)  # the overflow waits for the answer's journal entry

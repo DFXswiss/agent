@@ -262,27 +262,34 @@ def _replaceable(path: str) -> bool:
     return True
 
 
+def _discard(descriptor: int, name: str) -> None:
+    """Close the new file and remove its `name`, unless another program's file stands there by now (the system has no
+    call that looks and removes in one step). Only a failure leads here, and that is what the caller reports: a name
+    the system does not let go stays as an empty file."""
+    with contextlib.suppress(OSError):
+        if os.path.samestat(os.lstat(name), os.fstat(descriptor)):
+            os.unlink(name)
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
 def create(path: str) -> int:
-    """The trace's file, always a new one of the mode 0600, put at `path` in one step; `output_unwritable` when it
-    cannot be. An earlier file is replaced only when its user may write it (`_replaceable`), and stays as it was when
-    that fails; what another program puts in its place after that look is replaced with it. Where nothing stood, the
-    name is taken only while it is free: whatever appeared there meanwhile stays."""
+    """The trace's file, always a new one of the mode 0600; `output_unwritable` when it cannot be made. An earlier file
+    is replaced in one step and only when its user may write it (`_replaceable`), and stays as it was when that fails;
+    what another program puts in its place after that look is replaced with it. Where nothing stood, the name is taken
+    only while it is free: whatever appeared there meanwhile stays."""
     try:
-        earlier = _replaceable(path)
-        descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".vnc-trace-")
+        if _replaceable(path):
+            descriptor, name = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".vnc-trace-")
+        else:
+            descriptor, name = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), path  # follows no link
         try:
             os.fchmod(descriptor, 0o600)  # whatever the umask took away
-            if earlier:
-                os.replace(temporary, path)
-            else:
-                os.link(temporary, path)  # never replaces; needs a file system with hard links
+            if name != path:
+                os.replace(name, path)
         except BaseException:
-            with contextlib.suppress(OSError):
-                os.close(descriptor)
+            _discard(descriptor, name)
             raise
-        finally:
-            with contextlib.suppress(OSError):  # a replacement took this name along
-                os.unlink(temporary)
         return descriptor
     except OSError:
         raise PlatformError("invalid_argument", reason="output_unwritable", file=path) from None

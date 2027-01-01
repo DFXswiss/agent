@@ -238,6 +238,8 @@ def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
     waits = (WAIT, "locked")
     outside_write.in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
+    if set(counted) - set(waits):  # a start that began, or came to nothing, changes what a head lacks
+        outside_hold.wake()
     if counted:
         LOG.info("records.outside_light %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted

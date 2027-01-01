@@ -21,12 +21,15 @@ notices for the sessions it runs, hands each one's text unchanged to its session
   hub's bound of answers in a row need not wait for it longer than its hold (`DELIVERY_HOLD_MAX` of
   `agent_hub.movedtarget.store`, after which the hub counts the answer as delivered anyway); so is the one of the notes
   of other tasks, and a further notice with one of those notes waits for it (`delivery._overlaps`), and the one of a job
-  of the coordinator; every other kind is forgotten with its listing. A notice the hub lists although its session took
-  the prompt before - its `delivered` was lost, also by a restart of the daemon - is not handed again and reported
-  `delivered` (`delivery.taken`): the jobs of the coordinator exactly as that prompt held them, which the runner keeps
-  with the prompt before the guest gets it (`delivery.COVERS_KEPT`), every other kind for the item that names the prompt
-  alone. What that prompt did not hold may have arrived after it, so the hub lists it again. A job of the coordinator
-  that another registered prompt holds waits until the guest accepted or refused that prompt, which wakes the fetch at
+  of the coordinator. So is the one of a notice of an open pull request, which the hub may have taken back meanwhile;
+  its open report stands in the runner's store until the hub took it, so a restart of the daemon does not lose it
+  (`delivery.STORED`, `delivery.unreported`). Every other kind is forgotten with its listing. A notice the hub lists
+  although its session took the prompt before - its `delivered` was lost, also by a restart of the daemon - is not
+  handed again and reported `delivered` (`delivery.taken`): the jobs of the coordinator, and the order of an open pull
+  request with the rows its text named, exactly as that prompt held them, which the runner keeps with the prompt before
+  the guest gets it (`delivery.COVERS_KEPT`), every other kind for the item that names the prompt alone. What that
+  prompt did not hold may have arrived after it, so the hub lists it again. A job of the coordinator that another
+  registered prompt holds waits until the guest accepted or refused that prompt, which wakes the fetch at
   once (`session_state`, `tasks.listen`), or lost it (`delivery.pending`).
 
 Nothing is logged with a text.

@@ -62,6 +62,8 @@ class SubscriptionHub:
     primary_renewal: bool = True
     """The hub takes the renewal of a first-program primary login (`subscriptions.primary_renewal`)."""
     state_refusals: list[tuple[int, Json]] = field(default_factory=list)
+    signatures: bool = True
+    """The list names the signature of every record; off for an older hub."""
 
     def hidden(self, owner: str, kind: str) -> bool:
         return owner in self.keyless or (kind == PROGRAM_KIND and not self.programs)
@@ -135,6 +137,7 @@ class SubscriptionHub:
                 "epoch": found.record["header"]["epoch"],
                 "created_at": ms(WALL),
                 "updated_at": ms(WALL),
+                **({"sig": found.record["sig"]} if self.signatures else {}),
             }
             for record_id, found in sorted(self.served.items())
             if found.owner_id == owner and found.record["header"]["kind"] == kind and not self.hidden(owner, kind)
