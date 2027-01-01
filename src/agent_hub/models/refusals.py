@@ -47,7 +47,8 @@ the access for new placements."""
 
 
 def attempts(bound: timedelta) -> int:
-    """How many continuations fill `bound` with the mean of each wait."""
+    """How many continuations fill `bound` with the mean of each wait. The number alone bounds no time, because a
+    provider may name a longer wait for each: `body` orders the bound itself as well (`within_s`)."""
     means = [after + spread / 2 for after, spread in WAITS]
     return len(WAITS) + math.ceil((bound.total_seconds() - sum(means)) / means[-1])
 
@@ -57,6 +58,7 @@ def body() -> dict[str, Any]:
     return {
         "waits": [{"after_s": after, "spread_s": spread} for after, spread in WAITS],
         "attempts": {error: attempts(bound) for error, bound in BOUNDS.items()},
+        "within_s": {error: int(bound.total_seconds()) for error, bound in BOUNDS.items()},
         "worked_s": int(WORKED.total_seconds()),
         "pace": {"answer_s": int(ANSWER.total_seconds()), "refused_s": int(REFUSED.total_seconds())},
     }

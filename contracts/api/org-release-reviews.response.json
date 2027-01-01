@@ -6,9 +6,7 @@
   "type": "object",
   "properties": {
     "repo": {
-      "type": "string",
-      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
-      "description": "the repository in lower case"
+      "$ref": "#/$defs/repo"
     },
     "number": {
       "type": "integer",
@@ -17,6 +15,35 @@
     },
     "open": {
       "type": "boolean"
+    },
+    "head_sha": {
+      "$ref": "#/$defs/head_sha"
+    },
+    "base_sha": {
+      "$ref": "#/$defs/base_sha"
+    },
+    "start_in": {
+      "$ref": "#/$defs/start_in"
+    },
+    "reviews": {
+      "$ref": "#/$defs/reviews"
+    }
+  },
+  "required": [
+    "repo",
+    "number",
+    "open",
+    "head_sha",
+    "base_sha",
+    "start_in",
+    "reviews"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$",
+      "description": "the repository in lower case"
     },
     "head_sha": {
       "type": "string",
@@ -205,15 +232,5 @@
       "minItems": 2,
       "maxItems": 2
     }
-  },
-  "required": [
-    "repo",
-    "number",
-    "open",
-    "head_sha",
-    "base_sha",
-    "start_in",
-    "reviews"
-  ],
-  "additionalProperties": false
+  }
 }

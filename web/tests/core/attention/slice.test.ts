@@ -122,6 +122,7 @@ describe('validation', () => {
     for (const field of ['category', 'agent_state', 'since_kind', 'overview', 'situation', 'work_state'])
       expect(attentionRow({ ...known, [field]: 'later' })).toEqual({ ...known, [field]: 'unknown' });
     expect(attentionRow({ ...known, next_action: 'later' })).toEqual({ ...known, next_action: null });
+    expect(attentionRow({ ...known, hub_next: 'later' })).toEqual({ ...known, hub_next: null });
     expect(attentionRow({ ...known, ref_kind: 'device' })).toEqual({ ...known, ref_kind: null, ref_id: null });
     // the words such a record is shown with
     expect(reasonKey('unknown', 'later')).toBe('attention.generic.unknown');

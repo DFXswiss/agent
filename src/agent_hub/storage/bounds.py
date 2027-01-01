@@ -509,6 +509,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
         ),
+        "release_total": (
+            "latest",
+            "one row per person and release pull request an organization of the person keeps: its newest totals"
+            " (KONZEPT E-101, 20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "retention",
+            "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
+            " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"
@@ -776,6 +786,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per cause of a red phase, at most one open per kind, at most 200 rows, checks and pull requests each"
             " (E-66, ADR-4679)",
         ),
+        "core_branch_repair": ("record", "at most one per cause of a red phase (E-66, ADR-4983)"),
+        "core_branch_repair_order": ("record", "at most four per repair: three attempts and its end (E-66, ADR-4983)"),
+        "core_branch_repair_owner": ("entity", "at most one per core repository: who owns its repair tasks (ADR-4983)"),
         "core_branch_notice": ("record", "at most two per red phase of a listed branch (E-66, ADR-4979)"),
         "core_branch_rule": (
             "entity",
@@ -807,6 +820,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " names of repositories outside the figures",
         ),
         "core_pull_counted": ("entity", "at most one per organization with an overview setting (ADR-1516 section 13)"),
+        "core_repo_worked": ("entity", "at most one per core repository, when a pass last worked out all of it"),
         "core_pull_figure": (
             "entity",
             "per organization with an overview setting at most one per scope (the setting, a workgroup, a person in"
@@ -820,6 +834,17 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_open_window": (
             "entity",
             "at most 12 per organization with an overview setting: three windows times four ages (ADR-1516 section 13)",
+        ),
+        "pull_life": (
+            "entity",
+            "at most one per pull request of a counted repository, when it was open (ADR-1516 section 17)",
+        ),
+        "pull_life_repo": ("entity", "at most one per counted repository, when GitHub was asked for it"),
+        "pull_course": ("entity", "at most one per organization with a counted repository (ADR-1516 section 17)"),
+        "pull_course_line": (
+            "entity",
+            "per organization and set of workgroups its members read at most one per person and age, each of at most"
+            " 1,440 points (ADR-1516 section 17)",
         ),
         "core_pull_acts": ("entity", "at most one per core pull request, what a person may do on it (ADR-3726)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
@@ -981,6 +1006,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "report_worklog": ("entity", "one per work log booked on a sprint, at most one per row of work_log (WM-12)"),
         "report_cursor": ("latest", "one row: how far the job reports.project read the audit chain"),
         "step_wake_cursor": ("latest", "one row: how far the job notifications.wake_steps looked at the subagents"),
+        "device_ping_turn": ("latest", "one row per device: which pings left out of its full page it shows now"),
         "credential": ("entity", "one per sealed credential record"),
         "central_credential": (
             "entity",
@@ -1225,6 +1251,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_request": ("entity", "one per open request to join, removed when decided"),
         "community_reject": ("entity", "one per rejected request"),
         "community_member": ("entity", "one per community member"),
+        "community_reader": (
+            "latest",
+            "one per person or session's agent that joined or posted, and one for everybody else (KONZEPT E-101,"
+            " 20270101140428_community_reader)",
+        ),
         "community_moderator": ("entity", "one per moderator"),
         "community_message": ("entity", "one per community message"),
         "direct_message": ("entity", "one per direct message between two members, rate-limited per person (ADR-1050)"),

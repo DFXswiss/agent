@@ -138,6 +138,7 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
   A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
   What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
+  `session_busy` also names the turn of a session that has not taken a job within 15 minutes.
   A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub, but not while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago.
   All of this holds only while the hub leads, by the setting as each pass reads it.
   The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").

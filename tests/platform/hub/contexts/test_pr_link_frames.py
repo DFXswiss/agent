@@ -28,7 +28,9 @@ from tests.platform.hub.contexts import test_pr_involvement as involved
 from tests.platform.hub.contexts import test_pr_link_same as rotated
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts import test_pr_watch_bound as watch_bound
+from tests.platform.hub.contexts import test_pr_watch_pull as watch_pull
 from tests.platform.hub.contexts.support import (
+    INVOLVED,
     Checkpoints,
     auto_state,
     error,
@@ -316,6 +318,61 @@ def test_a_device_that_registers_its_link_again_tells_what_that_changed(
     assert page(checkpoints, state="open")["counts"]["open"] == 1
 
 
+@pytest.mark.parametrize("state", ["checking", "clean"])
+def test_a_report_that_names_the_pull_request_begins_the_pass_that_stores_its_off(
+    checkpoints: Checkpoints,
+    core_org: CoreOrg,
+    woken: list[str],
+    state: str,
+) -> None:
+    """Review 2 of #5118: the watch row alone ties the link to the pull request, whose other link is `off`. The read of
+    who took part shows the stored setting and works none out, so the report that changes the tie begins the pass that
+    stores it; the same report once more begins nothing."""
+    core_org(str(checkpoints.scene.org))
+    repo = watch_pull.core_repo(checkpoints)
+    task, session = test_pr_watch.scene(checkpoints)
+    watch_pull.tied(checkpoints, repo, task)
+    desk, wg, row = checkpoints.outbox.desk, str(checkpoints.scene.wg), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 2, %s, %s, %s, now())",
+        *(wg, OTHER, task, session),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 2, %s, %s, %s, 'pushed', %s, now(), now())",
+        *(row, wg, OTHER, task, session, INVOLVED),
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        *(row, checkpoints.scene.org, repo, watch_pull.NUMBER, task, session, row),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 2, %s, 'off', '{}', %s, now())",
+        *(wg, OTHER, checkpoints.scene.writer.id),
+    )
+    told_ = test_pr_watch.item(state, key=None)
+    assert test_pr_watch.report(checkpoints, told_)[0] == 200
+    link_pass(checkpoints)
+
+    def shown() -> str:
+        status, body = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{wg}/pr-involvement/1/{TAG}"))
+        assert status == 200, body
+        return str(body["link"]["auto_merge"]["setting"])
+
+    assert shown() == "inherit"
+    woken.clear()
+    for begun in (1, 0):
+        assert test_pr_watch.report(checkpoints, {**told_, "pull": watch_pull.named()})[0] == 200
+        assert woken == [linkstates.JOB] * begun
+        woken.clear()
+    assert shown() == "inherit"  # what is stored, until the pass
+    link_pass(checkpoints)
+    assert shown() == "off"
+
+
 def test_another_person_of_a_task_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
@@ -533,27 +590,33 @@ def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(
 def test_an_end_the_hub_reads_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
-    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does nothing that
-    opens or ends none."""
+    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does one that gave
+    it a title with a task's prefix, which may tie a link of that task to it (to-do of #5191). Nothing that opens or
+    ends none and names no task anew does."""
+    titled = {"changes": {"title": {"from": "An invented change"}}}
     task, _session = checkpoints.outbox.session()
     link = made(checkpoints, task, 1)
     tied(checkpoints, link)
     link_pass(checkpoints)
     told(published)
-    for event, action, begun in (
-        ("pull_request", "closed", True),
-        ("pull_request", "reopened", True),
-        ("pull_request", "opened", True),
-        ("pull_request", "edited", False),
-        ("pull_request_review", "submitted", False),
+    for event, action, more, begun in (
+        ("pull_request", "closed", {}, True),
+        ("pull_request", "reopened", {}, True),
+        ("pull_request", "opened", {}, True),
+        ("pull_request", "edited", {}, False),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "01a273cf - An invented change"}}, True),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "Another invented change"}}, False),
+        # the text was edited, and the title that names a task is the one it had
+        ("pull_request", "edited", {"changes": {"body": {}}, "pull_request": {"title": "01a273cf - A change"}}, False),
+        ("pull_request_review", "submitted", {}, False),
     ):
         with checkpoints.outbox.hub.pool.connection() as connection:
             now = checkpoints.outbox.hub.clock()
-            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}}
+            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}, **more}
             reads = handoff.hand_off_safely(connection, event, payload, 1, now)
         assert woken == []  # never before the commit
         handoff.enqueue(reads)
-        assert woken == ([linkstates.JOB] if begun else []), (event, action)
+        assert woken == ([linkstates.JOB] if begun else []), (event, action, more)
         woken.clear()
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged'")
     link_pass(checkpoints)

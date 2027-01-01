@@ -7,7 +7,9 @@
 //   `merge_constraints`), the channel is back after a gap. While an own save or publication runs (`during`,
 //   `publish`), a signal waits for its end: the hub streams the own settings event before its merge rules are
 //   published. The state is only ever the hub's answer, also after an own publication, never worked out here (KONZEPT
-//   E-101).
+//   E-101). Merge rules the hub calls current are compared with the settings this browser holds of that event
+//   (`loadCompared`): on a difference a writer's page publishes the held ones, the hub answers with the dispute, and
+//   the page shows it.
 //   Apart from it, the outcome of the page's own last publication, of a save (`settled`) or of "publish again"
 //   (`publish`, which writes no new settings event), with the settings event it was for; `settle` says how long that
 //   holds.
@@ -18,8 +20,9 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { pullEvents } from '../../../core/tasks/pull';
 import {
   type KeptConstraints,
+  keptDiffers,
   KIND,
-  loadConstraints,
+  loadCompared,
   PUBLICATION_REASONS,
   type PublicationOf,
   publishNewest,
@@ -37,8 +40,16 @@ const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 /** The command of the agent tool that publishes the merge rules of `wg` again. */
 const commandOf = (wg: string): string => `agent-platform wg settings publish --wg ${wg}`;
 
-/** Failures publishing again cannot repair: a new save by this person does. */
-const NEEDS_SAVE: ReadonlySet<string> = new Set(['constraints_mismatch', 'not_settings_author', 'settings_unread']);
+/** Failures publishing again cannot repair: a new save by this person, or by their connected agent, does. Merge rules
+ *  that are not those of their settings event (`constraints_not_of_event`) are among them: this page publishes the
+ *  ones of the settings it holds of that event, and the hub answers the same again. */
+const NEEDS_SAVE: ReadonlySet<string> = new Set([
+  'constraints_mismatch',
+  'constraints_not_of_event',
+  'not_settings_author',
+  'settings_event_unbound',
+  'settings_unread',
+]);
 
 export type Place = 'top' | 'save';
 
@@ -69,6 +80,9 @@ export interface Constraints {
   readonly outcome: Outcome;
   readonly place: Place;
   readonly busy: boolean;
+  /** The newest settings here are known to be another person's: the hub takes their merge rules only from that person
+   *  and their connected agent, so this page offers no publication of them. */
+  readonly foreign: boolean;
   readonly read: () => Promise<void>;
   readonly publish: () => Promise<void>;
   /** Runs a save; a signal that arrives meanwhile is read after it. */
@@ -78,9 +92,17 @@ export interface Constraints {
 }
 
 /** The merge rules of `wg` at the hub (module comment); `latest`: the signed order of the newest settings here, null
- *  while they are not loaded yet. */
-export function useConstraints(org: string, wg: string, latest: string | null): Constraints {
+ *  while they are not loaded yet; `writer`: whether this person may publish merge rules; `foreign`: whether the newest
+ *  settings here are known to be another person's (`Constraints.foreign`). */
+export function useConstraints(
+  org: string,
+  wg: string,
+  latest: string | null,
+  writer = false,
+  foreign = false,
+): Constraints {
   const { app } = useAppEnv();
+  const answered = useRef<unknown>(null); // the hub's last answer, compared once the settings are loaded
   const [kept, setKept] = useState<Kept>({ kind: 'loading' });
   const [outcome, setOutcome] = useState<Outcome>(null);
   const [place, setPlace] = useState<Place>('top');
@@ -99,11 +121,14 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
       setKept(found);
       if (found.kind === 'known') setOutcome((last) => settle(last, found));
     };
-    return loadConstraints(app.tasks, wg).then(
-      (found) => show({ kind: 'known', ...found }),
+    return loadCompared(app.tasks, wg, writer).then(
+      ({ answer, ...found }) => {
+        if (turn.current === own) answered.current = answer;
+        show({ kind: 'known', ...found });
+      },
       (caught: unknown) => show({ kind: 'failed', code: errorCode(caught) }),
     );
-  }, [app, wg]);
+  }, [app, wg, writer]);
 
   useEffect(() => {
     void read();
@@ -119,8 +144,10 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     followed.current = { latest, changes };
     // the first loaded settings are no newer ones
     const newer = before.latest !== null && latest !== null && before.latest !== latest;
-    if (newer || before.changes !== changes) signalled();
-  }, [latest, changes, signalled]);
+    // the settings loaded after the hub answered: the answer is compared with them now, and read again on a difference
+    const differs = before.latest === null && latest !== null && keptDiffers(app.tasks, wg, answered.current);
+    if (newer || before.changes !== changes || differs) signalled();
+  }, [app, wg, latest, changes, signalled]);
 
   useLiveReload(app.store, signalled);
 
@@ -174,7 +201,7 @@ export function useConstraints(org: string, wg: string, latest: string | null): 
     await take(own, false); // the form itself says that the settings are saved
   };
 
-  return { wg, kept, outcome, place, busy, read, publish, during, settled };
+  return { wg, kept, outcome, place, busy, foreign, read, publish, during, settled };
 }
 
 export function ConstraintsNotice({
@@ -187,7 +214,7 @@ export function ConstraintsNotice({
   readonly writer: boolean;
 }) {
   const { t, error } = useI18n();
-  const { wg, kept, outcome, place, busy, read, publish } = constraints;
+  const { wg, kept, outcome, place, busy, foreign, read, publish } = constraints;
   if (place !== at) return null;
   const state = kept.kind === 'known' ? kept.state : null;
   if (outcome?.kind === 'published' && state === 'current') {
@@ -201,7 +228,7 @@ export function ConstraintsNotice({
   const superseded = failure === 'settings_stale';
   const reason = (code: string) =>
     PUBLICATION_REASONS.some((known) => known === code)
-      ? t(`wg-settings.constraints.reason.${code}`)
+      ? t(`wg-settings.constraints.reason.${code}`, { command: commandOf(wg) })
       : error(code).title;
   const unpublished = state === 'stale' || state === 'unpublished';
   // A failure holds only while its event is the newest, and its text says already that these merge rules are missing at
@@ -215,7 +242,9 @@ export function ConstraintsNotice({
         ? t('wg-settings.constraints.state-unknown')
         : null;
   if (failure === null && warned === null && unread === null) return null;
-  const publishable = writer && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
+  // somebody else's settings are published by a new save of this person alone, as the text beside says
+  const own = writer && !foreign;
+  const publishable = own && (byState ? unpublished : !NEEDS_SAVE.has(failure) && state !== 'disputed');
   return (
     <div
       role="alert"

@@ -133,6 +133,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
     Amended on 2026-12-31 (#4863): the build remembers which of the two gave the list of the head's workflow runs (`hubfacts.Used.runs_mirrored`).
     A list the mirror proves but cannot give, because it lacks the time or the file of a run, comes from GitHub and so proves up to the time the build was taken.
     While a long comparison of the lists goes on, several builds the mirror answered may prove too little; only one that proves until two minutes after the start ends the wait.
+    Amended on 2027-01-01 (#4916): the recovery keeps the time its facts prove (detail `proven_at`) and is put off while the newest facts prove less (`live._proves`).
+    Before, a build the mirror answered between the plan and the claim could lack a run the plan had seen, and the recovery started that workflow again.
+    A recovery recorded without that time needs facts that prove the time of its record.
   - It starts only the workflows without a run (`live._ran`); a run that ended with `startup_failure` ran no job and counts as none (`checks.without_job`).
   - When it brings no run either, `ci_lost` follows, and where the hub leads, the coordinator orders its job on it at once ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
@@ -145,6 +148,12 @@ The workflow files of the other core repositories are not scanned here; part 5 c
   That start is the head's one retry: a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`; it is no recovery of a lost one and leads to no `ci_lost`.
   It is sent only on fresh facts of the head, never on the kept ones that may start a head without any light run, and waits without them.
   Amended on 2026-12-31 (#4696): a proven failure of a runner or of GitHub counts like the time limit ([ADR-1467](1467-coordinator-triage-of-red-checks.md) section 2).
+  Amended on 2026-12-31 (#4916): that start leaves out each light workflow that already passed on the head, by the kept facts alone (`check_details.PASSED`).
+  Amended on 2027-01-01 (#5155): it also leaves out each light workflow that still runs on the head (`check_details.RUNNING`), so none runs twice.
+  A run that lost a job already cannot pass any more, so its workflow does not count as running and is started again at once.
+  A workflow left out because it still ran, and lost the same way later, gets one further `ci_recover` with the same reason (`plan.RESTARTS`).
+  That one follows only while no lost workflow was started once more yet (`check_details.FIRST_LOSS`), by facts proven until `runs.KNOWN_AFTER` after the start before it; so each light run is started once more at most.
+  The coordinator waits `RERUN_WAIT` for it as for the first one before it orders a fix (`machine._second_start`).
   Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): the switch `hub_leads_pulls` is gone, and the setting `hub_leads` of the workgroup of the pull request's responsible task decides in its place.
   A pull request without a responsible task counts as not led.
 - `ready` marks a draft ready when the assessment allows it under ADR-1298.
@@ -342,6 +351,7 @@ The second review of this ADR's first pull request found seven defects, and the 
     Since #3056 every such run is therefore left running (`refused:run_starter`), also one the hub started itself, as is one whose event the mirror does not know (`refused:run_unread`).
     Before, the hub cancelled the only run made within seconds of its own start, which a person's run in the same window could be.
   - A re-run takes only runs whose newest attempt in the mirror is the first and red, read in the claim right before the call, so one red attempt is started again at most once; since #3056 the hub and the coordinator never both order it (addendum below).
+    Since #4916 the triage of the head has to name the run at its first attempt as well (`facts.assessment_of`), so a run is not re-run again while the mirror is behind the facts; an entry without a valid attempt allows no re-run at all.
 - An approval fails closed: a held run is approved only when the kept data proves every condition of the addendum above.
   Otherwise the outcome names the reason: `no_head_repo`, `head_shared`, `run_unread`, `run_event`, `run_branch`, `run_fork`, `run_attempt`, `run_before_pull`, `run_link`, `run_other_pull`, `run_before_cycle` or `base_history`; a head or base that differs between the mirror and the reader defers the write.
   `hub.core_branch.linear_since` (hub migration `20261226095417_core_branch_linear`) is since when every delivered push to the base followed the one before it without force; it is empty until the first push delivered after the migration, so an older unlinked run is refused `base_history`.
@@ -478,6 +488,7 @@ The start of the light checks was refused before any request, counted as carried
 - Amended on 2026-12-28 (#3801): right before its claim a start leaves out each light workflow that already has a run on the head, queued, running or ended (`live.LIFECYCLE`), so it never starts one twice.
   Since #3852 it does so whether the lifecycle requires the workflow or not, and only for a run the kept facts name that was not skipped.
   Since #3872 a required workflow whose runs were all skipped counts as missing (`checks.not_run`), so the head gets its start.
+  The second start after a time limit repeats runs that ended, so it leaves out only the workflows that passed (#4916, section 5) and, since #5155, those that still run.
 - `prflow.dispatch` claims nothing in the last minute of a start's hour and judges each start at its own time, as the live job does, so a start and its successor never both run.
   Both jobs read the time once more right before the claim is written, since the checks before it can take long.
   The claim is recorded at that time, so the planner's wait for a run begins with it.
@@ -538,6 +549,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
   - A review the hub carried over from an earlier head (ADR-2930) is no review of the head: it explains an intent (`review_carried`) and is no case without one.
   - A start, re-run or cancel is compared with the mirrored runs of the light workflows.
     A start has to dispatch every light workflow within the time of its intent and all of them within one hour of the first one, also where a repeated start completed an earlier one, a re-run has to repeat every run that was red at its first attempt, and a cancel has to end the runs that went when the pull request left the head, each by the ID of the run and each departure on its own.
+    A start marked `records` has to dispatch only the workflows it does not leave out (#3801, #4916).
     A cancel names no dispatched run and none that was started after it, so the end of one is no agreement (`run_starter`, `nothing_to_cancel`); what did only a part is `partly_followed`, never an agreement.
   - Ready and a draft hold are compared with the draft changes the reader kept, a merge request with the merge of exactly its head.
   - A fact stands for one intent at most, and only when it came after the intent, while the pull request was open at the head, and before the step was undone or planned again.
@@ -555,6 +567,10 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Where none is missing and only some are proven, the case is not judged, whether or not the pull request left the head within the hour.
     It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
+    Since #4916 a `ci_rerun` keeps the IDs of the runs the triage named when it was planned (detail `runs`, `plan.RERUNS`), and only those are asked for.
+    Another red run, such as the failure of an older head, counts only where an attempt of it followed, since the hub also takes one the triage named only at the claim.
+    Before, the comparison asked for every red run, although the hub re-runs only the named ones since #4882; a re-run recorded without IDs is still judged so.
+    Where the triage named only later attempts the list is empty, and the re-run asks for no run.
   - An attempt that followed one of the same run still going when a cancel was sent began later, so its end answers no such cancel (#3633).
   - The hub's own Ready or hold and the planner's record are one case only in the same stay and with nothing undone between them.
     A write that ended without being carried out stands only for a record from before its claim (#3633) that could still run then (#3690): what the planner recorded after it is a step of its own, and one whose hour had passed is a step nobody carried out.
@@ -579,7 +595,7 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The two holds are kept apart (#3633): the end of a wait for a person ends `waits_for` alone, and `earlier_open` ends with the last of the named pull requests, never while one of them is open.
   - A fix of red checks waits for `RERUN_WAIT_SECONDS` after every recorded retry, also when the retry is red again already, since no assessor reports `light_red_after_rerun`.
     A fix for missing rows of the heavy runs (`heavy_test_rows`) is a second step of the same kind, without a retry and a wait: neither one answers an intent of the other.
-  - A re-run is recorded as soon as one job is red, while other light runs may still go; it asks for each of those that ends red as well (`runs.going`).
+  - A re-run is recorded as soon as one job is red, while other light runs may still go (`runs.going`); one of those that ends red belongs to it where an attempt of it followed (changed by #4916: before, it was always asked for).
   - A state the planner sees right after statuses `assessment_pending` may have begun since the first of them, so a job given meanwhile can be the one it orders then.
     So may the state of a red check whose run GitHub ended only after the planner's status had named it: the status says since when it was red.
   - A status `assessment_pending` decides nothing but the cancel, which needs no assessment; no status of the head by then is `planner_silent`.
@@ -678,9 +694,9 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The coordinator and the planner count every red check of the head there but the rows of the heavy runs, and the comparison keeps only the runs of the light workflows.
     Since #4199 a Review 1 beside such a job is therefore not judged (`reason_not_kept`) where no light run of the head was red by then: the job was for another check, and no row keeps its end.
     While the checks are pending again beside that fix, a Review 2 waits for them.
+    Which fix it was is read from the kept reviews and light runs of the head.
   - A review that runs already (`review_running`) holds the first job of a Review 2 only when it was created after the result of Review 1, since an older one is that Review 1 itself.
-    No row names which of them ran, so outside the step of Review 2 its missing order is not judged (`reason_not_kept`).
-    Which of them it was is read from the kept reviews and light runs of the head.
+    No row names which of the two reviews ran, so outside the step of Review 2 its missing order is not judged (`reason_not_kept`).
   - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
   - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).
   - `merged_not_green` (`unexplained`): an ordinary pull request was merged while the kept light runs of its head were red, still going or missing, whoever merged it.
@@ -702,6 +718,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     Nor does a cancel agree, or have an explanation, while an attempt nobody kept may have gone when it was sent.
     A dispatched run without a kept begin that no other case speaks of is one start that is not judged (`starter_not_kept`), whatever open cycles it can be of.
     A start marked `records` leaves out a workflow that ran before (#3801), so one with a run that may be from before is not judged where it decides (`parity._ran`).
+    Since #4916 the second start after a time limit counts as whole without the workflows that had passed by then, and is not judged where the kept rows do not say whether one had and that decides (`parity._kept_going`).
+    Since #5155 the same holds for the workflows that still ran by then; the days of the last week are compared again (`parity_store.RULES`).
     While a reason is open that a delivery about a run of the head was not applied, the kept state of its runs may be an old one, so no case of them is judged (`parity_store.UNSETTLED`, the condition of `ghmirror.ci.UNHELD`).
   - Whose a run was: from when the intent was sent until it expired, one hour after its record, however late in that hour it was sent.
   - The runs of one start: all within one hour, those whose event or begin nobody kept included.

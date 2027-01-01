@@ -583,6 +583,7 @@ A check whose Review 1 comment is there but that does not start says why in its 
   Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
   When the first head's `capacity` gets no answer, the checks of the later heads wait in that tick as well (the strict order of ADR-817) and name the same runner reason under `runner`, not `behind`.
 - `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.
+  `queued: waiting for the device's disk to take the code` under the same reason means that the disk of the device did not take the archive (`ci.github_failed call=archive error=spool_unwritable` in the log): free room in the spool; every other head goes on meanwhile.
 - `queued: an earlier pull request waits for room first` (`behind`): the strict order of ADR-817 holds the checks of later heads while a check of an earlier head waits for room.
 - `queued: owner of the pull request not known yet` (`owner`): the head has no owner the controller could start it for.
 - `queued: the CI controller cannot write its ledger` (`ledger`): an admin's start past the review rule is written into the ledger before its check starts, and that write failed, so nothing started.
@@ -777,6 +778,7 @@ What to expect and to look for:
 - **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
+  While it cannot be written no new check run is created (`ci.github_failed … error=hub_awaited`), and each goes out with the first write that succeeds; a run that stands still gets its result.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
@@ -863,6 +865,8 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
+  `ci.start_dropped reason=workgroup_unknown` and `ci.order_unproven` appear once after an upgrade from a controller that kept an admin's start without its workgroup: the start or its waiting order starts nothing, and the admin gives the start again.
+  A check that was queued for such an order waits with "its start named no workgroup: start the check again" until then.
   A single one may also be a start given right before the hub started again, or before the hub's wall clock was set back behind it: the hub then says no age, and the admin gives it again.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.

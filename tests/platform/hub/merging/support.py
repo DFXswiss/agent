@@ -8,6 +8,7 @@ import base64
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -15,7 +16,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import basestate
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging.policy import Assessment, Pinned, Written
+from agent_hub.merging.policy import GONE, REMOVED, Assessment, Pinned, Written
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.support import UNMOVED
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -156,8 +157,11 @@ def own(checkpoints: Checkpoints, number: int, task: str, *, repo: str | None = 
 
 
 def set_pull(checkpoints: Checkpoints, number: int, **values: Any) -> None:
-    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`)."""
+    """Change the reader's facts of the pull request (`state`, `base`, `head_sha`). Another head is a push from now on
+    (GitHub's time `updated_at` of a moment later), unless the caller says when."""
     desk = checkpoints.outbox.desk
+    if "head_sha" in values:
+        values.setdefault("updated_at", checkpoints.outbox.hub.clock() + timedelta(seconds=10))
     for column, value in values.items():
         desk.execute(
             f"UPDATE hub.core_pull SET {column} = %s WHERE repo_id = %s AND number = %s",
@@ -379,7 +383,9 @@ class Writer:
     in_queue: bool = True
     """What `queued` answers for an enqueued request (GitHub still holds it in the merge queue)."""
     leaves: bool = True
-    """What `dequeue` answers (the request is known to be out of the merge queue)."""
+    """Whether `dequeue` answers that the request is known to be out of the merge queue."""
+    gone: bool = False
+    """`dequeue` finds it gone from the queue already (`policy.GONE`), instead of taking it out itself."""
     dequeued: list[str] = field(default_factory=list)
 
     def available(self) -> bool:
@@ -388,9 +394,11 @@ class Writer:
     def queued(self, request: Pinned) -> bool:
         return self.in_queue
 
-    def dequeue(self, request: Pinned) -> bool:
+    def dequeue(self, request: Pinned) -> str | None:
         self.dequeued.append(request.id)
-        return self.leaves
+        if not self.leaves:
+            return None
+        return GONE if self.gone else REMOVED
 
     def merged_at(self, request: Pinned) -> str | None:
         return self.done

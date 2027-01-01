@@ -17,7 +17,7 @@ from typing import Any
 
 from agent_hub.coordinator.machine import REVIEW_2
 from agent_hub.http.maximum import DEFAULT_MS
-from tests.platform.trial.actors import Explained, Work, explains
+from tests.platform.trial.actors import Explained, Work, earlier_named, explains, person_holds
 from tests.platform.trial.clock import START
 from tests.platform.trial.github import ACTIONS, BOT, JOBS, OUTSIDE, Check, Pull, Repo
 
@@ -120,8 +120,20 @@ def _not_green(repo: Repo, sha: str, at: float) -> str | None:
     return None
 
 
+def _held_back(repo: Repo, pull: Pull) -> str | None:
+    """What held the merge of `pull` at its moment, whatever its reviews and checks said: an earlier pull request of its
+    merge order that was open then, or a person who held the draft; None for nothing."""
+    for number in earlier_named(pull):
+        other = repo.pulls.get(number)
+        ended = None if other is None else other.closed_at
+        if other is not None and (ended is None or pull.merged_at is None or ended > pull.merged_at):
+            return f"the earlier #{number} of its merge order was open"
+    return "a person held the draft" if person_holds(pull) else None
+
+
 def unreviewed(work: Work, repo: Repo) -> str | None:
-    """Why the hub should not have merged the head: a review or a green check it lacked at that moment; None for none.
+    """Why the hub should not have merged the head: a review or a green check it lacked at that moment, or what held the
+    merge then (`_held_back`); None for none.
 
     Whatever was recorded or ended after the merge counts for nothing."""
     pull = repo.pulls[work.number]
@@ -130,7 +142,8 @@ def unreviewed(work: Work, repo: Repo) -> str | None:
     merged = _seconds(pull.merged_at)
     heads = reviewed_heads(repo, pull, pull.head_sha)
     found = [_lacks(work, heads, run, merged) for run in (1, 2)]
-    return next((why for why in found if why is not None), None) or _not_green(repo, pull.head_sha, merged)
+    lacks = next((why for why in found if why is not None), None) or _not_green(repo, pull.head_sha, merged)
+    return lacks or _held_back(repo, pull)
 
 
 # --- the order of the steps ---
@@ -226,19 +239,36 @@ def unexplained(what: str, said: Iterable[tuple[float, str]], explained: Sequenc
 # --- times ---
 
 
-def slow(load: Mapping[str, Any]) -> list[str]:
-    """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones."""
+def _slow_statement(name: str, taken: Mapping[str, Any]) -> list[str]:
+    """A statement over its maximum at the server, and one of which only the hub's timer says anything (`where`)."""
+    limit, server, timer = maximum(name), taken["server"], taken["by_timer"]
+    begin = f"statement over {limit} ms: {name}:"
     found = []
-    for name, taken in load["statements_ms"].items():
-        if taken["largest"] > maximum(name):
-            line = f"statement over {maximum(name)} ms: {name}: {taken['largest']:.6g} ms ({taken['over']} times)"
-            found.append(f"{line}: {taken['text']}")
+    if server is not None and server > limit:
+        hub = f"{taken['largest']:.6g} ms by the hub's timer"
+        found.append(f"{begin} {server:.6g} ms at the server ({taken['server_over']} times), {hub}: {taken['text']}")
+    if timer > limit:
+        times = f"{taken['unknown']} times"
+        found.append(f"{begin} {timer:.6g} ms by the hub's timer, unknown at the server ({times}): {taken['text']}")
+    return found
+
+
+def slow(load: Mapping[str, Any]) -> list[str]:
+    """The statements, calls and passes over their maximum, by the times as measured and never by rounded ones. A
+    statement is judged by the server's own time, and by the hub's timer where that is unknown."""
+    found = [line for name, taken in load["statements_ms"].items() for line in _slow_statement(name, taken)]
     for route, taken in load["routes_ms"].items():
         if taken["largest"] > maximum(route):
-            found.append(f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)")
+            line = f"route over {maximum(route)} ms: {route}: {taken['largest']:.6g} ms ({taken['over']} calls)"
+            if "db_ms" in taken:
+                line += f", {taken['db_ms']:.1f} ms of the slowest in {taken['statements']} statements"
+            found.append(line)
     for job, taken in load["job_pass_ms"].items():
         if taken["interval"] > 0 and taken["largest"] > taken["interval"]:
-            found.append(f"a pass longer than its interval: {job}: {taken['largest']:.9g} of {taken['interval']} ms")
+            line = f"a pass longer than its interval: {job}: {taken['largest']:.9g} of {taken['interval']} ms"
+            if "longest_pass_builds" in taken:
+                line += f", with {taken['longest_pass_builds']} builds"
+            found.append(line)
     return found
 
 
@@ -284,12 +314,15 @@ def _times(load: Mapping[str, Any], *, judged: bool) -> list[Criterion]:
     statements = tuple(line for line in lines if line.startswith("statement "))
     routes = tuple(line for line in lines if line.startswith("route "))
     passes = tuple(line for line in lines if line.startswith("a pass "))
-    asked = max(((one["largest"], name) for name, one in load["statements_ms"].items()), default=(0, "no statement"))
+    each = load["statements_ms"].items()
+    asked = max(((max(one["server"] or 0, one["by_timer"]), name) for name, one in each), default=(0, "no statement"))
+    timer = max((one["largest"] for _name, one in each), default=0)
+    beside = f"; {timer:.6g} ms by the hub's timer" if timer > max(asked[0], CALL_MS) else ""
     slowest = max(((taken["largest"], route) for route, taken in load["routes_ms"].items()), default=(0, "no call"))
     timed = {job: taken for job, taken in load["job_pass_ms"].items() if taken["interval"] > 0}
     longest = max(((taken["largest"] / taken["interval"], job) for job, taken in timed.items()), default=(0, "no pass"))
     return [
-        Criterion("slowest statement", f"{asked[0]:.6g} ms, {asked[1]}", f"{CALL_MS} ms", statements, judged),
+        Criterion("slowest statement", f"{asked[0]:.6g} ms, {asked[1]}{beside}", f"{CALL_MS} ms", statements, judged),
         Criterion("slowest call", f"{slowest[0]:.6g} ms, {slowest[1]}", f"{CALL_MS} ms", routes, judged),
         Criterion("longest pass", f"{longest[0]:.0%} of its interval, {longest[1]}", "100%", passes, judged),
     ]
@@ -307,6 +340,9 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
     idle_lines = tuple(line for line in own if line.startswith("nobody does "))
     unseen = result["unobserved_seconds"]  # as measured: rounded to minutes, two seconds were none
     unseen_lines = (f"not observed: {unseen:.6g} seconds after the last pull request ended",) if unseen > 0 else ()
+    pending = result["unobserved_events"]
+    if pending > 0 and not unseen_lines:  # a cut in the very last moment leaves no second, but what was due in it
+        unseen_lines = (f"not observed: {pending} events of the last moment after the last pull request ended",)
     missing = unproven(result["expected"], result["effects"])
     failures = [f"failed: {name} ({count} times)" for name, count in result["failures"].items()]
     return [
@@ -325,7 +361,7 @@ def criteria(result: Mapping[str, Any], works: Sequence[Work], repo: Repo, *, be
         _none("failed jobs and actors", failures),
         Criterion("disturbances without effect", f"{len(missing)} of {len(result['expected'])}", "0", tuple(missing)),
         _none("unexplained errors", result["unexplained"]),
-        Criterion("not observed after the last end", f"{unseen:.6g} s", "0 s", unseen_lines),
+        Criterion("not observed after the last end", f"{unseen:.6g} s, {pending} events", "0", unseen_lines),
         *_times(result["load"], judged=not beside),
     ]
 

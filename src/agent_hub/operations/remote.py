@@ -150,17 +150,27 @@ def handed(connection: Connection, session_ids: list[str]) -> dict[str, tuple[bo
     A child on its parent's own device is one of them when the hub placed it there after its registration (ADR-2928,
     `agent_hub.sessions.child_retry`): only such a child has a request in `hub.child_prompt`. Its runner starts it by
     that request like a child of a parent elsewhere."""
-    found: dict[str, tuple[bool, list[dict[str, Any]]]] = {
-        str(row[0]): (bool(row[1]), []) for row in connection.execute(HANDED_SQL, (session_ids,)).fetchall()
-    }
-    for child, operation, event, triggered in connection.execute(
-        "SELECT session_id, operation_id, params_event_id, triggered_by FROM (SELECT r.session_id, r.operation_id,"
-        " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
-        " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
-        f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
-        f" AND (o.state IN {LIVE_SQL} OR {MOVED_REQUEST_SQL})) w WHERE n <= %s ORDER BY routed_at, operation_id",
-        (list(found), STOP, LIST_MAX),
-    ).fetchall():
+    return kept.alone(connection, handing(session_ids))
+
+
+_OPEN_PROMPTS = (
+    "SELECT session_id, operation_id, params_event_id, triggered_by FROM (SELECT r.session_id, r.operation_id,"
+    " r.routed_at, o.params_event_id, o.triggered_by, row_number() OVER (PARTITION BY r.session_id"
+    " ORDER BY r.routed_at, r.operation_id) AS n FROM hub.child_prompt r JOIN hub.operation o"
+    f" ON o.id = r.operation_id WHERE r.session_id = ANY(%s::uuid[]) AND {OPEN_SQL} AND o.type <> %s"
+    f" AND (o.state IN {LIVE_SQL} OR {MOVED_REQUEST_SQL})) w WHERE n <= %s ORDER BY routed_at, operation_id"
+)
+"""The open instructions of `handed`, for the children its first statement found."""
+
+
+def handing(session_ids: list[str]) -> kept.Asking[dict[str, tuple[bool, list[dict[str, Any]]]]]:
+    """`handed` in rounds (`agent_hub.db.kept.rounds`): the children, then their open instructions."""
+    (placed_here,) = yield [Read(HANDED_SQL, (session_ids,))]
+    found: dict[str, tuple[bool, list[dict[str, Any]]]] = {str(row[0]): (bool(row[1]), []) for row in placed_here}
+    if not found:
+        return found
+    (prompts,) = yield [Read(_OPEN_PROMPTS, (list(found), STOP, LIST_MAX))]
+    for child, operation, event, triggered in prompts:
         found[str(child)][1].append(
             {
                 "operation_id": str(operation),
@@ -345,13 +355,15 @@ def busy(connection: Connection, task_id: UUID | str) -> str | None:
 def with_jobs(connection: Connection, session_ids: list[str]) -> set[str]:
     """Those of `session_ids` with a job reported running (`jobs`, a run not ended), listed back to the child's device
     as `jobs: true`, so it reports again what the hub did not take."""
-    return {
-        str(row[0])
-        for row in connection.execute(
-            "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[]) AND ended_at IS NULL",
-            (session_ids,),
-        ).fetchall()
-    }
+    return {str(row[0]) for row in kept.rows(connection, with_jobs_read(session_ids))}
+
+
+def with_jobs_read(session_ids: list[str]) -> Read:
+    """The read of `with_jobs`."""
+    return Read(
+        "SELECT session_id FROM hub.child_jobs WHERE session_id = ANY(%s::uuid[]) AND ended_at IS NULL",
+        (session_ids,),
+    )
 
 
 def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:

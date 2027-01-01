@@ -55,14 +55,20 @@
     ["todos_left", "integer"],
     ["contained_open_todos", "integer"],
     ["record_agreed", "integer"],
-    ["record_differed", "integer"]
+    ["record_differed", "integer"],
+    ["decision_hold", "jsonb"],
+    ["merge_hold", "jsonb"],
+    ["shown_merge_ready", "boolean"],
+    ["shown_class", "text"],
+    ["github_id", "bigint"]
   ],
   "defaults": [
     ["open_blockers", "0"],
     ["todos_left", "0"],
     ["contained_open_todos", "0"],
     ["record_agreed", "0"],
-    ["record_differed", "0"]
+    ["record_differed", "0"],
+    ["shown_merge_ready", "false"]
   ],
   "indexes": [
     "(closed_at, repo_id, number) WHERE (state <> 'open'::text)",
@@ -84,13 +90,18 @@
     "review2_result",
     "labels",
     "review_decision",
-    "node_id"
+    "node_id",
+    "github_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "triggers": [
     ["core_pull_claimed", "O", ["row", "before", "insert"], "core_pull_claimed"],
     ["core_pull_changed", "O", ["row", "before", "insert", "update"], "core_pull_changed"],
-    ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"]
+    ["core_pull_responsible", "O", ["row", "before", "update"], "core_pull_claimed"],
+    ["core_pull_merge_state", "A", ["row", "before", "insert", "update"], "core_pull_merge_state"],
+    ["core_pull_release_total", "A", ["row", "update"], "release_total_mark"],
+    ["core_pull_release_total_gone", "A", ["row", "delete"], "release_total_mark"],
+    ["core_pull_release_total_new", "A", ["row", "insert"], "release_total_mark"]
   ],
   "notes": {
     "columns": [
@@ -101,16 +112,22 @@
       "the counts of the records: merge blockers at the head, to-dos left, open to-dos of the contained tasks",
       "(docs/platform/pull-request-records.md, migration 20261223134000_pull_records)",
       "retired, kept with their values and never dropped: the former comparisons of review records with review comments",
-      "(migration 20261223190000_pull_record_agreement; contract change PULL-RECORDS-NO-COMPARISON)"
+      "(migration 20261223190000_pull_record_agreement; contract change PULL-RECORDS-NO-COMPARISON)",
+      "what the hub's merge decision holds, and what the pages show of it: the hold, whether it is ready, the class",
+      "(KONZEPT E-101, migration 20261231145500_core_pull_merge_state)",
+      "GitHub's ID of the pull request, which the release of a task compares with the one its operation named",
+      "(ADR-1153, migration 20270101234500_merge_release_identity)"
     ],
     "defaults": [
-      "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns"
+      "docs/platform/pull-request-records.md: 0 for every existing row; the previous hub code names its columns",
+      "not ready until the trigger core_pull_merge_state says so (migration 20261231145500_core_pull_merge_state)"
     ],
     "plaintext_allowed": [
       "closed list no_defect/defects/invalid",
       "the names of a pull request's labels (ADR-1137 sections 4 and 8)",
       "GitHub's closed list APPROVED/CHANGES_REQUESTED/REVIEW_REQUIRED, display only",
-      "GitHub's node ID of a pull request, an opaque public identifier (WP-29b, 20261221230824_core_pull_node_id)"
+      "GitHub's node ID of a pull request, an opaque public identifier (WP-29b, 20261221230824_core_pull_node_id)",
+      "GitHub's number of the same pull request across all repositories, as public (ADR-1153)"
     ],
     "triggers": [
       "and the claim of a core pull request by its links: before the insert of the pull request, after the insert of a",
@@ -121,7 +138,10 @@
       "20261215213012_core_pull_facts; 4 = insert, 16 = update)",
       "and the stored responsible task of a core pull request: before an update of its title, after the insert",
       "of a task and after an update of a repository's `coordinated` (ADR-1137 section 6 amendment of",
-      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)"
+      "2026-12-22, migration 20261222190503_core_pull_responsible_task; 4 = insert, 16 = update)",
+      "and what the pages show of the hub's hold: set before every insert and update of the pull request, also in the",
+      "replica role (KONZEPT E-101, migration 20261231145500_core_pull_merge_state; 4 = insert, 16 = update)",
+      "the totals of the releases a change moves wait for the job release.totals (migration 20270101203000_release_total)"
     ]
   }
 }

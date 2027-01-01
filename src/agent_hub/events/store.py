@@ -14,8 +14,8 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    (`replayed`) with byte-identical content and `409 event_conflict` otherwise; a replay is not checked again, so
    an outbox retry after a rotation or a membership change still gets its original result;
 5. the org of the header exists (`404 not_found`) and its stored log verifies (`503 unavailable`); the org row is
-   held `FOR SHARE`, so a concurrent membership append (which holds it `FOR UPDATE`) cannot change the rights between
-   the check and the commit;
+   held `FOR KEY SHARE`, so a concurrent membership append (which holds it `FOR UPDATE`) cannot change the rights
+   between the check and the commit;
 6. E1-E8 against the hub's verified log (`agent_hub.log.events.check_event_hub`): `lh` within the log, author an
    active principal at `lh` and not a decertified platform device, E3 kind/scope/author matrix and header rules, E8
    size, E4 signature, E5 right at `lh` **and** at receipt, E6 current epoch or the previous one within 600 s after
@@ -33,6 +33,14 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
    an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
    session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
+6b. a `settings.workgroup` event an agent signed carries in the header `ref` the digest of its merge constraints
+   (`CONSTRAINTS_REF_RE`: `mc1:` and 64 hex digits; `409 client_outdated` otherwise, `constraints_named`). The hub
+   keeps the merge constraints of such an event only for a publication with that digest (ADR-1316 D-7,
+   `agent_hub.mergepolicy.constraints`), so an event without one could never have constraints kept: it is not stored,
+   the settings event selected before stays selected, its kept constraints stay current and the workgroup's merges go
+   on. The agent's tool is updated and the settings are saved again. A person's own event is taken with or without
+   the digest. Only a new event is checked: a replay (check 4) and every event stored before stay as they are, and
+   what writes `hub.event` without this function (a restore) checks nothing;
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`, `task.worklog`,
    `task.todo`) names a task of the event's workgroup: the stored task's workgroup, or for a task the caller creates in
    the same transaction (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored
@@ -50,7 +58,7 @@ the sessions, the epochs with the head of the platform log. The server runs one 
 its own (READ COMMITTED), so what follows the org rows is read once they are held, as when each was sent after the
 answer before it; the call waits once for all of them instead of once for each.
 
-Then storage: the org rows of the call are held `FOR SHARE` in sorted order, and the row of every new event - its
+Then storage: the org rows of the call are held `FOR KEY SHARE` in sorted order, and the row of every new event - its
 extracted columns of 02-data-model.md section 2.3, its decoded bytes and its audit row - is built (`_prepare`) before
 the first scope head is locked, so that under the locks only statements run (ADR-1191). Then the audit lock, when an
 event of the call gets an audit row, and the locks of the runs of its `ci.check` events are taken. The `scope_head` rows
@@ -88,6 +96,7 @@ registration of an operation, which stores its `operation.params` event as its l
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
@@ -138,6 +147,10 @@ CONTENT_FREE_KINDS = frozenset({"session.tool", "session.file"})
 CONTENT_FREE_REF = "content-free:1"
 """The header `ref` of a `session.tool` or `session.file` event whose body its runner reduced to metadata (check 6a;
 `agent_guest.contentfree.MARK`, the same text)."""
+SETTINGS_KIND = "settings.workgroup"
+CONSTRAINTS_REF_RE = re.compile(r"mc1:[0-9a-f]{64}")
+"""The header `ref` of a `settings.workgroup` event that names the digest of its merge constraints (check 6b; built by
+`agent_hub.mergepolicy.constraints.reference`, which the publication is compared with)."""
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 """Reader-only codes and their hub form (an `lh` beyond the hub's head is a malformed header at the hub)."""
 
@@ -373,7 +386,7 @@ def ci_run_binding(connection: Connection, header: Mapping[str, object]) -> None
 
 
 class _Logs:
-    """The verified logs of the orgs one call touches (given by the caller or loaded `FOR SHARE`)."""
+    """The verified logs of the orgs one call touches (given by the caller or loaded `FOR KEY SHARE`)."""
 
     def __init__(
         self, connection: Connection, given: Mapping[str, VerifiedLog] | None, root_key: bytes, orgs: set[str]
@@ -463,6 +476,16 @@ def content_free(header: Mapping[str, object]) -> None:
         raise HubError("client_outdated")
 
 
+def constraints_named(header: Mapping[str, object], author_kind: str) -> None:
+    """Check 6b: a `settings.workgroup` event an agent signed names the digest of its merge constraints in its header
+    `ref` (`CONSTRAINTS_REF_RE`, module docstring); any other is `409 client_outdated` and nothing is stored."""
+    if header["kind"] != SETTINGS_KIND or author_kind != AGENT:
+        return
+    ref = header["ref"]
+    if not isinstance(ref, str) or CONSTRAINTS_REF_RE.fullmatch(ref) is None:
+        raise HubError("client_outdated")
+
+
 def _check(
     connection: Connection,
     index: int,
@@ -490,10 +513,12 @@ def _check(
         off=switched_off(),
     )
     content_free(header)
+    author = cast(str, header["author"])
+    principal = log.state.member(author)
+    constraints_named(header, USER if principal is None else principal.kind)
     if header["kind"] == CI_CHECK:
         ci_run_binding(connection, header)
     _task_in_scope(connection, header, created)
-    author = cast(str, header["author"])
     readers = log.state.readers(scope, scope_id, excluded)
     devices = frozenset(
         p
@@ -501,7 +526,6 @@ def _check(
         # devices never pull `ci.check` (`agent_hub.device.pull`): no hint for it
         if p != author and log.state.principals[p].kind == DEVICE and header["kind"] != CI_CHECK
     )
-    principal = log.state.member(author)
     return _Checked(
         index=index,
         header=header,
@@ -957,8 +981,8 @@ def append_events(
     `created_tasks` maps the ID of a task the caller creates in this transaction (not stored yet) to its workgroup
     (check 7). Refusals
     raise `HubError`; the results keep the order of `events`. Lock order (callers must keep it): org rows
-    (`FOR SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), the audit lock (when an
-    event of the call gets an audit row), then the `scope_head` rows (sorted). A caller that audits later in the
+    (`FOR KEY SHARE`, sorted), the creation lock of check 7 (only for a task in `created_tasks`), the audit lock (when
+    an event of the call gets an audit row), then the `scope_head` rows (sorted). A caller that audits later in the
     transaction although none of its events does names `audits` (module docstring).
     """
     try:
@@ -1008,7 +1032,7 @@ def check_events(
     origin_seqs: Sequence[int] | None,
 ) -> Ready:
     """The checks of `append_events` alone, for events whose caller takes the scope heads later (`send_events`): the
-    organizations' rows are held `FOR SHARE` from here on, no scope head is locked yet. Never for a `ci.check`: its
+    organizations' rows are held `FOR KEY SHARE` from here on, no scope head is locked yet. Never for a `ci.check`: its
     run is checked again under a lock before the heads (`_lock_runs`), which only `append_events` takes."""
     try:
         ready = _ready(connection, events, author, now=now, root_key=root_key, origin_seqs=origin_seqs)

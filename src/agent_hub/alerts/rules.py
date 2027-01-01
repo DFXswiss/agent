@@ -27,6 +27,7 @@ import math
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Literal
 
 from agent_hub.alerts.figures import Figures, Labels, Samples, Series, grouped, increase, labels_of, quantile
@@ -72,10 +73,11 @@ class NoData(Exception):
 
 @dataclass(frozen=True)
 class Devices:
-    """What the devices reported: each active platform device with whether its connection stands, each device with a
-    fresh sample and its VMs set aside, and each fresh VM (device, VM, kind) with whether its memory raised an alarm."""
+    """What the devices reported: each active platform device with since when its connection is lost (None while it
+    stands), each device with a fresh sample and its VMs set aside, and each fresh VM (device, VM, kind) with whether
+    its memory raised an alarm."""
 
-    connected: Mapping[str, bool] = field(default_factory=dict)
+    connected: Mapping[str, datetime | None] = field(default_factory=dict)
     set_aside: Mapping[str, int] = field(default_factory=dict)
     memory: Mapping[tuple[str, str, str], bool] = field(default_factory=dict)
 
@@ -149,6 +151,7 @@ UNHEALTHY = "agent_hub_github_hook_unhealthy"
 START_FAILURES = "agent_hub_device_start_failures"
 PROMPT_WAIT = "agent_hub_device_prompt_wait_seconds"
 START_UNDECIDED = "agent_hub_start_undecided_seconds"
+START_MEASURED_AGE = "agent_hub_start_measured_age_seconds"
 ACCESS_STILL = "agent_hub_access_pending_still_seconds"
 OPERATIONS_WAITING = "agent_hub_device_operations_waiting"
 UNCLEAN = "agent_hub_unclean_starts"
@@ -193,6 +196,7 @@ WANTED = frozenset(
         START_FAILURES,
         PROMPT_WAIT,
         START_UNDECIDED,
+        START_MEASURED_AGE,
         ACCESS_STILL,
         OPERATIONS_WAITING,
         UNCLEAN,
@@ -447,7 +451,15 @@ def _connected(inputs: Inputs) -> Series:
     """1 for a platform device whose connection to the hub stands, 0 for one whose does not."""
     if not inputs.devices.connected:
         raise NoData(NO_SERIES)
-    return {labels_of({"device": device}): float(up) for device, up in inputs.devices.connected.items()}
+    return {labels_of({"device": device}): float(lost is None) for device, lost in inputs.devices.connected.items()}
+
+
+def begins(rule: Rule, inputs: Inputs) -> dict[Labels, datetime]:
+    """Since when each violated series of `rule` is violated, where the hub holds that as a fact: for the connections
+    alone. Of every other rule it knows only what it measures once a minute."""
+    if rule.measure is not _connected:
+        return {}
+    return {labels_of({"device": device}): lost for device, lost in inputs.devices.connected.items() if lost}
 
 
 def _set_aside(inputs: Inputs) -> Series:
@@ -737,6 +749,15 @@ RULES = (
         10,
         0,
         _latest(START_UNDECIDED, ("kind",)),
+    ),
+    _hub(
+        "start-unmeasured",
+        "The hub no longer measures late starts of sessions",
+        "warning",
+        "gt",
+        120,
+        0,
+        _latest(START_MEASURED_AGE),
     ),
     _hub(
         "access-queue-still",

@@ -11,8 +11,8 @@ credentials, and `github quota [--range R]`: what is left of their hourly quota 
 
 - `github quota`: `GET /v1/platform/github-quota?range=<R>` (`1h`, `5h`, `24h`, `7d`, `30d`, `90d`, default `24h`),
   every page of it - per credential with its name the share of the hourly `core` quota left in each step, the current
-  figure and the held requests, and `free`, what is left of all of them together now: the figures of the section "GitHub
-  quota" of the organization's page.
+  figure and the held requests, and `free`, whose `percent` is the product of the free shares of all credentials with a
+  live window now: the figures of the section "GitHub quota" of the organization's page.
 
 The hosted orchestrator runs these commands for its user (KONZEPT E-91); no page of the web client reads the capacity
 and the breakdown yet (ADR-1914 gap G2). The hub refuses anybody without the platform role (`forbidden`).

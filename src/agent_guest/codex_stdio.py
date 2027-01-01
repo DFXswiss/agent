@@ -17,9 +17,11 @@ Every other server request with a representable id receives one generic ``Unsupp
 method, parameters or diagnostics.
 
 Every public failure is a ``ProtocolFailure`` containing only a typed code.  In particular, app-server errors and
-``response.failed`` payloads are never forwarded.  Lines, messages, prompts, remembered prompt ids and normalized
-assistant output are bounded.  A prompt id is consumed before dispatch, so retrying it can never start a second
-turn, including after a write, read or protocol failure.
+``response.failed`` payloads are never forwarded.  A turn the program itself ended as failed (``turn/completed`` with
+status ``failed``) also names its error class, one of ``policy.STOP_ERRORS`` (``stop_error``), never the program's text;
+the exchange goes on and takes the next turn.  Any other status is no end of a turn and breaks the protocol.  Lines,
+messages, prompts, remembered prompt ids and normalized assistant output are bounded.  A prompt id is consumed before
+dispatch, so retrying it can never start a second turn, including after a write, read or protocol failure.
 """
 
 from __future__ import annotations
@@ -111,6 +113,78 @@ class FailureCode(StrEnum):
 @dataclass(frozen=True)
 class ProtocolFailure:
     code: FailureCode
+    stop_error: str | None = None
+    """Only with ``TURN_FAILED`` of the program's own turn end: its error class (``stop_error``)."""
+
+
+UNKNOWN_ERROR = "unknown"
+"""The class of an error the program does not name, or names by one that says nothing more: as the first program's."""
+TURN_ERRORS = {
+    "usageLimitExceeded": "rate_limit",
+    "rateLimitExceeded": "rate_limit",
+    "serverOverloaded": "overloaded",
+    "flexUnavailable": "overloaded",
+    "policyCapacityUnavailable": "overloaded",
+    "internalServerError": "server_error",
+    "unauthorized": "authentication_failed",
+    "modelNotFound": "model_not_found",
+    "badRequest": "invalid_request",
+    "contextWindowExceeded": "invalid_request",
+}
+"""The named errors of a failed turn and their class in ``policy.STOP_ERRORS``; every other name is ``UNKNOWN_ERROR``.
+Source: ``params.turn.error.codexErrorInfo`` of ``v2/TurnCompletedNotification.json``, the schema the pinned 0.166.0
+writes with ``app-server generate-json-schema``."""
+HTTP_ERRORS = frozenset(
+    {
+        "httpConnectionFailed",
+        "responseStreamConnectionFailed",
+        "responseStreamDisconnected",
+        "responseTooManyFailedAttempts",
+    }
+)
+"""The errors of the same schema that are an object of one key with the ``httpStatusCode`` (null: no answer)."""
+HTTP_STATUS_ERRORS = {
+    400: "invalid_request",
+    401: "authentication_failed",
+    402: "billing_error",
+    403: "authentication_failed",
+    404: "model_not_found",
+    429: "rate_limit",
+    503: "overloaded",
+    529: "overloaded",
+}
+
+
+def stop_error(turn: Mapping[str, Any]) -> str:
+    """The class of a failed ``turn``'s error, one of ``policy.STOP_ERRORS``. A lost connection without an answer is the
+    provider's side as well (``server_error``): it passes, and the platform continues such a turn by itself."""
+    error = turn.get("error")
+    info = error.get("codexErrorInfo") if isinstance(error, dict) else None
+    if isinstance(info, str):
+        return TURN_ERRORS.get(info, UNKNOWN_ERROR)
+    if not isinstance(info, dict) or len(info) != 1:
+        return UNKNOWN_ERROR
+    [(name, detail)] = info.items()
+    if name not in HTTP_ERRORS:
+        return UNKNOWN_ERROR
+    status = detail.get("httpStatusCode") if isinstance(detail, dict) else None
+    if type(status) is not int:
+        return "server_error"
+    return HTTP_STATUS_ERRORS.get(status, "server_error" if status >= 500 else UNKNOWN_ERROR)
+
+
+def end_failure(turn: object) -> ProtocolFailure | None:
+    """How the ``turn`` of a ``turn/completed`` failed; None when it completed. Only ``PROTOCOL_ERROR``, a status that
+    is no end of a turn, breaks the exchange."""
+    ended = turn if isinstance(turn, dict) else {}
+    status = ended.get("status")
+    if status == "completed":
+        return None
+    if status == "interrupted":
+        return ProtocolFailure(FailureCode.INTERRUPTED)
+    if status == "failed":
+        return ProtocolFailure(FailureCode.TURN_FAILED, stop_error(ended))
+    return ProtocolFailure(FailureCode.PROTOCOL_ERROR)
 
 
 @dataclass(frozen=True)
@@ -576,11 +650,10 @@ class CodexStdioSession:
             if method == "turn/completed":
                 if not self._matches(params, active):
                     continue
-                turn = params.get("turn") if isinstance(params, dict) else None
-                status = turn.get("status") if isinstance(turn, dict) else None
-                if status != "completed":
-                    code = FailureCode.INTERRUPTED if status == "interrupted" else FailureCode.TURN_FAILED
-                    return self._finish_turn(active, ProtocolFailure(code), truncated=truncated)
+                failure = end_failure(params.get("turn") if isinstance(params, dict) else None)
+                if failure is not None:
+                    broken = failure.code == FailureCode.PROTOCOL_ERROR
+                    return self._finish_turn(active, failure, truncated=truncated, terminal=broken)
                 body: dict[str, Any] = {
                     "message_id": active.turn_id,
                     "role": "assistant",

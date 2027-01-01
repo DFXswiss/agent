@@ -113,7 +113,7 @@ The amendment of 2026-12-21 of [ADR-1882](1882-review-2-prefers-the-accepted-sec
 - That record is the newest valid Review 2 record of the pull request's author at the head (`hub.core_review`), and it must not block the merge: no defect, or defects with `blocks_merge` false.
 - Review 1 is not read, since such a head needs a new Review 2 whatever Review 1 says.
 - A Review 2 of an earlier head the gate counts over Markdown-only commits, and an `n_a` Review 2 of a Markdown-only pull request, are no ground: the hub keeps no commits or changed files of a pull request (the limits of the ADR-1882 amendment).
-- After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request and head, without waiting for `REPEAT_AFTER` after an earlier order of the head.
+- After the rules of section 2 that leave a pull request alone, the guard orders such a head at once and once per pull request, head and responsible task, without waiting for `REPEAT_AFTER` after an earlier order of the head.
 - It orders a `notice` to the newest main session whose turn has ended, unless a notice of the head still waits for that session undelivered.
 - It orders a `start` of a new main session for a closed task or one whose session ended, also after a `gave_up` of the head.
 - The order keeps the model (`hub.core_pull_order.review2_model`), which marks the once, and the notice names it and asks for a new Review 2 of exactly this head with it; the hourly repeats of section 6 name it as well while the head stays so.
@@ -186,8 +186,19 @@ Nobody saw that these wakes changed nothing.
   The next pass retires it (`hub.core_pull_order.retired_at`, audited `pr.unattended` with the step `retired`), so the step that is open then gets a notice of its own.
   The same pass retires the orders of a resting session whose task has a subagent or an operation at work, whose base the hub takes in, or which a person stopped.
   A retired notice woke nobody: it counts neither as a wake nor as told, and for the silence of the device only when it was on offer for ten minutes (`GUARD_AFTER`).
+  A retired `start` always counts as a wake, whether its text was handed or not, since its session ran; what the comment of migration `20270101090000_core_pull_order_retired` says of no wake holds for a notice alone.
   The listing writes nothing, and a device that had fetched the notice a moment before still reports it delivered; then it counts.
+  The runner keeps that open report with the prompt and sends it until the hub took it, listed or not, also after a restart (#5303, [05-runner.md](../spec/05-runner.md)).
+  An older runner forgets it once the order is no longer listed, and goes on working with this hub: the minimum runner version stays.
+  An order is taken back and recorded by the task it was made for (#5303).
+  When another task becomes responsible for the pull request at the same head, the next pass retires the orders nobody took yet of the former one, also while the new one works or the pull request waits for a person, and audits them on the former task.
+  This holds for the pull requests of every author, since otherwise both tasks get the same work.
+  What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
+  `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   While the stored step is outdated, or the end of the work waits again after a push to the base, an order of that end is only kept back: the same step follows, so a busy base does not replace it each time.
+  When it is on offer again, the pass that follows the event or the deadline tells the device with the hint `notice_now`, as every pass does while the notice is on offer and not taken (amendment of 2027-01-01, rule [E-105](../KONZEPT.md#e-105)).
+  Before, only a new order sent the hint, so a notice kept back while the device asked waited for the device's own tick of up to two minutes.
+  Not chosen: a hint only when a pass sees the wait end, since a short wait may begin and end between two passes, and only the device's request met it.
 - **It waits**: while the main session goes on by itself at a known time (model quota, GitHub's quota, the repetition after a model error), the guard orders nothing until then.
   A session suspended for model quota without a known end is left alone while the attention record of its task names that wait.
 - **Stopped**: after a person stopped the newest main session of an open task or interrupted its last turn, the guard orders nothing until the next turn a person starts.
@@ -227,6 +238,20 @@ Nobody saw that these wakes changed nothing.
 - **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
   Before it reads anything, a decision takes the turn of its pull request, an advisory lock that is tried and never waited for, so of two hubs that pass at once the older view never overwrites the newer one.
   Every decision waits for a lock only for a moment; one left over is rolled back whole and comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
+- **A hub from before the retirement** (amendment of 2027-01-01): code from before the migration `20270101090000_core_pull_order_retired` does not read `retired_at`, so on this schema it lists a retired order as well as the one that replaced it.
+  Each has a prompt of its own, so the session could be woken for both.
+  No release brings such a hub onto this schema:
+  - exactly one hub process runs per database ([hub-operation.md](../runbooks/hub-operation.md#1-operating-rules)), and a release stops the old one before it migrates;
+  - its way back after an applied migration first restores the restore point taken before it, which holds no retired order ([platform-release.md](../runbooks/platform-release.md#0-the-hubs-release-step-by-step) steps 4 to 6);
+  - a later release of an older commit stops at its plan, because the database holds a migration its image lacks (`failed checksum`).
+
+  The limit that stays is such a hub started by hand on this schema, past the runbook.
+  It can hand every undelivered retired order of an open pull request's present head to its resting session, each once; each delivery is reported and counts as a wake, so the limit above counts it too.
+  A newer hub that runs again lists no retired order.
+  Such a hub also counts a retired, undelivered order towards the silence of the device, so until the next delivery it can record `unheard` with a beginning that is too early.
+  Not chosen: to mark a retired order as delivered, since the record would name a delivery that never was and a late report would no longer count.
+  Not chosen either: to change its kind, head or session so that the older code skips it, since the record would name an order that was never made and a late report would no longer find it.
+  Nor is the replacement held back: the older code can list a retired order for as long as its pull request keeps the head, and the step that is open would wait for that.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into

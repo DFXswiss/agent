@@ -312,6 +312,58 @@ def test_a_start_of_the_records_leaves_out_the_workflow_that_ran_before(records:
     assert found[-1][0] == expected  # the case before it is the start of the workflow that ran first
 
 
+SECOND_STARTS: dict[str, tuple[tuple[Run, ...], tuple[str, str]]] = {
+    "it passed": ((_run(50, ONE, -20, -10),), ("agree", "own_write")),
+    "it passed after a red run": (
+        (_run(49, ONE, -40, -30, "failure"), _run(50, ONE, -20, -10)),
+        ("agree", "own_write"),
+    ),
+    "it passed, and a later run was skipped": (
+        (_run(50, ONE, -20, -10), _run(52, ONE, -8, -7, "skipped")),
+        ("agree", "own_write"),
+    ),
+    "it failed": ((_run(50, ONE, -20, -10, "failure"),), ("unexplained", "partly_followed")),
+    "it failed after it passed": (
+        (_run(49, ONE, -40, -30), _run(50, ONE, -20, -10, "failure")),
+        ("unexplained", "partly_followed"),
+    ),
+    "it still ran": ((_run(50, ONE, -20, 10),), ("agree", "own_write")),
+    "it still runs": ((_run(50, ONE, -20, -5, None),), ("agree", "own_write")),
+    "it still ran after a red run": (
+        (_run(49, ONE, -40, -30, "failure"), _run(50, ONE, -20, 10, "failure")),
+        ("agree", "own_write"),
+    ),
+    "a further attempt of it may have begun": (
+        (_run(50, ONE, -20, -10), _run(50, ONE, -20, 10, "failure", attempt=2)),
+        ("agree", "own_write"),  # it had passed or ran again: left out either way
+    ),
+    "a further attempt of a red one may have begun": (
+        (_run(50, ONE, -20, -10, "failure"), _run(50, ONE, -20, 10, attempt=2)),
+        ("not_judged", "event_not_kept"),
+    ),
+    "its first attempt is not kept": ((_run(50, ONE, -20, 10, attempt=2),), ("not_judged", "event_not_kept")),
+    "nobody knows when it was made": (
+        (replace(_run(50, ONE, -20, 10), created_at=None),),
+        ("not_judged", "event_not_kept"),
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SECOND_STARTS)
+def test_a_second_start_after_a_time_limit_is_whole_without_what_had_passed_or_still_ran(name: str) -> None:
+    """`live._kept_going`: the start repeats only a run that ended without passing. Red before: the comparison expected
+    every other workflow of it, so one that left out a running workflow was `partly_followed`. One that sends all of
+    them stays whole."""
+    before, expected = SECOND_STARTS[name]
+    detail = {"cycle": "0", "records": "true", "reason": "time_limit"}
+    start = Intent("ci_recover", A, AT, "live", detail, frozenset({"done"}))
+    only = _run(61, TWO, 1, 5, dispatched=True)
+    history = _history("ci_dispatch", {"intents": (start,), "runs": (*before, only)})
+    assert _judged("ci_dispatch", history) == [expected]
+    every = replace(history, runs=(*(history.runs or ()), _run(60, ONE, 1, 5, dispatched=True)))
+    assert _judged("ci_dispatch", every) == [("agree", "own_write")]
+
+
 @pytest.mark.parametrize("records", ["true", "false"])
 def test_a_workflow_that_may_have_run_before_proves_nothing_of_a_start_of_the_records(records: str) -> None:
     """The start leaves out what ran before (`live._ran`). A run of the pull request without a kept begin may be such a
@@ -1475,6 +1527,33 @@ def test_a_re_run_asks_for_every_red_run_of_the_pull_request_alone(
     runs += [_run(ident, file, -90, at, attempt=2, rerunnable=own) for ident, file, at, own in files if at is not None]
     moved: Rows = {"changes": (Change("head", _at(left), A, B),)}
     history = _history("ci_rerun", _intent("ci_rerun"), {**CLEAN, "runs": tuple(runs)}, moved, state={})
+    assert _judged("ci_rerun", history) == [expected]
+
+
+@pytest.mark.parametrize(
+    ("named", "again", "expected"),
+    [
+        ("1", (5, None), ("agree", "matched")),  # red before: the other one was asked for as well
+        ("1", (5, 5), ("agree", "matched")),  # the triage named the other one only at the claim
+        ("1", (None, 5), ("unexplained", "partly_followed")),
+        ("1", (None, None), ("unexplained", "nothing_followed")),
+        ("1,2", (5, None), ("unexplained", "partly_followed")),
+        ("1,2", (5, 5), ("agree", "matched")),
+        ("", (None, None), ("not_judged", "state_not_kept")),  # the triage named later attempts only
+        (None, (5, None), ("unexplained", "partly_followed")),  # recorded before the IDs were kept
+    ],
+)
+@pytest.mark.parametrize("ended", [-10, 3])
+def test_a_re_run_asks_only_for_the_runs_its_intent_names(
+    ended: float, named: str | None, again: tuple[float | None, ...], expected: tuple[str, str]
+) -> None:
+    """Two red runs of the head, the second one also red only after the record; the triage may have named one alone,
+    since the other is the failure of an older head (`runs.rerun`)."""
+    runs = [_run(1, ONE, -90, -10, "failure"), _run(2, TWO, -90, ended, "failure")]
+    runs += [_run(n + 1, (ONE, TWO)[n], -90, at, attempt=2) for n, at in enumerate(again) if at is not None]
+    detail = {} if named is None else {plan.RERUNS: named}
+    asked: Rows = {"intents": (Intent("ci_rerun", A, AT, "shadow", detail),)}
+    history = _history("ci_rerun", asked, {**CLEAN, "runs": tuple(runs)}, state={})
     assert _judged("ci_rerun", history) == [expected]
 
 

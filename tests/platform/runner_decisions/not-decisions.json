@@ -204,6 +204,7 @@
       "RETRY_S": "transport"
     },
     "agent_runner.ci.measuring_program": {
+      "READY_LIMIT_S": "transport",
       "RESERVE_S": "transport"
     },
     "agent_runner.ci.placed": {
@@ -281,6 +282,7 @@
       "STALE_S": "transport"
     },
     "agent_runner.github.gitwhole": {
+      "END_SECONDS": "transport",
       "SECONDS": "transport"
     },
     "agent_runner.github.merge": {
@@ -423,6 +425,9 @@
     "agent_runner.model.policy": {
       "CHILD_LOGIN_WAIT_S": "format"
     },
+    "agent_runner.model.retry": {
+      "_scheduled": "format"
+    },
     "agent_runner.notices.delivery": {
       "PENDING_S": "transport"
     },
@@ -556,6 +561,9 @@
       "TIME_WINDOW_S": "crypto",
       "_STALE_ERRORS": "transport",
       "_retry_after": "format"
+    },
+    "agent_runner.sync.push": {
+      "RECEIPT_S": "transport"
     },
     "agent_runner.sync.tasks": {
       "LISTEN_RETRY_S": "transport"

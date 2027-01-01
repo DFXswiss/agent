@@ -16,6 +16,7 @@
 //   event, `GET /v1/scopes/{wg}/events?kinds=operation.params&task=…&ref=…`), read by the event reader like every
 //   event (`core/operations/view.ts` checks it: verified, names the operation, written by the operation's device).
 import { formatTime } from '../encoding/time';
+import { nextRead } from '../lists/reads';
 import { HubError } from '../net/signedFetch';
 import { onceShown, pageHidden } from '../net/visibility';
 import { loadOperation } from '../operations/load';
@@ -105,8 +106,10 @@ export function itemsOf(values: unknown): Item[] | null {
 }
 
 /**
- * Loads the first page (`more` false) or the next page of a group; a group that is loading, or has no further page,
- * is left alone (except for `refresh`). Returns the number of records the page brought.
+ * Loads the first page (`more` false) or the next page of a group; a group that starts over, or has no further page, is
+ * left alone (except for `refresh`). A first page asked for while a further one loads starts the group over, and the
+ * answer of the further one is dropped. After a failed first page there is no next one: the records held are older than
+ * that read, so the first page is read instead. Returns the number of records the page brought.
  */
 export async function loadGroup(
   context: TasksContext,
@@ -117,34 +120,42 @@ export async function loadGroup(
   filter: GroupFilter = NO_FILTER,
 ): Promise<number> {
   const { store } = context;
-  const group = attentionGroup(store.getState().attention, org, category, filter);
-  if (!refresh && (group.status === 'loading' || (more && group.nextBefore === null))) return 0;
+  const held = () => attentionGroup(store.getState().attention, org, category, filter);
+  const group = held();
+  const next = more && !group.stale;
+  const busy = group.status === 'loading' && (more || group.stale);
+  if (!refresh && (busy || (next && group.nextBefore === null))) return 0;
   const generation = store.generation;
-  if (!refresh) groupLoading(store, org, category, filter);
+  const read = next || refresh ? group.read : nextRead();
+  /** Whether a sign-out came, or the group started over, since this page was asked for. */
+  const outdated = () => store.generation !== generation || held().read !== read;
+  if (!refresh) groupLoading(store, org, category, filter, next ? null : read);
   try {
-    const target = groupTarget(org, category, more ? group.nextBefore : null, context.now(), filter);
+    const target = groupTarget(org, category, next ? group.nextBefore : null, context.now(), filter);
     const body = await context.client.request('GET', target);
-    const read = isRecord(body) ? itemsOf(body.items) : null;
+    const found = isRecord(body) ? itemsOf(body.items) : null;
     const valid = isRecord(body) && (body.next_before === null || typeof body.next_before === 'string');
-    if (read === null || !valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return 0;
+    if (found === null || !valid) throw new HubError('unavailable', 200);
+    if (outdated()) return 0;
     // a hub must not slip another org's task into the list
-    const items = read.filter((item) => item.task.org_id === org);
+    const items = found.filter((item) => item.task.org_id === org);
     putTasks(
       store,
       items.map((item) => item.task),
     );
     const rows = items.map((item) => item.attention);
     const nextBefore = body.next_before as string | null;
-    groupPage(store, { org, category, filter, rows, nextBefore, first: !more, refresh });
+    // a refresh answers a first read that still loads as well, so that one says nothing any more
+    const ended = refresh && held().stale ? nextRead() : read;
+    groupPage(store, { org, category, filter, rows, nextBefore, first: !next, refresh, read: ended });
     return rows.length;
   } catch (error) {
-    if (store.generation === generation && !refresh) groupFailed(store, org, category, sendErrorCode(error), filter);
+    if (!refresh && !outdated()) groupFailed(store, org, category, sendErrorCode(error), filter);
     return 0;
   }
 }
 
-/** The next page of a group (no-op while it loads or has no further page). */
+/** The next page of a group (no-op while it loads or has no further page), or its first page again where that failed. */
 export const loadGroupMore = (
   context: TasksContext,
   org: string,

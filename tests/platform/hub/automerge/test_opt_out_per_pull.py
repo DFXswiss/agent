@@ -16,6 +16,7 @@ import pytest
 from agent_hub.automerge import store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy
+from agent_hub.merging import requests as merge_requests
 from tests.platform.hub.automerge.support import NUMBER, SEALED, _mapped
 from tests.platform.hub.automerge.test_decision import decided, facts, merge_item, ready, setting, shown
 from tests.platform.hub.automerge.test_executor_handover import kept, merging_policy_configure
@@ -111,6 +112,30 @@ def test_a_persons_inherit_takes_back_the_off_of_another_link_of_the_pull_reques
     assert found["state"] == "merging", found
 
 
+@pytest.mark.parametrize(("number", "after"), [(NUMBER, "inherit"), (NUMBER + 1, "off")])
+def test_a_persons_inherit_of_a_link_tied_only_by_its_watch_row_takes_back_the_off_it_shows(
+    checkpoints: Checkpoints, number: int, after: str
+) -> None:
+    """Review 1 of #5118: the link has no involvement row with a task link, only its watch row and its task say which
+    pull request it is (`merging.requests.TIE`). It shows the `off` of that pull request's other link, so the person's
+    `inherit` there takes it back; the `off` of another pull request stays."""
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off")
+    if number != NUMBER:
+        task_link(checkpoints, key, task, number)
+    desk, repo = checkpoints.outbox.desk, _mapped(checkpoints, TAG)
+    desk.execute("DELETE FROM hub.pr_involvement WHERE epoch = 1 AND tag = %s", TAG)
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET repo_id = %s, number = %s WHERE epoch = 1 AND tag = %s",
+        repo,
+        NUMBER,
+        TAG,
+    )
+    assert desk.rows("SELECT number FROM hub.pr_link_watch WHERE epoch = 1 AND tag = %s", TAG) == [(NUMBER,)]
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == after
+
+
 def asked(checkpoints: Checkpoints, key: tuple[str, int, str], task: str) -> None:
     """A person's `asked` row as the link's newest involvement (`contexts.involvement.ask`, `pr fix-conflicts`): it
     writes no task link of the core pull request."""
@@ -203,6 +228,159 @@ def test_the_setting_row_follows_the_task_links_of_its_link(checkpoints: Checkpo
     assert desk.rows("SELECT number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(NUMBER + 1,)]
     [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
     assert after["state"] == "merging", after
+
+
+def watched(checkpoints: Checkpoints, key: tuple[str, int, str], number: int = NUMBER) -> None:
+    """The watch row of the link `key` names the core pull request `number`, as its device reported it."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *key,
+        _mapped(checkpoints, TAG),
+        number,
+    )
+
+
+@pytest.mark.parametrize("first", ["the setting", "the watch row"])
+def test_an_off_of_a_link_known_by_its_watch_row_alone_holds_the_pull_request(
+    checkpoints: Checkpoints, first: str
+) -> None:
+    """Follow-up of #5191: only its watch row and its task say which pull request the link is (`merging.requests.TIE`),
+    so its setting row keeps none. Its `off` holds the pull request all the same, whichever row was written first: the
+    other link shows it, the executor refuses a request queued before, and the hub orders nothing. A person's `inherit`
+    on the other link takes it back, and the pull request merges."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    task, desk = covered(checkpoints), checkpoints.outbox.desk
+    key = other_link(checkpoints, task, epoch=2, value=None, mapped=False)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+    if first == "the watch row":
+        watched(checkpoints, key)
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, %s, %s, 'off', '{}', %s, now())",
+        *key,
+        checkpoints.scene.writer.id,
+    )
+    if first == "the setting":
+        watched(checkpoints, key)
+    assert desk.rows("SELECT repo_id, number FROM hub.pr_link_auto_merge WHERE epoch = 2") == [(None, None)]
+    executor.run_pass(checkpoints.outbox.hub.pool, checkpoints.outbox.hub.clock, assessor=engine, writer=writer)
+    assert (writer.calls, requests(checkpoints)) == ([], [("refused", "opt_out")])
+    [held] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert held == {"state": "waiting", "reason": None, "attempt": None}
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "inherit"
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after["state"] == "merging", after
+
+
+@pytest.mark.parametrize("apart", ["another pull request", "another task", "merged"])
+def test_an_off_of_a_watched_link_holds_no_other_pull_request(checkpoints: Checkpoints, apart: str) -> None:
+    """The bounds of the one before: a watch row that names another pull request, one the link's task never worked on
+    (the device's word alone), and a link booked `merged` hold nothing, and a person's `inherit` leaves that `off`."""
+    task = covered(checkpoints)
+    of = checkpoints.outbox.session()[0] if apart == "another task" else task
+    key = other_link(checkpoints, of, epoch=2, value="off", mapped=False)
+    watched(checkpoints, key, NUMBER + 1 if apart == "another pull request" else NUMBER)
+    if apart == "merged":
+        checkpoints.outbox.desk.execute(
+            "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now(), outcome_seen_at = now()"
+            " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            *key,
+        )
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+    if apart != "merged":
+        assert setting(checkpoints, "inherit")[0] == 200
+        assert setting_of(checkpoints, key) == "off"
+
+
+def named(checkpoints: Checkpoints, key: tuple[str, int, str]) -> None:
+    """The link `key` is named as the scene's core pull request."""
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.pr_link_pull (wg_id, epoch, tag, org_id, repo, number, source, named_at)"
+        " SELECT %s, %s, %s, org_id, full_name, %s, 'device', now() FROM hub.core_repo WHERE id = %s",
+        *key,
+        NUMBER,
+        _mapped(checkpoints, TAG),
+    )
+
+
+def test_an_off_of_a_link_known_by_its_name_alone_holds_a_listed_pull_request(checkpoints: Checkpoints) -> None:
+    """Review 2 of #5264: only its name says which pull request of a listed repository the link is, and its `off` held
+    nothing. Now the other link shows it, the executor refuses a request queued before, the hub orders nothing, and a
+    person's `inherit` on the other link takes it back."""
+    engine, writer = Engine(), Writer()
+    merging_policy_configure(engine)
+    task = covered(checkpoints)
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found  # nothing says yet which pull request it is
+    named(checkpoints, key)
+    hub = checkpoints.outbox.hub
+    executor.run_pass(hub.pool, hub.clock, assessor=engine, writer=writer)
+    assert (writer.calls, requests(checkpoints)) == ([], [("refused", "opt_out")])
+    [held] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert held == {"state": "waiting", "reason": None, "attempt": None}
+    answer = shown(checkpoints)
+    assert (answer["setting"], answer["effective"]) == ("off", False)
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "inherit"
+    [after] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert after["state"] == "merging", after
+
+
+def test_an_off_of_a_link_its_watch_row_ties_elsewhere_holds_not_the_listed_one_it_is_named_as(
+    checkpoints: Checkpoints,
+) -> None:
+    """The tie goes before the name: the link's task worked on the pull request its watch row names, so the `off` is
+    that one's and a person's `inherit` here leaves it."""
+    task, desk = covered(checkpoints), checkpoints.outbox.desk
+    key = other_link(checkpoints, task, epoch=2, value="off", mapped=False)
+    named(checkpoints, key)
+    watched(checkpoints, key, NUMBER + 1)
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+        uuid7(),
+        desk.org,
+        _mapped(checkpoints, TAG),
+        NUMBER + 1,
+        task,
+    )
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["state"] == "merging", found
+    assert setting(checkpoints, "inherit")[0] == 200
+    assert setting_of(checkpoints, key) == "off"
+
+
+def test_the_conditions_of_a_watched_link_count_for_the_pull_request(checkpoints: Checkpoints) -> None:
+    """The conditions of a link known by its watch row alone hold the merge the orchestration handed over and the
+    owner's merge (`merging.requests.CONDITIONS`), as those of every other link."""
+    task, desk = covered(checkpoints), checkpoints.outbox.desk
+    asks = f"SELECT {merge_requests.CONDITIONS.format(number=NUMBER)} FROM hub.core_repo r WHERE r.id = %s"
+    key = other_link(checkpoints, task, epoch=2, value="on", mapped=False)
+    desk.execute("""UPDATE hub.pr_link_auto_merge SET conditions = '{"github_approvals": 2}' WHERE epoch = 2""")
+    repo = _mapped(checkpoints, TAG)
+    assert desk.rows(asks, repo) == [(False,)]
+    watched(checkpoints, key)
+    assert desk.rows(asks, repo) == [(True,)]
+    with desk.hub.pool.connection() as connection:
+        named = {"org": desk.org, "wg": desk.wg, "repo": "invented-org/invented-core", "number": NUMBER}
+        found = connection.execute(merge_requests.COORDINATOR_HOLD, named).fetchone()
+        assert found is not None
+        assert found[2] is True
+        [(stored,)] = connection.execute(
+            f"SELECT jsonb_agg(s.conditions) FROM {merge_requests.settings_of('%(repo)s', '%(number)s')} s"
+            " WHERE s.epoch = 2",
+            {"repo": repo, "number": NUMBER},
+        ).fetchall()
+    assert stored == [{"github_approvals": 2}]
 
 
 def test_an_off_of_another_workgroups_link_stays(checkpoints: Checkpoints) -> None:

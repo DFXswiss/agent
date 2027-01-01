@@ -64,7 +64,7 @@ from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
 from agent_hub.subscriptions import checks as subscription_checks
-from tests.platform.hub import statement_budget
+from tests.platform.hub import driver_waits, statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
@@ -1460,6 +1460,28 @@ def test_executemany_in_an_explicit_pipeline_rides_it(
     head = 'hub.statement owner="task many piped" ms='
     tails = (f" sql={json.dumps('SELECT pg_sleep(%s)')}", f" sql={json.dumps(timing.PIPELINE_WAIT)}")
     slow_statements.take(lambda text: text.startswith(head) and text.endswith(tails))
+
+
+def test_a_pipeline_waits_for_its_results_only(hub_pool: ConnectionPool[Any]) -> None:
+    """psycopg waited twice for every statement of a pipeline, more often than without one; each wait gives up the
+    interpreter. Red on develop d25a3a67: 20 statements took more than 40 waits."""
+    with hub_pool.connection() as connection:
+        connection.execute("SELECT 1")
+        with driver_waits.counted() as waits:
+            with connection.pipeline():
+                cursors = [connection.execute("SELECT %s::int", (number,), prepare=False) for number in range(20)]
+            assert [cursor.fetchone() for cursor in cursors] == [(number,) for number in range(20)]
+    assert 1 <= len(waits) <= 5, waits
+
+
+def test_a_pipeline_that_sends_and_gets_more_than_the_connection_holds_ends(hub_pool: ConnectionPool[Any]) -> None:
+    """24 MB in each direction: once the connection takes no more, the results are read in between, so neither side
+    waits for the other for ever."""
+    text = "x" * 400_000
+    with hub_pool.connection() as connection:
+        with connection.pipeline():
+            cursors = [connection.execute("SELECT %s::text", (text,)) for _ in range(60)]
+        assert all(cursor.fetchone() == (text,) for cursor in cursors)
 
 
 def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figures: timing.Timings) -> None:

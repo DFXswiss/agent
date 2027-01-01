@@ -733,6 +733,28 @@ tests:
         alertname: agent-hub-start-undecided
         exp_alerts: []
 
+  # A hub whose job no longer measures: the hub names the age itself, so the rule has no `for`; the age between two
+  # writes of a hub that measures does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="hub-host"}'
+        values: '180x40'
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts: []
+
   # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.
   - interval: 15s
     input_series:

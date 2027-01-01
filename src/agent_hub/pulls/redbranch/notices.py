@@ -14,9 +14,16 @@ green again, each once per phase.
   page of the branches, and nobody who switched the preference `branches` off. The green again goes to those the red was
   told to, by the same two rules at that moment.
 - **Sent**: after the commit the job calls `deliver`, which gives the rows to the browsers
-  (`agent_hub.notifications.rules.publish_rows`), and every sweep calls it for what is left. After `ATTEMPTS` tries a
+  (`agent_hub.notifications.rules.publish_rows_on`), and every sweep calls it for what is left. After `ATTEMPTS` tries a
   notice ends as `failed` with a second audit row; its rows stay in the list of each person. The notices of one branch
-  go out in their order, each once the one before it is sent or has failed.
+  go out in the order they were written (`place`), each once the one before it is sent or has failed.
+- **By one hub at a time**: a try is counted and committed first (`_CLAIM`), so one whose process ends counts as well.
+  Then the row stays locked from the look whether the try is still this one (`_MINE`) until its end is written. A hub
+  that was held up in between finds its try taken over and neither sends nor writes anything.
+- **Left behind**: a pass knows the notices it wrote itself (`collecting`) and sends them at once. Any other one that
+  nobody tried it leaves for `OWN`, because its writer does the same. One that is there longer is a defect of that way
+  and is logged. One that waited for an earlier notice of its branch is sent in the round that ended the earlier one, so
+  its time counts from then (`free_at`), whichever hub that was.
 
 `store` calls the three before it writes its own audit row: the first audit row of a transaction takes the lock of the
 whole chain, and no read for a notice runs while it is held.
@@ -25,7 +32,9 @@ whole chain, and no read for a notice runs while it is held.
 from __future__ import annotations
 
 import logging
-from collections.abc import Collection
+from collections.abc import Callable, Collection, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timedelta
 from typing import Any, NamedTuple
 from uuid import UUID
@@ -42,7 +51,12 @@ RED, GREEN = "red", "green"
 KIND = {RED: BRANCH_RED, GREEN: BRANCH_GREEN}
 ATTEMPTS = 5
 AGAIN = timedelta(seconds=30)
-"""How long a try to send a notice is left alone before another one: two jobs never send it side by side."""
+"""How long a try to send a notice is left alone before another one."""
+OWN = timedelta(seconds=10)
+"""How long a notice nobody tried is left to the pass that wrote it, or that ended the one before it."""
+Key = tuple[UUID, str]
+"""A notice: its phase and its side."""
+_WRITTEN: ContextVar[set[Key] | None] = ContextVar("red_branch_notices_written", default=None)
 
 _ABOUT = (
     "SELECT e.id, e.org_id, r.id, b.id, coalesce(r.full_name, ''), b.name, array_agg(DISTINCT c.kind),"
@@ -72,17 +86,34 @@ _TAKE = (
 )
 """The one right to tell a side of a phase: no row comes back where it was told before."""
 _CLAIM = (
-    "UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s"
-    " FROM (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
+    "WITH d AS MATERIALIZED (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
     " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
-    " AND (o.tried_at IS NULL OR o.tried_at <= %(before)s) AND NOT EXISTS (SELECT 1 FROM hub.core_branch_notice p"
+    " AND (o.tried_at <= %(before)s OR o.tried_at IS NULL"
+    " AND (coalesce(o.free_at, o.at) <= %(left)s OR e.branch_id = ANY(%(going)s::uuid[])"
+    " OR (o.red_id, o.side) IN (SELECT * FROM unnest(%(reds)s::uuid[], %(sides)s::text[]))))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_branch_notice p"
     " JOIN hub.core_branch_red q ON q.id = p.red_id WHERE p.state = 'open' AND q.branch_id = e.branch_id"
-    " AND (p.red_id, p.side = 'green') < (o.red_id, o.side = 'green')) FOR UPDATE OF o SKIP LOCKED) d"
+    " AND p.place < o.place) ORDER BY o.place LIMIT 1 FOR UPDATE OF o SKIP LOCKED)"
+    " UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s FROM d"
     " WHERE n.red_id = d.red_id AND n.side = d.side"
-    " RETURNING n.red_id, n.org_id, d.branch_id, n.side, n.ref, cardinality(n.told), n.attempts, n.at"
+    " RETURNING n.red_id, n.org_id, d.branch_id, n.side, n.ref, cardinality(n.told), n.attempts, n.tried_at"
 )
-"""Take the oldest open notice of each branch. A later one waits until it is sent or given up, so the last a person
-hears of a branch is how it stands; the ID of a phase begins with its time."""
+"""Take the oldest open notice that is the first of its branch. A later one of the branch waits until it is sent or
+given up, so the last a person hears of a branch is how it stands. One nobody tried is taken when the pass wrote it
+itself (`reds`, `sides`), when this round ended the one before it (`going`), or when it could go longer than `OWN`.
+`MATERIALIZED` has the one notice chosen once: a plan may run a plain subquery anew for each row it joins, and each run
+then takes the next notice."""
+_MINE = (
+    "SELECT 1 FROM hub.core_branch_notice WHERE red_id = %s AND side = %s AND state = 'open' AND attempts = %s"
+    " AND tried_at = %s FOR UPDATE SKIP LOCKED"
+)
+"""Lock the notice while the try is still the one taken; no row once another hub took it over."""
+_FREE = (
+    "UPDATE hub.core_branch_notice n SET free_at = %s FROM (SELECT o.red_id, o.side FROM hub.core_branch_notice o"
+    " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open' AND e.branch_id = %s"
+    " ORDER BY o.place LIMIT 1) f WHERE n.red_id = f.red_id AND n.side = f.side AND n.tried_at IS NULL"
+)
+"""The next notice of a branch waits no more, once the one before it is no longer open."""
 
 
 class About(NamedTuple):
@@ -104,7 +135,7 @@ class About(NamedTuple):
 
 
 class Open(NamedTuple):
-    """A notice taken to be sent, with the number of this try."""
+    """A notice taken to be sent, with the number and the time of this try."""
 
     red: UUID
     org: UUID
@@ -113,10 +144,22 @@ class Open(NamedTuple):
     ref: str
     told: int
     attempts: int
-    at: datetime
+    tried_at: datetime
 
 
 # --- in the transaction of the phase ---
+
+
+@contextmanager
+def collecting() -> Iterator[set[Key]]:
+    """The notices written in the block, for the pass to send them as its own (`deliver`) once they are committed. Put
+    it around the transaction: what an error rolls back leaves the block with that error."""
+    written: set[Key] = set()
+    token = _WRITTEN.set(written)
+    try:
+        yield written
+    finally:
+        _WRITTEN.reset(token)
 
 
 def _about(connection: Any, red: UUID, *, every: bool = False) -> About:
@@ -156,6 +199,9 @@ def _tell(connection: Any, side: str, about: About, people: Collection[UUID], re
     row = {"red": about.red, "side": side, "org": about.org, "at": now, "ref": about.ref, "told": told}
     if connection.execute(_TAKE, row | {"state": "open" if told else "none"}).fetchone() is None:
         return
+    written = _WRITTEN.get()
+    if written is not None:
+        written.add((about.red, side))
     rules.branch_rule(connection, KIND[side], told, now, org_id=about.org, ref=about.ref)
     phase = (about.red, about.org, about.branch)
     _audit(connection, phase, side, reason, causes=",".join(about.causes), told=len(told), now=now)
@@ -200,44 +246,63 @@ def closed(connection: Any, red: UUID, now: datetime) -> None:
 # --- after its commit ---
 
 
-def _sent(pool: Any, notice: Open) -> bool:
+def _sent(connection: Any, notice: Open) -> bool:
+    """Send a notice on the connection that holds its lock: one of its own for the unread counts could be one the pool
+    does not have while this one is held."""
     try:
-        with transaction(pool) as connection:
+        with connection.transaction():
             rows = rules.branch_rows(connection, KIND[notice.side], notice.ref)
-        return rules.publish_rows(rows, pool)
+        return rules.publish_rows_on(rows, connection)
     except Exception:
         LOG.exception("pulls.red_branches red=%s side=%s notice not sent", notice.red, notice.side)
         return False
 
 
-def _taken(pool: Any, now: datetime) -> list[Open]:
+def _taken(pool: Any, now: datetime, own: Collection[Key], going: Collection[UUID]) -> Open | None:
+    """The next notice to try, its try counted and committed (`_CLAIM`)."""
+    asked: dict[str, Any] = {"now": now, "before": now - AGAIN, "last": ATTEMPTS + 1, "left": now - OWN}
+    asked |= {"going": sorted(going), "reds": [red for red, _side in own], "sides": [side for _red, side in own]}
     with transaction(pool) as connection:
-        found = connection.execute(_CLAIM, {"now": now, "before": now - AGAIN, "last": ATTEMPTS + 1}).fetchall()
-    return sorted((Open(*row) for row in found), key=lambda one: one.at)
+        found = connection.execute(_CLAIM, asked).fetchone()
+    return None if found is None else Open(*found)
 
 
-def _try(pool: Any, notice: Open, now: datetime) -> None:
-    """Send a notice and write how that ended; before the last try one that failed stays open."""
-    if notice.attempts == 1 and now - notice.at > AGAIN:
-        LOG.warning("pulls.red_branches red=%s side=%s notice found by the sweep", notice.red, notice.side)
-    sent = notice.attempts <= ATTEMPTS and _sent(pool, notice)
-    if not sent and notice.attempts < ATTEMPTS:
-        return
+def _try(pool: Any, notice: Open, clock: Callable[[], datetime]) -> bool:
+    """Send a notice and write how that ended, under one lock of its row; whether it ended. Before the last try one
+    that failed stays open."""
     with transaction(pool) as connection:
+        mine = (notice.red, notice.side, notice.attempts, notice.tried_at)
+        if connection.execute(_MINE, mine).fetchone() is None:
+            LOG.warning("pulls.red_branches red=%s side=%s try taken over", notice.red, notice.side)
+            return False
+        sent = notice.attempts <= ATTEMPTS and _sent(connection, notice)
+        if not sent and notice.attempts < ATTEMPTS:
+            return False
+        now = clock()
         connection.execute(
             "UPDATE hub.core_branch_notice SET state = %s WHERE red_id = %s AND side = %s",
             ("sent" if sent else "failed", notice.red, notice.side),
         )
+        connection.execute(_FREE, (now, notice.branch))
         if not sent:
             phase = (notice.red, notice.org, notice.branch)
             causes = notice.ref.split(":")[1]
             _audit(connection, phase, notice.side, "undelivered", causes=causes, told=notice.told, now=now)
     if not sent:
         LOG.error("pulls.red_branches red=%s side=%s notice given up", notice.red, notice.side)
+    return True
 
 
-def deliver(pool: Any, now: datetime) -> None:
-    """Send every open notice nobody tried within `AGAIN`, those of one branch one after the other (`_CLAIM`)."""
-    while taken := _taken(pool, now):
-        for notice in taken:
-            _try(pool, notice, now)
+def deliver(pool: Any, clock: Callable[[], datetime], own: Collection[Key] = ()) -> None:
+    """Send the open notices one by one (`_CLAIM`): those the pass wrote itself (`own`), those whose last try is over,
+    and those left behind. Each try has its own time, however long the ones before it took. One whose end cannot be
+    written is logged and holds up its own branch alone."""
+    going: set[UUID] = set()
+    while (notice := _taken(pool, clock(), own, going)) is not None:
+        if notice.attempts == 1 and (notice.red, notice.side) not in own and notice.branch not in going:
+            LOG.warning("pulls.red_branches red=%s side=%s notice found by the sweep", notice.red, notice.side)
+        try:
+            if _try(pool, notice, clock):
+                going.add(notice.branch)
+        except Exception:
+            LOG.exception("pulls.red_branches red=%s side=%s end of a try not written", notice.red, notice.side)

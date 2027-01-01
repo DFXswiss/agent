@@ -27,7 +27,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   the newest report that read the pull request (for a link whose first report was `checking`, the time of that report:
   the row exists from the first report on) or of the hub's own write of a closed task's link ("Closed tasks"),
   whichever came last; `polled_at` (internal) the time of the newest report at all or of that write, whichever came
-  last, which orders the assignment.
+  last, which orders the assignment. A stored `checked_at` never moves back: a writer takes its time before it holds
+  the row's lock, so of two writers the one that locks later may carry the older time, and each statement that writes
+  the column keeps the later of the stored time and its own (`GREATEST`, decided under the row's lock: `_UPSERT_MANY`,
+  `_READER_ENDED`, `linkstates._settle_sql`, `agent_hub.pulls.linked._settle_sql`). The frame `pr_watch` carries the
+  stored time, and a page orders the frames of a link by it ("Live"), so the frame of the write that committed later
+  is never the older one.
 - **A conflict without a live session** (an item with `notice`, the sealed notice text): the hub keeps the notice for
   the task (`hub.pr_link_notice`, one per link, a newer conflict replaces it) and starts a new main session of an open
   task whose newest main session ended `failed` or `stopped` - not one a person stopped (audit `session.control`
@@ -149,7 +154,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
   (`told_session_id`). A session auto-fix started
   (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`), nor is one the guard of
-  open pull requests started (`prompts.OPEN_PULL_REASON`, ADR-1517).
+  open pull requests (`prompts.OPEN_PULL_REASON`, ADR-1517) or the repair of a red branch started
+  (`prompts.REPAIR_REASON`, ADR-4983).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
   repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
@@ -836,12 +842,19 @@ _CORE_PULL = (
 """The core repository of the pull request an item names (`Item.pull`, `k.org` the core organization or null, `k.repo`
 in lower case): a name of no listed coordinated core repository of the link's organization joins none and is not kept
 (module docstring, "The state from the hub's reader")."""
+_RETIED = (
+    " RETURNING {row}.wg_id::text, {row}.epoch, {row}.tag, {row}.repo_id IS NOT NULL AND NOT EXISTS (SELECT 1"
+    " FROM hub.pr_link_watch o WHERE o.wg_id = {row}.wg_id AND o.epoch = {row}.epoch AND o.tag = {row}.tag"
+    " AND o.repo_id = {row}.repo_id AND o.number = {row}.number)"
+)
+"""The written rows, each with whether it names another pull request than before the statement, whose snapshot the
+sub-select reads (`Named.moved`)."""
 _POLLED_MANY = (
     "UPDATE hub.pr_link_watch w SET polled_at = %s, reason = k.reason, repo_id = COALESCE(cr.id, w.repo_id),"
     " number = CASE WHEN cr.id IS NULL THEN w.number ELSE k.number END"
     " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::uuid[], %s::text[], %s::int[])"
     f" k(wg, epoch, tag, reason, org, repo, number){_CORE_PULL}"
-    " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag"
+    " WHERE w.wg_id = k.wg AND w.epoch = k.epoch AND w.tag = k.tag" + _RETIED.format(row="w")
 )
 """`_polled` of several links in one statement, keeping the pull request an item names (`_CORE_PULL`; none named: the
 kept one stays)."""
@@ -854,15 +867,16 @@ _UPSERT_MANY = (
     " %s::text[], %s::int[]) k(wg, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
     f" conflict_at, reason, org, repo, number){_CORE_PULL}"
     ' ORDER BY k.wg, k.epoch, k.tag COLLATE "C" ON CONFLICT (wg_id, epoch, tag)'
-    " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key, checked_at = EXCLUDED.checked_at,"
+    " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key,"
+    " checked_at = GREATEST(EXCLUDED.checked_at, hub.pr_link_watch.checked_at),"
     " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
     " reason = EXCLUDED.reason, repo_id = COALESCE(EXCLUDED.repo_id, hub.pr_link_watch.repo_id),"
     " number = CASE WHEN EXCLUDED.repo_id IS NULL THEN hub.pr_link_watch.number"
-    " ELSE EXCLUDED.number END"
+    " ELSE EXCLUDED.number END" + _RETIED.format(row="hub.pr_link_watch")
 )
 """`_UPSERT` of several links in one statement, in the order of their keys, keeping the pull request an item names
 (`_CORE_PULL`; none named: the kept one stays); a key occurs at most once (`report` takes a link named twice item by
-item)."""
+item). A stored `checked_at` later than the report's own stays (module docstring: the time never moves back)."""
 _DROP_MANY = (
     "DELETE FROM hub.pr_link_notice n USING unnest(%s::uuid[], %s::int[], %s::text[]) k(wg, epoch, tag)"
     " WHERE n.wg_id = k.wg AND n.epoch = k.epoch AND n.tag = k.tag"
@@ -881,9 +895,17 @@ class Stored:
     texted: bool
 
 
-Named = dict[tuple[str, int, str], tuple[str, str, int]]
-"""Link key -> (the core organization, `owner/name` in lower case, number) of an item that names its pull request and
-whose link belongs to the core organization (`_named`)."""
+class Named(dict[tuple[str, int, str], tuple[str, str, int]]):
+    """Link key -> (the core organization, `owner/name` in lower case, number) of an item that names its pull request
+    and whose link belongs to the core organization (`_named`). `moved` gets the links whose watch row names another
+    pull request since (`_RETIED`): what their rows show of its links' `off` follows from it."""
+
+    def __init__(self, moved: list[tuple[str, int, str]] | None = None) -> None:
+        super().__init__()
+        self.moved: list[tuple[str, int, str]] = [] if moved is None else moved
+
+    def note(self, rows: list[Any]) -> None:
+        self.moved += [(str(row[0]), int(row[1]), str(row[2])) for row in rows if row[3]]
 
 
 def _named(item: Item, org_id: UUID, core_org: str | None) -> tuple[str, str, int] | None:
@@ -909,7 +931,7 @@ def _pull_arrays(items: list[Item], named: Named) -> tuple[list[str | None], lis
 def _poll(connection: Connection, statement: str, items: list[Item], now: datetime, named: Named) -> None:
     """`statement` (`_POLLED_MANY`, or `_POLLED` for one link) for `items`: `polled_at` and the reason renewed, and the
     pull request an item names kept (`_CORE_PULL`)."""
-    connection.execute(
+    written = connection.execute(
         statement,
         (
             now,
@@ -920,6 +942,7 @@ def _poll(connection: Connection, statement: str, items: list[Item], now: dateti
             *_pull_arrays(items, named),
         ),
     )
+    named.note(written.fetchall())
 
 
 def _upsert(
@@ -928,7 +951,7 @@ def _upsert(
     """`statement` (`_UPSERT_MANY`, or `_UPSERT` for one link) for `items` and their `_Written.row`s: the states
     stored, and the pull request an item names kept (`_CORE_PULL`)."""
     columns = [list(column) for column in zip(*rows, strict=True)]
-    connection.execute(statement, (*columns, *_pull_arrays(items, named)))
+    named.note(connection.execute(statement, (*columns, *_pull_arrays(items, named))).fetchall())
 
 
 def _watch_all(
@@ -942,7 +965,7 @@ def _watch_all(
     item names (`named`) is kept by the same two writes, no statement of its own."""
     if not open_items:
         return {}
-    named = named or {}
+    named = Named() if named is None else named
     keys = [(item.wg_id, item.epoch, item.tag) for item, _task in open_items]
     rows = connection.execute(
         _WATCH_MANY,
@@ -1218,9 +1241,9 @@ _RESTART_FACTS = (
 whether the task was closed after the session started - read through the partial index `audit_task_rare` (migration
 `20261219184500_audit_task_rare`, the action a literal), so a task with a long history is not walked row by row
 (production 2026-12-19: 37 executions over 100 ms, at most 989.6 ms, while it walked `audit_task`)."""
-_WATCH_STARTED = (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON)
-"""The reasons of the first transition of a session this watch, auto-fix or the guard of open pull requests started:
-such a session is never followed by a start of this watch (`_may_restart`)."""
+_WATCH_STARTED = (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON, prompts.REPAIR_REASON)
+"""The reasons of the first transition of a session this watch, auto-fix, the guard of open pull requests or the repair
+of a red branch started: such a session is never followed by a start of this watch (`_may_restart`)."""
 _START_FACTS = (
     "SELECT s.id, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason, s.state, s.state_reason,"
     " (SELECT r.reason FROM hub.session_transition r WHERE r.session_id = s.id AND r.seq = 1),"
@@ -1649,6 +1672,7 @@ def _one(
     locked: frozenset[UUID],
     prefetched: automerge.Prefetched,
     core_org: str | None = None,
+    moved: list[tuple[str, int, str]] | None = None,
 ) -> tuple[dict[str, Any], list[str], list[str], Framed | None]:
     """The answer of one item, the `pr.conflict` events it audited, the auto-merge events it audited (counted after
     the commit) and what decides its live frame after the report's last item (`Framed`, None for an item that sends
@@ -1661,7 +1685,7 @@ def _one(
     scope = _watched(connection, view, device, item)
     if scope is None:
         return _not_found(item), [], [], None
-    named: Named = {}
+    named = Named(moved)
     if (pull := _named(item, scope.org_id, core_org)) is not None:
         named[(item.wg_id, item.epoch, item.tag)] = pull
     stored = Stored(None, None, False)
@@ -1765,6 +1789,7 @@ def _batch(
     *,
     now: datetime,
     core_org: str | None = None,
+    moved: list[tuple[str, int, str]] | None = None,
 ) -> dict[tuple[str, int, str], Batched]:
     """The scopes and the stored watch of a report's items in a few statements for all of them (ADR-1191: they were
     four to six round trips per link): one read of the links (`_links_all`) after the report took its locks, as the
@@ -1782,7 +1807,7 @@ def _batch(
     open_items: list[tuple[Item, UUID]] = []
     closed: list[Item] = []
     scopes: dict[tuple[str, int, str], Watched] = {}
-    named: Named = {}
+    named = Named(moved)
     for item in single:
         key = (item.wg_id, item.epoch, item.tag)
         row = rows.get(key) if view.reads_wg(item.wg_id) else None
@@ -1972,7 +1997,7 @@ _READER_ENDED = (
     " WHERE w.repo_id IS NOT NULL AND w.state <> 'merged'"
     ' ORDER BY w.wg_id, w.epoch, w.tag COLLATE "C" LIMIT %s FOR UPDATE OF w SKIP LOCKED)'
     " UPDATE hub.pr_link_watch w SET state = e.state, conflict_key = NULL, conflict_since = NULL,"
-    " conflict_at = NULL, reason = NULL, checked_at = %s, polled_at = %s FROM ended e"
+    " conflict_at = NULL, reason = NULL, checked_at = GREATEST(%s, w.checked_at), polled_at = %s FROM ended e"
     " WHERE w.ctid = ANY(ARRAY(SELECT row_id FROM ended)) AND w.ctid = e.row_id"
     " RETURNING w.wg_id, w.epoch, w.tag, e.org_id"
 )
@@ -1983,8 +2008,9 @@ state, never a device's word), and whose kept state is not `merged` and differs 
 `closed`), or open again after a stored `closed` (reopened). Where a tie of a link marked as one with it, or its own
 newest one, says another pull request, it is not known which one the links are, and no end is stored (`_ONE_PULL`,
 looked up only for a link that would end); open again needs no more than the row's own tie, because the links are open
-while one of these pull requests is. It sets `state`, `checked_at` and `polled_at` and clears the conflict columns and
-`reason`. A row another writer holds is left to the next pass (`SKIP LOCKED`).
+while one of these pull requests is. It sets `state`, `checked_at` (never back: a later stored time stays) and
+`polled_at` and clears the conflict columns and `reason`. A row another writer holds is left to the next pass
+(`SKIP LOCKED`).
 The candidates are read by index, never by a scan of a whole table (ADR-1191, REVIEW.md E-87): the
 watch rows that name a pull request and are not `merged` in the order of their keys from the partial index
 `pr_link_watch_reader` (migration `20261222225014_pr_link_watch_reader`), each one's link, task, repository, pull
@@ -2121,6 +2147,7 @@ def report(
     counted: list[str] | None = None,
     acted: list[tuple[tuple[UUID, int], list[str]]] | None = None,
     renamed: set[tuple[UUID, UUID]] | None = None,
+    moved: list[tuple[str, int, str]] | None = None,
     core_org: str | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/device/pr-watch` in one transaction (module docstring, "Report"); `{items}` in the order asked. A new
@@ -2129,7 +2156,8 @@ def report(
     with the core pull request of the link, for the coordinator's next step after it); a report that
     only confirms or refreshes a state is the device's metadata and audits nothing (`unchanged`). `renamed` gets the
     organization and workgroup of each link whose auto-merge says something new, also without an event, for the wake
-    after the commit (`agent_hub.contexts.linkstates.wake_to_tell`). The pull request an
+    after the commit (`agent_hub.contexts.linkstates.wake_to_tell`), `moved` each link whose watch row names another
+    pull request since (`Named.moved`), which may show another link's `off` from then on. The pull request an
     item of a link of the core organization `core_org` names is kept with its watch (`_named`, module docstring "The
     state from the hub's reader")."""
     locked = _lock(connection, view, device, items, now)
@@ -2137,7 +2165,7 @@ def report(
     before = _untold_all(
         connection, [item for item in items if view.reads_wg(item.wg_id)], now=now, online=online_seconds
     )
-    batch = _batch(connection, view, device, items, locked, now=now, core_org=core_org)
+    batch = _batch(connection, view, device, items, locked, now=now, core_org=core_org, moved=moved)
     # the hub's kept facts, the reasons without facts, the links and the locked auto-merge states of every candidate
     # at once (ADR-1191), not per link: read after the batch stored its watch rows, so a link's `ended` is current for
     # every item of the batch (`automerge.store._current`)
@@ -2170,6 +2198,7 @@ def report(
                     locked=locked,
                     prefetched=prefetched,
                     core_org=core_org,
+                    moved=moved,
                 )
             elif (entry := batch[key]) is None:
                 answer, events, merged, frame = _not_found(item), [], [], None

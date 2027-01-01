@@ -896,6 +896,19 @@ describe('live frames', () => {
     frame(A, 'mute');
     await until(() => state(A).muted);
   });
+
+  it('follows a read position that an agent of the person or another browser moved', async () => {
+    const { hub, a, A, raw } = await withHolder();
+    const b = await hub.user();
+    await hub.sealed(b, raw, body('Bea', 'x'));
+    await A.engine.refresh();
+    expect(state(A).unread).toBe(1);
+    hub.members.get(a.id)!.last_read = 1;
+    hub.calls.length = 0;
+    frame(A, 'read');
+    await until(() => state(A).unread === 0);
+    expect(hub.calls).toEqual(['GET /v1/community']);
+  });
 });
 
 describe('posting', () => {

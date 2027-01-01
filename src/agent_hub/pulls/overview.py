@@ -24,7 +24,7 @@
   setting yet: the row a pass stored before any setting, which the first save's insert leaves as it is, and the row
   a pass that held it commits from its snapshot without the new setting (Review 2 of #4672). So every save that
   changed the setting wakes the job `coordinator.saved_settings` after its commit (`nextstore.saved`): it settles
-  that one organization by what the last pass worked out (`shown.settle` with `after_save`) and sends
+  that one organization from the stored state of any hub's passes (`nextstore.settle_saved`) and sends
   the frame `pulls` again, so the page reads the new setting with its counts within one second, pushed by the save
   and not by a timer (CONTRIBUTING E-105). Its size lies beside its names: the statement that
   writes them sets `size` (the trigger of migration `20261231082400_pull_overview_size`), so these reads count nothing
@@ -41,7 +41,9 @@ compares a time.
   `uncounted` the repositories whose count is null; `figures` splits the total by kind, state, next actor and task, and
   `counted_at` says when the hub last checked all of it. With `limit` (1 to `MAX_REPOS`,
   contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of the setting, for the preview of
-  a page, and adds `repos_total`; the figures stay those of the whole setting.
+  a page, and adds `repos_total`; the figures stay those of the whole setting. With `show=uncounted`
+  (contracts/changes/PULLS-UNCOUNTED-REPOS.md) `repos` holds only the repositories `uncounted` counts, in the setting's
+  order, as the pass stored them (`shown.UNCOUNTED`); every figure stays that of the whole setting.
 - `open_list(...)`: `GET /v1/orgs/{org}/pulls/open-list` (a member of the organization, owner decision of 2026-12-19 on
   the one entry "Pull Requests"): the open pull requests of one repository of the setting, exactly the rows its count of
   `counts` counts, newest number first, at most `OPEN_LIST_MAX` per page; `after` is the number of the last row of the
@@ -66,8 +68,8 @@ its owner, an agent read as its user (`shown.PERSON`).
   `agent_hub.pulls.persons`, ADR-1516 section 16), and `person` may also be `none` (without a responsible person) or
   `hidden` (the responsible task lies in a workgroup the caller does not read). `counts` answers the bars of the page
   in `people`: one per person with a pull request, whose numbers add up to `total`.
-- With `form=2`, and always in the history, a person without `wg` is that person in the organization's default workgroup
-  (`scope`, `shown.Scope`): the form of a page that was open during the deployment.
+- With `form=2` a person without `wg` is that person in the organization's default workgroup (`scope`, `shown.Scope`):
+  the form of a page that was open during the deployment.
 - A `wg` the caller does not read is `404 not_found`, so a scope reveals nothing of another workgroup.
 
 The age (ADR-1516 section 11, the feature `pulls_age_filter`): both reads take an optional `older`, one of
@@ -261,11 +263,14 @@ def counts(
     limit: int | None = None,
     names: bool = False,
     reader: persons.Reader | None = None,
+    uncounted: bool = False,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) for the pull requests of `scope`, with
     `older` (one of `age.AGES`) only those older than it; with `limit` only the first repositories of the page beside
     `repos_total`, the figures still over all of them; with `names` also the names of the repositories outside them.
-    `reader` is the caller, for the bars of the whole setting; a scope within a workgroup has none."""
+    `reader` is the caller, for the bars of the whole setting; a scope within a workgroup has none. With `uncounted`
+    the repositories are only the ones the stored state marks as without a current count (`shown.UNCOUNTED`), so they
+    are as many as the figure `uncounted` beside them, which the same row stores."""
     counted, aged = shown.counted(connection, org_id), older or shown.ALL
     figures = persons.read(connection, org_id, scope, aged) if counted.known else None
     repos = [
@@ -276,6 +281,7 @@ def counts(
             else figures.get((shown.ALL, shown.REPO, repo["id"]), 0),
         }
         for repo in counted.repos
+        if not uncounted or repo.get(shown.UNCOUNTED) is True
     ]
     split = None if figures is None else {kind: _split(figures, kind) for kind in (shown.ALL, *shown.KINDS)}
     people = None

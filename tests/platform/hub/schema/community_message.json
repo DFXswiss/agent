@@ -13,5 +13,14 @@
     ["deleted_as", "text"],
     ["deleted_by", "uuid"]
   ],
-  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"]
+  "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
+  "triggers": [
+    ["community_message_reader", "A", ["insert"], "community_reader_posted"],
+    ["community_message_reader_removed", "A", ["row", "update"], "community_reader_removed"]
+  ],
+  "notes": {
+    "triggers": [
+      "a new message and a removal write the readers' figures (migration 20270101140428_community_reader)"
+    ]
+  }
 }

@@ -96,6 +96,7 @@
   "rule.agent-hub-device-start-failing": "Starts keep failing on a device",
   "rule.agent-hub-device-prompts-late": "Prompts wait for their delivery on a device",
   "rule.agent-hub-start-undecided": "The start of a session waits for a decision of the hub",
+  "rule.agent-hub-start-unmeasured": "The hub no longer measures late starts of sessions",
   "rule.agent-hub-access-queue-still": "The queue of the access decisions stands still",
   "rule.agent-hub-device-operations-waiting": "Operations of a device wait for their start",
   "rule.agent-hub-restarts-unclean": "The hub process keeps ending without its orderly stop",
