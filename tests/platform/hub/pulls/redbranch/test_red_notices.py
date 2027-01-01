@@ -600,11 +600,12 @@ def test_a_notice_nobody_tried_is_left_to_its_writer_first(
     admin = member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
-    wrote = world.clock()
     for seconds in (0, 9):  # also one written while this pass ran
-        notices.deliver(context.pool, lambda late=seconds: wrote + timedelta(seconds=late))
+        world.clock.advance(seconds)
+        notices.deliver(context.pool, world.clock)
         assert (states(world), sent(frames)) == ([("red", "open", 0)], [])
-    notices.deliver(context.pool, lambda: wrote + timedelta(seconds=10))
+    world.clock.advance(1)
+    notices.deliver(context.pool, world.clock)
     assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
     assert caplog.text.count("notice found by the sweep") == 1
 
