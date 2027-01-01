@@ -12,11 +12,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ec import EllipticCurvePrivateKey
 
 from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto import sessionproof, vectors
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.keys import p256_private, p256_public_raw
-from agent_runner.crypto.sessionproof import Passkeys, certify_session
-from agent_runner.crypto.vectors import fixed
 from agent_runner.crypto.log import catchup, platform, rotation, verify, wraps
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG, OrgState
@@ -423,12 +422,15 @@ def test_a_full_agent_passes_only_with_the_renewal_of_its_user_and_while_no_log_
     that is not over."""
     log = _verify(access_builder().entries)
     alice, start = pid("alice"), parse_time(ts(60))
-    passkey, session, stranger = (p256_private(fixed(f"full-agent-{name}")) for name in ("passkey", "session", "other"))
-    party = {"origin": "https://agent.example", "rp_id": "agent.example"}
-    passkeys = Passkeys({b64u_encode(b"passkey"): p256_public_raw(passkey)}, **party)
+    passkey, session, stranger = (
+        p256_private(vectors.fixed(f"full-agent-{name}")) for name in ("passkey", "session", "other")
+    )
+    origin, rp_id = "https://agent.example", "agent.example"
+    passkeys = sessionproof.Passkeys({b64u_encode(b"passkey"): p256_public_raw(passkey)}, origin=origin, rp_id=rp_id)
 
     def renewal(name: str, gen: int, signer: str = "alice", by: EllipticCurvePrivateKey = passkey) -> dict[str, object]:
-        key, certificate = b64u_decode(pub(name)["sig"]), certify_session(by, b"passkey", session, start, **party)
+        key = b64u_decode(pub(name)["sig"])
+        certificate = sessionproof.certify_session(by, b"passkey", session, start, origin=origin, rp_id=rp_id)
         return agent_format.sign_fresh(
             identity(signer).sig,
             session,

@@ -1,7 +1,8 @@
 """U-HUB-agents (renewal of full access, 04-crypto.md section 4.20, ADR-4880): `PUT /v1/me/agents/{id}/renewal` stores
 what the person's identity and a browser signed in with the person's passkey signed for its active agent, and
 `GET /v1/me/agents` hands it out. The hub refuses one that is over, of another identity, without such a browser, for
-another agent or altered; it stores none for a revoked or foreign agent, and a revocation clears the stored one. The route answers within 100 ms (rule E-87)."""
+another agent or altered; it stores none for a revoked or foreign agent, and a
+revocation clears the stored one. The route answers within 100 ms (rule E-87)."""
 
 from __future__ import annotations
 
@@ -237,6 +238,6 @@ def test_a_renewal_answers_within_100_ms(
         response = own.user.browser.put(url(own), json=signed(own, client, hub.clock()))
         assert response.status_code == 200, response.text
 
-    figures, client = _at_hub(hub_time, renew)
-    print(f"PUT /v1/me/agents/{{id}}/renewal: {max(figures) * 1000:.1f} ms; client {max(client) * 1000:.1f} ms")
+    figures, clients = _at_hub(hub_time, renew)
+    print(f"PUT /v1/me/agents/{{id}}/renewal: {max(figures) * 1000:.1f} ms; client {max(clients) * 1000:.1f} ms")
     assert max(figures) < BOUND, figures

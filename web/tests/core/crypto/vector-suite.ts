@@ -586,8 +586,8 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     const { issued_at: issued, fresh_until: until } = fresh.renewal;
     same(agent.freshText(freshFields(fresh), issued, until), fresh.text, 'renewal text');
     const { sig: sessionSig, ...certificate } = fresh.renewal.client;
-    const signer = { privateKey: (await p256FromScalar(b(fresh.session_sk))).privateKey, certificate };
-    const signed = await agent.signFresh(alice.sig.privateKey, signer, freshFields(fresh), parseTime(issued));
+    const browser = { privateKey: (await p256FromScalar(b(fresh.session_sk))).privateKey, certificate };
+    const signed = await agent.signFresh(alice.sig.privateKey, browser, freshFields(fresh), parseTime(issued));
     // WebCrypto draws a new number for every ECDSA signature, so only the session key's own signature differs
     const comparable = { ...signed, client: { ...signed.client, sig: sessionSig } };
     same(comparable, fresh.renewal, 'renewal');

@@ -267,8 +267,8 @@ def certificate(
     access: str | None = None,
 ) -> str:
     """The delegation certificate of `agent` for `user` (ADR-082), signed by `signer` (default: the user); `pub_of`,
-    `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432), `access`
-    the kind of access the form of ADR-4880 names."""
+    `user_of` and `gen_of` certify other keys, another user or another generation; `version` the form (ADR-432),
+    `access` the kind of access the form of ADR-4880 names."""
     return agent_format.sign_cert(
         identity(signer or user).sig,
         pid(agent),

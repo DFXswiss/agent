@@ -149,7 +149,7 @@ class IdentityConvert(OwnForm):
 
 
 class RenewalClient(SessionCertificate):
-    """The certificate of the browser's session key and that key's signature over the renewal (`crypto.sessionproof`)."""
+    """The certificate of the browser's session key and its signature over the renewal (`crypto.sessionproof`)."""
 
     sig: B64u64Sig
 

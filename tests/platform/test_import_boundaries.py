@@ -276,8 +276,8 @@ HUB_START = (
     ],
 )
 def test_the_hub_starts_without_an_import_cycle(first: str) -> None:
-    """A fresh interpreter loads the hub as its start does: the entry point, then every route module. `agents.store` once
-    took `void` from `agents.proof` and closed the cycle `agents.store` -> `agents.proof` -> `agents.notify` ->
+    """A fresh interpreter loads the hub as its start does: the entry point, then every route module. `agents.store`
+    once took `void` from `agents.proof` and closed the cycle `agents.store` -> `agents.proof` -> `agents.notify` ->
     `notifications.rules` -> `agents.store`, so no hub could start (ADR-4880). A test process hides such a cycle when
     another test imported one of these modules first, so each case has a process of its own."""
     done = subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=False, cwd=REPO_ROOT)
