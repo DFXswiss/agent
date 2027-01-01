@@ -117,6 +117,7 @@ PLACES: Mapping[str, str] = {
     "protected_path": "protected_paths",
     "rules_mixed": "rules_alone",
     "rules_release": "rules_released",
+    "files_unread": "rules_alone",
     "not_eligible": "change_class",
     NOT_ADMIN: "by_admin",
     # the workgroup

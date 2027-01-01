@@ -330,6 +330,7 @@
     "merge.reason.enqueued": "state",
     "merge.reason.facts": "error",
     "merge.reason.facts_pending": "state",
+    "merge.reason.files_unread": "error",
     "merge.reason.fork": "error",
     "merge.reason.frozen": "error",
     "merge.reason.github_approval_pending": "state",

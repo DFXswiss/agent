@@ -312,8 +312,11 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: never automatic
   - Remedy: a person merges
 - Shown: `rules_mixed`
-  - Meaning: the pull request changes rules documents (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) and other files, or the hub could not read its files ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md))
+  - Meaning: the pull request changes rules documents (`rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) and other files ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md))
   - Remedy: put the rules documents into a pull request of their own; nothing lifts this
+- Shown: `files_unread`
+  - Meaning: the hub does not know every changed file of the head, so it can rule out neither a protected path nor a rules document: GitHub's list did not read, or may be cut because it holds 3,000 files or more (ADR-4767)
+  - Remedy: none for a list that did not read, the hub reads it again with the next facts of the head; split a pull request of 3,000 files or more
 - Shown: `rules_release`
   - Meaning: the pull request changes rules documents alone, and no admin of the repository on GitHub released exactly this head
   - Remedy: an admin of the repository has their agent run `agent-platform pr release-rules --repo <owner>/<name> --pr <n>`, or merges it with their own account; every new head needs a new release

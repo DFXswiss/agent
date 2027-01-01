@@ -438,6 +438,7 @@
   "reason.protected_path": "The head changes a protected path, or the hub could not rule that out.",
   "reason.rules_mixed": "The head changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files, or the hub could not read every changed file; split it into two pull requests.",
   "reason.rules_release": "The head changes rules documents, and no admin of the repository released exactly this commit; every new commit needs a new release.",
+  "reason.files_unread": "The hub does not know every changed file of the head, so it cannot rule out a rules document; it reads them again, and a pull request of 3,000 files or more has to be split.",
   "reason.merge_method": "GitHub allows no merge method the hub uses on this base.",
   "reason.approvals": "This head lacks approvals on GitHub.",
   "reason.named_checks": "A check named for this pull request did not pass.",

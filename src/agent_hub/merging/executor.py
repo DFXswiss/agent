@@ -1052,7 +1052,7 @@ def _rules(connection: Connection, row: tuple[Any, ...], now: datetime) -> str |
 
 def _head_held(connection: Connection, row: tuple[Any, ...], now: datetime) -> str | None:
     """What the hub's own rows of the pinned head hold its write for, whatever the assessment said, as the blocker the
-    request ends with: `BLOCKED` (`_blocked`) or one of `rulesrelease.REASONS` (`_rules`)."""
+    request ends with: `BLOCKED` (`_blocked`) or one of `rulesrelease.HELD` (`_rules`)."""
     return BLOCKED if _blocked(connection, row) else _rules(connection, row, now)
 
 
@@ -1661,12 +1661,12 @@ def _proof_lost(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...],
     """Settle a request whose check right before the send failed (`_proof`), as `_cleared` does: back to `queued`
     without an attempt, for `OWNER_CHANGED` also without the exemption (`_settle`), for facts that moved to wait for
     the next build of them (`_facts_gone`); refused `FAILED` with the condition on rules documents that holds it
-    (`rulesrelease.REASONS`)."""
+    (`rulesrelease.HELD`)."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        if reason in rulesrelease.REASONS:
+        if reason in rulesrelease.HELD:
             return _settle(connection, fresh, FAILED, clock(), (reason,))
         return _settle(connection, fresh, reason, clock())
 

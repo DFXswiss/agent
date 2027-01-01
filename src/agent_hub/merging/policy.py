@@ -69,7 +69,7 @@ class ProofLost(Exception):
     """What a write rests on no longer holds right before its send (`Pinned.check`): nothing was sent, and the executor
     assesses the request again. The text is the reason: `executor.OWNER_CHANGED` for the merge owner's exemption (then
     under the rules of everybody else), `FACTS_PENDING` for the kept facts of the head, or one of
-    `rulesrelease.REASONS`, which refuses the request instead."""
+    `rulesrelease.HELD`, which refuses the request instead."""
 
 
 OUTSIDE = "records_outside"

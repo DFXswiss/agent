@@ -335,6 +335,7 @@ TOLD = (
     "protected_path",
     "rules_mixed",
     "rules_release",
+    "files_unread",
     "merge_method",
     NOT_ADMIN,
 )
