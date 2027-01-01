@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
+import psycopg
 import pytest
 
 from agent_hub.notifications import rules
@@ -468,6 +469,27 @@ def test_a_green_notice_waits_until_the_red_one_is_sent_or_given_up(
     assert caplog.text.count("notice found by the sweep") == 1  # the red one; the green one only waited for it
 
 
+def test_a_young_green_notice_goes_out_right_behind_the_red_one_it_waited_for(
+    world: World,
+    context: Any,
+    frames: MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Its writer could not send it, because the red one was still open: the pass that ends that one sends both."""
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    with monkeypatch.context() as failing:
+        failing.setattr(rules, "publish_rows", lambda _rows, _pool: False)
+        notices.deliver(context.pool, world.clock())
+    repaired(world, "c", "b")
+    notices.deliver(context.pool, world.clock() + timedelta(seconds=5))
+    assert states(world) == [("red", "sent", 2), ("green", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert "notice found by the sweep" not in caplog.text
+
+
 @pytest.mark.parametrize("backwards", [False, True])
 def test_the_notices_of_a_branch_that_flapped_unsent_go_out_in_their_order(
     world: World, context: Any, frames: MemoryPublisher, monkeypatch: pytest.MonkeyPatch, *, backwards: bool
@@ -536,14 +558,18 @@ def test_a_hub_held_up_while_it_sends_keeps_the_notice(
     assert (states(world), sent(frames)) == ([("red", "sent", 1)], [(BRANCH_RED, admin)])
 
 
+@pytest.mark.parametrize(("others", "state"), [(1, "open"), (4, "failed")])
 def test_a_try_taken_over_neither_sends_nor_overwrites_the_end(
     world: World,
     context: Any,
     frames: MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
+    *,
+    others: int,
+    state: str,
 ) -> None:
-    """A hub stops between counting its try and sending, and another one gives the notice up in the meantime."""
+    """A hub stops between counting its try and sending, and another one tries or gives the notice up meanwhile."""
     member(world, "admin")
     world.green("a")
     broken(world, "b", "a")
@@ -552,12 +578,12 @@ def test_a_try_taken_over_neither_sends_nor_overwrites_the_end(
     assert mine is not None
     with monkeypatch.context() as failing:
         failing.setattr(rules, "publish_rows", lambda _rows, _pool: False)
-        for _ in range(4):
+        for _ in range(others):
             world.clock.advance(60)
             notices.deliver(context.pool, world.clock())
-    assert states(world) == [("red", "failed", 5)]
+    assert states(world) == [("red", state, 1 + others)]
     assert not notices._try(context.pool, mine, began)
-    assert (states(world), sent(frames)) == ([("red", "failed", 5)], [])
+    assert (states(world), sent(frames)) == ([("red", state, 1 + others)], [])
     assert caplog.text.count("try taken over") == 1
 
 
@@ -587,6 +613,25 @@ def test_the_pass_that_wrote_a_notice_sends_it_without_a_warning(
     notices.deliver(context.pool, wrote + timedelta(seconds=took), since=wrote)
     assert sent(frames) == [(BRANCH_RED, admin)]
     assert "notice found by the sweep" not in caplog.text
+
+
+@pytest.mark.parametrize("counted", [False, True])
+def test_one_notice_is_taken_at_a_time_whatever_the_plan(
+    world: World, context: Any, owner: psycopg.Connection[Any], *, counted: bool
+) -> None:
+    """Also with statistics of one row, for which the planner joins by running the choice anew for each row."""
+    member(world, "admin")
+    for number, (branch, good, bad) in enumerate((("develop", "a", "b"), ("staging", "c", "d"), ("main", "e", "f"))):
+        world.branch = branch
+        world.green(good)
+        broken(world, bad, good)
+        if counted and number == 0:
+            owner.execute("ANALYZE hub.core_branch_notice, hub.core_branch_red")
+    now = world.clock()
+    for taken in range(1, 4):
+        assert notices._taken(context.pool, now, now, set()) is not None
+        assert sorted(attempts for _, _, attempts in states(world)) == [0] * (3 - taken) + [1] * taken
+    assert notices._taken(context.pool, now, now, set()) is None
 
 
 def test_an_end_that_cannot_be_written_holds_up_its_own_branch_alone(

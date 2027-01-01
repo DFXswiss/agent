@@ -20,8 +20,8 @@ green again, each once per phase.
 - **By one hub at a time**: a try is counted and committed first (`_CLAIM`), so one whose process ends counts as well.
   Then the row stays locked from the look whether the try is still this one (`_MINE`) until its end is written. A hub
   that was held up in between finds its try taken over and neither sends nor writes anything.
-- **Left behind**: a pass leaves a notice of another pass that nobody tried for `OWN`, because its writer sends it at
-  once. One that is there longer is a defect of that way and is logged, but not one that only waited for an earlier
+- **Left behind**: a pass leaves a notice nobody tried that was written before the pass began for `OWN`, because its
+  writer sends it at once. One that is there longer is a defect of that way and is logged, but not one that only waited for an earlier
   notice of its branch: that is sent in the same round that ended the earlier one.
 
 `store` calls the three before it writes its own audit row: the first audit row of a transaction takes the lock of the
@@ -80,20 +80,22 @@ _TAKE = (
 )
 """The one right to tell a side of a phase: no row comes back where it was told before."""
 _CLAIM = (
-    "UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s"
-    " FROM (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
+    "WITH d AS MATERIALIZED (SELECT o.red_id, o.side, e.branch_id FROM hub.core_branch_notice o"
     " JOIN hub.core_branch_red e ON e.id = o.red_id WHERE o.state = 'open'"
     " AND (o.tried_at <= %(before)s OR o.tried_at IS NULL"
     " AND (o.at >= %(since)s OR o.at <= %(left)s OR e.branch_id = ANY(%(going)s::uuid[])))"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_branch_notice p"
     " JOIN hub.core_branch_red q ON q.id = p.red_id WHERE p.state = 'open' AND q.branch_id = e.branch_id"
-    " AND p.place < o.place) ORDER BY o.place LIMIT 1 FOR UPDATE OF o SKIP LOCKED) d"
+    " AND p.place < o.place) ORDER BY o.place LIMIT 1 FOR UPDATE OF o SKIP LOCKED)"
+    " UPDATE hub.core_branch_notice n SET attempts = least(n.attempts + 1, %(last)s), tried_at = %(now)s FROM d"
     " WHERE n.red_id = d.red_id AND n.side = d.side"
     " RETURNING n.red_id, n.org_id, d.branch_id, n.side, n.ref, cardinality(n.told), n.attempts, n.at"
 )
 """Take the oldest open notice that is the first of its branch. A later one of the branch waits until it is sent or
 given up, so the last a person hears of a branch is how it stands. One nobody tried is taken when it was written since
-the pass began, when it is there longer than `OWN`, or when this round ended the one before it (`going`)."""
+the pass began, when it is there longer than `OWN`, or when this round ended the one before it (`going`).
+`MATERIALIZED` has the one notice chosen once: a plan may run a plain subquery anew for each row it joins, and each run
+then takes the next notice."""
 _MINE = (
     "SELECT 1 FROM hub.core_branch_notice WHERE red_id = %s AND side = %s AND state = 'open' AND attempts = %s"
     " AND tried_at = %s FOR UPDATE SKIP LOCKED"
