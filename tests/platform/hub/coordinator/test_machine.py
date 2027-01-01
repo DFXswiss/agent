@@ -301,10 +301,18 @@ def test_a_head_only_observed_stays_so_while_nobody_counted_it_and_its_state_can
     late = step(unread, found, machine.REVIEW_IDLE + timedelta(seconds=1)).order
     assert late is not None
     assert (late.kind, late.reason) == ("review_1", counted.reason)
+    empty = step(facts(unchanged=True), found, machine.REVIEW_IDLE + timedelta(seconds=1))
+    assert (empty.step, empty.order) == ("observe", None)  # the count came late and says that nothing changed
     # whatever may stand for a job or a review that runs keeps the wait for it
-    signs: list[dict[str, object]] = [{"order": "no order"}, {"running": 1}, {"tries": 1}, {"step": "review_1"}]
-    for sign in signs:
+    signs: list[dict[str, object]] = [{"order": "no order"}, {"running": 1}, {"tries": 1}, {"held_run": 1}]
+    for sign in [*signs, {"step": "review_1"}]:
         assert machine.rebuilt({**broken, **sign}, unread, NOW).step == "review_1", sign
+    # and so does a review that runs by the facts: no second one is ordered beside it
+    for leads, name in ((False, "helper_busy_since"), (True, "reviewing_since")):
+        runs = replace(unread, leads=leads, helpers_read=True, **{name: NOW - timedelta(minutes=5)})
+        waiting = machine.rebuilt(broken, runs, NOW)
+        assert waiting.step == "review_1", name
+        assert step(runs, waiting, machine.REVIEW_IDLE + timedelta(seconds=1)).order is None, name
     # and so does a state that does not say which pull request it is of
     assert machine.rebuilt({**broken, "number": None}, unread, NOW).step == "review_1"
 

@@ -1738,8 +1738,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
     a head other than the one `value` names, or one it names for another pull request, while its changed files are not
     counted: no job was given for it. The same holds for the head a state of exactly this pull request only observed
-    (`_only_observed`). A state that does not say which pull request it is of may be of this one, so a review of its
-    head may run. Without facts it is the start."""
+    (`_only_observed`) while no review runs that may be for it. A state that does not say which pull request it is of
+    may be of this one, so a review of its head may run. Without facts it is the start."""
     if facts is None:
         return State()
     head = value.get("head") == facts.head
@@ -1779,7 +1779,8 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     )
     if ungiven.get("kind") == WRITE_BACK:
         state = replace(state, writes=_not_given(state.writes, ungiven.get("reason"), ungiven.get("run")))
-    given = maybe and not (same and _only_observed(value))  # a job of this head may have been given
+    reviews = facts.reviewing_since if facts.leads else facts.helper_busy_since  # as `_review_running` reads it
+    given = maybe and not (same and reviews is None and _only_observed(value))  # a review of this head may run
     if facts.unchanged or not (given or facts.change_read):
         return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
@@ -1796,8 +1797,10 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
 
 def _only_observed(value: Mapping[str, Any]) -> bool:
     """Whether the unreadable state `value` says that its head was observed and nothing in it names a job or a run of a
-    review (`rebuilt`): an unread order, run or count of starts may stand for one."""
-    return value.get("step") == OBSERVE and not any(value.get(key) for key in ("order", "running", "tries"))
+    review (`rebuilt`): an unread order, run or count of starts may stand for one, and `State.held_run` names a run
+    that held the first job."""
+    signs = ("order", "running", "tries", "held_run")
+    return value.get("step") == OBSERVE and not any(value.get(key) for key in signs)
 
 
 def _not_given(writes: tuple[Write, ...], kind: object, run: object) -> tuple[Write, ...]:
