@@ -962,7 +962,7 @@ mailbox_write: credentials | credential_id:uuid owner_id:uuid business:flag conf
 measuring_job: measuring | id:uuid org_id:uuid run_id:uuid kind:code state:code attempts:number cores:number
   left_devices:uuids left_placements:numbers left_starts:times lost_started_at:time
   seconds:number device_id:uuid reason:code placed_at:time ended_at:time losses:number refused:uuids refused_at:time
-  claim:uuid started_at:time session_id:uuid waits_since:time
+  refused_why:code claim:uuid started_at:time session_id:uuid waits_since:time
 measuring_night: measuring | id:uuid org_id:uuid repo_id:uuid night:time waits:code reason:code closed_at:time
   left_at:time
 measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:uuid report:clear verdict:code at:time
@@ -970,7 +970,7 @@ measuring_row: measuring | org_id:uuid run_id:uuid list:code entry:clear job_id:
 measuring_run: measuring | id:uuid org_id:uuid repo_id:uuid head:code night:time started_by:uuid state:code reason:code
   stopped_by:uuid commit_sha:code number:number created_at:time ended_at:time lists:codes beside:uuids
   beside_heads:codes follows_sha:code text_base:code text_sha:code open_text:clear text_again_at:time
-  stands_since:time stands_at:time stands_why:code
+  stands_since:time stands_at:time stands_why:code stands_failed:code stands_failed_at:time
 measuring_setting: measuring | org_id:uuid task_id:uuid free_percent:number set_by:uuid set_at:time device_vms:number
   device_cores:number total_vms:number total_cores:number renew_hours:number given_up:clear given_up_at:time
 measuring_source: measuring | org_id:uuid job_id:uuid placement:number wanted:flag asked_at:time links:clear

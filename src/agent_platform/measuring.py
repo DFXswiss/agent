@@ -5,8 +5,9 @@
 - `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest] [--given-from PLACE]`:
   the newest runs with their state and the counts of their VMs and rows, and the repositories a run can be started for;
   `stands` of a run that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that
-  time (`reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in which a
-  measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
+  time (`reason`), else it is null; `stands_failed` says since when the hub fails to write that and by which error
+  (`since`, `reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in
+  which a measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
   `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
   before. `given_up` are the rows of develop that are too old soon or already (`due_at`) and that need a person: their
   `total` and ten a page, the first that is too old first. With the `reason` `to_merge` the new result waits in the open

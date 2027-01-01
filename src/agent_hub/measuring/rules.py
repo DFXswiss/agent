@@ -30,6 +30,8 @@ NOTHING_MEASURED = "nothing_measured"
 NIGHT_BEGAN = "night_began"
 """The reason of a renewal the night took over from, because it still ran at `night.LAST`: the night's run measures its
 rows with all the others (`agent_hub.measuring.night`)."""
+NO_ORDER = "no_order"
+"""The hub itself gave a placed VM back: it had no order for it (`agent_hub.measuring.orders.order`)."""
 VERDICTS = ("pass", "fail")
 MAX_LINE_BYTES = 4096
 DEFAULT_MAXIMUM = int(DEFAULT_MAX_MS)

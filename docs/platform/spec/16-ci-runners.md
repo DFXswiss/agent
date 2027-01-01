@@ -2692,11 +2692,13 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    A VM of the run that is there, is lost or ends moves it, and while it waits for VMs one of any run of its organization does as well, a loss from its own time.
    A VM is there once its device asked for its source; the claim before it moves nothing, since the device can still refuse the VM.
    A run that waits for its pull request counts from the end of its last VM, also of one given up without a start.
-   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification` after the commit.
+   The run keeps since when and why; the assignee of the organization's task, else its owner, is told once, by the stream frame `notification`.
+   An end and a loss count from their own time, however long ago the VM started; a VM whose run was stopped between the claim and the VM counts as none.
    That the job finds the begin by its timer has no event to replace it: a standstill is that no event came.
    The end is an event: after its commit the signal `measuring.moved` has the notification worker judge the runs of the organization (`agent_hub.measuring.signals`), and the job is the safety net, which logs each end it still finds 15 seconds after the movement or later as a defect of the event path.
    A begin and an end send the frame `pulls` with `measuring` to the organization's browsers.
-   Both looks read without a lock and write only when a standstill begins or is over.
+   The transaction of the change sends this frame and that of the notice itself (`agent_hub.stream.bus.tell`), so they reach every hub process with the commit, also when the writing one stops right after it.
+   Both looks read without a lock and write only when a standstill begins or is over, or when the error of such a write begins, changes or is over: the run keeps it as `stands_failed` with its time.
 
 ### 18.1c The hub's own CI controller (ADR-1316 P11a and P11b)
 
