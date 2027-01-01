@@ -13,6 +13,7 @@ import { epochKey, WG } from '../../../src/core/log/state';
 import {
   checkBody,
   constraintsBody,
+  constraintsRef,
   DEFAULTS,
   keptDiffers,
   loadCompared,
@@ -220,6 +221,32 @@ describe('saveSettings', () => {
         protected_branches: ['main'],
       },
     ]);
+  });
+
+  it('names the digest of the merge constraints in the signed header of the settings event', async () => {
+    // the same values as the hub's and the tool's tests: the three build one digest
+    const none = 'mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b';
+    const strict = 'mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd';
+    expect(await constraintsRef(DEFAULTS)).toBe(none);
+    expect(await constraintsRef({ ...VALID, protected_branches: [], merge_criteria: {} })).toBe(none);
+    const settings = {
+      ...VALID,
+      protected_branches: ['main', 'release/*'],
+      merge_criteria: { passed_verdicts: 1, checks_green: true, github_approvals: 2 },
+      separate_duties: true,
+    };
+    expect(await constraintsRef(settings)).toBe(strict);
+    expect(await constraintsRef({ ...settings, protected_branches: ['release/*', 'main'] })).not.toBe(strict);
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12, replayed: false }] };
+    });
+    t.client.on(`PUT /v1/workgroups/${t.wg}/merge-constraints`, () => ({}));
+    await saveSettings(t.context, { org: t.org, wg: t.wg, settings, base: '' });
+    const sent = (t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: { ref: string } } }[] })
+      .events[0]!.event;
+    expect(sent.header.ref).toBe(strict);
   });
 
   it('names a stored event whose constraints the hub refused, with its reason', async () => {

@@ -381,6 +381,47 @@ def test_fixed_tasks_of_repositories(tool: Tool, hub: HubFake, account: User) ->
         assert wgsettings.check_body({**wgsettings.DEFAULTS, "fixed_tasks": bad}) is None, bad
 
 
+def test_a_settings_event_names_the_digest_of_its_merge_constraints(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every settings event this tool writes names the digest of its merge constraints in its signed header field
+    `ref`, in the form of the publication; the hub's and the web client's tests hold the same two digests. Red without
+    it: the header's `ref` is empty, and the hub sets nothing for an event a connected agent signed."""
+    none = "mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b"
+    strict = "mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd"
+    assert wgsettings.constraints_ref(wgsettings.DEFAULTS) == none
+    assert wgsettings.constraints_ref({**wgsettings.DEFAULTS, "merge_criteria": {}, "separate_duties": False}) == none
+    settings = {
+        **wgsettings.DEFAULTS,
+        "protected_branches": ["main", "release/*"],
+        "merge_criteria": {"passed_verdicts": 1, "checks_green": True, "github_approvals": 2},
+        "separate_duties": True,
+    }
+    assert wgsettings.constraints_ref(settings) == strict
+    assert wgsettings.constraints_ref({**settings, "protected_branches": ["release/*", "main"]}) != strict
+    wg = default_wg(hub, account)
+    code, saved = tool.run(
+        "wg",
+        "settings",
+        "--wg",
+        wg,
+        "--protected-branch",
+        "main",
+        "--protected-branch",
+        "release/*",
+        "--merge-verdicts",
+        "1",
+        "--merge-checks-green",
+        "true",
+        "--merge-approvals",
+        "2",
+        "--separate-duties",
+        "true",
+    )
+    assert code == 0, saved
+    header = hub.events[wg][-1]["event"]["header"]
+    assert (header["kind"], header["ref"]) == (wgsettings.KIND, strict)
+    assert wgsettings.constraints_ref(saved["settings"]) == strict
+
+
 def test_a_save_publishes_the_merge_constraints_to_the_hub(tool: Tool, hub: HubFake, account: User) -> None:
     """ADR-1316 D-7: right after the save the merge constraints go to the hub in the clear with the event's number and
     ID (`PUT /v1/workgroups/{wg}/merge-constraints`), every criterion named."""

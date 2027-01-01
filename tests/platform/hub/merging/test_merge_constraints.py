@@ -65,19 +65,43 @@ def body(seq: int = 0, event: str | None = None, **values: Any) -> dict[str, Any
     }
 
 
+def ref_of(payload: dict[str, Any]) -> str:
+    """The signed `ref` of a settings event whose merge constraints are those of the publication `payload`."""
+    criteria = payload["merge_criteria"]
+    return constraints.reference(
+        constraints.Constraints(
+            criteria["passed_verdicts"],
+            criteria["verdict_profile"],
+            criteria["checks_green"],
+            criteria["github_approvals"],
+            payload["separate_duties"],
+            tuple(payload["protected_branches"]),
+        )
+    )
+
+
 def settings_event(
-    checkpoints: Checkpoints, wg: str | None = None, *, author: Any = None, kind: str = "user", ahead_s: int = 0
+    checkpoints: Checkpoints,
+    wg: str | None = None,
+    *,
+    author: Any = None,
+    kind: str = "user",
+    ahead_s: int = 0,
+    ref: str | None = None,
 ) -> tuple[int, str]:
     """A `settings.workgroup` event of the workgroup scope as the hub holds it, numbered next and signed now, so
     after every earlier one, or `ahead_s` seconds from now; `(scope_seq, ID)`. The hub reads only its number, kind,
-    ID, signed time and author (the body is sealed): the scene's writer, or `author` of `kind`."""
+    ID, signed time, author and `ref` (the body is sealed): the scene's writer, or `author` of `kind`; `ref` as given,
+    else none for a person's event and the digest of the default constraints (`body()`) for any other author's."""
     desk = checkpoints.outbox.desk
     scope, event = wg or desk.wg, uuid7()
+    if ref is None:
+        ref = "" if kind == "user" else ref_of(body())
     desk.execute(
         "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
         " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %s, COALESCE(max(scope_seq), 0) + 1, %s,"
         " 'wg', %s,"
-        " %s, %s, %s, 'settings.workgroup', '', 1, clock_timestamp() + make_interval(secs => %s), 0, '', '', %s, 0,"
+        " %s, %s, %s, 'settings.workgroup', %s, 1, clock_timestamp() + make_interval(secs => %s), 0, '', '', %s, 0,"
         " clock_timestamp() FROM hub.event"
         " WHERE scope_id = %s",
         scope,
@@ -86,6 +110,7 @@ def settings_event(
         scope,
         author or checkpoints.scene.writer.id,
         kind,
+        ref,
         ahead_s,
         bytes(64),
         scope,
@@ -354,7 +379,7 @@ def test_a_save_by_the_persons_connected_agent_takes_effect_like_their_own(
     pinned = request(checkpoints, 63)
     assert publish(checkpoints, body(), person)[0] == 200  # the state before the save: the defaults
     actor = person if saved_by == "person" else connected_agent(checkpoints)
-    event = scene_.wg_event(actor)
+    event = scene_.wg_event(actor, ref=ref_of(body(merge_criteria=STRICT, protected_branches=["main"])))
     stored = scene_.post(actor, event)
     assert stored.status_code == 200, stored.text
     [(seq, ident, kind)] = desk.rows(
@@ -398,6 +423,77 @@ def test_the_agents_save_is_published_again_later_by_either(checkpoints: Checkpo
     )
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert state(checkpoints) == "current"
+
+
+def test_the_digest_of_the_constraints_is_the_one_every_client_builds() -> None:
+    """`constraints.reference` on fixed values: the tool's and the web client's tests hold the same two digests."""
+    assert ref_of(body()) == "mc1:deb6065397e7c59616ac33c47ccc317306d2e42b2816c1fdaf3929745c52276b"
+    strict = body(
+        merge_criteria={"passed_verdicts": 1, "checks_green": True, "github_approvals": 2},
+        separate_duties=True,
+        protected_branches=["main", "release/*"],
+    )
+    assert ref_of(strict) == "mc1:f7fc62578af52012121bbdb733faee5c2e9db03a6c40252aafb38b6a73a6b4cd"
+
+
+@pytest.mark.parametrize("saved_by", ["person", "agent"])
+def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints: Checkpoints, saved_by: str) -> None:
+    """A settings event names the digest of its merge constraints in its signed header, sent through the hub's route
+    of the events by the person or by their connected agent. A publication with other constraints than those - weaker
+    ones, or the patterns in another order - sets nothing for the event and is `constraints_mismatch`: no kept row, the
+    state stays `stale` and the merges stay refused `merge_criteria`. The publication with exactly those is kept. Red
+    without the comparison: the first publication, whatever it holds, is kept and judged."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    person = scene_.admin
+    pull(checkpoints, 66)
+    pinned = request(checkpoints, 66)
+    actor = person if saved_by == "person" else connected_agent(checkpoints)
+    named = body(merge_criteria=STRICT, protected_branches=["main", "release/*"])
+    stored = scene_.post(actor, scene_.wg_event(actor, ref=ref_of(named)))
+    assert stored.status_code == 200, stored.text
+    [(seq, ident)] = desk.rows(
+        "SELECT scope_seq, id::text FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'", scene_.wg
+    )
+    for other in (body(), body(merge_criteria=STRICT, protected_branches=["release/*", "main"])):
+        for publisher in (actor, person):
+            assert publish(checkpoints, {**other, "scope_seq": int(seq), "event_id": ident}, publisher) == MISMATCH
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    assert check(checkpoints, pinned) == constraints.CRITERIA
+    status, kept = publish(checkpoints, {**named, "scope_seq": int(seq), "event_id": ident}, actor)
+    assert status == 200, kept
+    assert (kept["merge_criteria"], kept["protected_branches"]) == (STRICT, ["main", "release/*"])
+    assert (kept["current"], kept["disputed"], state(checkpoints)) == (True, False, "current")
+
+
+def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_stay(checkpoints: Checkpoints) -> None:
+    """A settings event of the person's connected agent without the digest of its constraints, as a client from before
+    it writes one: no publication sets its row (`not_settings_author`), neither the person's nor the agent's, and the
+    next save that names the digest is kept. Constraints the hub kept for such an event before stay as they are: the
+    same publication confirms them, the state stays `current` and the merge is judged on them."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    pull(checkpoints, 67)
+    pinned = request(checkpoints, 67)
+    agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
+    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    for publisher in (None, local_client(checkpoints, scene_.writer.id)):
+        assert publish(checkpoints, body(seq, event), publisher) == not_author
+    assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
+    assert state(checkpoints) == "stale"
+    later, newer = settings_event(checkpoints, author=agent.agent_id, kind="agent")
+    assert publish(checkpoints, body(later, newer))[0] == 200
+    assert state(checkpoints) == "current"
+    # kept before: the row of an agent's event without the digest, as the hub set it until now
+    seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
+    desk.execute(
+        "UPDATE hub.wg_merge_constraints SET scope_seq = %s, event_id = %s WHERE wg_id = %s", seq, event, scene_.wg
+    )
+    assert state(checkpoints) == "current"
+    status, kept = publish(checkpoints, body(seq, event))
+    assert (status, kept["current"], kept["disputed"]) == (200, True, False), kept
+    assert state(checkpoints) == "current"
+    assert check(checkpoints, pinned) is None
 
 
 @pytest.mark.parametrize("author", ["another_persons_agent", "sessions_agent", "unknown_agent", "device"])

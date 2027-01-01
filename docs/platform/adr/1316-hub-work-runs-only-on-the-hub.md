@@ -294,15 +294,21 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   The stored state names it (`newest_seq`, `newest_ts`, `newest_id`; hub migration `20270101120000_merge_constraints_selected_event`), its triggers keep it, and the publication, the merge check, the hand-over and the tree of the merge conditions read it from there.
   So the constraints the hub keeps and applies are always those of the settings every member reads; a workgroup whose settings events were all signed out of time has none selected, as for its clients.
   The migration leaves a workgroup whose newest event is the same by number and by signed time as it is; where they were different events, the workgroup is `stale` until the constraints of the selected one are published, and its admins are told once.
+- **Bound by the signature (amendment of 2027-01-01).**
+  A settings event names the digest of its merge constraints in its signed header field `ref`: `mc1:` and the SHA-256, in hex, of the canonical JSON (04-crypto.md section 1) of `{merge_criteria, protected_branches, separate_duties}` in the form of the publication, every criterion named with its default and the patterns in their order.
+  The header is signed and in the clear, so the hub verifies the digest with the event and stores it (`hub.event.ref`); the form of the event, its contract and the checks of the runner and of the clients stay as they are, and all of them take an event with or without it.
+  The hub sets the constraints of such an event only for a publication with exactly that digest, whoever of the author and the author's connected agent sends it; any other publication sets nothing and is `409 conflict` `constraints_mismatch`.
+  An event without the digest is one of a client from before it.
+  A person's own one is set as the person publishes it, as before.
+  A connected agent's one sets nothing (`409 conflict` `not_settings_author`): the workgroup is `stale`, its admins are told at once, and the next save with a current client, or by the person in the web client, is kept.
+  Constraints the hub kept for an event before stay as they are, with or without the digest, so no workgroup changes its state with this amendment.
 - **Compared by the clients (amendment of 2027-01-01).**
-  The hub cannot open the settings, so it cannot compare a publication with them; every client that can does.
+  The hub cannot open the settings, so it cannot compare the digest an event names with the settings the event seals; every client that can open them does.
   The settings page and `agent-platform` (`wg settings`, and `repos allow` and `repos disallow` that change nothing) compare the kept constraints of the selected event with its settings, both in the form of the publication: every criterion named with its default, the patterns in their order.
   Settings that name no criterion therefore equal kept defaults.
   On a difference a person with `wg:write` publishes the constraints of the settings; the hub then holds two publications of one event that differ and disputes them: it merges nothing for the workgroup and tells the admins until the settings are saved again.
   A reader publishes nothing and is shown no `current`.
-  Nothing is compared or published for settings the client cannot read, for settings that do not fit their contract and for constraints of another event.
-  A comparison at the publication itself needs a value of the constraints in the signed clear part of the settings event, which is a change of the event's form for the hub, the runner and every client, and is not part of this amendment.
-- **Cause.**
+  Nothing is compared or published for settings the client cannot read, for settings that do not fit their contract and for constraints of another event.- **Cause.**
   Every merge that waits or is refused for it names the cause and the step that repairs it (`agent_hub.mergepolicy.kept`):
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.

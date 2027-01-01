@@ -27,6 +27,14 @@ the workgroup key, which the hub never holds. The hub keeps a copy in the clear 
     hub reads whose agent it is from its own table (`hub.agent`), never from the request. Any other person's
     publication, and one for an event another person's agent or a session's agent wrote, only confirms the kept row,
     and without one it is `409 conflict` `not_settings_author`;
+  - the constraints belong to the event by its signature (`reference`): a settings event names the digest of its merge
+    constraints, in the form of the publication, in the signed header field `ref` (`mc1:` and the SHA-256 of their
+    canonical JSON, 04-crypto.md section 1), which the hub verified with the event and stores in the clear
+    (`hub.event.ref`). The hub sets the row of such an event only for a publication with exactly that digest; any
+    other one sets nothing and is `409 conflict` `constraints_mismatch`. An event without the digest is one of a client
+    from before it: a person's own one is set as the person publishes it, and an agent's one sets nothing
+    (`not_settings_author`) - the person saves the settings again with a current client, and a row kept for such an
+    event before stays as it is;
   - the same rule holds at any later time, without a new settings event: the author, or their agent, publishes the
     newest event again to repair a publication that was lost or refused;
   - the same constraints again change nothing; other constraints for the same event, from anyone, dispute the row
@@ -92,6 +100,7 @@ Every statement reads by a primary key (the stored state, and `hub.event` by the
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -105,7 +114,7 @@ from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import hubfacts, mergerules
 from agent_hub.automerge.rules import checks
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import canonical, format_time
 from agent_hub.errors import HubError
 from agent_hub.mergepolicy.kept import UNPUBLISHED
 from agent_hub.merging.policy import Pinned
@@ -135,18 +144,20 @@ APPROVALS = "approvals_missing"
 REASONS = (CRITERIA, PROTECTED, VERDICTS, DUTIES, UNREAD, NOT_GREEN, APPROVALS)
 """Every reason of the check (module docstring), in the order it is checked."""
 HEADS = "refs/heads/"
+BOUND = "mc1:"
+"""What the `ref` of a settings event begins with when it names the digest of its merge constraints (`reference`)."""
 
 COLUMNS = (
     "wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile, checks_green, github_approvals,"
     " separate_duties, protected_branches, published_kind, published_by, published_at, disputed_at"
 )
 NEWEST = (
-    "SELECT e.scope_seq, e.id, e.author_kind, e.author_id FROM hub.wg_merge_constraints_state s"
+    "SELECT e.scope_seq, e.id, e.author_kind, e.author_id, e.ref FROM hub.wg_merge_constraints_state s"
     " JOIN hub.event e ON e.scope_id = s.wg_id AND e.scope_seq = s.newest_seq AND e.id = s.newest_id"
     " WHERE s.wg_id = %s"
 )
-"""The selected settings event of a workgroup scope and its author: the one the stored state names (`SELECTED`), by
-two primary keys."""
+"""The selected settings event of a workgroup scope, its author and its signed `ref`: the one the stored state names
+(`SELECTED`), by two primary keys."""
 SELECTED = "(SELECT s.newest_seq FROM hub.wg_merge_constraints_state s WHERE s.wg_id = {wg})"
 """The `scope_seq` of the settings event a workgroup's clients select (module docstring, "Selected"), NULL without a
 stored state: the primary key of `hub.wg_merge_constraints_state`."""
@@ -228,12 +239,14 @@ class Constraints:
 @dataclass(frozen=True)
 class Newest:
     """The selected settings event of a workgroup scope (`newest`, module docstring "Selected"): `scope_seq` 0 and no
-    event without one."""
+    event without one. `bound` is the digest of its merge constraints its signed `ref` names (`reference`), None for
+    an event that names none."""
 
     scope_seq: int
     event_id: UUID | None
     author_kind: str | None
     author_id: UUID | None
+    bound: str | None = None
 
 
 @dataclass(frozen=True)
@@ -288,7 +301,26 @@ def newest(connection: Connection, wg: UUID) -> Newest:
     row = connection.execute(NEWEST, (wg,)).fetchone()
     if row is None:
         return Newest(0, None, None, None)
-    return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]))
+    ref = row[4] if isinstance(row[4], str) and row[4].startswith(BOUND) else None
+    return Newest(int(row[0]), cast(UUID, row[1]), str(row[2]), cast(UUID, row[3]), ref)
+
+
+def reference(constraints: Constraints) -> str:
+    """The `ref` of a settings event with these merge constraints (module docstring, "Publish"): `BOUND` and the
+    SHA-256, in hex, of the canonical JSON of the publication's `merge_criteria`, `separate_duties` and
+    `protected_branches`, the patterns in their order. Twin of `agent_platform.wgsettings.constraints_ref` and of
+    `constraintsRef` of the web client."""
+    named = {
+        "merge_criteria": {
+            "passed_verdicts": constraints.passed_verdicts,
+            "verdict_profile": constraints.verdict_profile,
+            "checks_green": constraints.checks_green,
+            "github_approvals": constraints.github_approvals,
+        },
+        "separate_duties": constraints.separate_duties,
+        "protected_branches": list(constraints.protected_branches),
+    }
+    return BOUND + hashlib.sha256(canonical(named)).hexdigest()
 
 
 def read(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
@@ -414,6 +446,13 @@ def publish(
     if not _author(connection, found, actor):
         # a person who wrote the settings event neither themselves nor through their connected agent sets nothing for it
         raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+    if found.bound is None:
+        if found.author_kind == "agent":
+            # an agent's event that names no digest of its constraints sets nothing: the person saves again
+            raise HubError("conflict", detail={"reason": NOT_AUTHOR})
+    elif found.bound != reference(constraints):
+        # not the constraints the event was signed with: nothing is set for it
+        raise HubError("conflict", detail={"reason": MISMATCH})
     # the audit lock before the row of the stored state, which the write below takes (its trigger): a transaction that
     # takes a settings event holds the audit lock when its own trigger asks for that row, so the other order would close
     # a circle

@@ -41,7 +41,15 @@ from tests.platform.hub.automerge.test_merge_owners import PROTECTED, creator, n
 from tests.platform.hub.automerge.test_selfmerge import switched
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, grants_path, pull, set_pull
-from tests.platform.hub.merging.test_merge_constraints import MISMATCH, STALE, body, connected_agent, publish, state
+from tests.platform.hub.merging.test_merge_constraints import (
+    MISMATCH,
+    STALE,
+    body,
+    connected_agent,
+    publish,
+    ref_of,
+    state,
+)
 from tests.platform.hub.tasks.support import audit_rows
 
 NOT_AUTHOR = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
@@ -68,9 +76,10 @@ def bound(checkpoints: Checkpoints) -> Iterator[None]:
 
 
 def saved(checkpoints: Checkpoints, actor: Any) -> tuple[int, str]:
-    """The settings saved by `actor` through the route of the events, not published yet; `(scope_seq, ID)`."""
+    """The settings saved by `actor` through the route of the events, not published yet; `(scope_seq, ID)`. The event
+    names the digest of the default constraints (`body()`), as a client writes it."""
     scene = checkpoints.scene
-    stored = scene.post(actor, scene.wg_event(actor))
+    stored = scene.post(actor, scene.wg_event(actor, ref=ref_of(body())))
     assert stored.status_code == 200, stored.text
     [(seq, ident)] = checkpoints.outbox.desk.rows(
         "SELECT scope_seq, id::text FROM hub.event WHERE scope_id = %s AND kind = 'settings.workgroup'"

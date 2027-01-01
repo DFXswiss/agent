@@ -24,8 +24,9 @@
 // - `saveSettings`: seals the body with the workgroup's current key (`lh` = verified head), signed now but at least one
 //   millisecond after the latest signed event of the scope, also one under an epoch this user holds no key of
 //   (`locked`; so it wins also when this browser's clock is behind the one that wrote it; `time_skew` when that event
-//   is the request window or more ahead of this browser's clock),
-//   and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
+//   is the request window or more ahead of this browser's clock), names the digest of its merge constraints in the
+//   signed header field `ref` (`constraintsRef`; the hub sets the constraints of the event only for a publication with
+//   that digest), and sends it with `POST /v1/events`. `base` is the signed order the form started from: when a newer event arrived
 //   meanwhile the save is refused with `settings_conflict` unless `overwrite` is set (the concurrent-edit warning of
 //   section 8.1). The own event is read back through the reader at the position the hub gave it; the save returns its
 //   signed order, its `scope_seq` and the outcome of the publication of its merge constraints.
@@ -41,10 +42,12 @@
 //   - `loadCompared`: the same for the settings page, which also compares constraints the hub calls current with the
 //     settings this browser holds of that event (`keptDiffers`); on a difference a writer publishes the held ones, so
 //     the hub disputes the kept ones and stops the workgroup's merges until the settings are saved again.
-import { bodyJson } from '../encoding/json';
+import { toHex } from '../encoding/bytes';
+import { bodyJson, canonical } from '../encoding/json';
 import { isUuid7, uuid7 } from '../encoding/ids';
 import { formatTime, parseTime } from '../encoding/time';
 import { newHeader, sealEvent } from '../crypto/event';
+import { sha256 } from '../crypto/subtle';
 import { TRANSIENT_CODES } from '../jobs';
 import { epochKey, WG } from '../log/state';
 import { WINDOW_SECONDS } from '../net/responseCheck';
@@ -445,6 +448,7 @@ export async function saveSettings(
     ts,
     lh: log.head.seq,
     wg: input.wg,
+    ref: await constraintsRef(input.settings),
   });
   const event = await sealEvent(key, header, bodyJson(input.settings), identity.sig.privateKey);
   const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
@@ -479,6 +483,15 @@ export function constraintsBody(settings: WorkgroupSettings, scopeSeq: number, e
     separate_duties: settings.separate_duties ?? false,
     protected_branches: [...settings.protected_branches],
   };
+}
+
+/** The signed header field `ref` of the settings event of `settings`: `mc1:` and the SHA-256, in hex, of the canonical
+ *  JSON of their merge constraints in the form of the publication (`constraintsBody` without the event's `scope_seq`
+ *  and ID). The hub sets the constraints of the event only for a publication with exactly this digest (twin of
+ *  `agent_platform.wgsettings.constraints_ref`). */
+export async function constraintsRef(settings: WorkgroupSettings): Promise<string> {
+  const { merge_criteria, separate_duties, protected_branches } = constraintsBody(settings, 0, null);
+  return `mc1:${toHex(await sha256(canonical({ merge_criteria, separate_duties, protected_branches })))}`;
 }
 
 /** Why constraints are not published, beside the codes of the error catalog: the hub's reasons of its `409 conflict`

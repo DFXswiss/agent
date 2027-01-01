@@ -2054,6 +2054,7 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 
 A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
 The command succeeds only when both are done.
+Every save names the digest of its merge constraints in the signed header of the settings event, and the hub sets the constraints of the event only for a publication with that digest; a save a connected agent made with a version of this tool from before that is published by nobody, so save the settings again with this version.
 When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
 `repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
 `wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.

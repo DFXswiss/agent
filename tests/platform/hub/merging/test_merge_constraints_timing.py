@@ -159,6 +159,11 @@ def body(seq: int, event: str | None) -> dict[str, Any]:
     }
 
 
+REF = constraints.reference(constraints.Constraints(0, "review", True, 1, False, ("main", "release/*")))
+"""The signed `ref` of a settings event with the constraints of `body`: the measured publications are compared with
+it."""
+
+
 def other(seq: int, event: str | None) -> dict[str, Any]:
     """Other constraints than `body` for the same event: a publication that disputes the kept ones."""
     return {**body(seq, event), "merge_criteria": {**body(seq, event)["merge_criteria"], "github_approvals": 0}}
@@ -195,9 +200,15 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         owner.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref,"
             " epoch, ts, lh, header_text, ct, sig, size, received_at) SELECT %(wg)s, max(scope_seq) + 1, %(id)s, 'wg',"
-            " %(org)s, %(wg)s, %(author)s, %(kind)s, 'settings.workgroup', '', 1, clock_timestamp(), 0, '', '',"
+            " %(org)s, %(wg)s, %(author)s, %(kind)s, 'settings.workgroup', %(ref)s, 1, clock_timestamp(), 0, '', '',"
             " %(sig)s, 0, clock_timestamp() FROM hub.event WHERE scope_id = %(wg)s",
-            {**values, "id": event, "author": agent.agent_id if kind == "agent" else scene_.writer.id, "kind": kind},
+            {
+                **values,
+                "id": event,
+                "author": agent.agent_id if kind == "agent" else scene_.writer.id,
+                "kind": kind,
+                "ref": REF,
+            },
         )
         [(seq,)] = owner.execute(
             "SELECT scope_seq FROM hub.event WHERE scope_id = %s AND id = %s", (desk.wg, event)

@@ -31,6 +31,8 @@ failure that may pass is repeated (`PUBLISH_RETRIES`). One that stays is the fai
 is the step after it. No command answers `ok` for a save whose constraints are not published: a publication counts only
 with the hub's answer that names them as current, and a change that changes nothing only with their confirmed state
 (`_confirmed_state`). The plain `wg settings` shows the hub's state of them (`constraints_state`) and succeeds without.
+Every settings event names the digest of its merge constraints in its signed header field `ref` (`constraints_ref`),
+and the hub sets the constraints of the event only for a publication with that digest.
 
 **The kept constraints are those of the saved settings.** Whoever reads the settings with this tool also reads what the
 hub keeps for exactly that settings event and compares the two in the form of the publication (`kept_differs`,
@@ -42,6 +44,7 @@ contract and constraints of another event are never compared, and nothing is pub
 
 from __future__ import annotations
 
+import hashlib
 import re
 import time
 from collections.abc import Callable
@@ -53,7 +56,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError, unanswered
 from agent_platform.eventio import open_all, post_event, pull, seal, uuid_argument
 from agent_platform.orgs import display_name, find_org
-from agent_runner.crypto.encoding import format_time, parse_time
+from agent_runner.crypto.encoding import canonical, format_time, parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.state import ORG, WG
@@ -79,6 +82,8 @@ CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
 UNPUBLISHED = "constraints_unpublished"
 """The code of a command whose settings are stored while their merge constraints are not published."""
 MISMATCH = "constraints_mismatch"
+CONSTRAINTS_REF = "mc1:"
+"""What the `ref` of a settings event begins with: the digest of its merge constraints follows (`constraints_ref`)."""
 INVALID = "settings_invalid"
 UNCONFIRMED = "state_unconfirmed"
 """The reason of `constraints_unpublished` when the hub does not confirm that they are published (`cause` says why)."""
@@ -241,6 +246,16 @@ def constraints_body(settings: dict[str, Any], seq: int, event_id: str | None) -
         "separate_duties": settings.get("separate_duties", False),
         "protected_branches": list(settings.get("protected_branches", [])),
     }
+
+
+def constraints_ref(settings: dict[str, Any]) -> str:
+    """The signed header field `ref` of the settings event of `settings`: `mc1:` and the SHA-256, in hex, of the
+    canonical JSON of their merge constraints in the form of the publication (`constraints_body` without the event's
+    `scope_seq` and ID). The hub sets the constraints of the event only for a publication with exactly this digest
+    (`agent_hub.mergepolicy.constraints.reference`, its twin)."""
+    named = constraints_body(settings, 0, None)
+    del named["scope_seq"], named["event_id"]
+    return CONSTRAINTS_REF + hashlib.sha256(canonical(named)).hexdigest()
 
 
 def _constraints_path(wg: str) -> str:
@@ -441,7 +456,8 @@ def save(account: Account, wg: str, settings: dict[str, Any], newest: str | None
     org = _place(account, wg)
     if not account.org_log(org).state.can_write_wg(account.user_id, wg):
         raise PlatformError("no_write_access")
-    event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg)
+    ref = constraints_ref(settings)
+    event = seal(account, org, (WG, wg), KIND, settings, ts=signed_after(newest), wg=wg, ref=ref)
     seq = post_event(account, event)
     saved = {
         "org_id": org,
