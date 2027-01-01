@@ -294,7 +294,7 @@ def _write_checks(
     the App's ID alone, so `parse_checks` cannot tell.
 
     The CI is that of `checks` (`_ci`), and beside them count the rows of four kinds of runs the answer leaves out
-    (`rollup`): one that stands apart; such a newer run, which supersedes the older ones of the answer (`later`); one
+    (`rollup`): one that stands apart; such a newer run, which supersedes older ones of the answer (`_outrun`); one
     whose end this read took from the mirror and that is a proven check; and one whose place in GitHub's list - it holds
     one run of a name and workflow - a newer run has taken that takes no run's row: such a display, one that stands
     apart, or one that has another name since. The last two supersede none that GitHub names. What decides stands in the
@@ -350,16 +350,8 @@ def _write_checks(
             if check.github_id not in aside
         )
     ]
-    # no older run of the answer takes the row of a later one, and none without a row gets one beside it, which nothing
-    # would end once the later run loses its proof
-    later = _later([row for row, _ in unnamed if row[10] > now], ran, answered, names)
-    past = {
-        check.github_id
-        for row, places in unnamed
-        if row[6] in later
-        for check in places
-        if check.github_id < row[6] and check.github_id in rowless
-    }
+    # such a run without a row gets none beside the later one, which nothing would end once that loses its proof
+    outrun = _outrun([row for row, _ in unnamed if row[10] > now], ran, keys)
     # the runs apart that the answer leaves out: `parse_checks` skips one that names the hub's App by its ID alone. What
     # a delivery wrote after GitHub was asked may have another name than the run had in GitHub's list
     skipped = [(row[6], row[3], row[10] > now) for row in ran if row[6] in apart and row[6] not in keys]
@@ -375,7 +367,7 @@ def _write_checks(
         )
     }
     _take_out(connection, gone)
-    # nor does an older run of the answer take the row of a displaced one that did not pass
+    # no older run of the answer takes the row of a later one or of a displaced one that did not pass
     changed, taken = (
         bool(ended or gone),
         {
@@ -386,9 +378,10 @@ def _write_checks(
     )
     for check in checks:
         key = (check.workflow, check.name)
-        if check.kind == "check_run" and (check.github_id in past or key in taken or check.github_id < newest_of[key]):
+        ident, run = check.github_id, check.kind == "check_run"
+        if run and (ident in outrun & rowless or key in taken or ident < newest_of[key]):
             continue
-        updated_at, read_at = times[check.github_id] if check.kind == "check_run" else (None, now)
+        updated_at, read_at = times[ident] if run else (None, now)
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
             " github_id, started_at, completed_at, updated_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
@@ -415,29 +408,33 @@ def _write_checks(
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
     heavy = _heavy(connection, repo, head_sha, number, [(check.kind, check.name) for check in checks])
-    beside, left = (apart | later) - keys.keys(), displaced - later
-    if not beside and not left:
+    beside = apart - keys.keys()
+    if not beside and not displaced:
         return changed, *_ci(checks, heavy)
     runs = [row for row in head_rows(connection, repo.id, head_sha) if row.kind == "check_run"]
-    named = [derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion) for item in checks]
-    # the displaced runs count like checks of the answer, so they supersede none that GitHub names
-    named += derive.newest(row for row in runs if row.github_id in left)
+    named = [
+        derive.CheckRow(item.kind, item.workflow, item.name, item.github_id, item.conclusion)
+        for item in checks
+        if item.kind != "check_run" or item.github_id not in outrun
+    ]
+    # these runs count like checks of the answer, so they supersede none that is left of it
+    named += derive.newest(row for row in runs if row.github_id in displaced)
     return changed, *rollup([row for row in runs if row.github_id in beside], heavy, named)
 
 
-def _later(written: Sequence[Any], ran: Sequence[Any], answered: Sequence[Check], names: dict[int, str]) -> set[int]:
-    """Which of the runs of the rows `written` after GitHub was asked supersede the older runs of the answer. None does
-    that has an older run of its name beside it, as the answer or a delivery since (`names`) calls that one, which
-    either has no workflow at GitHub where the workflow of the newer one is known, or whose row has the same `read_at`:
-    then one read that asked later wrote the rows of both (`ran`), so it counted both."""
+def _outrun(written: Sequence[Any], ran: Sequence[Any], keys: dict[int, tuple[str, str]]) -> set[int]:
+    """Which checks of the answer - `keys`: the workflow and the present name of each run - a newer run of the name
+    supersedes whose row was `written` after GitHub was asked. Each pair of the two is decided for itself: the newer one
+    is of the same workflow or of none that is known, and no read that asked later wrote the rows of both (`ran`, with
+    one `read_at`), since that read counted both."""
     at_once = {(row[6], row[10]) for row in ran}
     return {
-        row[6]
-        for row in written
-        if not any(
-            (row[2] and not check.workflow) or (check.github_id, row[10]) in at_once
-            for check in answered
-            if check.github_id < row[6] and row[3] in (check.name, names[check.github_id])
+        run
+        for run, (workflow, name) in keys.items()
+        if not workflow.startswith(derive.APART)
+        and any(
+            run < row[6] and name == row[3] and row[2] in ("", workflow) and (run, row[10]) not in at_once
+            for row in written
         )
     }
 

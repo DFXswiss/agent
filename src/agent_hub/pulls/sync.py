@@ -248,7 +248,7 @@ def end_apart(
     where the answer leaves it out, its start was written after `now` and its workflow is not known: nothing says
     whether it is the newer run of a check that GitHub names as failed. The first read that asked after that start
     ends the run; one that asked before it and is written after that read finds both rows with one `read_at`
-    (`agent_hub.pulls.store._later`)."""
+    (`agent_hub.pulls.store._outrun`)."""
     asked = {"repo": repo_id, "sha": head_sha, "apart": derive.APART, "now": now, "besides": list(besides)}
     ended = {run: False for (run,) in connection.execute(SPARE, asked).fetchall()}
     rows: list[UUID] = []

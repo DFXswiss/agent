@@ -1287,6 +1287,31 @@ def test_an_earlier_read_that_is_written_last_hides_no_failure(writer: Connectio
     assert (stored_ci(writer, first), stored_ci(writer, last)) == (both, both)
 
 
+@pytest.mark.parametrize("other", ["success", "failure"])
+@pytest.mark.parametrize("workflow", ["Nightly", ""])
+@pytest.mark.parametrize("kind", ["pull", "branch"])
+def test_a_passed_rerun_supersedes_its_own_failure_beside_an_older_run_of_the_name(
+    writer: Connection, kind: str, workflow: str, other: str
+) -> None:
+    """Review 1 of #4974: the re-run 41 passed after GitHub was asked, and the answer names the failed 39 of `CI` and 38
+    of the name in another workflow or in none. 38 kept 41 from superseding 39 as well; only 38 itself counts."""
+    repo = branch_too(writer)
+    older = graphql.Check("check_run", "build", workflow, "completed", other, 38, None, None)
+    failed = graphql.Check("check_run", "build", "CI", "completed", "failure", 39, None, None)
+    if workflow:
+        # a read that asked after the re-run is written first
+        passed = graphql.Check("check_run", "build", "CI", "completed", "success", 41, None, None)
+        first = "branch" if kind == "pull" else "pull"
+        read_head(writer, repo, first, named=(older, passed), now=FIXED_NOW + timedelta(seconds=5))
+    else:
+        stored_check(writer, repo, ("CI", "Vendor", "success", 500), kind="check_suite")
+        rerun = CheckRun(41, "build", HEAD, "completed", "success")
+        hand(writer, "check_run", gh.check_run(double(), rerun, "completed", 1300, [12], suite_id=500), 2, 1)
+    read_head(writer, repo, kind, named=(older, failed))
+    both = ("success", {"success": 2}) if other == "success" else ("failure", {"failure": 1, "success": 1})
+    assert stored_ci(writer, kind) == both
+
+
 @pytest.mark.parametrize("kind", ["pull", "branch"])
 def test_a_late_start_of_a_failure_the_mirror_proves_counts_at_once(writer: Connection, kind: str) -> None:
     """The other side: no read waits for a run that failed."""
