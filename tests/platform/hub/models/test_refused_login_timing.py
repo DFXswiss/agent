@@ -4,7 +4,9 @@ every 22 minutes with a suspension in each wait, so every chain is read to its l
 and unmarked `CHANGED` records each since the stops, none of them the refused one, and other owners removed or moved
 `OTHERS`: what `refused_login._MARKED_AT` reads to find the record that was marked. A second test measures that
 statement alone. The login was written before the stops, so the newest reading decides: `limits.doubted` goes through
-`BLOCKS` blocks since then that a write ended and as many that a reading did, none of them confirmed.
+`BLOCKS` blocks since then that a write ended and as many that a reading did, none of them confirmed. A third test
+measures what goes along with a record that changes its key (`limits._FOLLOW`), in both directions, beside `FOLLOWED`
+blocks.
 
 The slowest statement of the passes is the row `WORK models.refused_logins` of the list of the response times; the test
 judges no time (ADR-3753)."""
@@ -20,6 +22,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum, timing
 from agent_hub.models import limits, refused_login
@@ -29,7 +32,9 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_refused_login import _on_own, _readable, _record_id, _restarted
+from tests.platform.hub.models.test_access import _limit
+from tests.platform.hub.models.test_limits import _placed
+from tests.platform.hub.models.test_refused_login import _confirming, _on_own, _readable, _record_id, _restarted
 from tests.platform.hub.quiet import quiet
 
 TRANSITIONS = 10_000
@@ -58,6 +63,10 @@ CROSS JOIN LATERAL (SELECT %(now)s - make_interval(hours => 1, mins => 10 * i, s
 """
 """Blocks of the record the sessions ran on that ended before the stops, after the login was written and the sessions
 placed."""
+FOLLOWED = 5_000
+"""Blocks a write ended, and as many a reading did, in each part of the history a moved record has (`moving`)."""
+AGE = timedelta(days=60)
+"""How long before the move the login was written: longer than `FOLLOWED` blocks, one every ten minutes, reach back."""
 _ROWS = "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
 CHANGES = (
     # removed further records
@@ -167,4 +176,57 @@ def test_the_marked_record_at_a_time_is_read_within_the_maximum(
         spent.append(time.perf_counter() - begun)
         assert rows == []
     print(f"\nrefused_login._MARKED_AT: max {max(spent) * 1000:.1f} ms over {CALLS} calls")
+    assert max(spent) < maximum.DEFAULT_SECONDS
+
+
+@pytest.fixture(params=["given", "taken back"])
+def moving(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDatabase) -> Iterator[tuple[bool, str, str]]:
+    """A refused record about to change its key: whether it is given away (from the key of its owner to its ID) or taken
+    back (the other way), the record and the key of the owner. Its former key holds blocks since the login and from
+    before it, and the key of the owner those of another record as well. The newest block of the record is confirmed: it
+    followed the end of the one before it, in a session placed since that end."""
+    given, writer = request.param == "given", keys.bill.scene.writer.id
+    settings.bind(keys.hub.config)
+    with statement_budget.fixture_setup("moving"):
+        sessions = _on_own(keys, keys.kind, 1)
+        record, own = _record_id(keys, writer), keys.own_key(writer)
+        keys.hub.clock.advance(AGE.total_seconds())
+        late, _order = _placed(keys)
+        keys.hub.clock.advance(60)
+        now, former, named = keys.hub.clock(), own if given else record, record if given else "1"
+        histories = ((former, named, now), (former, named, now - AGE), (own, str(uuid7()), now))
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            for key, identity, until in histories:
+                seeded = {"key": key, "record": identity, "blocks": FOLLOWED, "sessions": sessions, "now": until}
+                connection.execute(ENDED, seeded)
+        _confirming(keys, former, late, named)
+        _limit(keys, former, "blocked", late, at=now, identity=named)
+        quiet(migrated_db, "hub.access_limit", "hub.access_decision")
+    yield given, record, own
+    settings.unbind()
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_what_follows_a_moved_record_is_kept_within_the_maximum(keys: Keys, moving: tuple[bool, str, str]) -> None:
+    """Every call finds the state before the move (it is rolled back) and keeps the confirmed block and the end it
+    followed under the new key, and nothing else of the history."""
+    given, record, own = moving
+    now = keys.hub.clock()
+    to, named = (record, None) if given else (own, record)
+    kept = (
+        "SELECT ended_by FROM hub.access_limit WHERE access_key = %s AND identity IS NOT DISTINCT FROM %s::text"
+        " ORDER BY at"
+    )
+    spent: list[float] = []
+    for _ in range(CALLS):
+        with keys.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+            begun = time.perf_counter()
+            if given:
+                limits.carry(connection, own, UUID(record), now)
+            else:
+                limits.carry_back(connection, UUID(record), own, now)
+            spent.append(time.perf_counter() - begun)
+            assert connection.execute(kept, (to, named)).fetchall() == [("reading",), ("version",)]
+    print(f"\nlimits.{'carry' if given else 'carry_back'}: max {max(spent) * 1000:.1f} ms over {CALLS} calls")
     assert max(spent) < maximum.DEFAULT_SECONDS
