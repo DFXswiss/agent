@@ -20,6 +20,7 @@ import pytest
 from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention import store as attention_store
 from agent_hub.attention.derive import NO_AGENT_STEP
+from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import ignores
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
@@ -1216,6 +1217,84 @@ def test_an_order_whose_step_was_done_is_replaced_before_it_is_handed(ops: Ops) 
     assert retired == [(at + timedelta(minutes=1), None), (None, None)]
 
 
+_FORMER_LISTING = (
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name, o.review2_model, r.coordinated, o.next_step,"
+    " (SELECT f.facts -> 'check_details' -> 'ignores' FROM hub.core_pull_facts f WHERE f.repo_id = o.repo_id"
+    " AND f.number = o.number AND f.head_sha = o.head_sha),"
+    " (SELECT ARRAY[h.merge_hold ->> 'kind', h.merge_hold #>> '{found,code}'] FROM hub.core_pull_shown h"
+    " WHERE h.pull_id = p.id AND h.changed_at = coalesce(p.changed_at, p.read_at)) FROM hub.session s"
+    " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
+    " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
+    " AND p.head_sha = o.head_sha WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pull_person_wait pw WHERE pw.pull_id = p.id AND pw.ended_at IS NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
+    " AND m.state = 'on' AND NOT (EXISTS (SELECT 1 FROM hub.task_mode hm"
+    " CROSS JOIN LATERAL jsonb_each(coalesce(hm.driver_state -> 'others', '{}'::jsonb)) ho"
+    " WHERE hm.task_id = o.task_id AND hm.mode = 'coordinator' AND hm.state = 'on' AND left(ho.key, 5) = 'link:'"
+    " AND ((ho.value ->> 'repo' = r.full_name AND ho.value ->> 'number' = (o.number)::text)"
+    " OR EXISTS (SELECT 1 FROM hub.core_pull_task hc JOIN hub.pr_involvement hi ON hi.id = hc.id"
+    " WHERE hc.repo_id = o.repo_id AND hc.number = o.number AND ho.key = ('link:' || hi.epoch || ':' || hi.tag))))"
+    " OR EXISTS (SELECT 1 FROM hub.core_pull lp WHERE lp.repo_id = o.repo_id AND lp.number = o.number"
+    " AND coalesce(lp.changed_files = 0 AND lp.changed_files_head = lp.head_sha, false))))"
+    " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
+)
+"""The listing of the release before `retired_at`, word for word (`agent_hub.notices.pull._OPEN` of 9c9efae3): during a
+deployment a hub of that release may still serve devices on the present schema."""
+
+
+def _former_prompts(ops: Ops) -> list[str]:
+    """The prompts the hub of the release before `retired_at` hands the device now."""
+    return [str(prompt_id(row[0], row[2])) for row in ops.desk.rows(_FORMER_LISTING, ops.device.id, 100)]
+
+
+def _prompts(ops: Ops) -> list[str]:
+    return [notice["prompt_id"] for notice in _notices(ops)]
+
+
+def test_a_hub_of_the_release_before_lists_no_order_that_was_taken_back(ops: Ops) -> None:
+    """A device that asks both hubs of a deployment in turn. Red before: the former one listed the retired order beside
+    the one that replaced it, each with a prompt of its own, so the session could be told to run Review 1 again."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "review1_missing")
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"notice": 1}
+    [obsolete] = _prompts(ops)
+    assert _former_prompts(ops) == [obsolete]
+    _shown(ops, scene, "draft", "review2_missing")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"notice": 1}
+    [replacement] = _prompts(ops)
+    assert replacement != obsolete
+    for _ in range(2):
+        assert _former_prompts(ops) == [replacement]
+        assert _prompts(ops) == [replacement]
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, at + timedelta(minutes=2)) == {"left": 1}  # retired, and nothing replaces it
+    assert _former_prompts(ops) == []
+    assert _prompts(ops) == []
+    kept = ops.desk.rows("SELECT session_id, retired_session::text FROM hub.core_pull_order")
+    assert kept == [(None, scene.session), (None, scene.session)]
+
+
+def test_an_order_that_was_taken_back_still_says_that_the_device_is_silent(ops: Ops) -> None:
+    """It was on offer for longer than `GUARD_AFTER`, so the silence began with it and not with its replacement."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft", "review1_missing")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    _shown(ops, scene, "draft", "review2_missing")
+    assert _sweep(ops, ordered + timedelta(minutes=40)) == {"notice": 1}
+    at = ordered + store.REPEAT_AFTER
+    assert _sweep(ops, at) == {"unheard": 1}
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(ordered,)]
+    assert _record(ops, scene) == UNHEARD
+    _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
+    assert _sweep(ops, at + timedelta(minutes=1)) == {"left": 1}
+    with ops.hub.pool.connection() as connection:  # the newest notice is a retired one now, and nobody took it
+        assert wakes.silent_since(connection, UUID(scene.task), UUID(scene.session)) == ordered
+
+
 def test_an_order_that_was_taken_back_is_no_wake(ops: Ops) -> None:
     """Red before: the order stayed on offer while the checks ran, and no other one followed for an hour."""
     scene = _idle(ops)
@@ -1261,10 +1340,15 @@ def test_a_late_report_of_an_order_that_was_taken_back_still_counts(ops: Ops) ->
     _shown(ops, scene, "draft", "review2_missing")
     assert _sweep(ops, at) == {"notice": 1}
     assert _post(ops, taken["id"], scene.session, covers=taken["covers"]).json() == {"state": "delivered"}
-    [(both,)] = ops.desk.rows(
-        "SELECT retired_at IS NOT NULL AND delivered_at IS NOT NULL FROM hub.core_pull_order WHERE id = %s", taken["id"]
+    [(both, *sessions)] = ops.desk.rows(
+        "SELECT retired_at IS NOT NULL AND delivered_at IS NOT NULL, session_id::text, retired_session"
+        " FROM hub.core_pull_order WHERE id = %s",
+        taken["id"],
     )
     assert both
+    assert sessions == [scene.session, None]  # the order is the session's again
+    again = _post(ops, taken["id"], scene.session, covers=taken["covers"])
+    assert again.json() == {"state": "delivered"}  # a repeated report changes nothing
     assert _steps(ops, scene.task) == ["notice", "retired", "notice", "delivered"]
     _delivered(ops, scene.session, at)
     _shown(ops, scene, "draft", "review1_missing")
