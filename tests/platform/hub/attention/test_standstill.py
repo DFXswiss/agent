@@ -205,7 +205,7 @@ def test_the_record_follows_the_begin_and_the_end_of_its_test_by_their_signal(
 def test_a_held_lock_leaves_the_record_of_a_device_to_the_recheck(
     situation: Situation, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """The work of a signal waits for no held lock: the job finds the record and logs it as a lost event."""
+    """The work of a signal waits for no held lock: the job finds the record and logs the correction."""
     context = situation.hub.app.state.hub
     task, session = situation.working()
     situation.step(session, "idle")
@@ -219,6 +219,21 @@ def test_a_held_lock_leaves_the_record_of_a_device_to_the_recheck(
         jobs.recheck(context)
     assert _stored(situation, task) == "unknown"
     assert f"attention.recheck corrected=1 tasks={task}" in caplog.text
+
+
+def test_a_reason_time_alone_ends_is_no_correction(situation: Situation, caplog: pytest.LogCaptureFixture) -> None:
+    """No signal announces that the bound of an unread result passed, so nothing was lost when the job finds it."""
+    context = situation.hub.app.state.hub
+    task = _resting(situation)
+    unread = (
+        "UPDATE hub.task_attention SET category = 'blocked', reason = 'result_unread', hub_next = 'continues'"
+        " WHERE task_id = %s"
+    )
+    situation.desk.execute(unread, task)
+    with caplog.at_level(logging.INFO, logger="agent_hub.attention"):
+        jobs.recheck(context)
+    assert situation.kind(task) == ("done", "idle")
+    assert "corrected" not in caplog.text
 
 
 @pytest.mark.parametrize("signal", ["log.appended", "device.retired"])
@@ -766,6 +781,40 @@ def test_a_pass_takes_a_share_and_the_rest_follows(situation: Situation, monkeyp
     assert len(_details(situation)) == 5
 
 
+@pytest.mark.parametrize("step", ["derive", "count"])
+def test_one_statement_of_a_search_reads_a_page_and_the_pass_goes_on_behind_it(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, step: str
+) -> None:
+    """No statement answers or looks at more than `PAGE` records; a page without work, or of tasks that fail, hides
+    nothing behind it."""
+    monkeypatch.setattr(standstill, "PAGE", 2)
+    first = [_resting(situation, todo=step == "derive") for _ in range(3)]
+    situation.hub.clock.advance(1)
+    last = [_resting(situation, todo=True) for _ in range(2)]
+    situation.hub.clock.advance(601)
+    if step == "derive":
+        situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL")
+    query = standstill._UNDERIVED if step == "derive" else standstill._FOUND
+    with situation.hub.pool.connection() as connection:
+        before = situation.hub.clock() - standstill.STANDSTILL_AFTER
+        params = {**standstill.FIRST, "before": before, "page": 2}
+        assert len(connection.execute(query, params).fetchall()) == 2
+        pages = list(standstill._Pages(connection, query, before=before))
+    due = [*first, *last] if step == "derive" else last
+    assert sorted(str(task) for page in pages for task in page) == sorted(due)
+    assert all(len(page) <= 2 for page in pages)
+    refreshes = store.refresh
+
+    def failing(connection: Any, task_id: UUID, *rest: Any) -> bool:
+        if str(task_id) in first:
+            raise ValueError("no record")
+        return refreshes(connection, task_id, *rest)
+
+    monkeypatch.setattr(store, "refresh", failing)
+    assert _run(situation) == len(due)  # a record that is not derived is counted all the same
+    assert [_stored(situation, task) for task in last] == ["nothing", "nothing"]
+
+
 @pytest.mark.parametrize("contradiction", ["works", "person", "merges", "NULL"])
 def test_a_next_step_that_is_missing_or_contradicts_its_category_is_derived_again(
     situation: Situation, contradiction: str
@@ -789,7 +838,9 @@ def test_every_contradiction_of_a_record_is_found_and_nothing_else(situation: Si
                 situation.desk.execute(write, category, reason, step, task)
                 steps = NEXT_STEPS[category]
                 wrong = reason != "closed" and step not in steps.get(reason, steps[""])
-                assert (situation.desk.rows(standstill._UNDERIVED) != []) is wrong, (category, reason, step)
+                with situation.hub.pool.connection() as connection:
+                    [found] = standstill._Pages(connection, standstill._UNDERIVED)
+                assert (found != []) is wrong, (category, reason, step)
     for category, reason, step in (
         ("blocked", "session_failed", "watches_pull"),
         ("blocked", "model_retry", "person"),

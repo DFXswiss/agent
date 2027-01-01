@@ -523,10 +523,14 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   with three or more waiting at the newest measurement the scheduler places no new work there while another device can take it (hub textfile, `agent_hub.scheduler.delivery`, `03-api.md` §4.6.2 point 9)
   - Type: gauge / gauge
   - Labels: `device`
-- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds: `order` for a child on a device without its access order, `placement` for a main session the scheduler's worker has not judged yet;
-  a session that waits for a named reason counts in neither; both lines always, 0 without such a start; hub textfile, `agent_hub.sessions.start_figures`)
+- Metric: `agent_hub_start_undecided_seconds` (the longest time a start of a session was without a decision of the hub, the worst of the last 4 minutes, measured every 5 seconds and once more when the start is decided: `order` for a child on a device without its access order, `placement` for a main session the scheduler has not judged yet, an automatic attempt among them from its time on;
+  a session that waits for a named reason counts in neither;
+  both lines, 0 without such a start, while the newest measurement is at most 4 minutes old, after that only the kinds that were decided late since; hub textfile, `agent_hub.sessions.start_figures`)
   - Type: gauge
   - Labels: `kind`
+- Metric: `agent_hub_start_measured_age_seconds` (the age of the newest of these measurements; no line before the first one; hub textfile, `agent_hub.sessions.start_figures`)
+  - Type: gauge
+  - Labels: –
 - Metric: `agent_hub_access_pending_due` (the rows of `hub.access_pending` a drain would take now) / `agent_hub_access_pending_oldest_seconds` (the time since the newest request of the oldest of them) / `agent_hub_access_pending_still_seconds` (how long rows have been due while the hub process closed none; hub textfile, `agent_hub.models.pending_figures`, ADR-818 section 6)
   - Type: gauge / gauge / gauge
   - Labels: none
@@ -1086,6 +1090,9 @@ The rules:
 - Rule: `agent-hub-start-undecided` (critical, ADR-818 section 6)
   - Expression (sketch): `max by (server, kind) (agent_hub_start_undecided_seconds) > 10` - the start of a session was without a decision of the hub for more than 10 seconds; the log lines `first_start.*` (`kind="order"`) and `reschedule.held` / `reschedule.failed` (`kind="placement"`) name the session and what stopped it
   - For: 0m
+- Rule: `agent-hub-start-unmeasured` (warning, ADR-818 section 6)
+  - Expression (sketch): `max by (server) (agent_hub_start_measured_age_seconds) > 120` - the job `sessions.first_start` measures every 5 seconds and has not for more than 2 minutes; the rule before it then knows of no start that still waits, so its silence says nothing
+  - For: 0m
 - Rule: `agent-hub-access-queue-still` (warning, ADR-818 section 6)
   - Expression (sketch): `max by (server) (agent_hub_access_pending_still_seconds) > 180` - access decisions have been due for more than 3 minutes while none was closed; the log line `access.pending_drained` names the rows, those left behind a held lock and the longest decision of each drain
   - For: 0m
@@ -1579,7 +1586,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
-  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted; that of `agent-runner-hub-disconnected` does not, because the hub holds since when a device is lost.
 - A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
 
 **When a rule is evaluated.**
@@ -1590,11 +1597,18 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   Two of its passes begin at least 0.2 seconds apart, so many devices that reconnect together are at most five passes and frames a second.
   A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
   The job also wakes itself at the moment a pending row has lasted the rule's `for`.
-  A device that connects and is lost again before a pass ends its older violation all the same: the period in which it fired is kept, and the new violation waits for the whole `for` again.
-  A pass reads each connection once, so a change committed while it runs belongs to the next pass as a whole.
+  A device is lost since its connection ended or since its last heartbeat was older than 30 s, whichever was earlier, and never before its newest certification; every pass takes that from the stored times anew.
+  It is pending for ten minutes from then on, and then firing.
+  So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
+  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
+  The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
+  A firing period that takes the place of another begins at the very time that one ended.
+  In the first pass of a new release over the rows of the one before, a period that goes on can be split once into two; no device and no alert is lost by it.
+  A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
+  A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
   On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
 - The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
-  With more than 20 lost devices one that only moves up in the list, and did not change since the last evaluation, is none.
+  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and, while more than 20 devices are lost, a loss and the return or leaving of a device outside the list are not logged (ADR-4754 has the table).
 
 **Inputs.**
 

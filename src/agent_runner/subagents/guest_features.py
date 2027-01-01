@@ -680,6 +680,10 @@ NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
 the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
 the former request and still exports its workspace, which the runner leaves out before it seals anything
 (`contexts.gitpart.strip`)."""
+TREE_MODES = Change("CONTEXT-TREE-MODES")
+"""The guest change that takes the `executable` files of each of those `trees` and counts a changed execute bit or file
+type as unsaved (ADR-4681 section 8). An older guest compares contents only and refuses the field, so it gets none, and
+its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")
@@ -924,6 +928,9 @@ CONTINUATION_AGAIN = HANDOVER
 that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
 or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
 (Review 1 of #2335 at 820195a, finding 3)."""
+JOBS_ATTEMPT = Change("COORDINATOR-ATTEMPT")
+"""The gate of the attempt of a prompt with jobs of the coordinator (`agent_runner.notices.delivery._keeping`, #4786):
+the guest takes `attempt` also without `turn` and names it in its refusal; an older guest refuses the registration."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

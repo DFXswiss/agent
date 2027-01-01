@@ -144,6 +144,47 @@ def test_the_selected_settings_event_is_read_by_primary_keys(
             assert "Seq Scan" not in plan, plan
 
 
+HELD_REQUESTS = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at, ended_at, reason, blockers)
+SELECT {V7}, %(org)s, CASE WHEN n %% 2 = 0 THEN %(held)s ELSE %(other)s END, 'dfxswiss/held', n, 'develop',
+  repeat('a', 40), 'user', %(user)s, 'api', {V7}, 'v1', 'held-key-' || n, 'refused', %(at)s, %(at)s, %(at)s,
+  'assessment_failed', ARRAY['merge_criteria', 'merge_criteria_stale'] FROM generate_series(1, 4000) n
+"""
+"""2,000 ordered merges each of two workgroups, refused only for the constraints and all at one instant."""
+
+
+def enters_at_the_place(plan: list[Any]) -> bool:
+    """Whether the plan of `resume._PAGE` enters the index at the pair of end and ID: the pair is a condition of the
+    index, not a filter of what was read."""
+    lines = [str(row[0]).strip() for row in plan]
+    return any(line.startswith("Index Cond:") and "ROW(ended_at, id) > ROW(" in line for line in lines)
+
+
+def test_a_page_of_refused_merges_enters_its_index_at_the_place(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`resume._PAGE` starts strictly behind the pair of end and ID within `merge_request_held` and needs no sort, also
+    when every refusal of the workgroup ended at the same instant; its pages hold each of them once."""
+    at = datetime(2027, 1, 1, 9, 0, tzinfo=UTC)
+    values = {"org": uuid7(), "user": uuid7(), "held": HELD_WG, "other": uuid7(), "at": at}
+    owner.execute(HELD_REQUESTS, values)
+    owner.execute("ANALYZE hub.merge_request")
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        found: list[UUID] = []
+        while page := writer.execute(resume._PAGE, (HELD_WG, at, found[-1] if found else resume.FIRST, 300)).fetchall():
+            found += [row[0] for row in page]
+        assert len(found) == 2000
+        assert found == sorted(set(found))
+        params = (HELD_WG, at, found[999], resume.PER_PASS)
+        rows = writer.execute(f"EXPLAIN {resume._PAGE}", params).fetchall()
+    plan = " ".join(str(row[0]) for row in rows)
+    assert "merge_request_held" in plan, plan
+    assert enters_at_the_place(rows), plan
+    assert "Sort" not in plan, plan
+    assert "Seq Scan" not in plan, plan
+
+
 def body(seq: int, event: str | None) -> dict[str, Any]:
     return {
         "scope_seq": seq,
@@ -328,7 +369,7 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_the_maxi
         # what every pass of `automerge.hub_decide` asks: whom to tell, and which refused merges to take up again
         "notifications.constraints.UNTOLD": (alarm._UNTOLD, (LATER, alarm.PER_PASS)),
         "resume.RESTS": (resume._RESTS, (resume.WORKGROUPS,)),
-        "resume.PAGE": (resume._PAGE, (HELD_WG, EPOCH, resume.PER_PASS)),
+        "resume.PAGE": (resume._PAGE, (HELD_WG, EPOCH, resume.FIRST, resume.PER_PASS)),
     }
     with hub.pool.connection() as connection:
         for name, (statement, params) in statements.items():
@@ -343,6 +384,9 @@ def test_every_route_and_statement_of_the_merge_constraints_stays_below_the_maxi
         assert "wg_merge_constraints_state_pkey" in " ".join(str(row[0]) for row in plan)
         plan = connection.execute(f"EXPLAIN {constraints.JUDGED}", (report,)).fetchall()
         assert "wg_merge_constraints_state_pkey" in " ".join(str(row[0]) for row in plan)
+        plan = connection.execute(f"EXPLAIN {resume._PAGE}", (HELD_WG, EPOCH, resume.FIRST, resume.PER_PASS)).fetchall()
+        assert "merge_request_held" in " ".join(str(row[0]) for row in plan)
+        assert enters_at_the_place(plan)
         judged = constraints.judged(connection, report)
         assert report[0] in judged  # about half of the others ask for separate duties
         assert 0 < len(judged) < len(report)

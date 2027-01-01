@@ -138,6 +138,11 @@ export function AttentionGroup({
     );
     return ids.filter((id) => !unreadable.has(id)).map((id) => ({ org, id, state, userId, directory, now }));
   }, [ids, rows, org, state, userId, directory, now]);
+  // in the hub's order, also where they are shown by title
+  const sent = useMemo(() => {
+    const there = new Set(entries.map(entryKey));
+    return group.ids.filter((id) => there.has(id));
+  }, [entries, group.ids]);
 
   const headingId = `attention-group-${category}`;
   return (
@@ -156,7 +161,8 @@ export function AttentionGroup({
           <button
             type="button"
             className="min-h-11 underline"
-            onClick={() => void loadGroup(app.tasks, org, category, group.ids.length > 0, false, filter)}
+            // the read that failed again: the further page, or the first one, also over the entries of an earlier visit
+            onClick={() => void loadGroupMore(app.tasks, org, category, filter)}
             data-testid="attention.reload"
           >
             {t('attention.reload')}
@@ -188,6 +194,8 @@ export function AttentionGroup({
       <WindowedList<AttentionItemProps>
         listId="attention.list"
         items={entries}
+        sent={sent}
+        {...(titled && { order: 'title' })}
         // the hub's answer names no number of the rows, and a search or a filter narrows them (KONZEPT E-101)
         uncounted
         getKey={entryKey}

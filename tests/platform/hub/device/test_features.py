@@ -60,6 +60,7 @@ def test_every_token_of_a_fully_configured_runner_fits() -> None:
     assert features.CHILD_REFUSAL in FULL  # ADR-4487
     assert features.IDLE_LIVE in runner_ws.FEATURES  # ADR-4588 as amended 2026-12-31
     assert features.RERUN_HEAVY in FULL  # RERUN-HEAVY
+    assert features.HOLD_FILES in runner_ws.FEATURES  # ADR-4767
     assert features.PROGRAM_SESSIONS in FULL  # ADR-544
     assert features.PROGRAM_PERSONAL in FULL  # ADR-1882 as amended 2026-12-27
     assert features.OWN_RECORDS in FULL  # ADR-1882 as amended 2026-12-28
@@ -108,7 +109,8 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_PERSONAL, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    assert (features.PROGRAM_SESSIONS in kept) is (bound > 48)  # a hub of 48 is older than that token
+    # cut by a hub of 48, and since `hold.files` (ADR-4767) sorts before it also by one of 52
+    assert (features.PROGRAM_SESSIONS in kept) is (bound > 52)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 
 

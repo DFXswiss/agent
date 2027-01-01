@@ -158,9 +158,9 @@ REASON_TEXTS: dict[str, str] = {
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
     ),
     "merge_unconfirmed": (
-        "GitHub refused a merge that may have gone through; the hub waited up to 10 minutes for its own facts to show"
-        " the merge and leaves this request unconfirmed, never refused, and auto-merge may ask again with a new"
-        " request."
+        "The merge may have gone through, but GitHub refused it or no longer held it in its merge queue; the hub waits"
+        " up to 10 minutes for its own facts to show it, and without them this request stays unconfirmed, and"
+        " auto-merge may ask again with a new request."
     ),
     "merge_unconfirmed_workflows": (
         "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"
@@ -1680,6 +1680,7 @@ def cancel(
         return view(row)
     written = connection.execute(_WRITTEN, (request,)).fetchone() is not None
     if _tried(row):  # an earlier write may have merged: the cancel stops it, the hub's facts settle it
+        basewait.waits()  # from now on an event that may bring the facts begins a pass
         changed = connection.execute(_STOP_TRIED, (now, now, request)).fetchone()
     elif not _marks_only(row) and not written:
         changed = connection.execute(

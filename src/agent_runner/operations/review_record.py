@@ -25,7 +25,10 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
   of the form `REASON_RE` (a later hub may name one this runner does not know). Beside
   a reason the hub names the head it keeps (`head_sha`) and the task the pull request belongs to
   (`task_id`), read by `names(value)`. `message(reason, named)` is the session's sentence,
-  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know.
+  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know. `unreported()` is the sentence
+  of `not_reviewer` while this device has not reported the task's operation on the pull request to the hub yet
+  (`contexts.store.unreported`): the reason stays the hub's, only the next step is another one, because a further read
+  brings no link sooner.
 - `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
   field `review_record` the verdict's result names from it (`agent_runner.reviews.executors.verdict`), so the session
   reads whether its record was stored.
@@ -254,6 +257,14 @@ REFUSED_SENTENCES: Mapping[str, str] = {
 with an accepted verdict, every other one with its rejection. `{task}` and `{head}` are what the hub names beside the
 reason (`message`)."""
 UNKNOWN_SENTENCE = "The hub stored no review record of this verdict."
+NOT_REVIEWER = "not_reviewer"
+"""The reason of a task without a link of the pull request; `unreported` words it while its report is on its way."""
+UNREPORTED_SENTENCE = (
+    "This session's task has read this pull request or worked on it, but this device had not reported that to the hub"
+    " when the hub decided, so the hub knew no link of the task yet; nothing is stored. Do not read the pull request"
+    " again, that does not speed it up: give the same verdict again in a few minutes. If this answer comes again, the"
+    " report is still on its way: wait some minutes more before you repeat it."
+)
 
 
 def message(reason: str, named: Mapping[str, str] | None = None) -> str:
@@ -265,6 +276,12 @@ def message(reason: str, named: Mapping[str, str] | None = None) -> str:
     head = f"the head {given['head_sha']}" if "head_sha" in given else "another head"
     sentence = REFUSED_SENTENCES.get(reason, UNKNOWN_SENTENCE)
     return f"{PREFIX}{reason}: {sentence.replace('{task}', task).replace('{head}', head)}"
+
+
+def unreported() -> str:
+    """The sentence of `not_reviewer` while the task's operation on the pull request is not reported yet (module
+    docstring)."""
+    return f"{PREFIX}{NOT_REVIEWER}: {UNREPORTED_SENTENCE}"
 
 
 def parse(value: object) -> tuple[bool, str | None]:
