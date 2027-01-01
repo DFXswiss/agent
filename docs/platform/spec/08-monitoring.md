@@ -1578,7 +1578,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
 - `no_data`: the hub does not hold the input of the rule, or not a current one; the row names the reason.
 - `ok`: the input is current and the condition does not hold.
 - From `stale_at` on, 150 s after the evaluation, a row counts as unknown whatever its state.
-  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted.
+  A violation that was pending before such a gap starts anew, because nobody knows whether it lasted; that of `agent-runner-hub-disconnected` does not, because the hub holds since when a device is lost.
 - A period in which a rule or one of its series fired is kept with its begin and end once it is over (`hub.row_history`, [E-66](../KONZEPT.md#e-66)); the one that runs is the row itself, `firing` since `since`.
 
 **When a rule is evaluated.**
@@ -1589,12 +1589,15 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   Two of its passes begin at least 0.2 seconds apart, so many devices that reconnect together are at most five passes and frames a second.
   A connection whose heartbeat stops ends when `stream.presence_expire` ends it, and that is its event.
   The job also wakes itself at the moment a pending row has lasted the rule's `for`.
-  A device that connects and is lost again before a pass ends its older violation all the same: the period in which it fired is kept, and the new violation waits for the whole `for` again.
+  A device is lost since its connection ended or since its last heartbeat was older than 30 s, whichever was earlier, and never before its newest certification; every pass takes that from the stored times anew.
+  It is pending for ten minutes from then on, and then firing.
+  So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
+  After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once.
   A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of every order).
-  A pass of this job that finds nothing new stores and tells nothing; the pass once a minute renews every row.
+  A pass of this job that changes nothing in the list stores and tells nothing; the pass once a minute renews every row.
   On an empty or restored database the first event is judged too; until the first pass over every rule the others are `no_data` and ended, so the evaluation counts as unknown, while the state of the device itself is shown.
 - The pass once a minute is the safety net for the connections: a device that was certified, left or changed its connection and that it finds 15 s or more later is logged as a defect, `metric agent_alert_connection_missed_total` with the ID of the device.
-  It compares with what the last evaluation stored of each lost device, also of those the list of 20 has no room for, so one that only moves up in the list is none, and its violation goes on.
+  The count is a lower bound: changes between two passes that cancel each other, a change a whole pass finds within those 15 s and a loss while more than 20 devices are lost are not logged (ADR-4754 has the table).
 
 **Inputs.**
 

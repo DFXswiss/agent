@@ -6,15 +6,19 @@ The rule's own row carries the worst of these states. A list shows (`listed`) th
 a rule without one, the rule's row; `rank` is its place: firing critical, firing warning, pending, no data, in order. A
 series that is in order again keeps its row, unlisted; each period in which a row fired is kept once it is over (rule
 E-66, `agent_hub.storage.history`). A rule lists at most `SERIES_MAX` series, those already listed first, then the
-worst and of these the longest lasting; with more, the rule's own row is listed too (`more_series`). Of
-`rules.DISCONNECTED` each further series keeps an unlisted row as well, `pending` since its violation began (`waits`):
-the job has to tell a device that is lost anew from one that only moves up in the list, and the latter has waited
-already.
+worst and of these the longest lasting; with more, the rule's own row is listed too (`more_series`).
+
+**The begin of a violation** is the first evaluation that finds it, except where the hub holds it as a fact
+(`rules.begins`: the connections). There every evaluation takes it from that fact alone and nothing from the one
+before, so neither a change between two evaluations nor a gap can falsify it: the series is `pending` since that begin
+until the rule's `for` has passed, then `firing` since the evaluation that found it so. A firing period goes on while
+its begin is not before the one this violation gives; an earlier one belongs to a violation that is over, so it ends and
+the new one begins with this evaluation.
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
-was not evaluated again by then as unknown, whatever its state. After such a gap a pending violation starts anew,
-because nobody knows whether it lasted; a firing one that is still violated goes on.
+was not evaluated again by then as unknown, whatever its state. After such a gap a pending violation whose begin is
+no fact starts anew, because nobody knows whether it lasted; a firing one that is still violated goes on.
 """
 
 from __future__ import annotations
@@ -51,9 +55,6 @@ class Row:
     reason: str | None
     evaluated_at: datetime
     stale_at: datetime
-    seen: str | None = None
-    """What the pass saw of a device without a connection (`inputs.Presence.seen`), None for every other row and for one
-    a hub of the release before stored."""
 
     @property
     def key(self) -> Key:
@@ -113,33 +114,27 @@ class _Pass:
         """The series of `rule` that were not in order in the evaluation before."""
         return {row.labels: row for row in self.before.values() if row.rule == rule.id and active(row)}
 
-    def waiting_series(self, rule: rules.Rule) -> dict[str, Row]:
-        """The series of `rule` the list had no room for in the evaluation before."""
-        return {row.labels: row for row in self.before.values() if row.rule == rule.id and waits(row)}
-
     def no_data(self, rule: rules.Rule, reason: str) -> None:
         self.add(rule, RULE_ROW, "no_data", listed=True, reason=reason)
-        for labels in [*self.listed_series(rule), *self.waiting_series(rule)]:
+        for labels in self.listed_series(rule):
             self.add(rule, labels, "no_data", listed=False, reason=reason)
 
-    def measured(self, rule: rules.Rule, series: Series) -> None:
-        """The rows of a rule whose series have the values `series`."""
-        listed, waiting = self.listed_series(rule), self.waiting_series(rule)
-        before = {**listed, **waiting}
+    def measured(self, rule: rules.Rule, series: Series, begins: Mapping[Labels, datetime]) -> None:
+        """The rows of a rule whose series have the values `series`, violated since `begins` where that is known."""
+        before = self.listed_series(rule)
         sign = -1 if rule.operator == "gt" else 1
         violated = {labels_key(labels): value for labels, value in series.items() if rule.violated(value)}
+        begun = {labels_key(labels): begin for labels, begin in begins.items()}
         order = sorted(
-            violated, key=lambda key: (key not in listed, sign * violated[key], self._begun(waiting.get(key)), key)
+            violated, key=lambda key: (key not in before, sign * violated[key], begun.get(key, self.now), key)
         )
-        chosen, further = order[:SERIES_MAX], order[SERIES_MAX:] if rule is rules.DISCONNECTED else []
+        chosen = order[:SERIES_MAX]
         states: set[State] = set()
         for key in chosen:
-            state, since = self._violated(rule, before.get(key))
+            state, since = self._violated(rule, before.get(key), begun.get(key))
             states.add(state)
             self.add(rule, key, state, listed=True, since=since, value=violated[key])
-        for key in further:
-            self.add(rule, key, "pending", listed=False, since=self._begun(before.get(key)), value=violated[key])
-        for key in before.keys() - {*chosen, *further}:
+        for key in before.keys() - set(chosen):
             self.add(rule, key, "ok", listed=False)
         worst: State = "firing" if "firing" in states else "pending" if states else "ok"
         more = len(violated) > SERIES_MAX
@@ -152,28 +147,22 @@ class _Pass:
             reason=rules.MORE_SERIES if more else None,
         )
 
-    def _violated(self, rule: rules.Rule, last: Row | None) -> tuple[State, datetime]:
-        """The state of a violated series and since when it has it."""
-        if last is not None and last.state == "firing":
-            return "firing", last.since
-        since = self._begun(last)
-        if (self.now - since).total_seconds() >= rule.for_seconds:
-            return "firing", self.now
-        return "pending", since
-
-    def _begun(self, last: Row | None) -> datetime:
-        """Since when a violation lasts that the evaluation before had as `last`: after a gap it begins anew."""
-        return last.since if last is not None and last.stale_at >= self.now else self.now
+    def _violated(self, rule: rules.Rule, last: Row | None, begun: datetime | None) -> tuple[State, datetime]:
+        """The state of a series violated since `begun` (None: no fact) and since when it has it (module docstring)."""
+        fired = last.since if last is not None and last.state == "firing" else None
+        if begun is None:
+            if fired is not None:
+                return "firing", fired
+            begun = last.since if last is not None and last.stale_at >= self.now else self.now
+        due = begun + timedelta(seconds=rule.for_seconds)
+        if self.now < due:
+            return "pending", begun
+        return "firing", fired if fired is not None and fired >= due else self.now
 
 
 def active(row: Row) -> bool:
     """A listed series: it is not in order."""
     return row.labels != RULE_ROW and row.listed
-
-
-def waits(row: Row) -> bool:
-    """A series that is not in order and that the list has no room for (module docstring)."""
-    return row.labels != RULE_ROW and not row.listed and row.state == "pending"
 
 
 def evaluate(
@@ -194,15 +183,10 @@ def evaluate(
         except rules.NoData as missing:
             found.no_data(rule, missing.reason)
         else:
-            found.measured(rule, _named(series))
+            found.measured(rule, _named(series), rules.begins(rule, inputs))
     end = now + timedelta(seconds=STALE_SECONDS)
     gone = [row for row in before.values() if row.listed and row.rule not in known]
     return [*found.rows, *(replace(row, listed=False, evaluated_at=now, stale_at=end) for row in gone)]
-
-
-def over(row: Row, now: datetime) -> Row:
-    """The row of a series whose violation ended and that no list shows any more."""
-    return Row(row.rule, row.labels, "ok", 4, False, now, None, None, now, now + timedelta(seconds=STALE_SECONDS))
 
 
 def unknown(catalogue: Iterable[rules.Rule], now: datetime) -> list[Row]:
@@ -217,23 +201,9 @@ def _named(series: Series) -> dict[Labels, float]:
     return {labels or (("scope", "platform"),): value for labels, value in series.items()}
 
 
-def new(before: Mapping[Key, Row], row: Row) -> bool:
-    """The row says something else than the one before, not only the same again at a later time."""
-    last = before.get(row.key)
-    return last is None or (last.shown, last.seen) != (row.shown, row.seen)
-
-
 def changed(before: Mapping[Key, Row], rows: Collection[Row]) -> bool:
-    """A reader of the list is told something new: a row appeared, left the list or changed its state or reason. What
-    happens to a series the list has no room for is told by nothing."""
-    for row in rows:
-        last = before.get(row.key)
-        if last is None or waits(last):
-            if row.listed:
-                return True
-        elif last.shown != row.shown:
-            return True
-    return False
+    """A reader of the list is told something new: a row appeared, left the list or changed its state or reason."""
+    return any((last := before.get(row.key)) is None or last.shown != row.shown for row in rows)
 
 
 # --- store -----------------------------------------------------------------------------------------------------------
@@ -244,23 +214,23 @@ DEVICE_ID = (
 )
 """The device a row `a` of `hub.alert_state` names, for a join: null for a label that is no ID, which fails nothing."""
 LOAD = (
-    "SELECT rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at, seen"
-    " FROM hub.alert_state WHERE listed OR labels = '{}' OR state = 'pending'"
+    "SELECT rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at"
+    " FROM hub.alert_state WHERE listed OR labels = '{}'"
 )
 STORE = (
     "INSERT INTO hub.alert_state"
-    " (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at, seen)"
-    " SELECT r, l::jsonb, s, k, i, a, v, w, e, t, o FROM unnest(%s::text[], %s::text[], %s::text[], %s::smallint[],"
-    " %s::boolean[], %s::timestamptz[], %s::float8[], %s::text[], %s::timestamptz[], %s::timestamptz[], %s::text[])"
-    " AS n (r, l, s, k, i, a, v, w, e, t, o)"
+    " (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
+    " SELECT r, l::jsonb, s, k, i, a, v, w, e, t FROM unnest(%s::text[], %s::text[], %s::text[], %s::smallint[],"
+    " %s::boolean[], %s::timestamptz[], %s::float8[], %s::text[], %s::timestamptz[], %s::timestamptz[])"
+    " AS n (r, l, s, k, i, a, v, w, e, t)"
     " ON CONFLICT (rule, labels) DO UPDATE SET state = excluded.state, rank = excluded.rank,"
     " listed = excluded.listed, since = excluded.since, value = excluded.value, reason = excluded.reason,"
-    " evaluated_at = excluded.evaluated_at, stale_at = excluded.stale_at, seen = excluded.seen"
+    " evaluated_at = excluded.evaluated_at, stale_at = excluded.stale_at"
 )
 
 
 def load(connection: Any) -> dict[Key, Row]:
-    """The rules' own rows, the listed ones and those the list had no room for (`waits`)."""
+    """The rules' own rows and the listed ones."""
     found = (Row(rule, labels_key(labels_of(labels)), *rest) for rule, labels, *rest in connection.execute(LOAD))
     return {row.key: row for row in found}
 
