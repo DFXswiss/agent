@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import replace
+from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -323,6 +324,171 @@ def test_a_status_whose_answer_arrived_leaves_nothing_for_the_next_call(world: W
         vms.volumes.unheard[vm.id] = replace(kept, failed=kept.failed - manager_module.UNCLAIMED_SECONDS)
         assert (await vms.call(None, session(), "workvm_status", {}))["workvm"] is not None  # too old
         assert vms.volumes.unheard == {}
+
+    world.run(body)
+
+
+RUN = {"cpus": 4, "command": "make test"}
+LATE = GuestRefused("pending", 404, "not_found")
+"""The guest gave up on its call before the answer came."""
+
+
+async def restarted(vms: WorkVms) -> WorkVms:
+    """The work VMs of the next process of the runner, on the same store and devices."""
+    await asyncio.gather(*vms.reports.saves)
+    return WorkVms(vms.deps)
+
+
+async def stored(vms: WorkVms) -> list[tuple[Any, ...]]:
+    """What the runner's store keeps for the next call, once the writes in flight ended."""
+    await asyncio.gather(*vms.reports.saves)
+    async with vms.deps.db.connection() as conn:
+        cursor = await conn.execute("SELECT workvm_id, kind, message, failed_at FROM runner.workvm_unheard")
+        return list(await cursor.fetchall())
+
+
+async def failed_late(world: World, vms: WorkVms) -> tuple[records.WorkVm, tuple[str, str]]:
+    """A VM whose volume did not open for a call that was over by then, and opens again; the call's answer."""
+    await vms.request(session(), {"cpus": 4})
+    [vm] = await records.live(vms.deps.db)
+    world.helper_fail["crypt"] = ShellResult(jobs.CRYPT_FAILED, b"", False)
+    said = ("unavailable", VOLUME_FAILED.format(where=here(vm.id)))
+    assert await answered(vms, "workvm_exec", RUN, LATE) == said
+    world.helper_fail.clear()
+    return vm, said
+
+
+def test_a_volume_failure_no_session_got_is_told_once_after_a_restart(world: World) -> None:
+    """The next process tells it before it opens the volume, a third one tells nothing more: the volume opens."""
+
+    async def body(vms: WorkVms) -> None:
+        vm, said = await failed_late(world, vms)
+        [(workvm_id, kind, message, failed_at)] = await stored(vms)
+        assert (workvm_id, kind, message) == (vm.id, "volume", said[1])
+        assert timedelta(0) <= world.now - failed_at < timedelta(seconds=30)
+        second, opened = await restarted(vms), len(world.volumes)
+        assert await answered(second, "workvm_exec", RUN) == said
+        assert (len(world.volumes), await stored(second)) == (opened, [])
+        third = await restarted(second)
+        await third.call(None, session(), "workvm_exec", RUN)
+        assert len(world.volumes) == opened + 1
+
+    world.run(body)
+    assert len(world.started) == 1
+    assert not any("unheard_store_failed" in line for line in world.logs)
+
+
+def test_the_time_of_a_kept_failure_goes_on_over_a_restart(world: World) -> None:
+    """Told by the next process and lost on its way again it is no younger, and after 120 s nobody hears it."""
+
+    async def body(vms: WorkVms) -> None:
+        _vm, said = await failed_late(world, vms)
+        [before] = await stored(vms)
+        second = await restarted(vms)
+        world.now += timedelta(seconds=60)
+        assert await answered(second, "workvm_exec", RUN, LATE) == said
+        [after] = await stored(second)
+        assert after[:3] == before[:3]
+        assert abs(after[3] - before[3]) < timedelta(seconds=30)
+        world.now += timedelta(seconds=61)
+        third = await restarted(second)
+        await third.call(None, session(), "workvm_exec", RUN)
+        assert await stored(third) == []
+
+    world.run(body)
+    assert len(world.started) == 1
+
+
+@pytest.mark.parametrize("by", ["opening", "request", "stop", "deletion"])
+def test_a_volume_that_opened_again_leaves_nothing_for_the_next_process(world: World, by: str) -> None:
+    """A kept failure never refuses a call of a VM that works again, also when the runner restarts after that."""
+
+    async def body(vms: WorkVms) -> None:
+        vm, _said = await failed_late(world, vms)
+        assert len(await stored(vms)) == 1
+        if by == "opening":
+            await vms.open_volume(vm, TASK)
+        elif by == "deletion":
+            assert await vms.delete(vm, reason="released")
+        else:
+            if by == "stop":
+                assert await vms.stop(vm, reason="session_paused")
+            await vms.request(session(), {"cpus": 4})
+        assert await stored(vms) == []
+        fresh = await restarted(vms)
+        await fresh.call(None, session(), "workvm_exec", RUN)
+
+    world.run(body)
+    assert len(world.started) == 1
+
+
+def test_an_opening_of_the_next_process_counts_before_it_read_what_was_left(world: World) -> None:
+    """The volume opened again in the next process before that read the store: the row says nothing any more."""
+
+    async def body(vms: WorkVms) -> None:
+        vm, _said = await failed_late(world, vms)
+        fresh = await restarted(vms)
+        fresh.volumes.open(vm.id, time.monotonic())
+        await fresh.call(None, session(), "workvm_exec", RUN)
+        assert await stored(fresh) == []
+
+    world.run(body)
+    assert len(world.started) == 1
+
+
+@pytest.mark.parametrize("write", ["in-flight", "slow", "committed-then-lost"])
+def test_a_volume_that_opens_while_its_failure_is_written_leaves_nothing(
+    world: World, monkeypatch: pytest.MonkeyPatch, write: str
+) -> None:
+    """Review 1 of #4909: the row was not known to be in the store yet, or its write ended without a clear outcome, so
+    the opening that dropped the failure deleted nothing, and the next process refused a VM that works."""
+
+    async def body(vms: WorkVms) -> None:
+        kit, begun, release = records.unheard_write, asyncio.Event(), asyncio.Event()
+
+        async def first(db: Any, gone: Any, kept: Any) -> None:
+            monkeypatch.setattr(records, "unheard_write", kit)  # only the first write is special
+            begun.set()
+            if write == "in-flight":
+                await release.wait()
+            await kit(db, gone, kept)
+            if write == "slow":  # until its time is up
+                await asyncio.Event().wait()
+            if write == "committed-then-lost":
+                raise ConnectionError("no answer to the commit")
+
+        monkeypatch.setattr(records, "unheard_write", first)
+        vm, _said = await failed_late(world, vms)
+        await begun.wait()
+        if write == "committed-then-lost":
+            assert len(await stored(vms)) == 1
+        await vms.open_volume(vm, TASK)
+        assert vms.volumes.unheard == {}
+        release.set()
+        assert await stored(vms) == []
+        fresh = await restarted(vms)
+        await fresh.call(None, session(), "workvm_exec", RUN)
+
+    world.run(body)
+    assert len(world.started) == 1
+    assert any("unheard_store_failed" in line for line in world.logs) is (write != "in-flight")
+
+
+def test_a_store_that_fails_costs_no_call_its_answer(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fails(*_args: Any, **_options: Any) -> None:
+        raise ConnectionError("no store")
+
+    async def body(vms: WorkVms) -> None:
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "unheard_write", fails)
+            vm, said = await failed_late(world, vms)
+            assert await stored(vms) == []
+            assert vms.volumes.unheard[vm.id].message == said[1]
+        assert any("unheard_store_failed error=ConnectionError" in line for line in world.logs)
+        await vms.reports.save()  # the next one brings the store to what the memory keeps
+        assert len(await stored(vms)) == 1
+        assert await answered(vms, "workvm_exec", RUN) == said
+        assert await stored(vms) == []
 
     world.run(body)
 
