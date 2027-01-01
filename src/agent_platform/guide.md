@@ -1260,7 +1260,8 @@ one of them lacks something else, waiting for the `assigned` person, `starting`,
 started; null while the hub has sent no attention record; for `pull` the field `agent_reason` names what is missing for the
 pull request furthest from its merge: `pull_late_` and the cause (the hub did not start its review or light checks in
 time, an error of the hub: `silent`, `change_unread`, `merge_unknown`, `carry_pending`, `light_missing`,
-`review2_unread`), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
+`review2_unread`), `pull_many_rounds` (it does not converge), `pull_job_again` (its job came again and again without a
+result), `pull_draft`, `pull_conflict`, `pull_checks_red`, `pull_review_defects`,
 `pull_review_missing`, `pull_checks_missing`, `pull_checks_running`, `pull_person`, `pull_held`, `pull_undecided`,
 `pull_unread`, or `pull_hub_merge` when the hub merges it by itself) -, the record's next step (`next_action`:
 `answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, `urgency`, or null), the step of a

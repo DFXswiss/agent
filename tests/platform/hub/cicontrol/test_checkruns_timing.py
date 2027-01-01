@@ -5,7 +5,8 @@ Seeded beside it: a head of the hub's queue for each of the `PULLS` open and `CL
 `CHECKS` checks and `REPORTS` check runs of each name; the open ones are unsettled, one read takes `HEADS` of them, and
 each of their checks waits in the queue with a reason for each of `DEVICES` devices.
 The mirror holds every one of those check runs, `WAITING` entries of the light checks that wait for good, and `LEFT`
-check runs a device's controller left unfinished on heads that are over.
+check runs a device's controller left unfinished on heads that are over; the ledger holds `GAPS` lost deliveries,
+and `BACKLOG` stored ones wait for the projector.
 
 Measured, each call and never an average: the statements of `statuses` and of `checkruns` (their `STATEMENTS`)."""
 
@@ -21,6 +22,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.cicontrol import checkruns, statuses
 from agent_hub.dfx_app import ci_checks, display
+from agent_hub.ghmirror import cireports
 from agent_hub.prflow import checkrun, cistatus
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.prflow.test_cistatus_timing import CLOSED, FULL_NAME, ORG, PULLS, SEEDED, SHA, _each_call, _seed
@@ -30,6 +32,8 @@ HEADS = statuses.HEADS
 CHECKS, REPORTS = 2, 3
 WAITING = 50_000
 LEFT = 200
+GAPS = 20_000
+BACKLOG = 50_000
 DEVICES = 50
 NAMES = ("agent/check-1", "agent/check-2", "agent/ci")
 HEAD_ID = "('01940000-0000-7000-8000-' || lpad(to_hex({}), 12, '0'))::uuid"
@@ -40,6 +44,7 @@ CI_TABLES = (
     "hub.ci_report",
     "hub.core_check",
     "hub.gh_check_run",
+    "hub.gh_delivery_gap",
 )
 
 
@@ -119,6 +124,23 @@ def _controller(owner: psycopg.Connection[Any], repo: UUID, clock: FixedClock) -
         " n * 10 + k, %s FROM generate_series(1, %s::integer) AS n, generate_series(1, 3) AS k",
         (ORG, repo, list(NAMES), now, total),
     )
+    owner.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id) SELECT 'app:1', 'lost-' || n, 'check_run', 0, 'failed', %s::timestamptz - make_interval("
+        "secs => n - 1), %s, 70 FROM generate_series(1, %s::integer) AS n",
+        (now, now, GAPS),
+    )
+    owner.execute(
+        "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, repository, headers, body, size,"
+        " digest, received_at) SELECT n, 'waits-' || n, gen_random_uuid(), 'check_run', 'invented-org/other', '{}',"
+        " '\\x7b7d', 2, sha256('\\x7b7d'), %s FROM generate_series(1000001, 1000000 + %s::integer) AS n",
+        (now, BACKLOG),
+    )
+    owner.execute(
+        "INSERT INTO hub.gh_hook_health(hook, kind, created_at, updated_at, compared_at)"
+        " VALUES ('app:1', 'app', %s, %s, %s)",
+        (now, now, now),
+    )
 
 
 @pytest.mark.timing
@@ -175,10 +197,16 @@ def test_every_statement_of_the_reports_stays_within_100_ms(
     assert fetched(checkruns._LEFT, none) == []
     _each_call("no check run left", lambda: fetched(checkruns._LEFT, none))
 
-    lost = {"head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - checkruns.SKEW}
-    assert fetched(checkruns._ADOPT, lost) == []
-    assert "gh_check_run_head" in plan(checkruns._ADOPT, lost)
-    _each_call("the check run of an unanswered creation", lambda: fetched(checkruns._ADOPT, lost))
+    # behind the projector wait far more deliveries than the statement looks at, and the ledger names lost ones
+    lost = {
+        "head": heads[0], "app": display.app()[0], "name": NAMES[0], "since": now - cireports.SKEW,
+        "sha": writer.execute("SELECT head_sha FROM hub.ci_head WHERE id = %s", (heads[0],)).fetchall()[0][0],
+        **cireports.whole(now),
+    }  # fmt: skip
+    assert [tuple(row) for row in fetched(checkruns._FIND, lost)] == [(None, False, now)]
+    used = plan(checkruns._FIND, lost)
+    assert all(key in used for key in ("gh_check_run_head", "gh_delivery_gap_lost", "github_delivery_raw_pkey")), used
+    _each_call("the check run of an unanswered creation", lambda: fetched(checkruns._FIND, lost))
 
     counter = iter(range(REPORTS + 1, 10_000))
 
