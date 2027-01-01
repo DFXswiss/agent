@@ -69,6 +69,36 @@ def test_a_question_notifies_the_owner_once_and_no_idle_notification(
     ]
 
 
+def test_a_held_send_notifies_the_person_who_confirms_it_and_not_the_owner(situation: Situation) -> None:
+    """ADR-4759: `needs_decision/confirmation` waits for the person its ref names, who need not own the task."""
+    owner, person, wg = situation.scene.writer, situation.scene.reader, situation.desk.wg
+    task = situation.insert_task(wg, owner.id, state="idle")
+    situation.insert_record(task, wg, owner.id, ("needs_decision", "confirmation"), situation.hub.clock())
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET ref_kind = 'user', ref_id = %s WHERE task_id = %s", person.id, task
+    )
+    record = situation.record(task)
+    assert record is not None
+    hub_signals.emit(
+        "task.attention",
+        task_id=UUID(task),
+        org_id=UUID(situation.desk.org),
+        wg_id=UUID(wg),
+        owner_id=UUID(owner.id),
+        category="needs_decision",
+        reason="confirmation",
+        seq=record.seq,
+        task_state="pending",
+    )
+    assert _notifications(situation) == [(person.id, wg, task, f"needs_decision:confirmation:{record.seq}")]
+    # the list "waits for me" and its counter follow the same person
+    path = f"/v1/orgs/{situation.desk.org}/attention"
+    for actor, listed in ((person, [task]), (owner, [])):
+        found = actor.browser.get(path, params={"category": "needs_decision", "mine": "1"})
+        assert found.status_code == 200, found.text
+        assert [item["task"]["task_id"] for item in found.json()["items"]] == listed
+
+
 def test_an_idle_task_without_a_decision_still_notifies_idle(situation: Situation) -> None:
     task, session = situation.working()
     situation.hub.clock.advance(30)

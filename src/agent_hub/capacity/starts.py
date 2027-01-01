@@ -322,8 +322,6 @@ class Request(BaseModel):
     _grant: datetime | None = PrivateAttr(None)
     """Of a refusal the hub kept because the ticket's row was held (`later.left`): the grant it gives back, by its
     `hub.work_start.granted_at`, which only a new grant changes, never a renewal. Never part of a request."""
-    _opened: bool = PrivateAttr(False)
-    """Whether this request opened its ticket (`opened`). Never part of a request."""
 
     @model_validator(mode="after")
     def _unready_poll(self) -> Request:
@@ -363,11 +361,6 @@ class Request(BaseModel):
     def kept(self) -> bool:
         """Whether this is a kept refusal, bound to one grant."""
         return self._grant is not None
-
-    @property
-    def began(self) -> bool:
-        """Whether this request opened its ticket: from now on the hub knows that its start waits."""
-        return self._opened
 
     def polling(self) -> Request:
         """The same start as a poll."""
@@ -1263,7 +1256,6 @@ def opened(
     row = db.execute(
         OPEN_SQL, (*key, req.cpus, need, disk_need, now, now + LEASE, now, req.operation_id, reason, req.vault)
     ).fetchone()
-    req._opened = row is not None
     return None if row is None else int(row[0])
 
 
@@ -1923,6 +1915,9 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
+        if req.kind == "run" and unjudged.get("placement_state") == "lost":
+            # a started test whose target fell silent: its task no longer works (ADR-4759), after the commit
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
@@ -1998,6 +1993,8 @@ def _under_lock(
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
+            # the test now waits for the VM of this attempt, which a runner of before ADR-4759 never says
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         ended = _unoffered_placed(db, device, req, now, key)

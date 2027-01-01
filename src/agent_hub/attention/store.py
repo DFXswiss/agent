@@ -22,25 +22,24 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    that keeps the newest record by `updated_at` never drops a later write as stale. `seq` counts the occasions: +1
    when the category changes, or the reason or ref inside `needs_decision` / `blocked`; `since` is the time the
    record's present reason began (ADR-4783): it begins again when the reason becomes another one (`question` to
-   `approval`, `queued` to `starting`, `quota_wait` to `urgency_hold`) and stays while only the ref changes. Inside
-   `working` a phase of the work changes neither, but a wait begins with itself and so does the work after it
-   (`_waits`), and a silent device names the time it went silent. Inside `done` it is the time the task entered its
+   `approval`, `quota_wait` to `urgency_hold`) and stays while only the ref changes. Inside
+   `working` a phase of the work changes neither. Inside `done` it is the time the task entered its
    reason, so a task closed after it lay idle counts as finished when it was closed, by a person, the system or its
    agent (HOT-53, "Finished today"), of `needs_decision/model_refused` the time of the stop (the task's `state_at`,
-   ADR-4581) or `blocked/model_retry` (ADR-4686), of `blocked/model_access_missing` for a subagent the beginning
-   of its wait (`Attention.since`),
-   of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
-   `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), and of
+   ADR-4581), of `blocked/model_access_missing` for a subagent the beginning of its wait (`Attention.since`,
+   ADR-4686), of `needs_decision/confirmation` the time the hub began to hold the send (ADR-4759; another send is
+   another occasion), of `blocked/pulls_unheard` the beginning of the device's silence (ADR-1517 section 10), of
+   `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
-   (ADR-4685; `blocked/wake_undelivered` keeps it). A new row starts with `seq` 1 and `since` = the task's last state
-   change. The `since` of an open step (rule 1a) is always the time the step was captured, so a record that is derived
-   again and a step that was closed and opened again keep the step's age. `need` is what the agent on an open step
-   waits for (rule 1a); it is never served, and its start counts as an occasion (`seq` +1, `since` stays).
-   `stands_since` is the
-   beginning of the whole standstill: since when nothing of the task has worked, whatever reasons its record named
-   since; null while something works, while nobody can tell whether a test runs (`Inputs.run_untold`) and of a closed
-   task. `cause_since` is the beginning of the part of it in which the reason has said why the task stands, or has not
-   (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and it is not served;
+   (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
+   device's silence (ADR-4759). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
+   of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
+   that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a);
+   it is never served, and its start counts as an occasion (`seq` +1, `since` stays).
+   `stands_since` is the beginning of the whole standstill: since when nothing of the task has worked, whatever reasons
+   its record named since; null while something works, while nobody can tell whether a test runs (`Inputs.untold`) and
+   of a closed task. `cause_since` is the beginning of the part of it in which the reason has said why the task stands,
+   or has not (`derive.UNNAMED_REASONS`); the job `attention.standstill` counts by it, and it is not served;
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -73,18 +72,17 @@ import psycopg
 
 from agent_hub.attention import pulls
 from agent_hub.attention.derive import (
+    BLOCKED,
     BLOCKING_CODES,
     CLOSED,
+    CONFIRMATION_ASKED,
     DONE,
-    GITHUB_WAIT,
-    HUB_CONTINUES,
     HUB_UNKNOWN,
     IDLE,
-    LOGIN_STOP,
     MODEL_REFUSED,
-    MODEL_RETRY,
     NO_AGENT_STEP,
     OCCASIONS,
+    PENDING,
     PULLS_UNHEARD,
     QUESTION_TYPES,
     QUIET_WAITS,
@@ -94,6 +92,7 @@ from agent_hub.attention.derive import (
     RESTING,
     RUNNING_OPERATION_STATES,
     SUCCEEDED,
+    UNKNOWN,
     UNNAMED_REASONS,
     UNPROVEN,
     WAKE_UNDELIVERED,
@@ -102,7 +101,6 @@ from agent_hub.attention.derive import (
     Attention,
     Inputs,
     Operation,
-    continuation_expected,
     derive,
     hub_next,
     quota_paused,
@@ -114,17 +112,21 @@ from agent_hub.billing import credit
 from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import (
-    INTERRUPTED_SQL,
-    RESUMING,
-    RETRY_STARTS_S,
-    STARTUP,
-    instruction_waits_sql,
-    retry_until_sql,
-    unserved_subagents_sql,
-)
+from agent_hub.sessions.derive import retry_until_sql, unserved_subagents_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
+from agent_hub.sessions.work import (
+    CONFIRMATION,
+    DEVICE_SILENT,
+    GITHUB_WAIT,
+    LOGIN_STOP,
+    MODEL_RETRY,
+    RESUMING,
+    RETRY_STARTS,
+    STARTUP,
+    continuation_expected,
+    machine_runs_sql,
+)
 from agent_hub.supervision.rules import OF_TODOS
 from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unread_sql, unsaved_sql
 
@@ -132,8 +134,9 @@ Connection = psycopg.Connection[Any]
 FRAME = "attention"
 SIGNAL = "task.attention"
 TIMED = "attention.timed"
-"""The signal of a record that waits until a time from now on (`github_wait`, `model_retry`), without identifiers: the
-record is derived again when that time has passed (`agent_hub.attention.signals.follow_times`)."""
+"""The signal of a record that waits until a time from now on and that no write of its task ends (`model_retry`),
+without identifiers: the record is derived again when that time has passed
+(`agent_hub.attention.signals.follow_times`)."""
 ROW_FIELDS = (
     "task_id",
     "category",
@@ -149,15 +152,14 @@ ROW_FIELDS = (
     "hub_next",
     "stands_since",
 )
-QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT[1], MODEL_RETRY[1]})
+QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT, MODEL_RETRY, CONFIRMATION})
 """The reasons whose rows always carry `wait_until`, null when the time is unknown (ADR-081 section 5; `github_wait`,
-HOT-52; `model_retry`, FIX-02 amendment 2026-12-11); every other row carries it only with a stored time."""
+HOT-52; `model_retry`, FIX-02 amendment 2026-12-11; `confirmation`, the end of the hold, ADR-4759); every other row
+carries it only with a stored time."""
 ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
 """The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
 ROW_WIDTH = len(ROW_FIELDS) + 1
 """The number of `ROW_COLUMNS`."""
-SELF_ENDING = frozenset({HUB_CONTINUES, HUB_UNKNOWN})
-"""The next steps of a wait nobody has to end (`_waits`)."""
 UNSEEN_SILENCE = timedelta(minutes=2)
 """How old the silence of a device may be when a record first says that nothing works: two passes of the job
 `attention.recheck`. An older one was seen while something else of the task still worked."""
@@ -199,6 +201,10 @@ class Read:
     subagents_active: int
     state_at: datetime
     captured_at: datetime | None = None
+    waits_since: datetime | None = None
+    """Since when the task waits or is unknown (`_named_wait`), None while it has no such wait."""
+    confirm_since: datetime | None = None
+    """Since when the send of rule 2b waits for its confirmation."""
 
 
 # The lookups of one task's or session's rows below are correlated subqueries: the planner estimates their rows from the
@@ -214,65 +220,29 @@ _NEWEST_WORKING = (
 )
 """The main session's newest `working` transition (`session_transition_pkey`, newest first), NULL while it never
 worked."""
-RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
+_RUNNING_LIST = ", ".join(f"'{state}'" for state in RUNNING_OPERATION_STATES)
 _RUNNING = (
     "(SELECT true FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({RUNNING_LIST}) AND NOT {instruction_waits_sql('o')}"
+    f" AND o.state IN ({_RUNNING_LIST}) AND {machine_runs_sql('o')}"
     " ORDER BY o.created_at DESC, o.id DESC LIMIT 1) IS NOT NULL"
 )
-"""The task has a running operation (`operation_task_running`, whose predicate names the same literal states); an
-instruction that waits behind a subagent that stands still is none (ADR-4686)."""
+"""A machine is busy with an operation of the task (`agent_hub.sessions.work.machine_runs_sql`), read among its running
+ones (`operation_task_running`, whose predicate names the same literal states)."""
 LINK_OPEN = (
     "(SELECT true FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL"
     " ORDER BY l.created_at LIMIT 1) IS NOT NULL"
 )
 """The task has a link of a session that is neither merged nor closed (`pr_link_task_open`)."""
-ON_ITS_WAY = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
-"""The states of a session that works or is on its way to work (of a subagent: rule 5)."""
-WAITING_TYPES = (
-    "browser.open",
-    "github.get_checks",
-    "mac.request",
-    "mail.find",
-    "subagent.instruct",
-    "subagent.request",
-    "test.run",
-    "workvm.request",
+_ON_ITS_WAY = ", ".join(f"'{state}'" for state in (WORKING, *STARTUP, RESUMING))
+"""The states of a session that works or is on its way to work."""
+_SILENT = (
+    "min((SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = session.device_id))"
+    f" FILTER (WHERE state IN ({_ON_ITS_WAY}) OR (state NOT IN ('stopped', 'failed')"
+    " AND (github_wait_until > %(now)s OR retry_wait_until > %(now)s::timestamptz"
+    f" - make_interval(secs => {int(RETRY_STARTS.total_seconds())}))))"
 )
-"""Operations whose `executing` is a wait - for a machine, an agent, a check or a mail -, never work of the task
-(KONZEPT E-106); so is every `host.*` operation, which waits for the owner's own computer. A test works once a computer
-runs it (`hub.run_placement`)."""
-_WAITING_LIST = ", ".join(f"'{name}'" for name in WAITING_TYPES)
-_RUNS = (
-    "SELECT COALESCE(bool_or((p.id IS NOT NULL AND LEAST(g.offline_since, g.retired_at) IS NULL)"
-    f" OR (n.state = 'executing' AND n.type NOT IN ({_WAITING_LIST}) AND NOT starts_with(n.type, 'host.')"
-    " AND NOT COALESCE(starts_with(n.type, 'github.') AND y.github_wait_until > %(now)s, false)"
-    " AND LEAST(h.offline_since, h.retired_at) IS NULL)), false) AS machine_runs,"
-    " min(LEAST(g.offline_since, g.retired_at, h.offline_since, h.retired_at)) AS silent_since,"
-    # every test the hub places has its ticket from the first moment it queues (`hub.work_start`)
-    " COALESCE(bool_or(n.type = 'test.run' AND n.state = 'executing' AND LEAST(h.offline_since, h.retired_at) IS NULL"
-    " AND (SELECT k.seq FROM hub.work_start k WHERE k.operation_id = n.id ORDER BY k.operation_id LIMIT 1) IS NULL),"
-    " false) AS run_untold,"
-    # a test no machine runs: its ticket waits, or nobody asked for its place yet because it is only accepted
-    " COALESCE(bool_or(n.type = 'test.run' AND p.id IS NULL), false) AS test_waits"
-    # the newest running operations in the order of `operation_task_running`, then only lookups by primary keys
-    " FROM (SELECT o.id, o.type, o.state, o.session_id FROM hub.operation o WHERE o.task_id = t.id"
-    f" AND o.state IN ({RUNNING_LIST}) ORDER BY o.created_at DESC, o.id DESC LIMIT 50) n"
-    " JOIN hub.session y ON y.id = n.session_id AND y.state NOT IN ('stopped', 'failed')"
-    " LEFT JOIN hub.device h ON h.id = y.device_id"
-    " LEFT JOIN hub.run_placement p ON p.operation_id = n.id AND p.state = 'running'"
-    " LEFT JOIN hub.device g ON g.id = p.target"
-)
-"""Of the task's running operations: whether one is machine work that runs (`Inputs.machine_runs`), since when a device
-one of them depends on is silent, whether one is a test the hub was never asked to place (`Inputs.run_untold`), and
-whether one is a test no machine runs (`Inputs.test_waits`)."""
-_SESSIONS = (
-    "SELECT depth, state, state_reason, wait_until, github_wait_until, retry_wait_until,"
-    f" {INTERRUPTED_SQL} AS interrupted,"
-    " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = device_id) AS silent_at"
-    " FROM hub.session WHERE task_id = t.id"
-)
-"""The task's sessions, each with the time since which its device is offline or retired (NULL: it is neither)."""
+"""Since when a device of the task's sessions is offline or retired where it carries a turn, a start or a wait for
+GitHub or for the continuation of a turn (the latter as long as `retry_until_sql` names it); NULL while none is."""
 _RESTED = (
     f"t.state = 'idle' AND t.state_at <= %(now)s::timestamptz - make_interval(secs => {int(REST.total_seconds())})"
 )
@@ -310,7 +280,8 @@ _INPUTS = (
     # a pull request the task opened (a link of a session) that is neither merged nor closed (HOT-53, rule 6): what it
     # lacks is read by `agent_hub.attention.pulls` only for an idle task that has one
     f" {LINK_OPEN},"
-    " s.github_wait_until, s.retry_until,"
+    # rule 3c: the waits of the task (`agent_hub.sessions.taskstate`), the oldest first
+    " t.waits,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
     # rule 6 (ADR-1490, ADR-4681): the task's newest row of the hub's supervision about its pull requests, or the one
@@ -357,47 +328,45 @@ _INPUTS = (
     # heard of since may be an old one
     " (SELECT min(COALESCE(g.step_ended_at, g.created_at)) FROM hub.session_ping g WHERE g.session_id = m.id"
     " AND g.delivered_at IS NULL AND g.next_at < 'infinity'),"
-    # since when the session's device is away (as `agent_hub.sessions.derive.works_sql` judges it), for the same wake
-    # and for a prompt no turn took yet
+    # since when the session's device is away (offline or retired), for the same wake and for a prompt no turn took yet
     " (SELECT LEAST(v.offline_since, v.retired_at) FROM hub.device v WHERE v.id = m.device_id),"
     # rules 3d and 6 (ADR-4686): the subagents that stand still without a model access
     " x.missing_since, x.instruction_until,"
     # rule 6 (ADR-1517 section 10): since when the device of the main session takes no notice of the guard
-    f" {silent('t.id', 'm.id')}, s.subagent_login,"
-    # ADR-4783: what of the task works now, the silent device it depends on, and what the hub does with a resting one
-    " s.turn_runs, s.silent_since, u.machine_runs, u.silent_since,"
+    f" {silent('t.id', 'm.id')},"
+    # rule 2b (ADR-4759): who decides on the oldest send of the task that waits for a confirmation, found by the
+    # operation its wait names (by the primary key of `hub.vault_send`); nothing is read for a task without such a wait
+    """ CASE WHEN t.waits @> '[{{"cause": "confirmation"}}]' THEN (SELECT h.confirm_by FROM hub.vault_send h"""
+    """ WHERE h.operation_id = (jsonb_path_query_first(t.waits, '$[*] ? (@.cause == "confirmation")')"""
+    " ->> 'operation_id')::uuid AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
+    " ORDER BY h.until DESC LIMIT 1) END,"
+    # rule 3d (ADR-4686): the continuation of a refused turn, read at this moment as the hub's continuation reads it
+    " s.retry_until, s.subagent_login,"
+    # ADR-4783: the silent device a wait of the task depends on, and what the hub does with a resting one
+    " s.silent_since,"
     " CASE WHEN t.state = 'idle' AND m.state NOT IN ('stopped', 'failed') THEN {untaken} ELSE false END,"
-    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END, u.run_untold,"
-    " u.test_waits, s.subagent_starts"
+    " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
     " ORDER BY created_at DESC, id DESC LIMIT 1) m ON TRUE"
     " CROSS JOIN LATERAL (SELECT COALESCE(bool_or(depth = 0 AND state = 'working'), false) AS main_working,"
-    # a subagent works or is on its way to work (ADR-4581, as `agent_hub.sessions.derive.works_sql` counts it)
-    f" COALESCE(bool_or(depth > 0 AND state IN ({ON_ITS_WAY})), false) AS subagent_working,"
-    f" COALESCE(bool_or(depth > 0 AND state IN ({ON_ITS_WAY}) AND state <> 'working'), false) AS subagent_starts,"
+    " COALESCE(bool_or(depth > 0 AND state = 'working'), false) AS subagent_working,"
     " count(*) FILTER (WHERE depth > 0) AS subagents_total,"
-    " count(*) FILTER (WHERE depth > 0 AND state NOT IN ('stopped', 'failed')) AS subagents_active,"
-    # the earliest GitHub quota wait of a live session that has not passed (HOT-52; a runner restarted during a wait
-    # never reports its end, and such a passed time must not hide a later wait of another session)
-    " min(github_wait_until) FILTER (WHERE state NOT IN ('stopped', 'failed') AND github_wait_until > %(now)s)"
-    " AS github_wait_until,"
+    # the subagents that work now (ADR-4759): none of an open task that does not work, and none whose turn is held or on
+    # a silent device - an entry of `t.waits` of the session itself; the GitHub quota holds an operation, not the turn
+    " count(*) FILTER (WHERE depth > 0 AND state = 'working' AND t.state IN ('working', 'closed')"
+    " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(t.waits) AS h(wait)"
+    " WHERE h.wait->>'session_id' = session.id::text AND h.wait->>'operation_id' IS NULL"
+    " AND h.wait->>'cause' <> 'github_wait')) AS subagents_active,"
     # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
     f" {retry_until_sql('%(now)s')} AS retry_until,"
     # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
     # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
     " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
     f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login,"
-    " COALESCE(bool_or(state = 'working' AND NOT interrupted AND wait_until IS NULL AND silent_at IS NULL), false)"
-    " AS turn_runs,"
-    # a silent device matters where it carries a turn, a start or a wait of rules 3c and 3d (of a continuation as long
-    # as `retry_until_sql` names it)
-    f" min(silent_at) FILTER (WHERE state IN ({ON_ITS_WAY}) OR (state NOT IN ('stopped', 'failed')"
-    " AND (github_wait_until > %(now)s"
-    f" OR retry_wait_until > %(now)s::timestamptz - interval '{RETRY_STARTS_S} seconds'))) AS silent_since"
-    f" FROM ({_SESSIONS}) z) s"
-    f" CROSS JOIN LATERAL ({_RUNS}) u"
+    f" {_SILENT} AS silent_since"
+    " FROM hub.session WHERE task_id = t.id) s"
     f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} x"
     " WHERE t.id = %(task)s"
 )
@@ -558,9 +527,9 @@ def read_inputs_all(
         _ASKED_ALL,
         {
             "tasks": ordered,
-            "persons": [rows_by_task[task_id][22] or _NO_PROMPT for task_id in ordered],
-            "sinces": [rows_by_task[task_id][23] or _NO_PROMPT for task_id in ordered],
-            "shown": [rows_by_task[task_id][24] for task_id in ordered],
+            "persons": [rows_by_task[task_id][21] or _NO_PROMPT for task_id in ordered],
+            "sinces": [rows_by_task[task_id][22] or _NO_PROMPT for task_id in ordered],
+            "shown": [rows_by_task[task_id][23] for task_id in ordered],
             "working": [
                 rows_by_task[task_id][3] if rows_by_task[task_id][4] == WORKING else None for task_id in ordered
             ],
@@ -607,7 +576,7 @@ def read_inputs_all(
 
 _CLOSED_INPUTS = (
     "SELECT t.id, t.state, t.state_reason, t.state_at, count(s.id) FILTER (WHERE s.depth > 0),"
-    " count(s.id) FILTER (WHERE s.depth > 0 AND s.state NOT IN ('stopped', 'failed'))"
+    " count(s.id) FILTER (WHERE s.depth > 0 AND s.state = 'working')"
     " FROM hub.task t LEFT JOIN hub.session s ON s.task_id = t.id WHERE t.id = ANY(%b::uuid[]) GROUP BY t.id"
 )
 """Of each task what the record of a closed one needs: its state, its last state change and the counters of its
@@ -652,14 +621,21 @@ def _read(
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
-    github_wait, retry_until = row[20:22]
-    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[25:33]
-    wake_undelivered, wake_since, main_silent, missing_since, instruction_until, unheard_since = row[33:39]
-    turn_runs, session_silent, machine_runs, operation_silent, prompt_waits, closes, run_untold = row[40:47]
-    test_waits, subagent_starts = row[47:49]
-    # a wake that comes (ADR-4685) or may still come for an unread result (ADR-4681) needs the main session's device
+    pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[24:32]
+    wake_undelivered, wake_since, main_silent, missing_since, instruction_until, unheard_since, confirm_by = row[32:39]
+    session_silent, prompt_waits, closes = row[41:44]
+    wait = _named_wait(state, main_id, row[20])
+    since = None if wait is None else datetime.fromisoformat(wait["since"])
+    # a wake that comes (ADR-4685) or may still come for an unread result (ADR-4681) needs the main session's device; a
+    # task that is unknown for a silent device names since when (ADR-4759)
     woken = state == "idle" and (wake_since is not None or bool(result_unread))
-    silences = [session_silent, operation_silent, main_silent if prompt_waits or woken else None]
+    gone = since if (state, reason) == (UNKNOWN, DEVICE_SILENT) else None
+    silences = [session_silent, gone, main_silent if prompt_waits or woken else None]
+    until = None if wait is None or wait["until"] is None else datetime.fromisoformat(wait["until"])
+    held_send = next((found for found in row[20] if found["cause"] == CONFIRMATION), None) if confirm_by else None
+    # the query keeps only a time that has not passed, or that the turn is starting at (`retry_until_sql`); until the
+    # runner names one its report is expected for a moment after the stop, the task's `state_at`
+    expected = continuation_expected(reason, state_at, now, subagent_login=bool(row[40])) if state == "idle" else None
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -680,15 +656,14 @@ def _read(
         main_held=held,
         assigned_to=assigned_to,
         step_of=step_of,
-        # a time that passed is no wait: a runner restarted during a reported wait never sends its end (review of
-        # HOT-52 stage 3b), and the operation is checked again at that time anyway
-        github_wait_until=github_wait if github_wait is not None and github_wait > now else None,
-        # the query keeps only a time that has not passed, or that the turn is starting at (`retry_until_sql`)
-        retry_until=retry_until or continuation_expected(state, reason, state_at, now, subagent_login=bool(row[39])),
+        wait_until=until,
+        confirm_by=confirm_by,
+        confirm_until=None if held_send is None else datetime.fromisoformat(held_send["until"]),
         pull=pull,
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
         access_missing_since=missing_since,
+        retry_until=row[39] or expected,
         instruction_until=instruction_until,
         pulls_unheard=unheard_since,
         ended_early=bool(ended_early),
@@ -700,18 +675,23 @@ def _read(
         main_device_away=main_silent is not None,
         # of an idle task `pulls` was read: None says that every linked pull request is known as merged or closed
         pull_open=bool(row[19]) and (state != "idle" or pull is not None),
-        turn_runs=bool(turn_runs),
-        machine_runs=bool(machine_runs),
         silent_since=min((at for at in silences if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
-        run_untold=bool(run_untold),
-        test_waits=bool(test_waits),
-        subagent_starts=bool(subagent_starts),
     )
     if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
-    return Read(inputs, int(total), int(active), state_at, None if step_of is None else created_at)
+    captured = None if step_of is None else created_at
+    asked_at = None if held_send is None else datetime.fromisoformat(held_send["since"])
+    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at)
+
+
+def _named_wait(state: str, main_id: UUID | None, waits: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """The entry of `hub.task.waits` a task's record names: while the main session has no place or starts its own, so
+    the time counts from its request through every step of the start; else the oldest one, which the state names."""
+    if state in ("scheduling", "starting"):
+        waits = [wait for wait in waits if wait["session_id"] == str(main_id) and wait["operation_id"] is None]
+    return waits[0] if waits else None
 
 
 def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetime) -> Callable[[], set[UUID]]:
@@ -739,7 +719,7 @@ def _lock(
     inserting = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
-        " SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working', 'queued', t.state_at, 1, 0, 0, %s FROM hub.task t"
+        " SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'pending', 'queued', t.state_at, 1, 0, 0, %s FROM hub.task t"
         " WHERE t.id = ANY(%b::uuid[]) ORDER BY t.id ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
         (now, task_ids),
     )
@@ -755,10 +735,14 @@ def _lock(
     return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}, rows
 
 
+def _refused_before(current: Stored) -> bool:
+    """The record names a stop by the model provider as a hub before ADR-4759 stored it."""
+    return current.category == BLOCKED and current.reason == MODEL_REFUSED[1]
+
+
 def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> Stored:
     """The record to store (module docstring, step 3)."""
-    next_step = hub_next(read.inputs, derived)
-    seq, since = _began(current, new, derived, read, now, next_step=next_step)
+    seq, since = _began(current, new, derived, read, now)
     stands_since, cause_since = _stands(current, new, derived, read, now, since=since)
     return Stored(
         current.org_id,
@@ -774,24 +758,17 @@ def _next(current: Stored, new: bool, derived: Attention, read: Read, now: datet
         read.subagents_active,
         derived.wait_until,
         derived.need,
-        next_step,
+        hub_next(read.inputs, derived),
         stands_since,
         cause_since,
     )
-
-
-def _phase(current: Stored, read: Read, now: datetime, next_step: str | None) -> datetime:
-    """When a phase begins whose beginning no transition of the task tells: now, and for a task nobody knows more of the
-    time its device went silent, never before the phase it ends."""
-    silent = read.inputs.silent_since
-    return max(silent, current.since) if next_step == HUB_UNKNOWN and silent is not None else now
 
 
 def _stands(
     current: Stored, new: bool, derived: Attention, read: Read, now: datetime, *, since: datetime
 ) -> tuple[datetime | None, datetime | None]:
     """`stands_since` and `cause_since` of the record to store (module docstring, step 3)."""
-    if read.inputs.works or read.inputs.run_untold or (derived.category, derived.reason) == (DONE, CLOSED):
+    if read.inputs.works or read.inputs.untold or (derived.category, derived.reason) == (DONE, CLOSED):
         return None, None
     if current.stands_since is None:
         was_closed = (current.category, current.reason) == (DONE, CLOSED)
@@ -807,32 +784,34 @@ def _stands(
     return current.stands_since, current.cause_since if same else now
 
 
-def _waits(current: Stored, derived: Attention, next_step: str | None) -> bool:
-    """Whether another reason begins or ends a wait that ends by itself, or one nobody knows the end of: such a wait
-    begins with its own reason, and what follows it with its end (KONZEPT E-106)."""
-    if derived.reason == current.reason:
-        return False
-    return next_step in SELF_ENDING or current.hub_next in SELF_ENDING
-
-
-def _began(
-    current: Stored, new: bool, derived: Attention, read: Read, now: datetime, *, next_step: str | None
-) -> tuple[int, datetime]:
+def _began(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> tuple[int, datetime]:
     """`seq` and `since` of the record to store (module docstring, step 3)."""
     record, before = (derived.category, derived.reason), (current.category, current.reason)
     step = derived.category in OCCASIONS and read.captured_at is not None
     captured = cast(datetime, read.captured_at)  # of an open step, also one that was closed and opened again
-    named = read.state_at if derived.since is None else derived.since
-    stopped = derived.since is not None or record in (MODEL_REFUSED, MODEL_RETRY)
-    if new:
-        seq, since = 1, captured if step else named
-    elif stopped and record != before:
+    retried = record == (BLOCKED, MODEL_RETRY)
+    began = derived.since or (read.waits_since if retried else None) or read.state_at
+    # a record that names the beginning of a stop: a refusal, continued or not, or a missing access of a subagent
+    stops = derived.since is not None or retried or record == MODEL_REFUSED
+    if derived.category in (PENDING, UNKNOWN):
+        # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
+        seq = 1 if new else current.seq + (derived.category != current.category)
+        since = read.waits_since or read.state_at
+    elif record == CONFIRMATION_ASKED and not step:
+        # since the hub began to hold the send (ADR-4759); another send is another occasion
+        since = read.confirm_since or now
+        kept = record == before and derived.ref_id == current.ref_id
+        seq = 1 if new else current.seq + int(not kept or since != current.since)
+    elif new:
+        seq, since = 1, captured if step else began
+    elif stops and (not step or record != before):
         # the stop began when the hub received it (the task's `state_at`, ADR-4581), not when the wait for the runner's
-        # continuation began or ended or the task came back to it after a pause; a missing access with its first order
-        seq, since = current.seq + 1, captured if step else named
-    elif stopped and not step:
-        # the same record for another stop: the one that held before ended and an older one still holds
-        seq, since = current.seq, named
+        # continuation ended or the task came back to it after a pause; a missing access began with its first order. The
+        # same stop as a hub before ADR-4759 stored it is no new occasion, and neither is the same record for another
+        # stop: the one that held before ended and an older one still holds
+        legacy = _refused_before(current) and record == MODEL_REFUSED
+        seq = current.seq + int(record != before and not legacy)
+        since = captured if step else began
     elif derived.reason != IDLE and record in RESTING:
         # the beginning is the end of the turn, not the pass that looked (E-106); never of an open step (rule 1a)
         entered = record != before or derived.ref_id != current.ref_id
@@ -849,11 +828,6 @@ def _began(
     elif derived.category == DONE and derived.reason != current.reason:
         # `done/idle` becomes `done/closed` (or back): "Finished today" counts the close, by whoever booked it (HOT-53)
         seq, since = current.seq, now
-    elif derived.category == WORKING and (
-        current.hub_next not in (None, next_step) or _waits(current, derived, next_step)
-    ):
-        # the wait names its own beginning, and the work after it is not counted from before it (KONZEPT E-106)
-        seq, since = current.seq, _phase(current, read, now, next_step)
     elif derived.category in OCCASIONS and (
         (derived.reason, derived.ref_kind, derived.ref_id) != (current.reason, current.ref_kind, current.ref_id)
         or derived.need not in (None, current.need)
@@ -877,8 +851,12 @@ def _occasions(current: Stored, stored: Stored, new: bool) -> list[str]:
         return []
     if (stored.category, stored.reason) in QUIET_WAITS:
         return []
+    if not new and _refused_before(current) and (stored.category, stored.reason) == MODEL_REFUSED:
+        return []
     own = (stored.category, stored.reason, stored.ref_kind, stored.ref_id)
     entered = new or own != (current.category, current.reason, current.ref_kind, current.ref_id)
+    if (stored.category, stored.reason) == CONFIRMATION_ASKED:
+        entered = entered or stored.seq != current.seq  # another send waits for the same person
     started = [] if stored.need is None or stored.need == current.need else [stored.need]
     return [stored.reason, *started] if entered else started
 
@@ -1052,7 +1030,7 @@ def refresh_all(
     woken: list[tuple[UUID, str]] = []
     for task_id, (current, stored, new, read) in changed.items():
         effects.org_frame(stored.org_id, FRAME, records.get(task_id) or {}, wg_id=stored.wg_id)
-        timed = stored.reason in (GITHUB_WAIT[1], MODEL_RETRY[1])
+        timed = (stored.category, stored.reason) == (BLOCKED, MODEL_RETRY)
         if timed and stored.wait_until is not None and stored.wait_until != current.wait_until:
             effects.signal(TIMED)
         # A row created late for an older task (before the backfill reached it) describes a known state: no signal.

@@ -33,7 +33,6 @@ import psycopg
 from fastapi import Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 
-from agent_hub import signals
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
 from agent_hub.capacity import later, starts
@@ -48,7 +47,6 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.jobs import wake
 from agent_hub.ops import COLLECT_JOB
 from agent_hub.orgs.routes import publish_append_async
-from agent_hub.runplace import store as runplace
 from agent_hub.sessions.effects import Effects
 
 router = HubRouter()
@@ -493,8 +491,5 @@ async def work_start(context: Context, principal: ActiveDevice, body: starts.Req
         ),
     )
     effects.flush()
-    ended = body.action == "close" or result.get("placement_state") in runplace.ENDED
-    if body.kind == "run" and (body.began or ended):
-        signals.emit(runplace.MOVED, session_id=body.session_id)  # the record of its task follows (ADR-4783)
     later.after(context, device, body, result)
     return result

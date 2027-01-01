@@ -31,6 +31,8 @@
   "open-session": "Sitzung öffnen",
   "group.waiting": "Wartet",
   "group.running": "Läuft",
+  "group.pending": "Läuft von selbst weiter",
+  "group.unknown": "Nicht bekannt",
   "group.noagent": "Kein Agent",
   "group.finished": "Fertig",
   "head.waiting": "{count} wartend",

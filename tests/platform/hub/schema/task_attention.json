@@ -34,7 +34,7 @@
     "(task_id) WHERE (reason <> 'closed'::text)"
   ],
   "closed": [
-    ["category", ["needs_decision", "blocked", "working", "done"]],
+    ["category", ["needs_decision", "blocked", "working", "pending", "unknown", "done"]],
     ["ref_kind", ["operation", "session", "user"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

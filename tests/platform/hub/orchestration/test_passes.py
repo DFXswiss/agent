@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention.derive import CATEGORIES, PULL_LACKS, UNPROVEN
+from agent_hub.attention.derive import CATEGORIES, PULL_LACKS, QUIET_WAITS, UNPROVEN
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -85,22 +85,29 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for category, (_order, reasons) in CATEGORIES.items()
         for reason in reasons
     }
-    assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
-    assert found["needs_decision", "model_refused"] == "question"
-    blocked = {reason: kind for (category, reason), kind in found.items() if category == "blocked"}
+    # work, a wait that ends by itself and a state the hub cannot know are no event, whatever their state word
+    # (ADR-4759): the waits for the model provider are shown as paused
+    quiet = {key for key in found if key[0] in {"working", "pending", "unknown"}}
+    assert quiet >= {("pending", reason) for reason in ("quota_wait", "urgency_hold")}
+    assert {key: found[key] for key in quiet} == dict.fromkeys(quiet)
+    # the wait for the wake of an agent (ADR-4685) and a silent computer (ADR-1517 section 10) are the only quiet parts
+    # of `blocked`
+    still = {*QUIET_WAITS, ("blocked", "pulls_unheard")}
+    assert {found[key] for key in still} == {None}
     # the turn of a task whose end nobody can prove ended like any other (ADR-4681)
-    assert {blocked.pop(reason) for reason in UNPROVEN} == {"idle"}
-    assert set(blocked.values()) == {"failed", "stopped", None}
+    unproven = {("blocked", reason) for reason in UNPROVEN}
+    assert {found[key] for key in unproven} == {"idle"}
+    loud = {kind for key, kind in found.items() if key[0] == "blocked" and key not in still | unproven}
+    assert loud == {"failed", "stopped"}
+    assert found["blocked", "urgency_hold"] == "stopped"
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task, the work itself, an unknown state and a wait that ends by itself - for the
-    # wake of an agent (ADR-4685), the next try after a refusal of the model provider (ADR-4686) or GitHub's quota
-    # (ADR-4783) - wakes, also one that is added later
-    silent = {key for key, kind in found.items() if kind is None and key[0] != "working"}
-    waits = {("blocked", reason) for reason in ("wake_pending", "wake_unknown", "github_wait", "model_retry")}
-    assert silent == {("done", "unstarted"), ("blocked", "pulls_unheard"), *waits}
+    # every other reason but the start of a task wakes, also one that is added later
+    silent = {key for key, kind in found.items() if kind is None}
+    assert found["needs_decision", "model_refused"] == "question"
+    assert silent - quiet == {("done", "unstarted"), *still}
 
 
 # --- the schedule ---

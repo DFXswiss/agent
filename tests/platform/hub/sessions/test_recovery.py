@@ -150,7 +150,7 @@ def test_a_start_the_runner_could_not_make_is_made_again(
     assert attempt["not_before"] - desk.hub.clock() == timedelta(seconds=recovery.BACKOFF_SECONDS[0], microseconds=1)
     assert task_state(desk, task) == ("scheduling", "recovering")
     assert desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task) == [
-        ("working", "starting")
+        ("pending", "starting")
     ]
     assert desk.rows("SELECT state FROM hub.task_transition WHERE task_id = %s ORDER BY seq", task)[-1] == (
         "scheduling",

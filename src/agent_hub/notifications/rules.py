@@ -23,7 +23,8 @@ branch. Rules:
   waits for credit, a device or model quota (the record's `need`), which `task.attention` told the owner.
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
-  assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
+  assigned` (a task captured for another person, ADR-351) and `needs_decision/confirmation` (a send a person must
+  confirm, ADR-4759) to that person instead -, once per occasion
   (`ref` = `<category>:<reason>:<seq>`). What an agent on an open step waits for (the record's `need`, ADR-2911
   decision 5) is an occasion of its own with the need as its reason, told to the owner also while the notice of the
   step itself is unread, as the step is told while a notice of its waiting agent is; the two requests below follow it
@@ -136,6 +137,7 @@ from agent_hub.attention.derive import (
     ASSIGNED,
     BLOCKED,
     MODEL_REFUSED,
+    NAMED_PERSON,
     NEEDS_DECISION,
     OCCASIONS,
     QUESTION_TYPES,
@@ -473,17 +475,17 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     if occasion.category == BLOCKED and occasion.task_state == "failed":
         return []
     found = connection.execute(
-        "SELECT a.org_id, a.wg_id, CASE WHEN %(reason)s = %(assigned)s THEN a.ref_id ELSE a.owner_id END,"
+        "SELECT a.org_id, a.wg_id, CASE WHEN %(named)s THEN a.ref_id ELSE a.owner_id END,"
         " a.reason <> %(reason)s FROM hub.task_attention a WHERE a.task_id = %(task)s AND a.category = %(category)s"
         " AND (a.reason = %(reason)s OR a.need = %(reason)s) AND a.seq = %(seq)s",
-        {"assigned": ASSIGNED[1], "reason": occasion.reason, "task": occasion.task_id}
+        {"named": occasion.reason in NAMED_PERSON, "reason": occasion.reason, "task": occasion.task_id}
         | {"category": occasion.category, "seq": occasion.seq},
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
     if occasion.reason == ACCESS_MISSING[1]:
         return access_rule(connection, occasion.task_id, now)
-    # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
+    # the person who must act: the owner, or the person the record names (`NAMED_PERSON`); `needed`:
     # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
     # unread one holds back only its own kind
     org_id, wg_id, owner_id, needed = found

@@ -1361,18 +1361,15 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
          "The task waits for a decision of a person (github_connection); the browser shows which."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "operation_refused"},
          "The task is stuck (operation_refused): somebody must push it; the browser shows what."),
-        # a wait in which nothing works is no work, and one beside a running turn is (ADR-4783)
-        ({"state": "working"},
-         {"task_id": task, "category": "blocked", "reason": "github_wait", "hub_next": "continues"},
-         "An action of the session waits for GitHub's quota; it goes on by itself when the quota is back."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
          "The model provider refused the session's last request; the session waits, and the platform continues its turn"
          " by itself."),
-        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "continues"},
+        # a resting task may go on by itself, and what nobody knows is said as such (ADR-4783)
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "continues"},
          diagnose.REASONS["task_continues"]),
-        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "working", "hub_next": "unknown"},
+        ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "unknown"},
          diagnose.REASONS["task_unknown"]),
-        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "github_wait", "hub_next": "works"},
+        ({"state": "working"}, {"task_id": task, "category": "working", "reason": "operation", "hub_next": "works"},
          "The session works."),
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "wake_pending"},
          "A step the session waited for has ended; the platform is waking the session, which goes on by itself."),
@@ -1409,7 +1406,7 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
     hub.tasks[task]["sessions"] = [{"session": stuck, "transitions": []}]
     mac = Mac(tmp_path)
     window.window_log(signed_in(tool), mac.make(), task, rounds=1)
-    assert "== The session's start is stuck: The task's session has waited on its device" in mac.text()
+    assert "== The session's start is stuck: A session of the task has been starting on its device" in mac.text()
     # so is a resume that does not end
     row.update(state="working")
     since = [{"state": "resuming", "at": "2026-01-01T00:00:00.000Z"}]

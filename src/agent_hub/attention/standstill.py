@@ -12,13 +12,12 @@ The job `attention.standstill` (`agent_hub.attention.jobs`) runs every minute, o
    the task stands (`derive.UNNAMED_REASONS`); the target is that no such row is written. The rows with `named` true
    show that the count runs and how many standstills there are in all. `stood_s` is the age of the whole standstill.
 
-A task stands still while nothing of it works, whatever its record says (`stands_since`): one that waits for a place,
-for GitHub's quota or for a continuation is counted too, and named; one that asks a person while a turn or a subagent of
-it works is not, nor one whose test the runner carries out without a word to the hub (`derive.Inputs.run_untold`: nobody
-knows whether it runs). A record that says that something works while nothing does (a helper that only waits, a test
-that waits for its machine) is counted without a reason. `cause_since` begins again when the reason starts or stops to
-say why the task stands, never when one named reason follows another: a standstill is counted once as named and once as
-unnamed at most per such change, and an unnamed one only when it lasted `STANDSTILL_AFTER` itself.
+A task stands still while nothing of it works (ADR-4759), whatever its record says (`stands_since`): one that waits for
+a place, for GitHub's quota or for a continuation is counted too, and named; one that asks a person while a turn or a
+subagent of it works is not, nor one whose runner does not say whether a test runs (`derive.Inputs.untold`).
+`cause_since` begins again when the reason starts or stops to say why the task stands, never when one named reason
+follows another: a standstill is counted once as named and once as unnamed at most per such change, and an unnamed one
+only when it lasted `STANDSTILL_AFTER` itself.
 
 Open work (`_OPEN`, the first that holds), each `STANDSTILL_AFTER` old itself: a pull request the task opened that is
 neither merged nor closed nor read as such (`pull`; not of a record of `derive.RESTS`, such as `idle`, which the hub
@@ -76,9 +75,10 @@ def _contradictions() -> Iterator[str]:
     """The conditions of a record whose next step its category and reason never have (`derive.NEXT_STEPS`)."""
     for category, reasons in NEXT_STEPS.items():
         own = [reason for reason in reasons if reason]
+        others = f" AND reason NOT IN ({_words(own)})" if own else ""
         for reason, steps in reasons.items():
-            which = f"reason = '{reason}'" if reason else f"reason NOT IN ({_words(own)})"
-            yield f"(category = '{category}' AND {which} AND hub_next NOT IN ({_words(steps)}))"
+            which = f" AND reason = '{reason}'" if reason else others
+            yield f"(category = '{category}'{which} AND hub_next NOT IN ({_words(steps)}))"
 
 
 _UNDERIVED = (

@@ -27,6 +27,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.attention import jobs, standstill, store
 from agent_hub.attention import signals as attention_signals
+from agent_hub.attention.derive import BEFORE_4759
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -147,12 +148,18 @@ def statements(connection: psycopg.Connection[Any], now: datetime) -> dict[str, 
         ).fetchall()
     ]
     timed = {"timed": attention_signals.TIMED_REASONS, "now": now}
+    older = sorted(BEFORE_4759)
+    recheck = {
+        "categories": [category for category, _reason in older],
+        "reasons": [reason for _category, reason in older],
+        "told": list(jobs.TOLD),
+    }
     [(device, org)] = connection.execute("SELECT id, owner_org FROM hub.device").fetchall()
     return {
         "standstill search": (standstill._FOUND, counting),
         "standstill confirmation": (standstill._CONFIRMED, {**counting, "task": found[0]}),
         "records without a next step": (standstill._UNDERIVED, None),
-        "recheck search": (jobs._RECHECK, {"told": list(jobs.TOLD)}),
+        "recheck search": (jobs._RECHECK, recheck),
         "waits whose time passed": (attention_signals.TIMES_PASSED, timed),
         "next time of a wait": (attention_signals.NEXT_TIME, timed),
         "waiting tasks of an organization": (attention_signals.WAITING_OF_ORG, {"id": org}),

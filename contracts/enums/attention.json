@@ -13,7 +13,8 @@
         "quota_choice",
         "assigned",
         "merge",
-        "model_refused"
+        "model_refused",
+        "confirmation"
       ]
     },
     {
@@ -53,14 +54,36 @@
       "category": "working",
       "order": "since_desc",
       "reasons": [
-        "queued",
-        "starting",
         "working",
         "operation",
-        "subagents",
+        "subagents"
+      ]
+    },
+    {
+      "category": "pending",
+      "order": "since_desc",
+      "reasons": [
+        "queued",
+        "starting",
+        "operation",
+        "test_vm",
+        "work_vm",
         "github_wait",
-        "test_wait",
-        "subagent_wait"
+        "checks",
+        "mail",
+        "host",
+        "subagent",
+        "quota_wait",
+        "urgency_hold",
+        "device"
+      ]
+    },
+    {
+      "category": "unknown",
+      "order": "since_desc",
+      "reasons": [
+        "device_silent",
+        "test_unreported"
       ]
     },
     {

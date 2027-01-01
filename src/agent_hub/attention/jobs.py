@@ -9,43 +9,43 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 
 `attention.recheck` re-derives, every `INTERVAL_SECONDS`, the records of the tasks that wait for a device (task state
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
-(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks whose
-record is `github_wait` or `model_retry` with a `wait_until` that has passed (HOT-52, FIX-02 amendment 2026-12-11: a
-runner restarted during the wait never reports its end, and nothing else is written when the time passes;
-`store.read_inputs_all` takes such a time as none, that of a continuation after `RETRY_STARTS_S`). For the same reason
-it looks at every other open record whose next step a device decides (ADR-4783): one that goes on by itself or whose
-device is silent, one of a running operation (a test begins on its computer without a write to the task), and one of a
-working task with a session on a device that went offline or was retired. A task that waits for model quota or is held
-by the urgency rule is not among them: every change of those waits writes to its record. What works beside such a wait,
-beside a question or beside a refused operation changes without a write too, and with it `stands_since`: so it also
-looks at every record that names no work while something works, and at every record of a standstill whose task has a
-running operation or a session with a turn. A changed record is announced like any refresh (frame, notification after
-the commit); an unchanged one writes nothing. Each task has its own short transaction (the refresh holds the global
-audit lock), and the backfill batches are small for the same reason. It also re-derives, once, the `done/idle` records
-of tasks that never had a session: a release before HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted`
-(the select finds none once they are re-derived). Then it follows the pull requests of the idle tasks: a review, a
-check, a conflict or the hub's decision changes what they lack (`agent_hub.attention.pulls`) without a write to the
-task. It reads that for every idle task with an open link whose record rule 6 made, `PULLED` tasks per statement and
-every link of each of them, page by page, and re-derives only the tasks whose record names something else, so a pass
-without a change takes no lock and writes nothing. A refresh reads a bounded number of links, so the job hands it what
-it found. These records follow the events (`follow`, called by the job `openpulls.step`, ADR-1517 section 12): a change,
-the close or the merge of a pull request. What `recheck` still corrects of them is what no event brought, so it logs
-their tasks as a defect of the event path, except in its first pass of a process. Without an event are the pull requests
-outside the core repositories. Last it books the tasks whose agent reported them done while something was still open,
-once nothing is (`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a
-person completed.
+(`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks with a
+record only a hub before ADR-4759 stored (`derive.BEFORE_4759`, or active subagents of a task that does not work;
+none is left after the first passes) - and of the tasks whose
+record is `blocked/model_retry` with a `wait_until` that has passed (ADR-4686: the time of a continued turn is read
+when the record is derived, and nothing is written to the task when it passes). Every other wait whose time has passed
+is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and the record
+with it. It also looks at every other open record whose next step a device decides (ADR-4783): one that goes on by
+itself or whose device is silent. A task that waits for model quota or is held by the urgency rule is not among them:
+every change of those waits writes to its record (`TOLD`).
+A changed record is
+announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
+has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
+same reason. It also re-derives, once, the `done/idle` records of tasks that never had a session: a release before
+HOT-53 stage 2 derived `done/idle` for them, now `done/unstarted` (the select finds none once they are re-derived).
+Then it follows the pull requests of the idle tasks: a review, a check, a conflict or the hub's decision changes what
+they lack (`agent_hub.attention.pulls`) without a write to the task. It reads that for every idle task with an open link
+whose record rule 6 made, `PULLED` tasks per statement and every link of each of them, page by page, and re-derives only
+the tasks whose record names something else, so a pass without a change takes no lock and writes nothing. A refresh
+reads a bounded number of links, so the job hands it what it found.
+These records follow the events (`follow`, called by the job `openpulls.step`, ADR-1517 section 12): a change, the
+close or the merge of a pull request. What `recheck` still corrects of them is what no event brought, so it logs their
+tasks as a defect of the event path, except in its first pass of a process. Without an event are the pull requests
+outside the core repositories.
+Last it books the tasks whose agent reported them done while something was still open, once nothing is
+(`agent_hub.tasks.completion.recheck_reports`, HOT-53): a late pull-request link, a captured task a person completed.
 
 Both parts look first without a lock (`store.moved`, `completion.report_holds`) and take the global audit lock only for
 a task they would change, each wait for it bounded and a refused one repeated soon (`agent_hub.jobs.turns`, ADR-4716
 section 7). A task whose look or refresh fails is logged and holds back no other.
 
-The job is the safety net of the events: a device that comes, goes or is assigned, a placed test that queues, begins or
-ends, and the end of a wait's time refresh the records at once (`agent_hub.attention.signals`, KONZEPT E-105). Each
-record it still had to correct is a lost event, which it logs (`corrected`); the records of the pull requests are not
-among them and have the log line of their own event path.
+The job is the safety net of the events: a device that comes, goes or is assigned, a placed test that is placed, begins
+or ends (`agent_hub.sessions.signals`), and the time of a continued turn refresh the records at once
+(`agent_hub.attention.signals`, KONZEPT E-105). Each record it still had to correct is a lost event, which it logs
+(`corrected`); the records of the pull requests are not among them and have the log line of their own event path.
 
-`attention.waits` derives the records whose `wait_until` has passed. It is woken when a record begins to wait and begins
-again when the next time passes, so its interval only finds what a restart of the hub lost
+`attention.waits` derives the records `blocked/model_retry` whose `wait_until` has passed. It is woken when a record
+begins to wait and begins again when the next time passes, so its interval only finds what a restart of the hub lost
 (`agent_hub.attention.signals.follow_times`).
 
 `attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
@@ -61,6 +61,9 @@ from uuid import UUID
 
 from agent_hub.attention import pulls, signals, standstill, store
 from agent_hub.attention.derive import (
+    BEFORE_4759,
+    HUB_CONTINUES,
+    HUB_UNKNOWN,
     IDLE,
     MERGE,
     NO_AGENT_STEP,
@@ -128,22 +131,13 @@ _RECHECK = (
     " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.category = 'done'"
     " AND a.reason = 'idle' AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id)"
     " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.reason <> ALL(%(told)s)"
-    " AND (a.hub_next IN ('continues', 'unknown') OR (a.category = 'working' AND a.reason = 'operation')"
-    " OR (a.hub_next = 'works' AND EXISTS (SELECT 1 FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
-    " WHERE s.task_id = a.task_id AND s.state NOT IN ('stopped', 'failed')"
-    " AND (d.offline_since IS NOT NULL OR d.retired_at IS NOT NULL))))"
-    # something works beside what the record names (a question, a refused operation, a wait): it may have gone silent
-    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NULL"
-    " AND a.hub_next <> 'works'"
-    # and beside a record that says that nothing works a test may have begun, or a device with a turn come back
-    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
-    f" AND a.task_id IN (SELECT o.task_id FROM hub.operation o WHERE o.state IN ({store.RUNNING_LIST}))"
-    " UNION SELECT a.task_id, false FROM hub.task_attention a WHERE a.reason <> 'closed' AND a.stands_since IS NOT NULL"
-    " AND EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = a.task_id AND s.state = 'working'"
-    " AND s.state NOT IN ('stopped', 'failed'))"
-    # stored by a release before ADR-4686 moved the reason to `needs_decision`
+    f" AND a.hub_next IN ('{HUB_CONTINUES}', '{HUB_UNKNOWN}')"
     " UNION SELECT a.task_id, false FROM hub.task_attention a"
-    " WHERE a.category = 'blocked' AND a.reason = 'model_refused'"
+    " JOIN unnest(%(categories)s::text[], %(reasons)s::text[]) AS k(category, reason)"
+    " ON k.category = a.category AND k.reason = a.reason WHERE a.reason <> 'closed'"
+    " UNION (SELECT a.task_id, false FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
+    " WHERE a.reason <> 'closed' AND a.subagents_active > 0 AND t.state NOT IN ('working', 'closed')"
+    " ORDER BY 1 LIMIT 100)"
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
     " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
@@ -151,10 +145,13 @@ _RECHECK = (
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
-"""The tasks, each with whether an event should have brought the change before (module docstring): the records time
-alone moves, and those stored as `blocked/model_refused` before that stop became a wait for a person (ADR-4686).
+"""The tasks, each with whether an event should have brought the change before (module docstring): the records whose
+next step a device decides and those only a hub before ADR-4759 stored; `recheck` adds the times that passed
+(`signals.TIMES_PASSED`).
 
-Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
+Among them the records with active subagents of a task of which nothing works: a hub before ADR-4759 counted every
+subagent that had not ended; at most 100 a pass, none once they are derived again. Then the records that say the wakes
+of a pull request are used up after that pull request ended or somebody
 moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
 record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
 silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
@@ -205,14 +202,20 @@ def _differs(reason: str, lack: str | None) -> bool:
 
 
 def recheck(context: Any) -> int:
-    """Re-derive the records of the tasks waiting for a device, of the GitHub waits and model continuations whose time
-    has passed, of the tasks whose next step a device decides and of the tasks whose pull requests moved (module
-    docstring); how many were looked at."""
+    """Re-derive the records of the tasks waiting for a device, of the continuations whose time has passed, of the tasks
+    whose next step a device decides, those of a hub before ADR-4759 and those of the tasks whose pull requests moved
+    (module docstring); how many were looked at."""
     with context.pool.connection() as connection:
         with connection.transaction():
-            params = {"timed": signals.TIMED_REASONS, "now": context.clock()}
-            timed = [task_id for (task_id,) in connection.execute(signals.TIMES_PASSED, params).fetchall()]
-            rows = connection.execute(_RECHECK, {"told": list(TOLD)}).fetchall()
+            passed = {"timed": signals.TIMED_REASONS, "now": context.clock()}
+            timed = [task_id for (task_id,) in connection.execute(signals.TIMES_PASSED, passed).fetchall()]
+            old = sorted(BEFORE_4759)
+            params = {
+                "categories": [entry[0] for entry in old],
+                "reasons": [entry[1] for entry in old],
+                "told": list(TOLD),
+            }
+            rows = connection.execute(_RECHECK, params).fetchall()
         lacking = _moved(connection, context.clock())
         late = {task_id for task_id, by_event in rows if by_event} | set(lacking)
         others = dict.fromkeys([*timed, *(task_id for task_id, _by_event in rows)])

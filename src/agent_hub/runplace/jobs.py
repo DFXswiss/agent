@@ -37,13 +37,10 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from typing import Any
-from uuid import UUID
 
-from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.features import PLACED_TEST_RUNS
 from agent_hub.jobs import Job
-from agent_hub.runplace.store import MOVED
 
 LOG = logging.getLogger("agent_hub.runplace")
 INTERVAL_SECONDS = 60.0
@@ -67,9 +64,9 @@ TICKETS = (
 its start) and the open tickets of kind `run` (`work_start_waiting` and `work_start_granted`), each arm bounded."""
 END_ATTEMPTS = (
     "UPDATE hub.run_placement SET state = 'cancelled', reason = %(reason)s, ended_at = %(now)s"
-    " WHERE work_start = ANY(%(tickets)s::bigint[]) AND state IN ('placed','accepted','running') RETURNING session_id"
+    " WHERE work_start = ANY(%(tickets)s::bigint[]) AND state IN ('placed','accepted','running')"
 )
-"""End the live attempts of the locked tickets (at most one each, `run_placement_live`), with their sessions."""
+"""End the live attempts of the locked tickets (at most one each, `run_placement_live`)."""
 CLOSE_TICKETS = (
     "UPDATE hub.work_start SET closed_at = %(now)s, target = NULL"
     " WHERE seq = ANY(%(tickets)s::bigint[]) AND closed_at IS NULL"
@@ -77,13 +74,13 @@ CLOSE_TICKETS = (
 """Close the locked tickets that are still open, as the source's `close` closes one (`starts._close`)."""
 
 
-def step(connection: Any, now: datetime) -> tuple[int, list[UUID], int]:
-    """One step (module docstring): the tickets taken, the sessions of the attempts ended and the tickets closed."""
+def step(connection: Any, now: datetime) -> tuple[int, int, int]:
+    """One step (module docstring): the tickets taken, the attempts ended and the tickets closed."""
     tickets = [row[0] for row in connection.execute(TICKETS, {"step": STEP}).fetchall()]
     if not tickets:
-        return 0, [], 0
+        return 0, 0, 0
     values = {"tickets": tickets, "now": now, "reason": REASON}
-    ended = [row[0] for row in connection.execute(END_ATTEMPTS, values).fetchall()]
+    ended = connection.execute(END_ATTEMPTS, values).rowcount
     closed = connection.execute(CLOSE_TICKETS, values).rowcount
     return len(tickets), ended, closed
 
@@ -96,10 +93,8 @@ def switched_off(context: Any) -> int:
     ended = closed = 0
     for _ in range(PASS_STEPS):
         with transaction(context.pool) as connection:
-            taken, sessions, tickets = step(connection, context.clock())
-        for session in sessions:
-            signals.emit(MOVED, session_id=session)
-        ended, closed = ended + len(sessions), closed + tickets
+            taken, attempts, tickets = step(connection, context.clock())
+        ended, closed = ended + attempts, closed + tickets
         if taken < STEP:
             break
     if ended or closed:

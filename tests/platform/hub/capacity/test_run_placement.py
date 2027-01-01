@@ -134,6 +134,22 @@ def test_the_less_loaded_device_takes_the_run_although_the_session_device_has_ro
     assert scene.desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(scene.short.id,)]
 
 
+def test_a_placement_signals_the_task_of_the_test_once(scene: Moves) -> None:
+    """ADR-4759: from the placement on the test waits for a test VM, so its task is derived again then, and not with
+    every further poll of the attempt."""
+    task, session = scene.task(state="working")
+    seen: list[str] = []
+    found = {name: list(items) for name, items in signals.configure().items()}
+    found.setdefault(store.SIGNAL, []).append(lambda _name, ids: seen.append(str(ids["task_id"])))
+    signals.configure(found)
+    try:
+        op = operation(scene, session)
+        assert [poll(scene, session, op).json()["state"] for _ in range(3)] == ["placed"] * 3
+    finally:
+        signals.configure()
+    assert seen == [task]
+
+
 def test_reversed_the_session_device_takes_its_own_run_by_the_same_path(scene: Moves) -> None:
     """The same scene reversed: `B` carries the work, so `A` takes the run - as a placed run with an attempt, never as
     a local grant (rule E-92: one device or two makes no difference)."""
@@ -527,47 +543,6 @@ def test_each_report_of_the_target_answers_from_the_attempts_state(scene: Moves)
     cancel = {"placement_id": pid, "reason": "operation_ended"}
     assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "ended"}
     assert attempts(scene, session) == [(answer["device_id"], "ended", None)]
-
-
-def test_the_begin_and_every_end_of_a_run_are_announced_with_its_session(
-    scene: Moves, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """`run.moved` (ADR-4783), after the commit: the record of the task follows its test from the first poll, which
-    opens the ticket, over the start to the end. A report that only renews and a poll of a living attempt announce
-    nothing."""
-    told: list[tuple[str, str]] = []
-    emit = signals.emit
-
-    def heard(name: str, **ids: Any) -> int:
-        if name == store.MOVED:
-            session = str(ids["session_id"])
-            assert scene.desk.rows("SELECT 1 FROM hub.work_start WHERE session_id = %s", session) == [(1,)]
-            found = attempts(scene, session)
-            told.append((session, found[-1][1] if found else "queued"))
-        return emit(name, **ids)
-
-    monkeypatch.setattr(signals, "emit", heard)
-    _, session = scene.task(state="working")
-    op = operation(scene, session)
-    answer = poll(scene, session, op).json()
-    target = scene.fleet.client(_target_of(scene, answer))
-    pid = answer["placement_id"]
-    target.post(REPORT, json={"placement_id": pid, "event": "accepted"})
-    target.post(REPORT, json={"placement_id": pid, "event": "alive"})
-    poll(scene, session, op)
-    assert told == [(session, "queued")]
-    told.clear()
-    target.post(REPORT, json={"placement_id": pid, "event": "started", "token": "c" * 32})
-    assert told == [(session, "running")]
-    target.post(REPORT, json={"placement_id": pid, "event": "ended", "outcome": "passed"})
-    assert told[1:] == [(session, "ended")]
-    poll(scene, session, op)  # the source learns it: the record is looked at once more
-    assert told[2:] == [(session, "ended")]
-    _, other = scene.task(state="working")
-    second = poll(scene, other, operation(scene, other)).json()
-    cancel = {"placement_id": second["placement_id"], "reason": "operation_ended"}
-    assert scene.fleet.client(scene.short).post(CANCEL, json=cancel).json() == {"state": "cancelled"}
-    assert told[3:] == [(other, "queued"), (other, "cancelled")]
 
 
 def test_an_attempt_of_an_operation_started_under_another_attempt_never_starts(scene: Moves) -> None:

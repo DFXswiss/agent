@@ -16,8 +16,7 @@ Both routes exist only while the switch `placed_test_runs` is on (`agent_hub.fea
 are no route (`404`), as before ADR-1776.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the attempt's row under its primary key and the
-ticket's row, a handful of statements. Once a run began or ended, the record of its task follows after the commit and
-outside the request (`run.moved`, `agent_hub.attention.signals`, ADR-4783).
+ticket's row, a handful of statements.
 
 **Audit.** `report` and `cancel` are traced by the attempt's row and its history (`hub.row_history`, the trigger of
 migration `20261219103000_run_placement`); a stream writes `run_stream.connect {phase}` and `run_stream.close
@@ -113,12 +112,12 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
         return answer, attempt, tell
 
     answer, attempt, tell = await _write(context, work)
+    if body.event == "started" or attempt.state in store.ENDED:
+        signals.emit(store.SIGNAL, task_id=attempt.task_id)
     if answer["state"] in ("refused", "ended"):
         hint(attempt.source, "reconcile")
     for executor in tell:
         hint(executor, "reconcile")
-    if body.event == "started" or attempt.state in store.ENDED:
-        signals.emit(store.MOVED, session_id=attempt.session_id)
     return answer
 
 
@@ -128,12 +127,12 @@ async def post_cancel(context: Context, principal: ActiveDevice, body: CancelReq
     longer name the attempt."""
     device, now, attempt = device_id(principal), context.clock(), UUID(body.placement_id)
 
-    def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
+    def work(connection: Any) -> tuple[dict[str, Any], UUID, list[UUID]]:
         answer = store.cancel(connection, device, attempt_id=attempt, reason=body.reason, now=now)
-        return answer, relay.executor_of(connection, attempt)
+        return answer, store.of_id(connection, attempt).task_id, relay.executor_of(connection, attempt)
 
-    answer, tell = await _write(context, work)
+    answer, task, tell = await _write(context, work)
+    signals.emit(store.SIGNAL, task_id=task)
     for told in (UUID(answer.pop("target")), *tell):  # the grant's executor ends the grant of a cancelled run at once
         hint(told, "reconcile")
-    signals.emit(store.MOVED, session_id=UUID(answer.pop("session")))
     return answer

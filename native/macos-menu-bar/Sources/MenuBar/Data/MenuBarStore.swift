@@ -189,8 +189,7 @@ final class MenuBarStore: ObservableObject {
     /// The overview or the window opened. The check of the pairing is under way when this returns, so the page that
     /// opens now waits for it.
     func opened() {
-        guard let job = beginRefresh() else { return }
-        Task { await finish(job) }
+        _ = beginRefresh()
     }
 
     /// The Mac woke up. As in `opened` the refresh is under way when this returns, so a stop right after it ends it.
@@ -211,8 +210,7 @@ final class MenuBarStore: ObservableObject {
     }
 
     func refreshAll() async {
-        guard let job = beginRefresh() else { return }
-        await finish(job)
+        await beginRefresh()?.value
     }
 
     /// Starts a refresh, unless one runs. `stop` ends it with its check, also before either of them began.
@@ -232,20 +230,23 @@ final class MenuBarStore: ObservableObject {
             return await checkPairing(of: number)
         }
         let job = Task {
-            defer { if number == begun { refresh = nil } }
             await previous?.value
             await read(beside: check, of: known)
+            endRefresh(number)
         }
         self.check = check
         refresh = job
         return job
     }
 
-    private func finish(_ job: Task<Void, Never>) async {
-        await job.value
-        guard running, !job.isCancelled, refresh == nil else { return }
+    /// The last step of a refresh, so it counts what it left before the next one, which waits for it, reads anything.
+    /// A stopped one does not count, and only the latest sets the timer.
+    private func endRefresh(_ number: Int) {
+        let latest = number == begun
+        if latest { refresh = nil }
+        guard running, !Task.isCancelled else { return }
         failures = offline ? failures + 1 : 0
-        schedule()
+        if latest { schedule() }
     }
 
     /// Reads the summary and the counts beside the check of the pairing (`answer`), and the open pages after it.

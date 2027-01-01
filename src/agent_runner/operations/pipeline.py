@@ -64,7 +64,7 @@
    reset), its `pending` answer carries `waiting {reason, until, message}` (`waiting_of`); a guest that knows it
    (`guest_features.WAITING`) gets that answer at once (`_tell_waiting`) and the final one with `operation.finished`;
    the earliest end of a session's quota waits goes to the hub (`session_wait` with `cause: github_quota`,
-   `_report_wait`), whose overview shows `github_wait` with that time.
+   `_report_wait`), whose overview shows `pending/github_wait` with that time.
    An operation whose VM waits for room (`vm_wait`, contracts/changes/VM-ROOM-WAITING.md) is told the same way: the
    reason `vm_room`, the hub's sentence with the figures, and when the wait ends.
    A `subagent.request` whose child does not run yet (`start_wait`, contracts/changes/SUBAGENT-START-WAITING.md) names
@@ -184,6 +184,7 @@ from agent_runner.operations import (
     review_pull,
     rules,
     rules_release,
+    test_vm,
 )
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
@@ -1046,6 +1047,19 @@ class Pipeline:
         except (psycopg.Error, GuestError) as exc:
             self.line(f"wait_report_failed operation_id={operation_id} error={type(exc).__name__}")
 
+    async def test_vm(self, operation_id: str, word: str) -> None:
+        """Report whether the VM of an executing `test.run` runs its command now (`operations.test_vm`, ADR-4759): it
+        only informs, so a failure of the store is logged and never ends the run."""
+        said = test_vm.field(test_vm.TYPE, word, self.env.desired)
+        if not said:
+            return
+        transition = {"operation_id": operation_id, "state": "executing", **said, "at": self.env.at()}
+        try:
+            async with self.env.transaction() as conn:
+                await self.env.outbox.enqueue(conn, "operation_transition", transition)
+        except psycopg.Error as exc:
+            self.line(f"test_vm_report_failed operation_id={operation_id} error={type(exc).__name__}")
+
     async def _inform_wait(self, op: Operation, *, tell: bool) -> None:
         """`_report_wait` (and `_tell_waiting` when `tell`) while the executor waits for GitHub's quota: they only
         inform, so a failure of the store or the guest in them is logged and never ends the operation (review 2 of
@@ -1410,7 +1424,8 @@ class Pipeline:
         session = await self._session(op)
         if executor is None or session is None:
             return await self._finish(op, failure=OperationFailed("unknown_type" if session else "not_found"))
-        transition = {"operation_id": op.id, "state": "executing", "at": self.env.at()}
+        waits = test_vm.field(op.type, test_vm.WAITING, self.env.desired)
+        transition = {"operation_id": op.id, "state": "executing", **waits, "at": self.env.at()}
         async with self.env.transaction() as conn:
             # a drain and this step serialize on its lock (`drain.py`): held, the operation stays `accepted`
             held = await drain.hold(conn, op.type, self.now())

@@ -6773,6 +6773,18 @@ class WorkVms:
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
 
+    async def ending_with(self, session: LocalSession) -> list[WorkVm]:
+        """The VMs the end of `session` deletes (`session_ended`, read only): its session VM, and the task VM when no
+        other session of the task is active. Asked before a resting child is ended for a move of its workgroup VM
+        (`subagents.turns.Turns.release`): a job running in one of them would end with the child."""
+        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+        found = [] if own is None else [own]
+        if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
+            task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+            if task_vm is not None:
+                found.append(task_vm)
+        return found
+
     async def _cancel_starts(
         self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True
     ) -> list[Starting]:
