@@ -571,7 +571,7 @@ def test_a_resting_session_of_a_retired_device_is_stored_as_ended(situation: Sit
     context = situation.hub.app.state.hub
     with situation.hub.pool.connection() as connection:  # a device in service: its resting sessions rest
         assert connection.execute(session_signals.RETIRED_RESTING, {"device": device}).fetchall() == []
-    retired ="UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+    retired = "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
     situation.desk.execute(f"{retired} WHERE id = %s", situation.hub.clock(), owner, device)
     assert task in _compared(situation)
     with situation.hub.pool.connection() as holder, holder.transaction():
