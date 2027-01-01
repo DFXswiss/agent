@@ -19,6 +19,7 @@ from agent_platform import devicereq, hubend, operate, tasks, vault, vnc
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, refused
 from agent_platform.operate import Local, Options, checked_step, parse_steps, web_address
+from agent_platform.sessions import session_row
 from agent_platform.wsclient import HandshakeFailed
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_decode, b64u_encode
@@ -590,7 +591,7 @@ def test_the_browser_of_a_session_opens_and_closes_without_its_task(
     relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
     with monkeypatch.context() as patch:
         states = iter(["vm_ready", "vm_ready", "stopped"])  # it ends while the device is asked
-        read = operate.session_row
+        read = session_row
 
         def row(account: Any, session_id: str) -> Any:
             found = read(account, session_id)

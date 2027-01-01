@@ -788,7 +788,7 @@ class _Actions:
             work,
             text,
             example=f"agent-platform browser {name} --session <session_id>{example}",
-            words=f"browser bedienen steuern operate sandbox {words}",
+            words=f"{words} browser bedienen steuern operate sandbox",
             then=then,
         )
         sub.add_argument("--session", required=True, help="the session whose browser is open (browser open names it)")

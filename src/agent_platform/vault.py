@@ -802,9 +802,7 @@ def _register_add(tree: Tree, group: Any) -> None:
         add,
         "add an item; its fields as one JSON object on stdin, or a login whose password is made here and never shown",
         writes=True,
-        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>; "
-        "agent-platform vault add --kind login --name shop --generate --username me@example.com --url "
-        "https://example.com",
+        example="printf '%s' \"$FIELDS_JSON\" | agent-platform vault add --kind api_key --name tracker --wg <wg_id>",
         words="tresor geheimnis hinzufügen speichern zugang passwort erzeugen generieren vault add secret item store "
         "password generate random",
         then="agent-platform browser type --session <session_id> --target <ref> --item <item_id>",

@@ -1704,7 +1704,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("browser_failed", "step_invalid"): (
         "The device does not take this step: a value is missing, of the wrong form, or two of them exclude each other. "
-        "See `agent-platform browser <command> --help`; nothing of the step ran."
+        "See the command's `--help`, for several steps `agent-platform browser run --help`; nothing of the step ran."
     ),
     ("browser_failed", "refused"): "The device refused the step; `message` says why. Nothing of the step ran.",
     ("browser_failed", "answer_invalid"): (

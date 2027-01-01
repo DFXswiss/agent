@@ -1931,6 +1931,7 @@ agent-platform browser snapshot --session <session_id>                         #
 agent-platform browser click --session <session_id> --at 640 400               # a point, when no element fits
 agent-platform browser hover --session <session_id> --target e12
 agent-platform browser type --session <session_id> --target "#user" --text ada [--submit]
+agent-platform browser type --session <session_id> --target e12 --item <item_id>
 agent-platform browser select --session <session_id> --target e12 --value CH
 agent-platform browser press --session <session_id> --key Enter
 agent-platform browser scroll --session <session_id> --dy 600                  # or --target: into view
