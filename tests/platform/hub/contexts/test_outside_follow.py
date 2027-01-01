@@ -565,6 +565,13 @@ def test_a_delivery_without_a_first_check_changes_nothing(ops: Ops, job: Followe
         ops.desk.execute("UPDATE hub.installation_reach SET repos = '{}'")
     if case == "listed":
         overview(ops)
+        ops.desk.execute(  # a row listed for the overview counts while the setting names it
+            "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+            ops.desk.org,
+            [REPO],
+            ops.desk.org,
+            ops.hub.clock(),
+        )
     event, item = "check_run", run_of(NEWER if case == "another head" else HEAD)
     if case == "a suite":
         suite = {"id": 7, "head_sha": HEAD, "status": "queued", "app": {"id": 1, "name": "other"}}
