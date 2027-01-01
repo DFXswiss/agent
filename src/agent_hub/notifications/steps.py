@@ -56,7 +56,9 @@ that path the job looks for a subagent whose turn ended at least `MISSED_AFTER` 
 which the parent was not told: it logs each as a defect of the event path (`MISSED_METRIC`) and writes the ping. It
 reads a subagent once after each of its transitions, not in every pass: the process remembers up to where it looked
 (`_LOOKED`), so a pass without a new transition reads nothing. The first pass of a process looks back `MISSED_WINDOW`,
-so a restart loses none. A stop by the model provider is no end of the turn, however long ago it was: the runner may
+so a restart loses none. A parent whose device reports its rest late still counts as working in that pass: when the
+report arrives, its subagents are read once more, and the clock of the device decides whether it rested before the end
+(`_CANDIDATES`, `_BEFORE`). A stop by the model provider is no end of the turn, however long ago it was: the runner may
 still continue it. When the runner gives it up, it ends the subagent's session, and that end is found like any other.
 
 Every attempt writes the audit row `session.wake {step, step_id, cause, attempt, attempts}` and giving up the row
@@ -126,6 +128,9 @@ RESULT = "result"
 UNDELIVERED, DEVICE_OFFLINE = "undelivered", "device_offline"
 MISSED_AFTER = timedelta(minutes=3)
 MISSED_WINDOW = timedelta(hours=1)
+LATE = timedelta(minutes=1)
+"""A transition that reached the hub more than this after its own time was reported late (`_BEFORE`): more than two
+clocks differ, and far less than a device that was away."""
 MISSED_METRIC = "agent_step_wake_missed_total"
 """The log metric of a subagent's turn end the event path did not tell the parent."""
 _LOOKED: weakref.WeakKeyDictionary[Any, datetime] = weakref.WeakKeyDictionary()
@@ -398,6 +403,24 @@ DUE_SQL = "SELECT id FROM hub.session_ping WHERE next_at <= %(now)s ORDER BY nex
 """The pings the job looks at now (`session_ping_due`)."""
 
 
+_CANDIDATES = (
+    "SELECT k.id FROM hub.session k WHERE k.parent_session_id IS NOT NULL AND k.active_at > %(looked)s"
+    " AND k.active_at <= %(to)s"
+    " UNION SELECT k.id FROM hub.session r CROSS JOIN LATERAL (SELECT i.at, i.received_at FROM hub.session_transition i"
+    " WHERE i.session_id = r.id AND i.state = 'idle' ORDER BY i.at DESC LIMIT 1) i"
+    " JOIN hub.session k ON k.parent_session_id = r.id AND k.active_at > i.at AND k.active_at <= %(to)s"
+    " WHERE r.depth = 0 AND r.state IN ('idle', 'suspended') AND r.active_at > %(looked)s AND r.active_at <= %(to)s"
+    " AND i.received_at - i.at > %(late)s"
+)
+"""The subagents `_missed_sql` reads in this pass: those with a transition since the last one (`session_child_active`),
+and those with one after the rest of their parent, when that rest was reported late and arrived since the last pass
+(`session_main_rested`). When the subagent's own transition was read, such a parent still counted as working."""
+_BEFORE = "x.reported_by IS DISTINCT FROM e.by AND x.received_at - x.at > %(late)s AND x.at < e.at"
+"""SQL over a transition `x` of the parent and the end `e` of its subagent's turn: `x` came before `e`, although the
+hub received it later. Judged by the clock of the parent's device, and only for a report later than `LATE`, so a
+difference between two clocks decides nothing; reports of one device arrive in their order."""
+
+
 def _missed_sql() -> str:
     """The subagents whose turn ended while their parent rested and of which the parent was not told (module docstring,
     "The safety net"): the end of the newest turn, as the runner tells it - an `idle` without a reason, neither a cut of
@@ -406,24 +429,28 @@ def _missed_sql() -> str:
     turn a person typed, a subagent the parent stopped itself, or one the hub starts again elsewhere (`retry_of`). A
     parent that cannot be woken now is found too, since the subagent is read only once: `_step` waits for it."""
     return (
-        "SELECT c.id, e.at, s.id, s.state, s.device_id, t.org_id, t.wg_id, t.id FROM hub.session c"
+        "SELECT c.id, e.at, s.id, s.state, s.device_id, t.org_id, t.wg_id, t.id"
+        f" FROM ({_CANDIDATES}) f JOIN hub.session c ON c.id = f.id"
         " JOIN hub.session s ON s.id = c.parent_session_id AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
         f" JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed' AND NOT {moded_sql('t.id')}"
         " LEFT JOIN LATERAL (SELECT w.seq, w.reason FROM hub.session_transition w WHERE w.session_id = c.id"
         " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) w ON true"
         " LEFT JOIN hub.session_transition n ON n.session_id = c.id AND n.seq = w.seq + 1"
         " CROSS JOIN LATERAL (SELECT CASE WHEN n.state = 'idle' AND n.reason IS NULL THEN n.received_at"
-        " ELSE c.ended_at END AS at) e"
-        " WHERE c.parent_session_id IS NOT NULL AND c.active_at > %(looked)s AND c.active_at <= %(to)s"
-        " AND e.at > %(from)s AND e.at <= %(to)s AND w.reason IS DISTINCT FROM %(typed)s"
+        " ELSE c.ended_at END AS at, CASE WHEN n.state = 'idle' AND n.reason IS NULL THEN n.reported_by"
+        " ELSE (SELECT z.reported_by FROM hub.session_transition z WHERE z.session_id = c.id ORDER BY z.seq DESC"
+        " LIMIT 1) END AS by) e"
+        # the end of a subagent that is found through its parent may be as old as that report is late
+        " WHERE (e.at > %(from)s OR s.active_at > %(looked)s) AND e.at <= %(to)s"
+        " AND w.reason IS DISTINCT FROM %(typed)s"
         " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.retry_of = c.id)"
         " AND NOT EXISTS (SELECT 1 FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
         " AND (x.created_at, x.id) > (s.created_at, s.id))"
         " AND NOT EXISTS (SELECT 1 FROM hub.session_transition x WHERE x.session_id = s.id AND x.state = 'working'"
-        " AND x.received_at >= e.at)"
+        f" AND x.received_at >= e.at AND NOT ({_BEFORE}))"
         # it rested when the turn ended: a turn that still ran then was told by its next tool call
         " AND NOT EXISTS (SELECT 1 FROM hub.session_transition x WHERE x.session_id = s.id AND x.state = 'idle'"
-        " AND x.received_at > e.at)"
+        f" AND x.received_at > e.at AND NOT ({_BEFORE}))"
         " AND NOT EXISTS (SELECT 1 FROM hub.session_ping p WHERE p.session_id = s.id AND p.kind = 'subagent.finished'"
         " AND p.ref = c.id::text AND p.created_at >= e.at)"
         " AND NOT (c.state = 'stopped' AND EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = s.id"
@@ -442,6 +469,7 @@ def _missed_params(context: Any, now: datetime) -> dict[str, Any]:
         "looked": max(start, _LOOKED.get(context.pool, start)),
         "from": start,
         "to": now - MISSED_AFTER,
+        "late": LATE,
         "typed": TYPED_TURN,
         "batch": BATCH,
     }

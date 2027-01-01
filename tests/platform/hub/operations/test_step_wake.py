@@ -752,6 +752,36 @@ def test_what_is_no_missed_end_of_a_subagent(ops: Ops, case: str) -> None:
     assert pings(ops, session) == []
 
 
+@pytest.mark.parametrize("case", ["rested before", "worked then", "worked since"])
+def test_a_rest_the_device_reports_late_decides_over_an_end_read_before(ops: Ops, case: str) -> None:
+    """The device of the parent is away when the subagent ends on another one, so the hub still holds the parent for
+    working and the pass leaves the subagent out. Hours later the report arrives, and the clock of the parent's device
+    says whether it rested before the end."""
+    _task, session = main_of(ops)
+    child = child_of(ops, session)
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.scene.other_device.id, child)
+    later(ops, 60)
+    before = ops.hub.clock()
+    later(ops, 60)
+    ops.desk.transition(child, "idle", device=ops.scene.other_device)
+    later(ops, 60)
+    after = ops.hub.clock()
+    later(ops, steps.MISSED_AFTER.total_seconds())
+    assert steps.wake_due(context(ops)) == 0
+    later(ops, 2 * steps.MISSED_WINDOW.total_seconds())
+    assert steps.wake_due(context(ops)) == 0  # the cursor is hours past the end of the subagent
+    ops.desk.transition(session, "idle", at=after if case == "worked then" else before)
+    if case == "worked since":
+        ops.desk.transition(session, "working", at=after)
+        ops.desk.transition(session, "idle", at=after + timedelta(seconds=30))
+    assert steps.wake_due(context(ops)) == 0  # its own runner may still tell it
+    later(ops, steps.MISSED_AFTER.total_seconds())
+    missed = case == "rested before"
+    assert steps.wake_due(context(ops)) == int(missed)
+    assert steps.wake_due(context(ops)) == 0
+    assert [row[:3] for row in pings(ops, session)] == ([("subagent.finished", child, 1)] if missed else [])
+
+
 def test_the_safety_net_reads_a_subagent_once(ops: Ops) -> None:
     """A pass looks only at the transitions since the last complete one; the first one of a process looks back an
     hour, so a restart of the hub loses none."""

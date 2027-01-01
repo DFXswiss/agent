@@ -89,7 +89,10 @@ What the three tasks show:
 
 - The end of a subagent's turn is told by the runner at once, as before.
 - The job looks for a turn that ended at least 3 minutes ago while the parent rested and of which the parent was not told, logs each as a defect of that path (`agent_step_wake_missed_total`) and writes the ping.
-- It reads a subagent once after each of its transitions and never again in a later pass; the first pass of a hub process looks back an hour, so a restart loses none.
+- It reads a subagent once after each of its transitions; the first pass of a hub process looks back an hour, so a restart loses none.
+- A parent whose device reports its rest late still counts as working in that pass.
+  When a rest arrives more than a minute after its own time, the job reads the subagents that had a transition after that rest once more, however long ago they ended.
+  Whether the parent rested before the end then follows from the clock of its device, not from the time of the report; a smaller delay cannot be told from two clocks that differ and is judged by the time of the report as before.
 - A stop by the model provider is never the end of a turn for the job, however long ago it was, since the runner may still continue it; the job therefore depends on none of the runner's waits between its attempts.
   When the runner gives the turn up it ends the subagent's session, and the job finds that end like any other.
 - It leaves out turns a person typed, subagents the parent stopped itself, and those the hub starts again elsewhere.
@@ -127,7 +130,9 @@ What the three tasks show:
 - A new main session takes over all open wakes of its task with one update, one insert and one append to the audit chain, however many there are.
   Both are measured at volume (`tests/platform/hub/operations/test_step_wake_timing.py`).
 - The job runs every 30 seconds with two statements: the due pings by the partial index `session_ping_due`, and the subagents with a transition since its last pass by `session_child_active`.
+  The second also reads the main sessions that came to rest since then by `session_main_rested`, and whether a ping of an end exists by `session_ping_subagent`.
   Both run without a lock; it takes the audit lock only when it found one, for at most ten pings and ten subagents.
+  The search with a fresh cursor and with one twelve hours old, and the lookups of the record below, are measured at volume (`tests/platform/hub/operations/test_step_wake_search_timing.py`; the works `step_wake.missed` and `step_wake.attention` of the list of the response times).
 - A wake that nobody takes ends with its stored reason after 22 minutes on an online device, after an hour on one that is offline, and within 90 minutes on one that comes back in between, each plus one look of at most two minutes and one pass.
   While the session holds its prompts on purpose the wait has no bound of its own: the task shows that reason instead.
 - A step that ended costs at most one model turn more: a repeated attempt carries the same ping, the ends that wait together go out with one prompt, and a working session gets no prompt.
@@ -139,5 +144,5 @@ What the three tasks show:
 
 ## Rollout
 
-- The two migrations add columns and indexes only; the hub before this change neither reads nor writes them.
+- The migrations add columns and indexes only; the hub before this change neither reads nor writes them.
 - Steps that ended before the deployment are not told afterwards, except the turns of subagents within the last hour.
