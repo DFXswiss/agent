@@ -89,7 +89,8 @@ SPEC_GUEST = {
         "grant boot_key",
     ),
     # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
-    # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335)
+    # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); attempt without turn:
+    # src/agent_guest/contract_changes/COORDINATOR-ATTEMPT.json (#4786)
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
@@ -834,7 +835,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.push": (
         "repo branch commit_sha github_identity",
-        "branch sha url fork commits before boundaries base",
+        "branch sha url fork fork_of commits before boundaries base",
         "repo branch commit_sha",
         86400,
     ),

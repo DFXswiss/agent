@@ -755,6 +755,28 @@ def test_a_tie_by_the_watch_row_of_a_link_counts_like_one_by_its_involvement(ops
     assert merged(ops) == {"opt_out" if watched else "asked": 1}
 
 
+@pytest.mark.parametrize("number", [NUMBER, OTHER])
+def test_a_lone_link_tied_only_by_its_watch_row_shows_the_off_of_its_pull_request(ops: Ops, number: int) -> None:
+    """Review 2 of #4999: no name, no mark and no involvement row of its own, only the watch row and its task say which
+    pull request the link is, so it showed `inherit` while the `off` of the named link held the merge."""
+    ready(ops)
+    stranger, _session = ops.session()
+    other, lone = (another_link(ops, stranger, number=None) for _ in range(2))
+    repo = tied(ops, other, stranger, REPO.lower(), number)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, checked_at, polled_at, repo_id, number)"
+        " VALUES (%s, %s, %s, 'clean', now(), now(), %s, %s)",
+        *lone,
+        repo,
+        number,
+    )
+    set_to(ops, created_link(ops), "off")
+    with ops.hub.pool.connection() as connection:
+        shows = automerge.links(connection, [lone])[lone].setting
+    assert shows == ("off" if number == NUMBER else "inherit")
+    assert merged(ops) == {"opt_out": 1}
+
+
 def test_an_off_marked_same_with_a_link_tied_to_another_pull_request_holds_nothing_here(ops: Ops) -> None:
     ready(ops)
     stranger, _session = ops.session()

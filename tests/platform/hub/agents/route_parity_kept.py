@@ -16,10 +16,12 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import pytest
+
 from agent_core.signing import b64url_encode
 from agent_hub.crypto.bundle import passkey_slot, seal_bundle
 from agent_hub.crypto.ids import uuid7
-from agent_hub.release import text
+from agent_hub.release import gate, text
 from tests.platform.hub.agents import own
 from tests.platform.hub.agents import test_orchestrator as orchestrator_suite
 from tests.platform.hub.agents.route_parity_cases import case, lead
@@ -191,12 +193,12 @@ def credentials_rotate(stage: Stage) -> None:
 
 @case("admin", session_refused=True)
 def admin_appoint(stage: Stage) -> None:
-    Appointment(stage.checkpoints, "role").send(stage.actor.browser)
+    Appointment(stage.checkpoints, "role", by=stage.actor).send(stage.actor.browser)
 
 
 @case("admin", session_refused=True)
 def admin_invite(stage: Stage) -> None:
-    Appointment(stage.checkpoints, "invite").send(stage.actor.browser)
+    Appointment(stage.checkpoints, "invite", by=stage.actor).send(stage.actor.browser)
 
 
 @case("admin", session_refused=True)
@@ -217,11 +219,18 @@ def step_confirm(stage: Stage) -> None:
     stage.actor.browser.post(f"/v1/me/step-confirmations/{ident}/confirm", json=proof)
 
 
+def _private(stage: Stage) -> vault_suite._Own:
+    """The person's private organization as the suites of the vault take it, with a device of its own: a person has
+    only one."""
+    draft = stage.private
+    return vault_suite._Own(draft, draft.default_wg, stage.desk.fleet.org_device(draft))
+
+
 @case("writer", session_refused=True)
 def message_confirm(stage: Stage) -> None:
     """A message a session of the person holds back until the person allows it."""
     suite, desk = telegram_suite, stage.desk
-    scene = suite._scene(desk)
+    scene = suite._scene(desk, _private(stage))
     assert suite._send(stage.person, scene.item, True).status_code == 200
     operation = suite._operation(desk, scene.session)
     held, _again = suite._held(suite._use(desk, scene.own.device, scene.item, scene.session, operation))
@@ -233,7 +242,7 @@ def message_confirm(stage: Stage) -> None:
 def session_confirm(stage: Stage) -> None:
     """A session that wants to use an SSH key of the person."""
     suite = vault_suite
-    scene = suite._ssh(stage.desk)
+    scene = suite._ssh(stage.desk, _private(stage))
     released = suite._vm(stage.person, scene.key, scene.task, minutes=60, confirm=True)
     assert released.status_code == 200, released.text
     suite._confirm(stage.actor, scene.key, scene.session)
@@ -242,7 +251,8 @@ def session_confirm(stage: Stage) -> None:
 @case("writer", session_refused=True)
 def confirmation_settings(stage: Stage) -> None:
     """Whether the person is asked: per item in a work VM, per message and per mail."""
-    ssh, telegram = vault_suite._ssh(stage.desk), telegram_suite._scene(stage.desk)
+    private = _private(stage)
+    ssh, telegram = vault_suite._ssh(stage.desk, private), telegram_suite._scene(stage.desk, private)
     mailbox = mailbox_suite._mailbox(stage.desk, stage.person, [stage.scene.wg])
     vault_suite._vm(stage.actor, ssh.token, ssh.task, minutes=60)
     telegram_suite._send(stage.actor, telegram.item, True)
@@ -254,27 +264,34 @@ def confirmation_settings(stage: Stage) -> None:
 
 @case("writer", session_refused=True)
 def release_approve(stage: Stage) -> None:
-    """The approval of a release (as `Release.approved` prepares it), then its canary task, which needs it."""
-    suite, checkpoints, person = release_suite, stage.checkpoints, stage.person
+    """The approval of a release (as `Release.approved` prepares it), then its canary task, which needs it. Two keys
+    have to approve and the admin's did already, so the hub knows the release on every side, and the canary waits for
+    nothing but the approval of the one who acts."""
+    suite, checkpoints, person, admin = release_suite, stage.checkpoints, stage.person, stage.scene.admin
     suite.scene_release(checkpoints)
     stage.desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE kind = 'org'")
-    assert grant(checkpoints, person.id, base="main", release=True)[0] == 200
+    for approver in (admin, person):
+        assert grant(checkpoints, approver.id, base="main", release=True)[0] == 200
     _mailbox, device = suite.configure_mailbox(checkpoints)
     release = suite.release_text(stage.hub.clock())
     seq, proposal = device.propose(release)
-    key = suite.enroll(checkpoints, person.id)
-    device.deliver(release, suite.fingerprint_of(key), person.id)
-    suite.approve(
-        checkpoints,
-        stage.actor,
-        device,
-        key,
-        release,
-        seq=seq,
-        proposal_sig=proposal,
-        signature=OwnSignature(stage).approval(release, key),
-        deliver=False,
-    )
+    first, key = (suite.enroll(checkpoints, approver.id) for approver in (admin, person))
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(gate, "REQUIRED", 2)
+        status, kept = suite.approve(checkpoints, admin, device, first, release, seq=seq, proposal_sig=proposal)
+        assert (status, kept["state"]) == (200, "open"), kept
+        device.deliver(release, suite.fingerprint_of(key), person.id)
+        suite.approve(
+            checkpoints,
+            stage.actor,
+            device,
+            key,
+            release,
+            seq=seq,
+            proposal_sig=proposal,
+            signature=OwnSignature(stage).approval(release, key),
+            deliver=False,
+        )
     stage.desk.fleet.execute("UPDATE hub.merge_request SET policy_version = %s", VERSION)
     canary = Release(checkpoints, text.request_id(release))
     stage.actor.browser.post("/v1/tasks", json=canary.body(stage.actor))
@@ -311,8 +328,13 @@ def deploy_sign(stage: Stage) -> None:
 
 @case("writer", session_refused=True)
 def person_act(stage: Stage) -> None:
+    """A merge with the person's account. The agent names the account and sends no sealed request, as its tool does: the
+    hub takes one in the body only from the person's browser (ADR-3726)."""
     acts = Acts(stage.checkpoints, sealer=stage.desk)
-    acts.ask("merge", actor=stage.actor, sealed=acts.sealed(by=stage.actor))
+    if stage.as_agent:
+        acts.ask("merge", actor=stage.actor, request=None)
+    else:
+        acts.ask("merge", actor=stage.actor)
 
 
 # --- group D: screens, bridges and secrets ----------------------------------------------------------------------------

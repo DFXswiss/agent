@@ -187,6 +187,41 @@ def test_a_parked_job_is_named_so_and_never_overdue(ops: Ops, published: MemoryP
     assert _reasons(ops) == [machine.PARKED, "undelivered"]
 
 
+def test_a_job_a_running_turn_does_not_take_names_that_turn(ops: Ops) -> None:
+    """Red on the old state: a review job beside a turn that hangs was `undelivered` after 15 minutes, and nothing said
+    why it waits until the turn counted as hung after two hours."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    assert _order(ops, task).kind == machine.REVIEW_1
+    _ended(ops, session, "working", now + MINUTE)
+    for minutes, held in ((10, None), (17, machine.SESSION_BUSY), (60, machine.SESSION_BUSY)):
+        _online(ops, now + timedelta(minutes=minutes))
+        _sweep(ops, now + timedelta(minutes=minutes))
+        order = _order(ops, task)
+        assert (order.delivered_at, order.held) == (None, held), minutes
+    assert [reason for reason in _reasons(ops) if reason in machine.TAKE_HOLDS] == [machine.SESSION_BUSY]
+    _ended(ops, session, "idle", now + timedelta(minutes=61))
+    _online(ops, now + timedelta(minutes=62))
+    _sweep(ops, now + timedelta(minutes=62))
+    assert _order(ops, task).held is None
+    assert _main_sessions(ops, task) == [(session, "idle", None)]
+
+
+def test_a_turn_is_named_only_while_the_hub_leads(ops: Ops) -> None:
+    task, session = _on(ops)
+    _pull(ops, task)
+    now = _now(ops)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    _ended(ops, session, "working", now + MINUTE)
+    lead(ops.desk, enabled=False)
+    _sweep(ops, now + timedelta(minutes=17))
+    assert _order(ops, task).held is None
+
+
 def _reviewing(ops: Ops) -> tuple[str, str, datetime]:
     """A task whose session got the job of Review 1 at the returned time, with its turn over."""
     task, session = _on(ops)
@@ -222,7 +257,8 @@ def test_a_review_that_waits_for_a_device_is_no_running_one(ops: Ops) -> None:
 
 
 def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
-    """Red on the old state: after two refusals the run counted as lost, though no review ever ran."""
+    """Red on the old state: after two refusals the run counted as lost, though no review ever ran; and the wait for the
+    next order was named `review_running`."""
     task, session, now = _reviewing(ops)
     at = now
     for refusals in (1, 2, 3):
@@ -231,7 +267,14 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
         at = max(at, job.delivered_at) + timedelta(seconds=30)
         _operation(ops, session, "subagent.request", "denied", at=at, error="limit_exceeded")
         # the wait grows with each refusal: 15, 30, 60 minutes
-        later = at + timedelta(minutes=15 * 2 ** (refusals - 1)) + MINUTE
+        grown = timedelta(minutes=15 * 2 ** (refusals - 1))
+        later = at + grown + MINUTE
+        _sweep(ops, at + MINUTE)
+        waits = _state(ops, task)
+        assert (waits.wait_reason, _order(ops, task).id) == (machine.REVIEW_REFUSED, job.id)
+        assert waits.wait_until is not None
+        assert job.delivered_at + grown <= waits.wait_until < later
+        assert _reasons(ops).count(machine.REVIEW_REFUSED) == refusals
         _sweep(ops, later)
         order = _order(ops, task)
         assert (order.kind, order.id != job.id, order.rested) == ("review_1", True, refusals)
@@ -243,6 +286,31 @@ def test_a_review_a_limit_refused_is_no_try(ops: Ops) -> None:
             *(session, task),
         )
         at = later
+
+
+def test_a_review_that_was_refused_a_subagent_of_its_own_is_a_try(ops: Ops) -> None:
+    """Its review ran and ended without a verdict, so the run counts, and after the last try the job `ask` comes. Red on
+    the old state: the refusal of its lane was taken for one of the review itself, and the job never reached `ask`."""
+    task, session, at = _reviewing(ops)
+    for kind in ("review_1", machine.ASK):
+        reviewer = _helper(ops, session, at + MINUTE)
+        _operation(ops, reviewer, "subagent.request", "denied", at=at + 2 * MINUTE, error="limit_exceeded")
+        _ended(ops, reviewer, "stopped", at + 3 * MINUTE)
+        _sweep(ops, at + 4 * MINUTE)
+        assert _state(ops, task).wait_reason != machine.REVIEW_REFUSED
+        at += timedelta(minutes=30)
+        _sweep(ops, at)
+        order = _order(ops, task)
+        assert (order.kind, order.rested) == (kind, 0)
+        if kind == "review_1":
+            assert _state(ops, task).tries == 2
+            ops.desk.execute(
+                "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order}', (driver_state -> 'order')"
+                " || jsonb_build_object('delivered_at', driver_state -> 'order' -> 'at', 'session_id', %s::text))"
+                " WHERE task_id = %s",
+                *(session, task),
+            )
+    assert machine.REVIEW_REFUSED not in _reasons(ops)
 
 
 def test_a_refusal_just_after_the_delivery_still_counts_at_the_end_of_the_longest_wait(ops: Ops) -> None:
@@ -343,10 +411,11 @@ SESSIONS, OF_TASK = 20_000, 400
 def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The three reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
-    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`) and the reviews to end
-    (`given._FINISHED`). The measured task has `OPERATIONS` ended operations, `OF_TASK` review subagents and as many
-    links; beside it lie `SESSIONS` sessions, `RED` operations and `LINKS` links of other tasks."""
+    """The four reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
+    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`), the reviews to end
+    (`given._FINISHED`) and when a session first worked (`store._FIRST_WORKED`). The measured task has `OPERATIONS`
+    ended operations, `OF_TASK` review subagents and as many links; beside it lie `SESSIONS` sessions, `RED` operations
+    and `LINKS` links of other tasks."""
     task, session, now = _in_a_turn(ops, conflict=True)
     later = now + HUNG
     owner.execute(
@@ -388,11 +457,18 @@ def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
         with transaction(pool) as connection:
             assert len(given.finished(connection, task_id, later)) == given.LIMIT
 
+    ops.desk.execute("UPDATE hub.session SET first_working_at = %s WHERE id = %s", now, session)
+
+    def worked() -> None:
+        with transaction(pool) as connection:
+            assert store.first_worked(connection, UUID(session)) == now
+
     _timed(
         (
             ("hung (_NO_SIGN)", hangs, lambda: None),
             ("_REFUSED", refused, lambda: None),
             ("given.finished (_FINISHED)", finished, lambda: None),
+            ("first_worked (_FIRST_WORKED)", worked, lambda: None),
         )
     )
 

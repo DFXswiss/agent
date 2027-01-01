@@ -5,15 +5,17 @@
 - `measure list --org ORG [--before RUN] [--nights-before NIGHT] [--nights-sort newest|oldest] [--given-from PLACE]`:
   the newest runs with their state and the counts of their VMs and rows, and the repositories a run can be started for;
   `stands` of a run that makes no progress says since when (`since`), when the hub noticed (`at`) and why as of that
-  time (`reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in which a
-  measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
+  time (`reason`), else it is null; `stands_failed` says since when the hub fails to write that and by which error
+  (`since`, `reason`), else it is null; `next_before` is the `--before` of the next page. `nights` are the nights in
+  which a measured repository got no run, the newest first or in the order of `--nights-sort`, each with its `reason`;
   `next_nights_before` is the `--nights-before` of their next page, which needs the same `--nights-sort` as the page
   before. `given_up` are the rows of develop that are too old soon or already (`due_at`) and that need a person: their
   `total` and ten a page, the first that is too old first. With the `reason` `to_merge` the new result waits in the open
   pull request `number`, to be merged by `due_at`. With `lists_refused` or `lists_not_read` no run can start, because
-  the hub refused a list of the repository or could not read its lists. With `not_placed` the run is under way, but no
-  device took its VM for an hour; the hub goes on trying. For the others the hub starts no further run after the
-  `tries`, and `reason` is that of the last one. `next_given_from` is the `--given-from` of their next page.
+  the hub refused a list of the repository or could not read its lists. With `not_placed` the run is under way, but for
+  an hour its VM was not there; the hub goes on trying, and `no_room` or `too_late` may name such a row once the hub
+  gave its VM up. For the others the hub starts no further run after the `tries`, and `reason` is that of the last one.
+  `next_given_from` is the `--given-from` of their next page.
   A run with neither `night` nor `started_by` renews rows before they are too old. `note` says that no run starts while
   the organization has measured repositories and no setting.
 - `measure stop --org ORG RUN`: an org admin stops a run; the results it has stay.

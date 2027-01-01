@@ -40,7 +40,8 @@ AHEAD = "starts_ahead"
 """The field of the device state with which a hub says (`true`) that it takes the steps of a start ahead of the outbox;
 an older hub refuses such a push, so none is sent to it (`SyncRuntime.take`)."""
 ASK_S = 10.0
-"""Longest wait for the answer to the push before the device state is read, and between two reads."""
+"""Wait for the answer to the push before the device state is read; the reads after it are about as far apart
+(`Confirmations._until_read`)."""
 BEFORE = frozenset({"requested", "vm_assigning"})
 """States the hub still names while it did not take `CONFIRMED_BY`: no answer yet."""
 ENDING = frozenset({"stopping", "stopped", "failed"})
@@ -99,8 +100,8 @@ class Confirmations:
         self.ask_s = ask_s
         self._waiting: dict[str, _Waiting] = {}
         self._reading = asyncio.Lock()
-        self._last: tuple[float, Mapping[str, object] | None] | None = None
-        """When the newest read of the device state began, and its answer (None: the hub did not answer)."""
+        self._last: tuple[float, float, Mapping[str, object] | None] | None = None
+        """When the newest read of the device state began and ended, and its answer (None: the hub did not answer)."""
 
     def expect(self, session_id: str) -> None:
         """Before the transition is written: its answer may come before `outcome` is called."""
@@ -138,6 +139,7 @@ class Confirmations:
         waiting = self._waiting[session_id]
         sending: asyncio.Future[None] | None = None
         due = True
+        wait_s = self.ask_s
         try:
             while waiting.outcome is None:
                 if self._ahead is not None and due and not waiting.answered.is_set():
@@ -145,7 +147,7 @@ class Confirmations:
                         sending = asyncio.ensure_future(self._ahead(session_id))
                     due = False
                 with contextlib.suppress(TimeoutError):
-                    async with asyncio.timeout(self.ask_s):
+                    async with asyncio.timeout(wait_s):
                         await waiting.answered.wait()
                 due = due or not waiting.answered.is_set()
                 if waiting.outcome is None:
@@ -153,6 +155,7 @@ class Confirmations:
                     found = await self._listed(session_id)
                     if found is not None:
                         waiting.learn(found)
+                    wait_s = self._until_read()
         finally:
             if sending is not None:
                 sending.cancel()
@@ -179,16 +182,25 @@ class Confirmations:
                 return None if found in BEFORE else _outcome(found)
         return WITHDRAWN
 
+    def _until_read(self) -> float:
+        """How long a start that read the device state waits before its next read: until the next full `ask_s` of the
+        clock, or the one after it when that is less than half of `ask_s` away. All starts of the daemon read at these
+        times, so they share the read."""
+        left = self.ask_s - time.monotonic() % self.ask_s
+        return left if left >= self.ask_s / 2 else left + self.ask_s
+
     async def _read(self, since: float) -> Mapping[str, object] | None:
-        """A device state read after `since`, None when the hub did not answer: the newest read when it began after it,
-        else a new one, one at a time. The starts share the reads, because the state lists every session of the device
-        and is one of the hub's most expensive answers: when each start read its own every `ASK_S`, a device with
-        thirty waiting starts asked three times a second."""
+        """A device state read after `since`, None when the hub did not answer; one read at a time. Starts that ask
+        while a read is on its way share it, because the state lists every session of the device and is one of the
+        hub's most expensive answers: when each start read its own every `ASK_S`, a device with thirty waiting starts
+        asked three times a second. A read that ended before the start asked is never taken: the hub may have ended the
+        session since, and the start would create its guest from the older state."""
+        asked = time.monotonic()
         async with self._reading:
-            if self._last is None or self._last[0] <= since:
+            if self._last is None or self._last[0] <= since or self._last[1] <= asked:
                 began = time.monotonic()
-                try:
-                    self._last = began, await self._state()
-                except (HubRefusal, HubTransportError):
-                    self._last = began, None
-            return self._last[1]
+                state: Mapping[str, object] | None = None
+                with contextlib.suppress(HubRefusal, HubTransportError):
+                    state = await self._state()
+                self._last = began, time.monotonic(), state
+            return self._last[2]

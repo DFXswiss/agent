@@ -22,9 +22,11 @@ Taken up again is a request (`_CANDIDATE`, `_resume`)
 
 A pass (`take_up`, called by `automerge.hubdecide.sweep`, which a publication wakes) reads the workgroups with such a
 rest by the partial index `wg_merge_constraints_state_held` and one page of `PER_PASS` refusals per workgroup by
-`merge_request_held`; `held_since` moves on behind the page, so the next pass takes the next one, and is NULL once none
-is left. The place lies in the database, so a restart loses nothing. When the constraints stop being current in between,
-the workgroup is left alone and its `held_since` stays where it is.
+`merge_request_held`, in the order of their end and ID. The place is the pair `held_since` and `held_id`: it moves to
+the last request of a full page, the next pass reads strictly behind it, and both are NULL once none is left. So every
+request is looked at once, also of more than a page that ended at the same instant. Without an ID the page starts at
+the time itself. The place lies in the database, so a restart loses nothing. When the constraints stop being current in
+between, the workgroup is left alone and its place stays where it is.
 
 The requests of the hub's own paths are not taken up here: auto-merge and the others decide their pull requests again
 after a publication (`automerge.hubdecide.again`) and order anew. A release has its own way as well: its approval is
@@ -35,7 +37,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
@@ -61,19 +63,22 @@ HELD = (
 index `merge_request_held` (migration `20261231214900_merge_request_held`), with every code of `kept.BLOCKERS` (a test
 keeps them equal)."""
 _RESTS = (
-    "SELECT wg_id, held_since, newest_seq FROM hub.wg_merge_constraints_state"
+    "SELECT wg_id, held_since, held_id, newest_seq FROM hub.wg_merge_constraints_state"
     " WHERE state = 'current' AND held_since IS NOT NULL ORDER BY since LIMIT %s"
 )
 """The workgroups whose constraints are current and whose refused requests were not all looked at: the partial index
 `wg_merge_constraints_state_held`."""
 _PAGE = (
     f"SELECT m.id, m.org_id, m.repo, m.number, m.ended_at FROM hub.merge_request m WHERE m.wg_id = %s AND {HELD}"
-    " AND m.ended_at >= %s ORDER BY m.ended_at, m.id LIMIT %s"
+    " AND (m.ended_at, m.id) > (%s, %s) ORDER BY m.ended_at, m.id LIMIT %s"
 )
-"""One page of a workgroup's refused requests since a time (`merge_request_held`)."""
+"""One page of a workgroup's refused requests strictly behind a place (`merge_request_held`)."""
+FIRST = UUID(int=0)
+"""The ID of a place that names none: every request of its time lies behind it."""
 _MOVED = (
-    "UPDATE hub.wg_merge_constraints_state SET held_since = %s"
-    " WHERE wg_id = %s AND state = 'current' AND held_since = %s AND newest_seq = %s"
+    "UPDATE hub.wg_merge_constraints_state SET held_since = %s, held_id = %s"
+    " WHERE wg_id = %s AND state = 'current' AND held_since = %s AND held_id IS NOT DISTINCT FROM %s"
+    " AND newest_seq = %s"
 )
 """Move the place on, only for the settings event the page was read for: what was refused after a newer one keeps its
 turn."""
@@ -113,22 +118,20 @@ def _resume(connection: Connection, ident: UUID, wg: UUID, pull: tuple[UUID, str
     return True
 
 
-def _page(pool: Any, clock: Callable[[], datetime], wg: UUID, since: datetime, seq: int) -> int:
-    """One page of a workgroup's refused requests (module docstring), whose constraints of the settings event `seq` are
-    current; how many went back into the queue."""
+def _page(pool: Any, clock: Callable[[], datetime], wg: UUID, place: tuple[datetime, UUID | None], seq: int) -> int:
+    """One page of a workgroup's refused requests behind `place` (module docstring), whose constraints of the settings
+    event `seq` are current; how many went back into the queue."""
+    since, behind = place
     with transaction(pool) as connection:
-        page = connection.execute(_PAGE, (wg, since, PER_PASS)).fetchall()
+        page = connection.execute(_PAGE, (wg, since, behind or FIRST, PER_PASS)).fetchall()
     taken = 0
     for ident, org, repo, number, _ended in page:
         with transaction(pool) as connection:
             taken += _resume(connection, ident, wg, (org, str(repo), int(number)), clock())
-    rest = None
-    if len(page) == PER_PASS:
-        last = cast(datetime, page[-1][4])
-        # a request refused again meanwhile has a later end; a full page of one instant moves on behind it
-        rest = last if last > since else last + timedelta(microseconds=1)
+    # a request refused again meanwhile has a later end and lies behind the place again
+    rest = (page[-1][4], page[-1][0]) if len(page) == PER_PASS else (None, None)
     with transaction(pool) as connection:
-        connection.execute(_MOVED, (rest, wg, since, seq))
+        connection.execute(_MOVED, (*rest, wg, since, behind, seq))
     return taken
 
 
@@ -137,7 +140,7 @@ def take_up(pool: Any, clock: Callable[[], datetime]) -> int:
     many. The executor is woken for them."""
     with transaction(pool) as connection:
         rests = connection.execute(_RESTS, (WORKGROUPS,)).fetchall()
-    taken = sum(_page(pool, clock, cast(UUID, wg), since, int(seq)) for wg, since, seq in rests)
+    taken = sum(_page(pool, clock, cast(UUID, wg), (since, ident), int(seq)) for wg, since, ident, seq in rests)
     if taken:
         wake(requests.EXECUTE_JOB)
         LOG.info("merging.resume taken=%d", taken)

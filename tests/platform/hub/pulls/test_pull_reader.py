@@ -274,7 +274,7 @@ def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatc
     """Review 2 of #1947 on 55814a19: the reconciliation compares the stored Review 2 model of every open pull request
     with a Review 2 comment against the policy's model of its base, read once per base and reconciliation
     (`reader._differs`, `models`): two such pull requests into develop ask the policy once."""
-    second = "e" * 40
+    second = "14" * 20  # no other head: GitHub names one list of checks for a commit
     scene.github.repos[NAME].pulls[14] = FakePull(
         14,
         second,
@@ -664,6 +664,62 @@ def test_a_push_forward_to_the_kept_head_again_refuses_an_answer_that_names_the_
     _refused_and_read_again(scene, repo, marked, D_SHA)
 
 
+@pytest.mark.parametrize("older", ["relay", "reader"])
+def test_beside_a_hub_without_the_count_the_next_read_of_the_branch_writes_the_kept_head_again(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, older: str
+) -> None:
+    """Follow-up of #5025: a rolling start, in both orders. The relay of the version before takes the push forward to
+    the kept head and counts nothing (`handoff.LINEAR` without the count), or its reader writes the answer and compares
+    the other three values alone. Either way the row takes `ANCESTOR`, as it did before the count, and the next
+    reconciliation, which reads the branch as it is, writes the kept head again."""
+    scene.run()
+    repo, branches = scene.repo(), scene.github.repos[NAME].branches
+    with scene.writer.transaction():  # a delivered push left the kept head
+        scene.writer.execute(
+            "UPDATE hub.core_branch SET pushed_sha = head_sha WHERE repo_id = %s AND name = 'develop'", (repo.id,)
+        )
+    branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])  # forced back, not delivered
+    scene.clock.advance(60)
+    uncounted = handoff.LINEAR.replace(", delivered_pushes = delivered_pushes + 1", "")
+    assert uncounted != handoff.LINEAR
+    write = store.write_branch
+
+    def three(connection: Any, of: store.Repo, branch: Any, now: Any, *, known: Any, **given: Any) -> Any:
+        """`store.write_branch` of the version before: the count of `known` is the row's own."""
+        row = store.tips(connection, of)
+        same = {name: (*values[:3], row[name][3]) for name, values in known.items()}
+        return write(connection, of, branch, now, known=same, **given)
+
+    def forward_again() -> None:
+        branches["develop"] = FakeBranch(D_SHA, "SUCCESS", [check_run("lint", 1)])
+        hand(scene, push_to("develop", ANCESTOR, D_SHA))
+
+    head = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    with monkeypatch.context() as patch:
+        if older == "relay":
+            patch.setattr(handoff, "LINEAR", uncounted)
+        else:
+            patch.setattr(store, "write_branch", three)
+        meanwhile(scene, patch, forward_again)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    assert scene.one(head, repo.id) == (ANCESTOR,)
+    scene.clock.advance(60)
+    scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    assert scene.one(head, repo.id) == (D_SHA,)
+
+
+def test_a_base_listed_or_unlisted_while_github_was_asked_counts_as_moved() -> None:
+    """Follow-up of #5025: what the hub knew of a base listed since, or unlisted since, shows no push of the time in
+    between when the pull request's row stayed as it was, so its read is repeated. Red before: the unchanged row alone
+    decided, and the merge state was written as current."""
+    pull, tip = ("develop", False, FIXED_NOW), (D_SHA, D_SHA, FIXED_NOW, 1)
+    unlisted, listed = store.Seen({}, pull), store.Seen({"develop": tip}, pull)
+    assert unlisted.moved(listed, "develop")
+    assert listed.moved(unlisted, "develop")
+    assert not listed.moved(store.Seen({"develop": tip}, pull), "develop")
+    assert not unlisted.moved(store.Seen({"staging": tip}, pull), "develop")
+
+
 def test_a_branch_listed_again_and_pushed_while_github_was_asked_refuses_the_older_answer(
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -757,6 +813,63 @@ def test_a_reconciliation_completes_once_its_refused_read_is_read_again(
     assert scene.pull(12, "title") == ("01a273cf - Hub pulls: renamed",)
     assert scene.reader.reconciling == {}
     assert _marks(scene) == (started, started)
+
+
+@pytest.mark.parametrize("kind", ["branch", "pull"])
+def test_a_run_that_waits_for_its_place_orders_the_next_read(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #4974: a run began while GitHub was asked, and the mirror proves its pass. It counts at once, and the
+    reader asks again by itself, since no delivery orders a read of a branch; that read gives the run its place."""
+    scene.run()
+    repo, head = scene.repo(), D_SHA if kind == "branch" else HEAD
+    key = Key.branch_of(repo.id, "develop") if kind == "branch" else Key.pull(repo.id, 11)
+
+    def begins() -> None:
+        scene.clock.advance(1)
+        now = scene.clock()
+        began = handoff.Check("check_run", head, "late", "in_progress", None, 99, now, None, now, apart=True)
+        core = handoff.Repo(repo.id, UUID(str(repo.org_id)), "develop", frozenset(repo.branches))
+        with scene.writer.transaction():
+            assert handoff.write_check(scene.writer, core, began, now)
+            scene.writer.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+                " fact_digest, seq, as_of, written_at, source, owner) SELECT 99, github_id, %s, 'late', 777, 'vendor',"
+                " 'completed', 'success', sha256('f'), 1, %s, %s, 'delivery', 'dfxswiss' FROM hub.core_repo"
+                " WHERE id = %s",
+                (head, now, now, repo.id),
+            )
+
+    row = "SELECT workflow, conclusion FROM hub.core_check WHERE github_id = 99"
+    with monkeypatch.context() as patch:
+        if kind == "branch":
+            meanwhile(scene, patch, begins)
+            scene.clock.advance(60)
+            scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+        else:
+            answer = scene.github._pull
+            done: list[bool] = []
+
+            def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+                found = answer(fake, variables)
+                if not done:
+                    done.append(True)
+                    begins()
+                return found
+
+            patch.setattr(scene.github, "_pull", late)
+            scene.clock.advance(3)
+            scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, by_reconcile=False))
+    assert tuple(scene.one(row)) == (derive.apart(99), "success")
+    table, which = ("core_branch", "name = 'develop'") if kind == "branch" else ("core_pull", "number = 11")
+    assert scene.one(f"SELECT ci FROM hub.{table} WHERE repo_id = %s AND {which}", repo.id) == ("success",)
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    assert key in [item.key for item in scene.reader.queue.take(1000)]
+    if kind == "branch":
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    else:
+        scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, by_reconcile=False))
+    assert tuple(scene.one(row)) == ("", "success")
 
 
 def test_a_read_error_of_an_older_read_writes_nothing(scene: Scene) -> None:

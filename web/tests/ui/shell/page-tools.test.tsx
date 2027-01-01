@@ -258,6 +258,15 @@ describe('the compact form of the period', () => {
     expect(button()).toHaveAttribute('aria-expanded', 'false');
     // a touch target below `md`, from there the design's size, as the switcher (06-web.md section 12.3a)
     expect(button()).toHaveClass('h-11', 'min-w-11', 'md:h-9');
+    // from `md` its hit area is still 44 px high: 36 px and 4 px above and below, over the border of 1 px, never wider
+    // than the button (section 12.1; measured in the browser)
+    expect(button()).toHaveClass(
+      'relative',
+      'border',
+      'md:after:absolute',
+      'md:after:inset-x-[-1px]',
+      'md:after:inset-y-[-5px]',
+    );
     expect(menu()).toBeNull();
     // it names no ranges that are not there
     expect(button()).not.toHaveAttribute('aria-controls');

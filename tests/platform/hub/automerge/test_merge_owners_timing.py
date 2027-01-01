@@ -278,6 +278,7 @@ WORKS = (
     ("device_reviews", "merge_owners.device_reviews"),
     ("replay.DECISIONS", "merge_owners.replay_decisions"),
     ("attention.pulls.lacks_sent", "merge_owners.attention_follows"),
+    ("several proofs of the longest way back", "merge_owners.deep_proofs"),
 )
 """The piece of measured work of each figure (`tests/platform/hub/measured.py`, ADR-3753), by the start of its name: one
 row `WORK <name>` per statement or read, which takes the slowest of its figures (`measured-work.csv`)."""
@@ -602,6 +603,17 @@ def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, n
     quiet(migrated_db, "hub.task")
 
 
+def unasked(owner: psycopg.Connection[Any], pulls: list[tuple[UUID, int]]) -> None:
+    """None of `pulls` keeps one of the seed's three requests refused `policy_changed`, which would end its head for
+    this path (`unlinked.head_asked`)."""
+    owner.execute(
+        "DELETE FROM hub.merge_request m USING unnest(%s::uuid[], %s::int[]) k(repo, number)"
+        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
+        " AND m.number = k.number",
+        ([repo for repo, _number in pulls], [number for _repo, number in pulls]),
+    )
+
+
 def outage(
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
@@ -610,19 +622,14 @@ def outage(
     now: Any,
 ) -> None:
     """A week without an answer of GitHub on the present head of each of `pulls` (`OUTAGE`), instead of the seed's three
-    requests refused `policy_changed`, which would end the head for this path (`unlinked.head_asked`)."""
+    requests (`unasked`)."""
     values = {
         "repos": [repo for repo, _number in pulls],
         "numbers": [number for _repo, number in pulls],
         "wg": str(scene_.wg),
         "now": now,
     }
-    owner.execute(
-        "DELETE FROM hub.merge_request m USING unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)"
-        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
-        " AND m.number = k.number",
-        values,
-    )
+    unasked(owner, pulls)
     assert owner.execute(OUTAGE, values).rowcount == OUTAGE_REQUESTS * len(pulls)
     quiet(migrated_db, "hub.merge_request")
 
@@ -756,6 +763,72 @@ def test_the_statements_of_the_merge_owners_are_measured(
             lambda c=connection, p=params: c.execute(unlinked.ROW, p)
         )
     report(measured)
+
+
+DEEP = "several proofs of the longest way back"
+"""The state in which the first `unlinked.PER_PASS` pull requests of the sweep's window each have a way back of
+`owners.CHAIN_MAX` heads (`LONG`) and no ended request (`unasked`; Review 2 of #5035, to-do 60)."""
+DEEP_CALLS = 40
+"""The calls of each statement in that state, every one measured: each follows up to `unlinked.PER_PASS` such ways."""
+
+
+@pytest.mark.timing
+def test_the_lists_with_several_deep_proofs_are_measured(
+    checkpoints: Checkpoints,
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`sites` measures one pull request whose proof takes the longest way back; a list asks `owners.HEAD_OWN` of each
+    of its pull requests in one statement. Measured here with several of them in one list (`DEEP`): the selections of
+    `unlinked`, `hubfacts.kept_many` and `reads.rows` of 100 links with theirs among them, and the hub's own selections
+    of finished pull requests, these and `reads.rows` also with no creating task, so the way of each is asked
+    (`candidates`), and so for the attention's pull requests of the tasks that wrote to them
+    (`attention.pulls.lacks_sent`; Review 2 of #5144)."""
+    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    monkeypatch.setitem(globals(), "CALLS", DEEP_CALLS)
+    closed(owner, migrated_db, org, now)
+    deep = swept(hub, now)[0][: unlinked.PER_PASS]
+    assert len(deep) == unlinked.PER_PASS
+    unasked(owner, deep)
+    for repo, number in deep:
+        chain = {"repo": repo, "number": number, "chain": owners.CHAIN_MAX, "now": now}
+        assert owner.execute(LONG, chain).rowcount == owners.CHAIN_MAX
+    quiet(migrated_db, "hub.core_head_write", "hub.merge_request")
+    assert set(deep) <= swept(hub, now)[1], "the longest way back proves each of these heads"
+    theirs = owner.execute(
+        "SELECT DISTINCT i.wg_id::text, i.epoch, i.tag FROM unnest(%s::uuid[], %s::int[]) k(repo, number)"
+        " JOIN hub.core_pull_task ct ON ct.repo_id = k.repo AND ct.number = k.number"
+        " JOIN hub.pr_involvement i ON i.id = ct.id",
+        ([repo for repo, _number in deep], [number for _repo, number in deep]),
+    ).fetchall()
+    keys = [(str(wg), int(epoch), str(tag)) for wg, epoch, tag in theirs]
+    keys = list(dict.fromkeys([*keys, *links(owner, org, 100)]))[:100]
+    assert (len(theirs) >= len(deep), len(keys)) == (True, 100)
+    measured: dict[str, list[float]] = {}
+    selections(hub, now, "unlinked", measured, found=True)
+    with hub.pool.connection() as connection:
+        measured["hubfacts.kept_many"] = every_call(lambda c=connection: hubfacts.kept_many(c, keys, now))
+        measured["reads.rows"] = every_call(lambda c=connection: reads.rows(c, keys))
+    candidates(owner, hub, now, org, database=migrated_db, measured=measured)
+    tasks = [  # the tasks that wrote to the pull requests with the longest ways first
+        row[0]
+        for row in owner.execute(
+            "SELECT ct.task_id FROM hub.core_pull_task ct LEFT JOIN unnest(%s::uuid[], %s::int[]) k(repo, number)"
+            " ON k.repo = ct.repo_id AND k.number = ct.number WHERE ct.org_id = %s AND ct.number %% 4 = 0"
+            " GROUP BY ct.task_id ORDER BY count(k.repo) DESC, ct.task_id LIMIT %s",
+            ([repo for repo, _number in deep], [number for _repo, number in deep], org, attention_jobs.BATCH),
+        )
+    ]
+    with hub.pool.connection() as connection:
+        measured["reads.rows, no creating task"] = every_call(lambda c=connection: reads.rows(c, keys))
+        for name, count in (("jobs.PULLED", attention_jobs.PULLED), ("jobs.BATCH", attention_jobs.BATCH)):
+            some = tasks[:count]
+            print("tasks with an open pull request", name, len(attention_pulls.lacks_sent(connection, some, now)()))
+            measured[f"attention.pulls.lacks_sent, {name} tasks"] = every_call(
+                lambda c=connection, s=some: attention_pulls.lacks_sent(c, s, now)
+            )
+    report({f"{DEEP}: {name}": durations for name, durations in measured.items()})
 
 
 @pytest.mark.timing

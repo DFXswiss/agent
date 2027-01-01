@@ -128,8 +128,8 @@ REVIEWS = (
 WORKGROUP = (
     # the nine columns of `constraints.KEPT`, by the workgroup instead of by a merge request
     "SELECT %(base)s::text, c.scope_seq, c.passed_verdicts, c.checks_green, c.github_approvals, c.protected_branches,"
-    " (SELECT e.scope_seq FROM hub.event e WHERE e.scope_id = %(wg)s AND e.kind = 'settings.workgroup'"
-    " ORDER BY e.scope_seq DESC LIMIT 1), c.disputed_at IS NOT NULL, c.separate_duties,"
+    " (SELECT n.newest_seq FROM hub.wg_merge_constraints_state n WHERE n.wg_id = %(wg)s),"
+    " c.disputed_at IS NOT NULL, c.separate_duties,"
     " COALESCE(s.enabled, true),"
     " EXISTS (SELECT 1 FROM hub.credential k JOIN hub.github_enablement g ON g.identity_id = k.id"
     " AND g.wg_id = %(wg)s WHERE k.id = s.identity_id AND k.kind = 'github' AND k.owner_kind = 'org'"

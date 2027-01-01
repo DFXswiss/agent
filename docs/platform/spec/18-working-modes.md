@@ -131,10 +131,12 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   From ten rounds of a pull request on the row `many_rounds` names their `count`, one row for each further round, and the next Review 1 waits with `rounds_pause`, from 15 minutes up to two hours; the row `job_again` names how often a job came again without a result, from the third time on (ADR-4718).
-  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
+  A head pushed for the job for migrations counts such a round too, and that job waits with `rounds_pause` like the Review 1 it comes in place of.
+  While the hub leads, `review_waits_device` names a review whose subagent has no device yet, `review_refused` one whose subagent a limit refused until its job comes again, and `session_asked` a stop a session has the job `ask` for (ADR-4700; `person_asked` stands only in rows before it).
   A job that waits for the end of the session's turn has one row `parked` and is not `undelivered` meanwhile.
   A session whose turn showed no sign of work for two hours is replaced for the job that waits, with the row `turn_hung`.
   What keeps the hub from replacing a session that does not take its job has one row each: `session_busy`, `session_paused`, `session_updating`, `session_offline` or `no_device`.
+  `session_busy` also names the turn of a session that has not taken a job within 15 minutes.
   A review subagent that gave its verdict and has rested for 15 minutes is ended by the hub, but not while its parent has a `subagent.instruct` that goes on or ended less than 15 minutes ago.
   All of this holds only while the hub leads, by the setting as each pass reads it.
   The reason `step_failed` names a decision of the hub that failed three times in a row, with the class of the error in `error`; it is written once, and the first decision that works ends it (ADR-1417, addendum "One failing pull request stops no other").
