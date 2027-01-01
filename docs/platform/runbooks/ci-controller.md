@@ -797,7 +797,8 @@ What to expect and to look for:
     Assign the device or list the repository.
   - Or the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
   - The check runs come back by themselves once the hub decides again.
-- **`ci.github_failed … error=hub_awaited`** right after `ci.check_run_forbidden`: the hub did not answer what becomes of the report, so GitHub shows nothing new, and the controller asks again.
+- **`ci.github_failed … error=hub_awaited`** after `ci.check_run_forbidden`: the hub did not answer what becomes of the report, so GitHub shows nothing new, and the controller asks again.
+  It writes no check run of that name on the commit before the hub answers, also once the App has the right again and after a restart.
   Look at the two points below.
 - **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).
   It is asked again after 5 minutes, and until then a check run whose creation got no answer is not created again.

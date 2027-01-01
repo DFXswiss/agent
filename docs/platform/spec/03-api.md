@@ -7866,6 +7866,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 
     `refused` names the report GitHub just answered with `403` as a check run.
     The answer is always `status` with `reason` `github_refused`; the next report tries the check run first.
+    Until the answer arrives the controller writes no check run of that name on the commit and asks again (#4953).
 
     `report` of a decision is what a `create` or a `status` is for, null otherwise.
     A granted `create` is answered again until the controller names one more attempt, so neither a lost answer nor a restart of the hub or the controller grants a second one.

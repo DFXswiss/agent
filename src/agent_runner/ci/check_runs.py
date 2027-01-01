@@ -33,6 +33,8 @@ Key = tuple[str, str, str]
 Commit = tuple[str, str]
 """Repository key and commit SHA."""
 PHASES = frozenset({"queued", "in_progress", "completed"})
+REPORTS = ("queued", "in_progress", "success", "failure", "cancelled", "neutral")
+"""What a report is for the hub (`ci-reports`): the phase of its check run, or its conclusion."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +98,9 @@ class Place:
     unsure: Creation | None = None
     """The newest creation nothing proved missing before another run was created: its run may stand at GitHub and no
     place knows it (`AppGitHub._late`)."""
+    refused: str | None = None
+    """The report GitHub answered with `403` as a check run, as the hub names it, until the hub answers what becomes of
+    it: no check run of the name is written before (`AppGitHub._after_refusal`)."""
 
     @property
     def open(self) -> bool:
@@ -125,6 +130,8 @@ class Place:
             found["asked"] = self.asked.entry()
         if self.unsure is not None:
             found["unsure"] = self.unsure.entry()
+        if self.refused is not None:
+            found["refused"] = self.refused
         return found
 
 
@@ -179,6 +186,8 @@ def place_of(value: object) -> tuple[Key, Place] | None:
     place = Place(word, run, phase, shown, older)
     place.asked = _creation_of(value.get("asked"), value.get("asked_at"), value.get("sent"))
     place.unsure = _creation_of(value.get("unsure"), None, None)
+    refused = value.get("refused")
+    place.refused = refused if refused in REPORTS else None
     return (repo, sha, name), place
 
 
