@@ -611,6 +611,26 @@ def test_a_notice_of_a_closed_pull_request_says_nothing_of_the_device(ops: Ops) 
     assert _sweep(ops, again + store.REPEAT_AFTER + timedelta(minutes=1)) == {"left": 1}  # once per silence
 
 
+def test_a_notice_a_wait_kept_back_is_on_offer_again_before_its_device_is_silent(ops: Ops) -> None:
+    """Red before: the wait for GitHub's merge state kept the notice back for nearly the whole hour, and the first pass
+    after it called the device silent, although the notice was on offer for a moment only."""
+    scene = _idle(ops)
+    _shown(ops, scene, "draft")
+    ordered = scene.ended + LATER
+    assert _sweep(ops, ordered) == {"notice": 1}
+    _shown(ops, scene, "draft", "merge_state")
+    assert _sweep(ops, ordered + timedelta(minutes=5)) == {"told": 1}
+    assert _sweep(ops, ordered + timedelta(minutes=61)) == {"left": 1}  # kept back all the time
+    _shown(ops, scene, "draft")
+    free = ordered + timedelta(minutes=62)
+    for at in (free, free + store.GUARD_AFTER - timedelta(minutes=1)):
+        assert _sweep(ops, at) == {"told": 1}
+        assert _record(ops, scene) != UNHEARD
+    assert _sweep(ops, free + store.GUARD_AFTER) == {"unheard": 1}
+    assert _record(ops, scene) == UNHEARD
+    assert ops.desk.rows("SELECT silent_since FROM hub.core_pull_order WHERE kind = 'unheard'") == [(ordered,)]
+
+
 def test_a_device_that_is_silent_after_a_turn_is_silent_since_that_turn(ops: Ops) -> None:
     """Red before: a session that ran a turn while its notice was undelivered, and whose device then went silent, was
     never shown as unknown, neither the first time nor after the device had recovered and run another turn."""
@@ -690,7 +710,7 @@ def test_the_same_wait_begins_anew_on_a_task_that_rests_for_long(ops: Ops) -> No
     assert _sweep(ops, scene.ended) == {"left": 1}
     _shown(ops, scene, "release", actor="person", kind="owner")
     assert _sweep(ops, scene.ended + timedelta(minutes=20)) == {"left": 1}
-    assert _waits(ops) == (HEAD, None, None)
+    assert _waits(ops) == (HEAD, wakes.FREE, scene.ended + timedelta(minutes=20))
     began = scene.ended + timedelta(hours=5)
     _shown(ops, scene, "draft", "checks_running", actor="ci", kind="running")
     for minutes in (0, 59):
@@ -1315,7 +1335,7 @@ def test_a_pass_reads_nothing_of_a_pull_request_another_one_decides(ops: Ops) ->
         assert _sweep(ops, at) == {"busy": 1}
         assert _waits(ops) == kept
     assert _sweep(ops, at) == {"notice": 1}
-    assert _waits(ops) == (HEAD, None, None)
+    assert _waits(ops) == (HEAD, wakes.FREE, at)
 
 
 def _fails(ops: Ops, scene: Scene) -> None:

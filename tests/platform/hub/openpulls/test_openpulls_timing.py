@@ -18,6 +18,8 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.attention import jobs as attention_jobs
+from agent_hub.attention import store as attention_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
@@ -237,6 +239,58 @@ def test_the_open_pull_notices_stay_below_the_maximum(
         "POST /v1/device/notices/{id} pull delivered (repeated)": (post("delivered", "delivered"), lambda: None),
     }
     _measure(ops, monkeypatch, routes)
+
+
+USED_UP = (
+    "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at)"
+    " SELECT gen_random_uuid(), o.org_id, o.repo_id, o.number, o.head_sha, o.task_id, 'limit',"
+    " o.ordered_at + interval '1 second' FROM hub.core_pull_order o WHERE o.repo_id = %s AND o.kind = 'notice'"
+)
+"""After every order its `limit`: of the `ORDERS` measured tasks and of the `ENDED_ORDERS` others."""
+REFRESHED = 50
+"""The tasks one call of the reports closes and derives at most."""
+
+
+@pytest.mark.timing
+def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The record asks of every task whether the wakes of a pull request are used up (`wakes.limited`), in the one
+    statement behind every refresh (`attention.store._INPUTS`), and the minute job looks for the failed tasks whose
+    record does not say so (`attention.jobs._RECHECK`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
+    that have one each, half of them failed."""
+    repo = _orders(ops, owner)
+    owner.execute(USED_UP, (repo,))
+    tasks = [
+        UUID(str(task))
+        for (task,) in ops.desk.rows(
+            "SELECT p.task_id FROM hub.core_pull_task p WHERE p.repo_id = %s ORDER BY p.number", repo
+        )
+    ]
+    failed = tasks[: ORDERS // 2]
+    owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*ORDERS_SEEDED, "task", "task_attention", "session")))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+
+    def inputs() -> None:
+        with transaction(pool) as connection:
+            found = attention_store.read_inputs_all(connection, tasks[:REFRESHED], now)
+            assert all(each.inputs.pulls_unfinished for each in found.values())
+
+    def looked_for() -> None:
+        with transaction(pool) as connection:
+            rows = connection.execute(attention_jobs._RECHECK, attention_jobs._recheck_params()).fetchall()
+            assert set(failed) <= {task_id for task_id, by_event in rows if by_event}
+
+    for name, call in ((f"attention inputs ({REFRESHED})", inputs), ("attention.recheck", looked_for)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
 
 
 RECORDS = 200_000

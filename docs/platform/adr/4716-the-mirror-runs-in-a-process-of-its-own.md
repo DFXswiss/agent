@@ -196,8 +196,8 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 **Which lock.**
 `pulls.merge_obligations`, `attention.recheck`, `models.access_pending`, `models.access_review` and `monitor.sweep` all waited for the one global audit lock (`audit.chain.AUDIT_LOCK`).
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.
-`openpulls.sweep`, whose orders are written to the audit chain, waits by the same rules: six jobs follow this section.
-A seventh, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
+`openpulls.sweep` and `openpulls.step` ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 12), whose orders are written to the audit chain, wait by the same rules: these seven jobs follow this section.
+An earlier one, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
 The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, and a pass ends at the first refusal.
 Its wait is 80 ms, 320 ms after a pass that did not get the lock, and 2,000 ms after two or more of them in a row.
 The worker of `hub.access_pending`, which drains the queue right after an answer, tries a row with the same three waits, the one of 2,000 ms for the audit lock alone.
@@ -221,8 +221,8 @@ This is read from the code and from the sum of the waits; who held the lock in a
    Its first step, which ends the runs of monitors that may no longer run, needs no look: it changes only rows that are due and never takes the audit lock, unless it was refused a row several times (point 2).
    `models.access_pending` looks at each session of a row, those of a reading when it finds them.
    The row of a stored own login looks first whether there is a block to end, and locks only then.
-   Two parts take the lock without a look: the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` for each open pull request with a responsible task.
-   The last one only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
+   Two parts take the lock without a look: the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` and `openpulls.step` for each open pull request with a responsible task they decide.
+   `openpulls.sweep` only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
 2. **Wait briefly.**
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
@@ -239,7 +239,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
    Up to 11 sessions waited at once in production; the longest wait is enough while they hold the lock for less than 230 ms each.
-   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the six jobs and of `sessions.first_start` now run each of them beside such a queue until all of its work is done, each part once.
+   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the seven jobs and of `sessions.first_start` now run each of them beside such a queue until all of its work is done, each part once.
    The stream's rows have no such test: theirs shows the longer wait after each refusal and that every row is written in its order.
    A queue that holds the lock for more than 2.5 seconds together still keeps the steps out: they stay due and are tried again every 8 seconds, and the metrics of the lock waits show it.
    The order is kept in memory alone; what is due every pass reads from the database, so a restart loses no work.

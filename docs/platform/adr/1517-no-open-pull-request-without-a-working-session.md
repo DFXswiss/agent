@@ -199,6 +199,7 @@ Nobody saw that these wakes changed nothing.
   Only wakes of this rule count, which are the orders that keep a step, or `unknown` where the hub knew none (`wakes.UNKNOWN`): the hourly notices from before the release have neither, and would have ended the wakes of a task at once.
 - **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
   It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
+  When an agent has the next step again and none of the others happened, it is shown again, also on a failed task.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
   A failed task keeps the reason of its failure and shows beside it that its wakes are used up (`attention_row.pulls_unfinished`), since otherwise nobody sees that no further session starts by itself.
   A failure that already waits for a person's decision, as used-up credit does, names that decision alone.
@@ -207,6 +208,7 @@ Nobody saw that these wakes changed nothing.
   While a pull request is closed, its notice is not on offer, so that time says nothing about the device.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
   The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
+  After a wait that kept the notice back it is on offer for ten minutes once more: the row of the wait keeps when the wait ended (`wakes.FREE`).
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
   It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
@@ -250,8 +252,10 @@ The pass of every minute was the way by which a change reached the guard and the
   A lock or a failed read at the end of the ten minutes does not start them again, and a pull request the hub builds no facts of is not waited for.
 - **Bounds**: a pass takes at most 50 pull requests and 50 tasks, and the next one follows at once with the rest.
   A part of a pass that fails is logged and costs the other decisions nothing.
+  A pass of `openpulls.sweep` takes at most 500 together, those a lock left over first.
 - **The safety net**: `openpulls.sweep` and `attention.recheck` still run every minute and log a warning with the pull request or the task for what they had to correct, since an event or a deadline should have brought it.
   The first round of a new process is none: notes and deadlines live in memory, and that round, within seconds of the start, decides every open pull request and sets the deadlines again.
+  A pull request whose facts are still to come waits for them in every pass without a deadline of its own, so a restart or a second hub wakes no session too early.
 - **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
   What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
 - A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).

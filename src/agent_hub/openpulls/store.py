@@ -104,8 +104,9 @@ silence begins with the latest of the first notice (of any head) the device did 
 of the session's own wait and the end of its last turn, so a turn of the session ends it, and a device that is silent
 again after it is recorded again. A notice of a closed pull request is not on offer, so the silence begins at the
 earliest when the pull request was opened again (`wakes.reopened`). A notice of a new head is on offer for `GUARD_AFTER`
-first, since its device may take it at once. The notice stays listed while it holds, and once it was handed the next
-wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
+first, since its device may take it at once, and so is one a wait kept back, once that wait ended. The notice stays
+listed while it holds, and once it was handed the next wake follows as before. A retired
+one counts for the silence only when it was on offer for `GUARD_AFTER`.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -964,7 +965,8 @@ def _unheard(
     notice the device did not take within `REPEAT_AFTER` - of the first order it did not take, of the end of the
     session's own wait, of the end of its last turn and of the last time the pull request was opened again, the latest
     of them - the order `unheard`, once per silence and head (module docstring, "A silent device"), and never before the
-    present notice was on offer for `GUARD_AFTER`. A session already silent keeps the beginning of that silence."""
+    present notice was on offer for `GUARD_AFTER`, also since the end of a wait that kept it back (`wakes.Known.free`).
+    A session already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
     if not pull.own or delivered:
         return Step("told", due=ordered_at + REPEAT_AFTER if delivered else None)
@@ -988,6 +990,9 @@ def _unheard(
     holds = _holds(pull, now, found)
     if holds is not None:  # the notice is kept back meanwhile (`wakes.offer`), so nobody can take it
         return holds
+    free = None if found is None else found.free
+    if free is not None and free > now - GUARD_AFTER:
+        return Step("told", due=free + GUARD_AFTER)
     began = wakes.silent_since(connection, task.id, newest[0]) or offered
     _order(
         connection,

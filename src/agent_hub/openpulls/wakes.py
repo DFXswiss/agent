@@ -34,7 +34,8 @@ the base brings that wait, and the same step follows it. Where the hub knows no 
 **Since when it runs** (`seen`). A check run says when it began. Every other wait is dated by the guard itself: the row
 `hub.core_pull_wait` of the pull request keeps the head, what is awaited there (`awaited`) and when a pass first saw
 exactly that. Only another head or another awaited thing moves that time, and a wait that ended and comes back starts
-anew. No pass looks at a closed pull request, so one that was opened again since starts anew as well. Every pass asks
+anew. The row then says since when nothing is awaited any more (`FREE`), which the silence of a device asks for.
+No pass looks at a closed pull request, so one that was opened again since starts anew as well. Every pass asks
 for it, also while the task works or its turn just ended. No other time of the hub serves: a push to the base
 the newest change of the pull request (`hub.core_pull.changed_at`) and the times of the field `work` that come from it,
 and the task's last turn says nothing of a step that began just now. Since every push to the base
@@ -68,7 +69,8 @@ silence begins with the latest of the first notice it did not take since it last
 head: a head somebody else moves does not make the device less silent), the end of the session's own wait, the end of
 its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
 notice is not on offer. It is recorded only once the notice of the present head was on offer for
-`store.GUARD_AFTER`, so a device that is back takes that one first. It ends once the session works again or the notice
+`store.GUARD_AFTER`, so a device that is back takes that one first, and after a wait kept the notice back (`offer`) as
+long once more (`Known.free`). It ends once the session works again or the notice
 was handed; a device that is silent again after such a turn is recorded again. The record shows only an order of the
 present head.
 
@@ -153,6 +155,8 @@ HELD = ("release", MERGE)
 """The steps at which only the merge is open, so a condition may hold it (`Known.hold`)."""
 _END = frozenset(STEPS[STEPS.index(_MERGE_STATE) :])
 """The steps after the last work on the head, whose waits are one (module docstring, "Since when it runs")."""
+FREE = "free"
+"""The word of `hub.core_pull_wait.awaited` after a wait ended: `since` is when a pass first saw nothing awaited."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +180,9 @@ class Known:
     """The ID of the session or operation its field `work` names, None where the hub, GitHub or nobody has the step."""
     waited: datetime | None = None
     """When a pass of the guard first saw what the next step waits for now (`seen`), None while nothing is awaited."""
+    free: datetime | None = None
+    """When a pass of the guard first saw that what the next step waited for had ended (`FREE`), None while it waits and
+    where no wait ended."""
     outdated: datetime | None = None
     """Since when the passes of the guard see no present row of it (`seen`), None while the row is present."""
     again: bool = False
@@ -248,11 +255,15 @@ def _dated(row: Sequence[Any], now: datetime) -> tuple[Known, Kept, Kept]:
     before = nothing if row[16] is True else stored
     if row[8] is True:
         what = awaited(found)
-        same = before[:2] == (head, what)
+        if what is None and before[1] is not None:  # whatever the head: another one is no new end of the wait
+            what = FREE
+        same = before[:2] == (head, what) or before[1] == what == FREE
         kept: Kept = (head, what, None if what is None else before[2] if same else now, None)
     else:
         kept = (*before[:3], before[3] or now)
-    return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3]), kept, stored
+    since = kept[2] if kept[3] is None else None
+    waited, free = (None, since) if kept[1] == FREE else (since, None)
+    return replace(found, waited=waited, free=free, outdated=kept[3]), kept, stored
 
 
 def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
@@ -264,7 +275,7 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
     if row is None:
         return None
     found, kept, stored = _dated(row, now)
-    if kept[1:] != stored[1:] or (kept[1] is not None and kept[0] != stored[0]):
+    if kept[1:] != stored[1:] or (kept[1] not in (None, FREE) and kept[0] != stored[0]):
         connection.execute(_KEEP, (pull_id, row[9], *kept))
     return found
 

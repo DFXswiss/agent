@@ -1646,6 +1646,7 @@ def test_diagnose_a_task_whose_agent_is_woken_for_a_step(
     [
         ("ended_early", "stopped before its work was finished"),
         ("end_unchecked", "nobody checked whether the last turn stopped early"),
+        ("end_unchecked", "Once its pull requests are merged or closed it still does"),  # red before: never closed
         ("result_unread", "has not read that result yet"),
         ("pull_missing", "no pull request holds the changes"),
         ("terminal_open", "a terminal is attached to its session"),

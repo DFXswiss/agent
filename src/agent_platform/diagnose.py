@@ -361,7 +361,9 @@ REASONS |= {
     ),
     "end_unchecked": (
         "Unknown whether the work is finished: nobody checked whether the last turn stopped early, so the platform does"
-        " not close the task. Read the last answer; write to the task if work is left, or close the task."
+        " not close the task by itself as delivered. Once its pull requests are merged or closed it still does, unless"
+        " an earlier turn stopped early and nothing settled that. Read the last answer; write to the task if work is"
+        " left, or close the task."
     ),
     "result_unread": (
         "Unknown whether the work is finished: the last turn left an operation or a subagent at work, and its agent has"
