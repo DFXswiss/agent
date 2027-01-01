@@ -16,9 +16,9 @@ them only the whole list does, because an entry may have taken back what the lin
 from its last reading, and where develop's files are others by now, no line enters with an ignore at all: such a row is
 named with that reason (`Carried.moved`).
 An ignore ends with the failure it was given for. One of a response time that is within its maximum by now goes to no
-later overrun (`rules.has_left`). And a good run the file alone holds has ended what an older entry still says; a bad
-run that takes the place of its line would bring that ignore back, so its line says the time of its own run in the
-column of the ignore (`_ending`): a time that has come, which holds nothing and is newer than what the entry says.
+later overrun (`rules.has_left`). And a good run the file alone holds has ended what an older entry still says, and it
+stays ended: a bad run that takes the place of its line says the time of its own run in the column of the ignore
+(`_ending`), a time that has come, which holds nothing and is newer than what the entry says.
 A line ends with LF or CRLF. Neither is a part of it, and a list keeps the line ends it has.
 The lines are content of the repository's scripts, taken over as they are.
 """
@@ -75,7 +75,7 @@ def carry(
     of the ignores its rows have with them (`Ignored.until`), None where the hub does not know them."""
     lines = text.split("\n")
     plain = _plain(lines)
-    places = {line: at for at, line in enumerate(plain)}
+    places = {line: at for at, line in enumerate(plain) if at}  # the header is no row
     named, odd = _read(plain)
     newer: list[str] = []
     refused, moved, unreadable, gone = (list[Change]() for _kind in range(4))
@@ -156,7 +156,8 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     """The line the list gets for the change below a header of so many `columns`, None when it takes none. `held` is the
     line of the row there, None for a row without one, and `until` the end of the ignore the row has on develop, None
     without one or where the hub does not know it: the line as it is written never has a later one. One that has come
-    before the run is none."""
+    before the run is none. By its maximum the line as it is written is good or not, as the change says
+    (`Change.good`)."""
     if held is None or held == change.was:
         line = change.becomes if _fits(change, columns, new=held is None) else None
     elif _formed(change.list, change.becomes, len(lists.HEADERS[change.list])):
@@ -164,7 +165,7 @@ def _line(held: str | None, change: Change, columns: int, *, entries: bool, unti
     else:
         line = None
     row = None if line is None else lists.row_of(change.list, line)
-    if line is None or row is None or row.ignored_unreadable:
+    if line is None or row is None or row.ignored_unreadable or change.good not in (None, good(row)):
         return None
     if holds(row):
         return line if row.ignored_until is not None and until is not None and row.ignored_until <= until else None
@@ -245,10 +246,11 @@ def _by_default(line: tuple[str, ...] | None, width: int, *, needed: bool) -> bo
     return _MAXIMUM.fullmatch(maximum) is not None and int(maximum) <= DEFAULT_MAXIMUM
 
 
-def _read(lines: Iterable[str]) -> tuple[dict[str, list[int]], list[str]]:
-    """The places of the readable lines by their first field, and the other lines as `_in` compares them."""
+def _read(lines: Sequence[str]) -> tuple[dict[str, list[int]], list[str]]:
+    """The places of the readable lines below the header by their first field, and the other lines there as `_in`
+    compares them."""
     named, odd = dict[str, list[int]](), list[str]()
-    for at, line in enumerate(lines):
+    for at, line in enumerate(lines[1:], 1):
         found = lists.fields(line)
         if found is None:
             odd.append(_APART.sub("", line))

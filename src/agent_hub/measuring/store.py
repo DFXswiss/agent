@@ -88,12 +88,15 @@ class Report:
 
 @dataclass(frozen=True)
 class Change:
-    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`)."""
+    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`).
+    `good` is what the line the list gets has to be by the maximum it has there, None where the VM reported the value
+    itself (`agent_hub.measuring.publish.changes`); the hub does not store it."""
 
     list: str
     entry: str
     was: str
     becomes: str
+    good: bool | None = None
 
 
 @dataclass(frozen=True)

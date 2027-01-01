@@ -96,9 +96,11 @@ Amended on 2027-01-01 ([#5257](https://github.com/DFXswiss/agent/pull/5257)): th
    The hub judges the line as it enters it: one with an ignore the row does not have on develop, or with a later end, stays out, and the row is named as not finished.
    Beside entries it knows the ignores from its last reading of the list; where develop's files are others by now, every line with an ignore stays out, and its row is named as not finished with this reason.
    The text counts a response time by the maximum beside the line it wrote, so one somebody changed on develop during the run decides, and not the one the VM saw.
+   That maximum also decides whether a line enters that no reported duration covers: an endpoint whose VM reported a verdict alone is within or over it as the verdict says, and a value of production a row takes back is over it; else the row is not finished.
+   The header of a list is no row, also for a test run with the name of its first column.
    An ignore never holds a newer failure of another kind than the one it was given for ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 3), so the hub takes it off the line of a new overrun whose row had left the overrun before.
-   A good run that only the file holds has ended the ignore an older entry still says, and a bad run in its place would bring that ignore back.
-   So the hub writes the time of that bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it is newer than what the entry says.
+   A good run that only the file holds has ended the ignore an older entry still says, and it stays ended.
+   When a bad run takes the place of that line, the hub writes the time of the bad run into its `ignored_until`: a time that has come holds nothing, every reader knows it, and it is newer than what the entry says.
    It writes none while the row has an ignore in force on develop, and the next good run empties the column.
    The hub reads the two files from GitHub for that moment and keeps neither.
 9. Only the hub of production opens a real pull request, the first one from a run an administrator starts by hand (owner's decision).
