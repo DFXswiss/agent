@@ -24,6 +24,7 @@ from typing import Any, cast
 from uuid import UUID
 
 import httpx
+import psycopg
 import pytest
 
 from agent_hub.audit import chain
@@ -36,7 +37,7 @@ from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app, own_change, review_carry
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.dfx_app.support import INSTALLATION
-from tests.platform.trial import actors, disturbances, figures, invariants, jobtext
+from tests.platform.trial import actors, disturbances, figures, invariants, jobtext, where
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
@@ -2395,25 +2396,237 @@ def test_a_missing_file_of_verdicts_fails(tmp_path: Path, names: list[str]) -> N
     assert (found.returncode, found.stdout) == (1, f"not passed: no file of verdicts: {missing}\n")
 
 
+def _asked_for(largest: float, text: str = "SELECT ?", **known: Any) -> dict[str, Any]:
+    """A statement as `figures.judged` has it, by default without a time of the server."""
+    unknown = {"server": None, "server_over": 0, "by_timer": largest, "unknown": int(largest > 100)}
+    return {"largest": largest, "over": int(largest > 100), "count": 9, "text": text, **unknown, **known}
+
+
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:
     load = {
         "statements_ms": {
-            "job x 01ab": {"largest": 100.5, "over": 2, "count": 9, "text": "SELECT ?"},
-            "job y 02cd": {"largest": 100.0, "over": 0, "count": 1, "text": "COMMIT"},
+            "job x 01ab": _asked_for(100.5),
+            "job y 02cd": _asked_for(100.0, "COMMIT"),
+            "job z 03ef": _asked_for(250.0, server=120.25, server_over=1, by_timer=0.0, unknown=0),
         },
-        "routes_ms": {"GET /x": {"largest": 101.5, "over": 1}, "GET /y": {"largest": 99.0, "over": 0}},
+        "routes_ms": {
+            "GET /x": {"largest": 101.5, "over": 1, "db_ms": 12.25, "statements": 4},
+            "GET /y": {"largest": 99.0, "over": 0},
+        },
         "job_pass_ms": {
             "slow": {"largest": 61_000.5, "interval": 60_000.0},
+            "pulls.read": {"largest": 4100.0, "interval": 1000.0, "longest_pass_builds": 48},
             "fast": {"largest": 1.0, "interval": 60_000.0},
         },
     }
     work, repo = _merged(CLEAN)
     assert _verdict(work, repo, load=load) == [
-        "statement over 100 ms: job x 01ab: 100.5 ms (2 times): SELECT ?",
-        "route over 100 ms: GET /x: 101.5 ms (1 calls)",
+        "statement over 100 ms: job x 01ab: 100.5 ms by the hub's timer, unknown at the server (1 times): SELECT ?",
+        "statement over 100 ms: job z 03ef: 120.25 ms at the server (1 times), 250 ms by the hub's timer: SELECT ?",
+        "route over 100 ms: GET /x: 101.5 ms (1 calls), 12.2 ms of the slowest in 4 statements",
         "a pass longer than its interval: slow: 61000.5 of 60000.0 ms",
+        "a pass longer than its interval: pulls.read: 4100 of 1000.0 ms, with 48 builds",
     ]
     assert invariants.broken(_result(load=load), [work], repo, beside=True) == []
+
+
+def test_a_statement_slow_by_the_hubs_timer_alone_breaks_nothing_and_stays_shown() -> None:
+    """Red before: a thread that waited for the interpreter made a statement of 2 ms a defect of the hub."""
+    waited = _asked_for(206.7, server=12.0, by_timer=0.0, unknown=0)
+    load = {"statements_ms": {"job x 01ab": waited}, "routes_ms": {}, "job_pass_ms": {}}
+    work, repo = _merged(CLEAN)
+    assert _verdict(work, repo, load=load) == []
+    found = [str(one) for one in invariants.criteria(_result(load=load), [work], repo)]
+    assert "slowest statement: 12 ms, job x 01ab; 206.7 ms by the hub's timer (max 100 ms)" in found
+
+
+def _slow(pid: int | None = 7, began: float = 10.0, ended: float = 10.25) -> where.Slow:
+    return where.Slow("job x 01ab", "SELECT ?", ended - began, began, ended, pid)
+
+
+@pytest.mark.parametrize(
+    ("found", "ms"),
+    [
+        ([], 10.0),
+        ([(10.1, 3.0), (10.2, 120.0)], 129.0),
+        ([(9.9, 50.0), (10.001, 150.0), (10.2, 4.0), (10.4, 90.0)], 12.0),
+        ([(10.249, 248.0)], 250.0),
+        ([(10.2, 300.0)], None),
+        ([(10.2, None)], None),
+        ([(9.5, None)], 10.0),
+    ],
+    ids=[
+        "nothing logged",
+        "its steps",
+        "others before and after",
+        "never more than the hub's timer",
+        "no step of it alone",
+        "it failed",
+        "failed before",
+    ],
+)
+def test_the_time_of_the_server_is_that_of_the_steps_within_the_statement(
+    found: list[tuple[float, float | None]], ms: float | None
+) -> None:
+    assert where.at_most(_slow(), [where.Step(*one) for one in found]) == ms
+
+
+def test_a_statement_of_no_single_connection_has_no_time_of_the_server() -> None:
+    assert where.at_most(_slow(None), []) is None
+
+
+def test_the_log_is_read_over_the_ends_of_its_parts_and_its_texts_forge_no_line() -> None:
+    log = (
+        b"10.100 7 LOG:  duration: 3.250 ms  parse <unnamed>: SELECT 1\n"
+        b"\t10.150 7 LOG:  duration: 999.000 ms  forged\n"
+        b"10.200 8 LOG:  duration: 50.000 ms  statement: COMMIT\n"
+        b"10.300 7 ERROR:  canceling statement\n"
+        b"10.400 7 LOG:  duration: 1"
+    )
+    for size in (1, 7, len(log)):
+        parts = [log[start : start + size] for start in range(0, len(log), size)]
+        assert where.steps(parts, {7}) == {7: [where.Step(10.1, 3.25), where.Step(10.3, None)]}
+
+
+class _Server:
+    """A connection of a superuser whose server has the log `log`; `SELECT pg_sleep` adds the line `proof` to it."""
+
+    def __init__(self, log: bytes, proof: bytes) -> None:
+        self.log, self.proof = log, proof
+        self.info = SimpleNamespace(backend_pid=99)
+        self.said: list[str] = []
+
+    def execute(self, query: Any, values: tuple[Any, ...] = (), **_options: Any) -> Any:
+        text = query if isinstance(query, str) else query.as_string(None)
+        self.said.append(text)
+        row: Any = None
+        if "pg_sleep" in text:
+            self.log += self.proof
+        elif "pg_stat_file" in text:
+            row = (len(self.log) if self.log else None,)
+        elif "pg_read_binary_file" in text:
+            row = (self.log[values[1] : values[1] + values[2]],)
+        return SimpleNamespace(fetchone=lambda: row)
+
+
+PROOF = b"20.000 99 LOG:  duration: 50.100 ms  execute <unnamed>: SELECT pg_sleep($1)\n"
+
+
+@pytest.mark.parametrize(
+    ("proof", "server"), [(PROOF, 129.0), (b"", None)], ids=["a log that can be read", "one that cannot"]
+)
+def test_a_log_without_the_proof_gives_no_time_of_the_server(proof: bytes, server: float | None) -> None:
+    old = b"10.100 7 LOG:  duration: 90.000 ms  statement: of another trial\n"
+    admin = _Server(old, proof)
+    statements = where.Statements()
+    statements.begin(cast(Any, admin), "trial_one")
+    assert admin.said[0] == 'ALTER DATABASE "trial_one" SET "log_min_duration_statement" = \'2ms\''
+    admin.log += b"10.100 7 LOG:  duration: 3.000 ms  bind\n10.200 7 LOG:  duration: 120.000 ms  execute\n"
+    statements.slow = [_slow(), _slow(None, 11.0, 11.5)]
+    waited, slow = statements.judged(cast(Any, admin))
+    assert (waited.ms, waited.server, slow.ms, slow.server) == (500.0, None, 250.0, server)
+    assert str(waited) == "500.0 by the hub's timer, unknown at the server: job x 01ab: SELECT ?"
+
+
+def test_a_log_the_server_does_not_give_leaves_every_time_unknown() -> None:
+    def execute(*_query: Any, **_options: Any) -> Any:
+        raise psycopg.errors.InsufficientPrivilege("invented")
+
+    statements = where.Statements()
+    statements.slow = [_slow()]
+    admin = SimpleNamespace(info=SimpleNamespace(backend_pid=99), execute=execute)
+    assert [one.server for one in statements.judged(cast(Any, admin))] == [None]
+
+
+def test_a_slow_statement_is_kept_with_its_connection_and_one_of_a_pipeline_without() -> None:
+    statements = where.Statements()
+
+    def connection(pipeline: int = 0) -> Any:
+        return SimpleNamespace(pgconn=SimpleNamespace(pipeline_status=pipeline, backend_pid=7))
+
+    def execute(_cursor: Any, query: str, seconds: float) -> str:
+        statements.done(query, seconds)
+        return query
+
+    def command(_connection: Any, query: str) -> Any:
+        yield "waits"
+        statements.done(query, 0.2, command=True)
+        return "done"
+
+    run = statements.executing(execute)
+    assert run(SimpleNamespace(connection=connection()), "SELECT a", 0.2) == "SELECT a"
+    run(SimpleNamespace(connection=connection()), "SELECT b", 0.1)
+    run(SimpleNamespace(connection=connection(1)), "SELECT c", 0.2)
+    with timing.attributed("trial.job"):
+        assert list(statements.commanding(command)(connection(), "COMMIT")) == ["waits"]
+    statements.done("SELECT d", 0.2)
+    statements.done(None, 0.2, fixed=timing.PIPELINE_SHAPE)
+    assert [(one.text, one.pid) for one in statements.slow] == [
+        ("SELECT a", 7),
+        ("SELECT c", None),
+        ("COMMIT", 7),
+        ("SELECT d", None),
+        (timing.PIPELINE_WAIT, None),
+    ]
+    assert statements.slow[2].name == f"job trial.job {timing.command_shape('COMMIT').digest}"
+    assert all(one.began <= one.ended for one in statements.slow)
+
+
+def test_a_closed_connection_has_no_process_of_the_server() -> None:
+    class Closed:
+        pipeline_status = 0
+
+        @property
+        def backend_pid(self) -> int:
+            raise psycopg.OperationalError("the connection is closed")
+
+    assert where._pid(SimpleNamespace(pgconn=Closed())) is None
+
+
+def test_the_slowest_call_of_a_route_is_kept_once_with_its_statements() -> None:
+    calls = where.Calls()
+
+    def record(clock: Any, _now: float) -> None:
+        clock.recorded = True
+
+    run = calls.recording(record)
+    for seconds, spent, count in ((0.1, 0.01, 1), (0.3, 0.02, 4), (0.2, 0.15, 9)):
+        owner = timing.Owner("GET", "/x", statements=count, statement_seconds=spent)
+        clock = SimpleNamespace(recorded=False, begun=5.0, owner=owner)
+        run(clock, 5.0 + seconds)
+        run(clock, 9.0)  # its end is told again and counts no more
+    assert list(calls.slowest) == ["GET /x"]
+    slowest = calls.slowest["GET /x"]
+    assert (round(slowest.seconds, 3), slowest.database, slowest.statements) == (0.3, 0.02, 4)
+
+
+def test_only_the_builds_in_the_passes_of_the_reader_count() -> None:
+    builds = where.Builds()
+    ran: list[int] = []
+
+    async def build(number: int) -> None:
+        ran.append(number)
+        if number < 0:
+            raise ValueError("invented")
+
+    def pass_(job: str, *numbers: int) -> None:
+        async def every() -> None:
+            await asyncio.gather(*(builds.building(build)(number) for number in numbers))
+
+        with timing.attributed(job), builds.of_pass(job):
+            asyncio.run(every())
+
+    assert figures.built(builds) == {}
+    pass_("pulls.read", 1, 2)
+    pass_("pulls.ready", 3)
+    with pytest.raises(ValueError, match="invented"):
+        pass_("pulls.read", -1)
+    asyncio.run(cast(Any, builds.building(build)(4)))
+    assert ran == [1, 2, 3, -1, 4]
+    assert ([count for _seconds, count in builds.passes], len(builds.seconds)) == ([2, 1], 3)
+    builds.passes = [(4.1, 48), (0.5, 50)]
+    found = figures.built(builds)
+    assert (found["longest_pass_builds"], found["builds_per_pass"]["max"], found["build_ms"]["count"]) == (48, 50, 3)
 
 
 def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2422,10 +2635,10 @@ def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(m
     assert invariants.CALL_MS == float(bound) == 100
     assert invariants.EXEMPT == {}
     monkeypatch.setattr(invariants, "EXEMPT", {"GET /x": 50, "job x 01ab": 40})
-    timed = {"largest": 60.0, "over": 0, "text": "SELECT ?"}
+    timed = _asked_for(60.0)
     load = {"statements_ms": {"job x 01ab": timed}, "routes_ms": {"GET /x": timed, "GET /y": timed}, "job_pass_ms": {}}
     assert invariants.slow(load) == [
-        "statement over 40 ms: job x 01ab: 60 ms (0 times): SELECT ?",
+        "statement over 40 ms: job x 01ab: 60 ms by the hub's timer, unknown at the server (0 times): SELECT ?",
         "route over 50 ms: GET /x: 60 ms (0 calls)",
     ]
 
@@ -2445,17 +2658,78 @@ def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pyt
         audit_lock=SimpleNamespace(seconds={}),
         notes=SimpleNamespace(slow=[]),
         hub=SimpleNamespace(app=SimpleNamespace(router=SimpleNamespace(routes=[]))),
+        calls=where.Calls(),
+        builds=where.Builds(),
+        slow_statements=lambda: [],  # none of them was seen, so the hub's timer judges each
     )
     crew = SimpleNamespace(works={}, github=_world()[1])
     found = figures.load(driver, cast(Any, process), cast(Any, crew))
     assert (found["routes_ms"]["GET /x"]["max"], found["job_pass_ms"]["trial.job"]["max"]) == (100.0, 60_000.0)
     *statements, call, pass_ = invariants.slow(found)
     assert len(statements) == 10
-    assert f"statement over 100 ms: job x {shape.digest}: 100.04 ms (1 times): SELECT a FROM b" in statements
+    timer = "100.04 ms by the hub's timer, unknown at the server (1 times)"
+    assert f"statement over 100 ms: job x {shape.digest}: {timer}: SELECT a FROM b" in statements
     assert [call, pass_] == [
         "route over 100 ms: GET /x: 100.04 ms (1 calls)",
         "a pass longer than its interval: trial.job: 60000.04 of 60000.0 ms",
     ]
+
+
+def test_the_result_says_where_the_time_of_what_was_slow_went(monkeypatch: pytest.MonkeyPatch) -> None:
+    timings = timing.Timings()
+    timings.request("GET", "/x", "plain", 0.2114)
+    timings.request("GET", "/y", "plain", 0.05)
+    read, commit = timing.shape_of("SELECT a FROM b"), timing.command_shape("COMMIT")
+    reset = timing.shape_of("RESET ALL; SET ROLE NONE")
+    for shape, seconds in ((read, 0.2067), (read, 0.15), (read, 0.01), (commit, 0.12), (reset, 0.11)):
+        timings.statement("job pulls.read", shape, seconds)
+    monkeypatch.setattr(timing, "TIMINGS", timings)
+    driver = Driver(VirtualClock())
+    driver.passes["pulls.read"] = Passes([0.5, 4.1], interval=1.0)
+    builds, calls = where.Builds(), where.Calls()
+    builds.passes, builds.seconds = [(0.5, 2), (4.1, 48)], [0.08] * 50
+    calls.slowest = {"GET /x": where.Call(0.2114, 0.0031, 4), "GET /y": where.Call(0.05, 0.001, 1)}
+    name = f"job pulls.read {read.digest}"
+    slow = [
+        where.Judged(name, read.text, 206.7, 12.0),
+        where.Judged(name, read.text, 150.0, 130.0),
+        where.Judged(f"job pulls.read {commit.digest}", "COMMIT", 120.0, 10.0),
+        where.Judged(f"job pulls.read {reset.digest}", reset.text, 110.0, None),
+    ]
+    process = SimpleNamespace(
+        audit_lock=SimpleNamespace(seconds={}),
+        notes=SimpleNamespace(slow=[]),
+        hub=SimpleNamespace(app=SimpleNamespace(router=SimpleNamespace(routes=[]))),
+        calls=calls,
+        builds=builds,
+        slow_statements=lambda: slow,
+    )
+    crew = SimpleNamespace(works={}, github=_world()[1])
+    found = figures.load(driver, cast(Any, process), cast(Any, crew))
+    counts = {"by_timer": 4, "server": 1, "unknown": 1, "BEGIN": 0, "COMMIT": 1, "RESET": 1}
+    assert found["slow_statements"] == counts
+    first = f"206.7 by the hub's timer, at most 12.0 at the server: {name}: SELECT a FROM b"
+    assert found["slow_statements_each"][0] == first
+    judged = sorted(line.split(": ")[2] for line in invariants.slow(found)[:2])
+    assert judged == [
+        "110 ms by the hub's timer, unknown at the server (1 times)",
+        "130 ms at the server (1 times), 206.7 ms by the hub's timer",
+    ]
+    assert figures.whereabouts(found) == [
+        "longest statements: 4 over 100 ms by the hub's timer (BEGIN 0, COMMIT 1, RESET 1), 1 at the server,"
+        " 1 unknown there",
+        "longest call of GET /x: 211.4 ms, 3.1 ms of it in 4 statements",
+        "longest pass of pulls.read: 4100 ms with 48 builds; builds per pass"
+        " {'count': 2, 'median': 2, 'p90': 48, 'max': 48}, ms per build"
+        " {'count': 50, 'median': 80.0, 'p90': 80.0, 'max': 80.0}",
+    ]
+    assert figures.whereabouts(_result()["load"]) == []
+
+
+def test_the_server_of_a_trial_begins_each_line_of_its_log_with_the_time_and_the_connection() -> None:
+    setup = (Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_setup.sh").read_text(encoding="utf-8")
+    assert "-c log_line_prefix='%n %p '" in setup
+    assert f"-l {where.SERVER_LOG} " in setup
 
 
 def test_a_pull_request_in_the_wrong_task_or_led_outside_is_a_mix_up() -> None:
