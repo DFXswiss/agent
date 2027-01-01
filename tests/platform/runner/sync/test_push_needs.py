@@ -429,9 +429,12 @@ def test_an_item_whose_receipt_went_long_ago_is_no_conflict(harness: Harness) ->
     run(body)
 
 
-def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness) -> None:
+@pytest.mark.parametrize("newer", ["before-the-flush", "after-the-restart"])
+@pytest.mark.parametrize("flushed", [True, False], ids=["flushed", "not-flushed"])
+def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness, flushed: bool, newer: str) -> None:
     """The runbook: once the marker is cleared, the hub answers the item `replayed` and pushing goes on, also when a
-    new item meets the receipt at the hub's position."""
+    new item meets the receipt at the hub's position. The daemon that set the marker still runs then, and pushes once
+    more when the restart ends it (`agent_runner.shutdown`)."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -442,10 +445,16 @@ def test_an_unproven_conflict_ends_when_an_operator_clears_it(harness: Harness) 
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
             new = combined_runtime(session_id=uuid())
-            await env.enqueue("runtime", new)
+            if newer == "before-the-flush":
+                await env.enqueue("runtime", new)
             async with env.pool.connection() as conn:
                 await outbox.clear_fatal(conn)
+            if flushed:
+                await env.sync.pusher.drain()
+                assert (await state(env))[1] is None
             restart(env)
+            if newer == "after-the-restart":
+                await env.enqueue("runtime", new)
             await env.sync.pusher.drain()
             assert charged() == expected(new)
             assert env.log().count("runner.sync conflict_fatal ") == 1

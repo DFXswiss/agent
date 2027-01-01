@@ -543,8 +543,9 @@ class Pusher:
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
-            await outbox.delete_state(conn, outbox.ASKED)  # an operator who clears the marker has settled it
-        self._acked = None
+            await outbox.delete_state(conn, outbox.ASKED)
+        # an operator who clears the marker has settled the question, also for the flush when this process ends
+        self._acked = self._asked = None
         self.line(f"alert code={code}")
         self.log.write(f"runner.alert {code}\n")
         self.log.flush()
