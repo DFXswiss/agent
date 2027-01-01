@@ -322,11 +322,12 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   An event whose publication never came is told by the hub's own pass (`hubdecide.sweep`) once the state lasts longer than 60 seconds, whether a merge waits for it or not: every save is `stale` between its event and its publication.
   The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
   The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
-  The trigger that stores a publication or a dispute clears `told_seq` in the same transaction (hub migration `20270101101200_merge_constraints_dispute_told`).
-  The state of one event moves only from `stale` to `current` to `disputed`, so no cause is told twice.
+  The trigger that stores a publication or a dispute clears `told_seq` in the same transaction (hub migration `20270101124100_merge_constraints_dispute_told`).
+  While one event is selected, its state moves only from `stale` to `current` to `disputed`, so no cause is told twice.
+  The trigger on the settings events clears nothing: it meets a `told_seq` with the number of its new event only when a restore wrote the disputed constraints first and the admins were told of that dispute already.
   A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
   After the migration of the stored state the admins of a workgroup that is stale by then are told once.
-  After the later one, so are those of a workgroup disputed by then who were told only that its event is stale.
+  After the later one, so are those who were told of the selected event by then, but not of its present state.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
 - **Live.**
   A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.

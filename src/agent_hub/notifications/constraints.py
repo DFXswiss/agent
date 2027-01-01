@@ -24,7 +24,7 @@ Both only queue the work on the notification worker (`agent_hub.notifications.si
 state and reads it again in a transaction of its own (`rule`): constraints repaired meanwhile alarm nobody, an outcome
 the caller rolls back tells nothing untrue, and `told_seq`, written with the notifications, lets no second pass and no
 other process tell the same cause again. The trigger that stores a dispute clears `told_seq` in the same transaction
-(migration `20270101101200_merge_constraints_dispute_told`), and an event once disputed stays so, so its dispute is told
+(migration `20270101124100_merge_constraints_dispute_told`), and an event once disputed stays so, so its dispute is told
 once as well. A notification already written stays when the constraints are current again, like every other one: the
 notifications have no state "resolved".
 """
