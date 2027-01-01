@@ -225,20 +225,24 @@ Amended on 2027-01-01 ([#5062](https://github.com/DFXswiss/agent/pull/5062)): th
     An error while the hub looks for the reason leaves the reason `unknown` and takes no notice away.
     The assignee of the organization's task (point 12), else its owner, gets one notice per standstill, while that person reads its workgroup: the VMs belong to that task and are billed to it.
     Without a setting there is no such person, and the page alone says it.
+    Whoever got that notice gets one more when the standstill is over, because the run moved again or ended, so nobody has to watch the page; it comes from the transaction that ends the standstill (amendment of 2027-01-01, [#5183](https://github.com/DFXswiss/agent/pull/5183)).
     A standstill ends once the run moves again, which the audit holds as its begin, or with the run, whose row keeps it; a second one is told again.
     The begin is a time that passed, so the job `measuring.night` finds it, once a minute as its last step.
     The end is an event the hub stores itself, so the hub judges the runs of the organization right after the commit of each such event, on its notification worker (signal `measuring.moved`), and the job is only the safety net.
     The job leaves a movement younger than 15 seconds to that look, which may still be about to run.
     Each end the job still finds after that is logged as a defect of the event path, with the ID of the run alone (`agent_measuring_standstill_missed_total`).
+    An event that commits while the job writes a begin finds no standstill to end, so the job judges the organization once more right after that commit.
     A device's request only sends that signal: it waits for no judgement and fails with none.
     A begin and an end go to the open pages as the frame `pulls` with `measuring` ([E-105](../KONZEPT.md#e-105)).
     The transaction that writes them sends this frame and that of the notice by `NOTIFY` (`agent_hub.stream.bus.tell`), also the one that ends a run that stands still.
     PostgreSQL delivers them with the commit to every hub process that listens, and a process that listens again after a gap has all its pages read anew; so nothing is left to send after the commit, also when the process stops there, and nothing has to be tried again.
+    The unread count of the notice is read anew by each hub process that delivers it, after the commit: the transaction itself sees neither a notice nor a marking that commits beside it.
     A change that cannot be told is not written: the next look does both again, and the error is at the run.
     A look of the job is one statement over the runs under way, and one after an event is one statement while no run of the organization stands still, both without a lock and without a write.
     Only a begin or an end is written, in a transaction of its own that waits for no lock: a run or the audit chain another transaction holds is tried again for half a second after an event, and is left to the next minute then.
     An error while the hub writes the standstill of one run is logged and holds no other run; the job looks at that run again a minute later.
     The run keeps the kind of the error and since when it happens (`stands_failed`), which the page and `measure list` show until a look works again; the text of the error stays in the log.
+    It is written before the page is told and without the notice, so it stands there also when the frames themselves fail; the first write that works tells the page then.
     It starts no session, no model and no VM, and sends nothing to a device: a person decides what to do.
     The notice has no preference and no push variant, as the first step.
 

@@ -4407,7 +4407,7 @@ The kind `deploy.attention` (ADR-849 section 7) has the `ref` `deploy:<target>:<
 
 The kind `workgroup.merge_constraints` (ADR-1316 D-7, to the organization's admins, at most once per workgroup, settings event and cause) has the `ref` `<cause>:<scope_seq>` and the detail `{cause, scope_seq}` (`stale` or `disputed`, the newest settings event), opens the settings of the workgroup (target kind `workgroup_settings`), where the step that repairs it is, and is not pushed.
 
-The kind `measuring.standstill` (ADR-2852) has a measuring run as its `ref` and the detail `{run}`, and opens the page of the organization's measuring runs (target kind `measuring` `{org}`); it is not pushed.
+The kinds `measuring.standstill` and `measuring.standstill_over` (ADR-2852: a run stands still, and that is over) have a measuring run as their `ref` and the detail `{run}`, and open the page of the organization's measuring runs (target kind `measuring` `{org}`); they are not pushed.
 
 The kinds `branch.red` and `branch.green` (ADR-4979) have the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>` and the detail `{red, causes, repo, branch}`.
 They open the page of everything behind the repository's red branches (target kind `repo_branches` `{org, owner, name}`); they are not pushed.
