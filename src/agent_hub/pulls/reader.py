@@ -1074,9 +1074,8 @@ class Reader:
             heads.decide_again(repo.id)
         if changed:  # GitHub's ID of the repository or its default branch, which a proof and the author rest on
             asked.repos([repo.id])
-        for file in files:
-            if file not in named:
-                LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
+        for file in (each for each in files if each not in named):
+            LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
         if changed or seen:
             red_told.announce([repo.id])
