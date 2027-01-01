@@ -954,6 +954,56 @@ def test_diagnose_task(tool: Tool, hub: HubFake, account: User, task: dict[str, 
     assert "<script>" not in json.dumps(findings)
 
 
+@pytest.mark.parametrize(
+    ("hub_next", "reason"),
+    [
+        (None, "task_idle"),  # an older hub names no next step
+        ("continues", "task_continues"),
+        ("person", "task_needs_person"),
+        ("merges", "task_merges"),
+        ("watches_pull", "task_watches_pull"),
+        ("nothing", "task_idle"),
+        ("unknown", "task_unknown"),
+    ],
+)
+def test_diagnose_says_of_a_resting_task_what_its_record_says(
+    tool: Tool, hub: HubFake, account: User, hub_next: str | None, reason: str
+) -> None:
+    """ADR-4783: diagnose, the task page and `task show` answer from the one stored `hub_next`."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    task_id = "01a1ee56-5e00-7242-9e24-f87629ad2977"
+    record = {"task_id": task_id, "category": "done", "reason": "idle", "hub_next": hub_next}
+    hub.tasks[task_id] = {"task": {"task_id": task_id, "state": "idle"}, "attention": record}
+    document = tool.run("diagnose", "--task", task_id)[1]
+    assert document["findings"][-1]["reason"] == reason
+    if reason != "task_idle":
+        assert document["healthy"] is False
+    # the record of another task says nothing about this one
+    hub.tasks[task_id]["attention"] = {**record, "task_id": "01a1ee56-5e00-7242-9e24-f87629ad2978"}
+    assert tool.run("diagnose", "--task", task_id)[1]["findings"][-1]["reason"] == "task_idle"
+
+
+@pytest.mark.parametrize(
+    ("state", "hub_next", "reason"),
+    [
+        ("working", "works", "task_running"),
+        ("working", "person", "task_needs_person"),
+        ("pending", "continues", "task_pending"),
+        ("pending", "unknown", "task_unknown"),
+        ("unknown", "unknown", "device_silent"),
+        ("starting", "continues", "task_starting"),
+    ],
+)
+def test_diagnose_names_a_task_that_does_not_rest_by_its_state(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, state: str, hub_next: str, reason: str
+) -> None:
+    """ADR-4759, ADR-4783: the record decides only where it asks a person or the wait depends on a silent device."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    record = {"task_id": REFUSED_TASK, "category": "pending", "reason": "a_reason", "hub_next": hub_next}
+    hub.tasks[REFUSED_TASK] = {"task": {"task_id": REFUSED_TASK, "state": state}, "attention": record}
+    assert tool.run("diagnose", "--task", REFUSED_TASK)[1]["findings"][-1]["reason"] == reason
+
+
 REFUSED_TASK = "01a1ee56-5e00-7242-9e24-f87629ad2977"
 RETRY_AT = "2026-12-31T12:10:00.000Z"
 
@@ -969,6 +1019,15 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "task_continues",
             "model_rate_limit",
             "continues it by itself",
+        ),
+        # the computer that continues it is silent: nobody knows whether it goes on (ADR-4783)
+        (
+            "model_rate_limit",
+            None,
+            {"category": "blocked", "reason": "model_retry", "wait_until": RETRY_AT, "hub_next": "unknown"},
+            "task_unknown",
+            None,
+            "does not know",
         ),
         # nothing continues it: a person has the next step, by the cause
         (
@@ -994,6 +1053,32 @@ RETRY_AT = "2026-12-31T12:10:00.000Z"
             "task_needs_person",
             "model_overloaded",
             "write to the task",
+        ),
+        # its session got another access, which waits for quota: the turn goes on at that time
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_continues",
+            "model_authentication_failed",
+            "continues it by itself",
+        ),
+        # without a time, or without credit, nothing says that it goes on
+        (
+            "model_authentication_failed",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": None},
+            "task_needs_person",
+            "model_authentication_failed",
+            "signs in to it again",
+        ),
+        (
+            "model_billing_error",
+            None,
+            {"category": "blocked", "reason": "quota_wait", "wait_until": RETRY_AT},
+            "task_needs_person",
+            "model_billing_error",
+            "Add credit",
         ),
         # a subagent's turn was refused: the record says it, the task's own row does not
         (
@@ -1282,6 +1367,22 @@ def _requested(created: _Ago, device: str | None = "d", **extra: Any) -> dict[st
             [_requested(_at(40), None, recovery_not_before=_at(-60))],
             "task_waiting",
         ),
+        # an automatic attempt: its wait is over since a moment, or since longer than a decision takes
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=_at(10))],
+            "task_waiting",
+        ),
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=_at(40))],
+            "session_start_undecided",
+        ),
+        (
+            {"state": "scheduling", "state_reason": "recovering"},
+            [_requested(_at(90), None, recovery_not_before=None)],
+            "task_waiting",
+        ),
         ({"state": "closed"}, [_requested(_at(40))], "task_closed"),
     ],
 )
@@ -1294,6 +1395,42 @@ def test_diagnose_a_start_without_a_decision(  # noqa: PLR0917 - the fixtures an
     document = tool.run("diagnose", "--task", task_id)[1]
     assert document["findings"][-1]["reason"] == reason
     assert document["healthy"] is False or reason == "task_running"
+
+
+def test_diagnose_names_a_hub_that_no_longer_looks_for_late_starts_to_a_platform_admin(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """The rule that fires is a finding; one in order, one whose evaluation no longer counts and a refusal of the hub
+    are none, and nobody else asks for the rules."""
+    route = ("GET", "/v1/platform/alerts")
+    row = {"rule": "agent-hub-start-unmeasured", "state": "firing", "stale_at": "2999-01-01T00:00:00.000Z"}
+    roles: list[str] = ["support"]
+    original = hub.r_me
+
+    def me(request: Any, body: Any) -> tuple[int, Any]:
+        status, answer = original(request, body)
+        return status, {**answer, "platform_roles": roles}
+
+    hub.override("r_me", me)
+    answers: list[tuple[int, Any]] = [(200, {"alerts": [row]})]
+    hub.hooks[route] = lambda body, request: answers[-1]
+
+    def named() -> bool:
+        return "starts_unmeasured" in [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+
+    assert named() is False
+    assert route not in [(request.method, request.path) for request in hub.requests]
+    roles[:] = ["operator"]
+    assert named() is True
+    for other in (
+        (200, {"alerts": [{**row, "state": "ok"}]}),
+        (200, {"alerts": [{**row, "stale_at": "2026-01-01T00:00:00.000Z"}]}),
+        (403, {"error": "forbidden"}),
+    ):
+        answers.append(other)
+        assert named() is False, other
+    answers.append((200, {"alerts": None}))
+    assert tool.run("diagnose")[1]["reason"] == "response_invalid"
 
 
 @pytest.mark.parametrize(

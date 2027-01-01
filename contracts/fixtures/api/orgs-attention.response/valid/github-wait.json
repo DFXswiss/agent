@@ -38,6 +38,8 @@
         "subagents_active": 0,
         "updated_at": "2026-11-21T12:00:00.000Z",
         "wait_until": "2026-11-21T12:34:37.000Z",
+        "hub_next": "continues",
+        "stands_since": "2026-11-21T12:00:00.000Z",
         "agent_state": "waits",
         "since_kind": "waits",
         "overview": "pending",

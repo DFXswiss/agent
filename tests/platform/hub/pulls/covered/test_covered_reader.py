@@ -169,7 +169,7 @@ def test_the_rows_read_like_those_of_the_core_repositories(scene: Scene) -> None
 
 
 def core_params(ident: UUID) -> dict[str, Any]:
-    return {"ids": [ident], **review_source.params(False, FIXED_NOW)}
+    return {"ids": [ident], **review_source.params(False)}
 
 
 def test_a_pull_request_of_several_pages_is_read_whole(scene: Scene) -> None:

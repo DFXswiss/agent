@@ -410,7 +410,7 @@
   "one.counted": "Gezählt",
   "one.bars.title": "Nach verantwortlicher Person",
   "one.bars.info": "Jeder offene Pull Request des gesetzten Filters steht in genau einem Balken, darum ergeben die Balken zusammen die Gesamtzahl darüber. Ein Balken führt zu seinen Pull Requests.",
-  "one.bars.uncounted": "Der Hub hat diese Zahlen für deine Workgroups noch nicht gezählt. Sie folgen von selbst innerhalb von Sekunden.",
+  "one.bars.uncounted": "Der Hub hat diese Zahlen gerade nicht. Sie erscheinen von selbst, sobald er sie gezählt hat.",
   "one.age.24h": "Älter als 24 h",
   "one.age.3d": "Älter als 3 Tage",
   "one.age.7d": "Älter als 7 Tage",

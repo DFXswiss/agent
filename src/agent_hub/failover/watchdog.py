@@ -309,9 +309,11 @@ def proved_at(state: str, since: datetime, newest: datetime | None, now: datetim
 
 
 def _lag_sql(device: str) -> str:
-    """The statement of `LAG_SQL` for a device, named by an SQL expression. `COALESCE` changes no result: it keeps the
-    planner from estimating the two columns as independent. It then expects one step of the session's device among
-    hundreds and reads and sorts the whole history of every session, instead of its newest step by the primary key."""
+    """The statement of `LAG_SQL` for a device, named by an SQL expression. `COALESCE` changes no result, only
+    what the planner expects. For a plain `r.reported_by = s.device_id` it takes the two columns as independent, expects
+    one step of the device among hundreds and may read and sort the whole history of every session. With `COALESCE` it
+    expects many, so a backward read of the primary key that ends at the first match costs less. That is its choice and
+    no guarantee, and newer steps the device did not report are read on the way to the first match."""
     return (
         "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
         " FROM hub.session_transition r WHERE r.session_id = s.id AND COALESCE(r.reported_by = s.device_id, false)"

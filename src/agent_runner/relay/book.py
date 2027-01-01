@@ -10,7 +10,9 @@ session's access is the hub's order (`Listed.access`), and the book only holds w
   either the injection with its opened credential and upstream, or the reason it serves nothing (`refusal`).
 - `Book.find(token)` - the session a bearer token belongs to (by the token's SHA-256, constant-time compare), or
   the reason it does not: `grant_unknown` (no grant of this executor), `grant_ended` (the hub lists a newer grant or
-  no longer lists the session).
+  no longer lists the session). While the book is not loaded - no complete pass since the start of the daemon or since
+  the device lost its certificate (`Book.unload`) - a token without an entry is `not_loaded`: nobody can say yet
+  whether its grant is known.
 - A placed test run with model access stands in the same book under the key `run:<attempt>` (`runs`, ADR-2970): its
   grant is one of its own, so neither its token nor its end touches the grant of its session.
 - `Reports` - what the HTTP threads observed, for the loop to write to the outbox (thread-safe, bounded).
@@ -36,6 +38,7 @@ UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 KEY_RE = re.compile(r"^[A-Za-z0-9_-]{43}$")
 GRANT_UNKNOWN = "grant_unknown"
 GRANT_ENDED = "grant_ended"
+NOT_LOADED = "not_loaded"
 NO_ACCESS = "no_access"
 MAX_REPORTS = 4096
 
@@ -144,12 +147,21 @@ class Book:
     _lock: threading.Lock = field(default_factory=threading.Lock)
     _grants: dict[bytes, tuple[str, str]] = field(default_factory=dict)
     _served: dict[str, Served] = field(default_factory=dict)
+    _loaded: bool = False
 
-    def replace(self, grants: Mapping[bytes, tuple[str, str]], served: Mapping[str, Served]) -> None:
-        """`grants`: token digest -> (grant ID, session ID) of every grant that has not ended; `served`: by session."""
+    def replace(
+        self, grants: Mapping[bytes, tuple[str, str]], served: Mapping[str, Served], *, complete: bool = True
+    ) -> None:
+        """`grants`: token digest -> (grant ID, session ID) of every grant that has not ended; `served`: by session.
+        Not `complete`: some grants could not be read yet, so a token without an entry stays `NOT_LOADED`."""
         with self._lock:
             self._grants = dict(grants)
             self._served = dict(served)
+            self._loaded = complete
+
+    def unload(self) -> None:
+        """Serve nothing and judge no token until the next complete `replace`."""
+        self.replace({}, {}, complete=False)
 
     def amend(self, prefix: str, grants: Mapping[bytes, tuple[str, str]], served: Mapping[str, Served]) -> None:
         """Put `grants` and `served` in the place of every entry whose key begins with `prefix`; the others stay."""
@@ -164,13 +176,13 @@ class Book:
             return GRANT_UNKNOWN
         wanted = digest(token)
         with self._lock:
-            grants, served = self._grants, self._served
+            grants, served, loaded = self._grants, self._served, self._loaded
         hit = None
         for known, value in grants.items():
             if hmac.compare_digest(known, wanted):
                 hit = value
         if hit is None:
-            return GRANT_UNKNOWN
+            return GRANT_UNKNOWN if loaded else NOT_LOADED
         grant_id, session_id = hit
         found = served.get(session_id)
         if found is None or found.grant_id != grant_id:

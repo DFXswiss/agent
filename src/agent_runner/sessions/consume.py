@@ -9,7 +9,8 @@ sequence number of the part; only after the commit of the page's last part is th
 record produced (transitions, events, audit items, usage) is stored locally before it goes to the network, a crash
 before a commit re-reads from the cursor of the last committed part, and a crash after it re-reads nothing (exactly
 once). Records of a kind without a handler only move the cursor. The outbox items of a part are written at the end
-of its transaction (`sync.outbox.deferred`, HOT-40): the part never holds the outbox lock while its handlers run.
+of its transaction (`sync.outbox.deferred`, HOT-40): the part never holds the outbox lock while its handlers run. What
+a record changes in the daemon's memory can wait for the commit as well (`after_commit`).
 
 A record whose body the guest sealed (ADR-776 section 4) is opened first (`sessions.sealed.opened`); one that does not
 open is refused like an invalid one. A handler that refuses a record (`JournalRecordInvalid`, a
@@ -100,6 +101,18 @@ class VmJournal:
         self.lane: Lookahead | None = None
         self.handled = 0
         self.skipped = 0
+        self._acts: list[Callable[[], None]] = []
+
+    def after_commit(self, act: Callable[[], None]) -> None:
+        """`act` changes what the daemon keeps in memory of a record: it runs once the part's transaction is committed,
+        in the order of the records, and never when that transaction or the record's savepoint is rolled back."""
+        self._acts.append(act)
+
+    def committed(self) -> None:
+        """The transaction of the part is committed: run what its records left for it (`after_commit`)."""
+        acts, self._acts = self._acts, []
+        for act in acts:
+            act()
 
     def reached(self, session_id: str, state: str) -> None:
         """A transition written from the journal (start measurements)."""
@@ -132,13 +145,14 @@ class VmJournal:
             watch_for(self.env).picked(self.env, session, kind=record.kind, ts=record.ts)
 
     async def _handle_part(self, part: Sequence[JournalRecord]) -> None:
+        self._acts.clear()  # of a part whose transaction was rolled back
         async with self.env.transaction() as conn:
             for record in part:
                 handler = self.handlers.get(record.kind)
                 if handler is None:
                     continue
                 await self._picked(conn, record)
-                kept = outbox.mark(conn)
+                kept, acts = outbox.mark(conn), len(self._acts)
                 try:
                     async with conn.transaction():
                         # a sealed body is opened first (ADR-776 section 4)
@@ -146,12 +160,14 @@ class VmJournal:
                     self.handled += 1
                 except (ValueError, CryptoError) as exc:
                     outbox.forget(conn, kept)  # the record's outbox items go with its savepoint
+                    del self._acts[acts:]
                     self.skipped += 1
                     self.env.log(
                         f"runner.journal record_skipped vm_id={self.vm.id} kind={record.kind} seq={record.seq}"
                         f" error={type(exc).__name__}"
                     )
             await store_cursor(conn, self.vm.id, part[-1].seq)
+        self.committed()
         if self.lane is not None:
             self.lane.passed(part[-1].seq)
 

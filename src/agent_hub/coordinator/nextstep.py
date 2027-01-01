@@ -801,37 +801,55 @@ BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON
 """The steps only a person ends; `person_asked` stands in states of before ADR-4700 only (`machine.SESSION_ASKED`)."""
 MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
 """The steps of the merge itself, and the Ready before it."""
+HELD_BY_PERSON = frozenset(
+    {
+        "frozen",
+        "assessor_unavailable",
+        "criteria_missing",
+        "executor_unavailable",
+        "paths_protected",
+        "fork",
+        "base_not_allowed",
+        "rules_not_released",
+        "waits_for_person",
+    }
+)
+"""The conditions of the hub's merge (`agent_hub.mergepolicy.tree.FOUND`) that never end by what the hub does: a member
+ends the freeze, an admin opens the hub's gates and gives its executor back its access, and a head the hub never merges
+by itself is merged or released by a person (`agent_hub.mergepolicy.contract.BY_A_PERSON`) or waits for one."""
 
 
-def actor(work: Json, *, ready: bool, release: bool, task: bool, held: bool = False) -> str:
+def actor(work: Json, *, ready: bool, release: bool, task: bool, held: str | None = None) -> str:
     """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
-    two never contradict each other. Only where `work` names nobody it takes facts `work` does not say: whether the
-    pull request is `ready`, whether only a condition of the hub's merge holds it (`held`,
-    `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
+    two never contradict each other. Only where `work` names nobody, or only the hub, it takes facts `work` does not
+    say: whether the pull request is `ready`, which condition of the hub's merge alone holds it (`held`, what the hub
+    found, `agent_hub.pulls.shown.Facts.hold`) and whether a task is responsible. The first that holds:
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due, the hub has it;
+    3. `merge`: its merge is queued, runs or is due (`MERGING`); the merge of a held one is not due;
     4. `session`: a session, a review, an operation or a test run has the step;
     5. `ci`: its checks or GitHub have it;
-    6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
+    6. `person`: only a condition holds it that the hub cannot end (`HELD_BY_PERSON`), whatever step the hub has;
+    7. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head, or its
        own decision fails (`step_failed`), which it tries again with every pass;
-    7. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
+    8. nobody has it: `merge` of a ready one, `hub` of a held one, `session` where the responsible task has the work,
        else `author`."""
     step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
     if release:
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if step in MERGING and not (held and step == machine.MERGE_PENDING):
+    if step in MERGING and not (held is not None and step == machine.MERGE_PENDING):
         return "merge"
     if by is None and step == STEP_FAILED:
         by = HUB
+    if held in HELD_BY_PERSON and by in (None, HUB):
+        return "person"
     if by is not None:
         return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
-    if ready or held:
-        return "merge" if ready else "hub"
-    return "session" if task and step != NO_TASK else "author"
+    nobody = "session" if task and step != NO_TASK else "author"
+    return "merge" if ready else "hub" if held is not None else nobody
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
