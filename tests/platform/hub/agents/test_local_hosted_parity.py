@@ -220,6 +220,12 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "a session rule (E-72): a session never starts heavy checks, only a person's own action does; the hosted "
         "orchestrator is its user, like a local agent",
     ),
+    "mergepolicy/constraints.py": (
+        1,
+        "a session rule (E-72): who wrote a settings event (`OWN_AGENT`, ADR-1316 D-7) - a local agent and the hosted "
+        "orchestrator count as their user, so the user and each of them publish the merge constraints of what any of "
+        "them saved; the agent of a session does not, as a session never publishes them",
+    ),
     "mergepolicy/routes.py": (
         1,
         "a session rule (E-72): a session never publishes the merge constraints (ADR-1316 D-7); the hosted "
