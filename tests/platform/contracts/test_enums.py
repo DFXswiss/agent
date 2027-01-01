@@ -463,7 +463,6 @@ SPEC_ATTENTION = {
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
         " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
         " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
-        " github_wait"  # ADR-4783: while nothing of the task works beside the wait
         " model_retry"  # ADR-4686: a wait is no work (before: working; contracts/changes/ADR-4686.md)
         " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
         " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8

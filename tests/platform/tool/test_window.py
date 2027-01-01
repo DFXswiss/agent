@@ -1364,6 +1364,8 @@ def test_log_says_every_situation_in_words(tool: Tool, hub: HubFake, account: Us
         ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "continues"},
          "The model provider refused the session's last request; the session waits, and the platform continues its turn"
          " by itself."),
+        ({"state": "idle"}, {"task_id": task, "category": "blocked", "reason": "model_retry", "hub_next": "unknown"},
+         diagnose.REASONS["task_unknown"]),
         # a resting task may go on by itself, and what nobody knows is said as such (ADR-4783)
         ({"state": "idle"}, {"task_id": task, "category": "done", "reason": "idle", "hub_next": "continues"},
          diagnose.REASONS["task_continues"]),

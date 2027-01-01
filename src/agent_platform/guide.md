@@ -1318,7 +1318,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
-- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `paused`, `agent_reason` `github_wait`) and goes on by itself.
+- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `waits`, `agent_reason` `github_wait`) and goes on by itself.
 - `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
 - `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
 - A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.

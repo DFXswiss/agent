@@ -43,8 +43,8 @@ Builds on [ADR-4759](4759-a-wait-has-a-state-of-its-own.md), whose task states s
 - A device is silent while it is offline or retired.
   A task that would go on says `unknown` while a device it depends on is silent, since the time the device went silent.
   So does a resting task with an open operation on a silent device: nobody hears its end.
-  Only a record that already names who has its pull request keeps `merges` or `person`.
   So does a resting task whose agent's device takes no notice of the hub (`pulls_unheard`, [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 10): its `since` is the beginning of that silence.
+  A record that asks a person, is stuck or already names who has its pull request keeps `person` or `merges` beside a silent device: the next step does not depend on the device.
 - A task whose runner does not say whether a test waits or runs (`unknown/test_unreported`) has no `stands_since` and is not counted, since nobody can tell whether it works.
 - `needs_decision/quota_choice` says `continues`: its owner may choose DFX access, and without a choice the task goes on when the quota is back.
 - A stuck task (`blocked`) with an open pull request says `person`, not `watches_pull`: the open pull request must not hide that somebody has to act.

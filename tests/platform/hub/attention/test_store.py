@@ -156,7 +156,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
         ("needs_decision", "approval"),
         approval,
         4,
-        asked.since,
+        situation.hub.clock(),  # its own beginning, not that of the question (ADR-4783)
     )
     situation.step(session, "working", prompts.PLATFORM_TURN)
     situation.step(session, "idle")
@@ -240,6 +240,11 @@ def test_the_question_of_a_failed_main_session_stays_open_for_the_next_one(
         situation.hub.clock(),
     )
     situation.desk.execute("UPDATE hub.task SET state = 'working' WHERE id = %s", task)
+    stands = "SELECT stands_since IS NULL FROM hub.task_attention WHERE task_id = %s"
+    assert situation.desk.rows(stands, task) == [(False,)]
+    assert situation.refresh(task) is True  # only the standstill ended (ADR-4783): the next session works
+    assert situation.desk.rows(stands, task) == [(True,)]
+    assert situation.record(task) == asked
     assert situation.refresh(task) is False
     record = situation.record(task)
     assert record is not None

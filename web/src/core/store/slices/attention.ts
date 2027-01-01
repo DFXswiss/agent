@@ -428,6 +428,7 @@ export function attentionRow(value: unknown): AttentionRow | null {
     situation: knownWord(SITUATIONS, value.situation),
     work_state: knownWord(WORK_STATES, value.work_state),
     next_action: isText(value.next_action) && !oneOf(NEXT_ACTIONS, value.next_action) ? null : value.next_action,
+    ...(isText(value.hub_next) && !oneOf(HUB_NEXT, value.hub_next) && { hub_next: null }),
     ...(strange && { ref_kind: null, ref_id: null }),
   };
   return isAttentionRow(row) ? row : null;

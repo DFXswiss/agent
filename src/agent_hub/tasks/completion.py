@@ -534,8 +534,8 @@ _WAITING_SQL = "('pending', 'unknown')"
 _QUIET = ", ".join(f"'{reason}'" for _category, reason in sorted(QUIET_WAITS))
 _NOT_AWAITED = f"reason NOT IN ({_QUIET})"
 """The record is no wait that ends by itself (`attention.derive.QUIET_WAITS`): the agent is being woken for the end of a
-step (ADR-4685), a continuation of a refused turn is due (ADR-4686) or an operation waits for GitHub's quota (ADR-4783).
-A wait is no end (KONZEPT E-106), and the task goes on by itself, so it is not closed meanwhile (the rule's step 3)."""
+step (ADR-4685) or a continuation of a refused turn is due (ADR-4686); a wait for GitHub's quota is a state of the task
+(`_WAITING_SQL`). A wait is no end (KONZEPT E-106), and the task goes on by itself, so it is not closed meanwhile (the rule's step 3)."""
 _CALM = (
     "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
     f" AND ((category = ANY(%s) AND {_NOT_AWAITED}) OR {_NOT_ASKED})"

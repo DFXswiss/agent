@@ -624,7 +624,7 @@ def _read(
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[24:32]
     wake_undelivered, wake_since, main_silent, missing_since, instruction_until, unheard_since, confirm_by = row[32:39]
     session_silent, prompt_waits, closes = row[41:44]
-    wait = _named_wait(state, main_id, row[20])
+    wait = _named_wait(state, reason, main_id, row[20])
     since = None if wait is None else datetime.fromisoformat(wait["since"])
     # a wake that comes (ADR-4685) or may still come for an unread result (ADR-4681) needs the main session's device; a
     # task that is unknown for a silent device names since when (ADR-4759)
@@ -686,11 +686,16 @@ def _read(
     return Read(inputs, int(total), int(active), state_at, captured, since, asked_at)
 
 
-def _named_wait(state: str, main_id: UUID | None, waits: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+def _named_wait(
+    state: str, reason: str | None, main_id: UUID | None, waits: Sequence[Mapping[str, Any]]
+) -> Mapping[str, Any] | None:
     """The entry of `hub.task.waits` a task's record names: while the main session has no place or starts its own, so
-    the time counts from its request through every step of the start; else the oldest one, which the state names."""
+    the time counts from its request through every step of the start; of a task that waits or is unknown the oldest one
+    of the cause its state names (a silent part may stand beside an older wait); else the oldest one."""
     if state in ("scheduling", "starting"):
         waits = [wait for wait in waits if wait["session_id"] == str(main_id) and wait["operation_id"] is None]
+    elif state in (PENDING, UNKNOWN):
+        waits = [wait for wait in waits if wait["cause"] == reason] or waits
     return waits[0] if waits else None
 
 

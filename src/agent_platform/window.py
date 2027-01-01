@@ -996,6 +996,9 @@ CATEGORIES = {
     "blocked": "The task is stuck ({reason}): somebody must push it; the browser shows what.",
 }
 """The words for every other reason of the two categories that need a person."""
+GOES_ON = frozenset({"quota_wait", "urgency_hold", "model_retry", "wake_pending"})
+"""The `blocked` reasons whose words say that the task goes on by itself: nobody knows that while the record's next step
+is `unknown` (KONZEPT E-106, ADR-4783)."""
 
 
 def _record(row: dict[str, Any], record: object) -> str | None:
@@ -1004,6 +1007,8 @@ def _record(row: dict[str, Any], record: object) -> str | None:
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))
+    if key[0] == "blocked" and key[1] in GOES_ON and record.get("hub_next") == "unknown":
+        return REASONS["task_unknown"]
     found = RECORDS.get(key) or CATEGORIES.get(key[0])
     return None if found is None else found.format(task=row.get("task_id"), reason=key[1])
 

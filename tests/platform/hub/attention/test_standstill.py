@@ -365,6 +365,56 @@ def test_a_task_whose_recheck_fails_holds_back_no_other(
     assert _stored(situation, broken) == "unknown"
 
 
+def test_a_task_whose_look_fails_holds_back_no_other_that_follows_its_device(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    context, device = situation.hub.app.state.hub, UUID(situation.scene.device.id)
+    tasks = []
+    for _ in range(3):
+        task, session = situation.working()
+        situation.step(session, "idle")
+        situation.prompt(task)
+        tasks.append(task)
+    situation.desk.execute("UPDATE hub.device SET offline_since = %s", situation.hub.clock())
+    broken, moved = tasks[1], store.moved
+
+    def failing(connection: Any, given: Any, *rest: Any, **named: Any) -> Any:
+        if broken in [str(task) for task in given]:
+            raise ValueError("no record")
+        return moved(connection, given, *rest, **named)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "moved", failing)
+        assert attention_signals.follow_device(context, device) == 2
+    assert [_stored(situation, task) for task in tasks] == ["unknown", "continues", "unknown"]
+    assert f"attention.follow look task={broken} failed" in caplog.text
+    assert attention_signals.follow_device(context, device) == 1
+
+
+def test_a_silent_part_beside_an_older_wait_names_the_beginning_of_the_silence(situation: Situation) -> None:
+    """The subagent's computer goes silent while a test of the task has waited for longer on another one."""
+    task, session = situation.working()
+    child = _helper(situation, session)
+    situation.step(child, "working")
+    situation.step(session, "idle")
+    situation.desk.execute(
+        "UPDATE hub.session SET device_id = %s WHERE id = %s", situation.scene.other_device.id, session
+    )
+    _test_run(situation, session)
+    situation.hub.clock.advance(60)
+    silent = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.device SET offline_since = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        silent,
+        child,
+    )
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
+    record = situation.record(task)
+    assert record is not None
+    assert (record.kind, record.since) == (("unknown", "device_silent"), silent)
+    assert _stands(situation, task) == silent
+
+
 def test_a_device_that_goes_silent_beside_a_question_begins_a_standstill_and_its_return_ends_it(
     situation: Situation,
 ) -> None:

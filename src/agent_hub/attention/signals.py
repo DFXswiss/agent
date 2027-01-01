@@ -15,7 +15,8 @@ an interval (KONZEPT E-105). The attempt of a placed test is a part of the task,
   (`follow_times`), which derives the records whose time has passed and begins again at the next such time.
 
 `follow` looks at the tasks without a lock (`store.moved`) and refreshes only those whose record would change, each in a
-short transaction of its own, after the commit of what changed, on the notification worker. It takes the audit lock
+short transaction of its own, after the commit of what changed, on the notification worker. A task whose look or
+refresh fails is logged and holds back no other. It takes the audit lock
 first like every writer of a record. Its wait for a lock is bounded (`agent_hub.jobs.turns`, ADR-4716 section 7): a lock
 held longer ends the work, and `attention.recheck` is woken to finish it, whose search finds the same tasks. That job
 stays the safety net for a signal that was lost with its process, and logs what it still had to correct.
@@ -74,14 +75,29 @@ _pending: set[tuple[str, UUID]] = set()
 """What a queued piece of work has yet to read: the signal's kind and the organization or device it names."""
 
 
+def _moved(context: Any, connection: Any, task_ids: Sequence[UUID]) -> list[UUID]:
+    """The tasks of one batch whose record would change (`store.moved`). A batch that fails is looked at task by task,
+    so the one that fails holds back no other."""
+    try:
+        with connection.transaction():
+            return store.moved(connection, task_ids, context.clock())
+    except Exception:
+        if connection.closed:
+            raise
+        if len(task_ids) == 1:
+            LOG.exception("attention.follow look task=%s failed", task_ids[0])
+            return []
+        LOG.warning("attention.follow a batch of %d tasks failed", len(task_ids), exc_info=True)
+    return [found for task_id in task_ids for found in _moved(context, connection, [task_id])]
+
+
 def follow(context: Any, task_ids: Sequence[UUID]) -> int:
     """Refresh the records of `task_ids` that no longer say what is (module docstring); how many changed."""
     changed = 0
     with context.pool.connection() as connection:
         due: list[UUID] = []
         for start in range(0, len(task_ids), BATCH):
-            with connection.transaction():
-                due += store.moved(connection, task_ids[start : start + BATCH], context.clock())
+            due += _moved(context, connection, task_ids[start : start + BATCH])
         for task_id in due:
             effects = Effects()
             try:

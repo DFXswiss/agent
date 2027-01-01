@@ -517,9 +517,12 @@ describe('the tab Details', () => {
       expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
       // a wait for GitHub's quota or a model reads as a wait, never "Running for"
       const since = '2026-11-21T11:00:00.000Z';
-      for (const reason of ['github_wait', 'model_retry']) {
-        put({ category: 'blocked', reason, hub_next: 'continues', since, stands_since: since });
-        expect(field('agent')).toHaveAttribute('data-state', 'paused');
+      for (const [category, reason, state] of [
+        ['pending', 'github_wait', 'waits'],
+        ['blocked', 'model_retry', 'paused'],
+      ] as const) {
+        put({ category, reason, hub_next: 'continues', since, stands_since: since });
+        expect(field('agent')).toHaveAttribute('data-state', state);
         expect(field('agent.next')).toHaveAttribute('data-next', 'continues');
         expect(field('agent.since')).toBeInTheDocument();
         // the reason began with the standstill: one beginning is said once
