@@ -50,6 +50,10 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   at once (`GET` and `PUT /v1/orgs/{org}/merge-owners`): for such a person neither a protected path, nor the class,
   nor the author's role holds the merge; every other condition stays. `list` names the persons and whether each counts
   now (an active admin); `set --person ID --merges on|off` names one or ends it (org admins, never a session).
+- `repo repair-owner set --org ORG --repo REPO --wg WG|--none` (ADR-4983): the caller owns the tasks the hub creates to
+  repair a red branch of the repository, in this workgroup, or takes that back (`PUT /v1/orgs/{org}/repair-owner`; org
+  admins, never a session). `repo overview` shows it as `repair_owner`, and the repair of each cause as `repair`, whose
+  task carries the link of its page `url`.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -239,8 +243,8 @@ def _checked(names: list[str]) -> list[str]:
     return names
 
 
-def _repo_line(row: dict[str, Any]) -> dict[str, Any]:
-    return {
+def _repo_line(account: Account, org: str, row: dict[str, Any]) -> dict[str, Any]:
+    line = {
         name: row.get(name)
         for name in (
             "repo",
@@ -253,8 +257,16 @@ def _repo_line(row: dict[str, Any]) -> dict[str, Any]:
             "branches",
             "counts",
             "ignored",
+            "repair_owner",
         )
     }
+    for branch in line["branches"] or []:
+        red = ((branch if isinstance(branch, dict) else {}).get("light") or {}).get("red") or {}
+        for cause in red.get("causes") or []:
+            repair = cause.get("repair")
+            if isinstance(repair, dict):  # the task of the repair with the link of its page (ADR-4983)
+                repair["task"] = task_of(account, org, repair.get("task"))
+    return line
 
 
 def _pulls(account: Account, org: str, args: Any, names: list[str] | None) -> tuple[list[dict[str, Any]], bool]:
@@ -312,7 +324,7 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
     rows = answer.get("repos")
     if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
         raise unverified("response_invalid")
-    lines = [_repo_line(row) for row in rows if _listed(row, wanted)]
+    lines = [_repo_line(account, org, row) for row in rows if _listed(row, wanted)]
     found: dict[str, Any] = {"repos": lines, "blocked": answer.get("blocked"), "ignored": answer.get("ignored")}
     if wanted is None:
         found["totals"] = answer.get("totals")  # the hub's totals over every core repository
@@ -569,6 +581,17 @@ def merge_owner_set(account: Account, args: Any) -> dict[str, Any]:
     return _owners_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-owners", body))
 
 
+def repair_owner_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo repair-owner set` (module docstring); the hub checks the repository, the workgroup and the right."""
+    if (args.wg is None) != args.none or not (args.none or is_uuid7(args.wg)):  # exactly one of the two
+        raise PlatformError("invalid_argument", argument="wg")
+    org = member_org(account, args.org)
+    answer = account.call("PUT", f"/v1/orgs/{segment(org)}/repair-owner", {"repo": args.repo, "wg_id": args.wg})
+    if not isinstance(answer.get("repo"), str) or answer.get("wg_id") != args.wg:
+        raise unverified("response_invalid")
+    return {name: answer.get(name) for name in ("repo", "owner_id", "wg_id")}
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return overview(account, args)
 
@@ -717,6 +740,12 @@ def register(tree: Tree) -> None:
         help="whether the hub judges the database change notice into this base (without: as stored)",
     )
     _register_release_branches(tree, group)
+    _register_repair_owner(tree, group)
+    _register_merge_owners(tree, group)
+
+
+def _register_merge_owners(tree: Tree, group: Any) -> None:
+    """`repo merge-owner list|set` (module docstring)."""
     owners = tree.group("merge-owner", "whose finished pull requests the hub merges at once", parent=group)
     sub = tree.command(
         owners,
@@ -746,6 +775,25 @@ def register(tree: Tree) -> None:
         choices=("on", "off"),
         help="on: no hold for a protected path, the class or the author's role; every other condition stays",
     )
+
+
+def _register_repair_owner(tree: Tree, group: Any) -> None:
+    """`repo repair-owner set` (module docstring)."""
+    owner = tree.group("repair-owner", "who owns the tasks that repair a red branch", parent=group)
+    sub = tree.command(
+        owner,
+        "set",
+        lambda account, args, context: repair_owner_set(account, args),
+        "own the tasks the hub creates to repair a red branch of a repository, or take it back (org admins)",
+        writes=True,
+        example="agent-platform repo repair-owner set --org <org_id> --repo <owner/name> --wg <wg_id>",
+        words="reparatur rot branch develop besitzer eigentümer aufgabe repair red owner task setting",
+        then="agent-platform repo overview --org <org_id> --summary",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--repo", required=True, help="a listed core repository, owner/name")
+    sub.add_argument("--wg", help="the workgroup of the tasks; you need the right to write in it")
+    sub.add_argument("--none", action="store_true", help="take the setting back")
 
 
 def _register_release_branches(tree: Tree, group: Any) -> None:

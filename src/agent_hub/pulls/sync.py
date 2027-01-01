@@ -413,8 +413,11 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
                 (new_id(now), org_id, repo_id, name, now),
             )
         elif found[1] is not None:
+            # always later than before, so `store.tips` tells each listing apart, also on a clock that stands still
             connection.execute(
-                "UPDATE hub.core_branch SET listed_at = %s, unlisted_at = NULL WHERE id = %s", (now, found[0])
+                "UPDATE hub.core_branch SET listed_at = GREATEST(%s, listed_at + interval '1 microsecond'),"
+                " unlisted_at = NULL WHERE id = %s",
+                (now, found[0]),
             )
     for name, (row_id, unlisted_at) in known.items():
         if name not in branches and unlisted_at is None:

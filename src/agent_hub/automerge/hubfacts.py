@@ -2660,7 +2660,7 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    `checks.WORKFLOW_RED`, whether a required workflow ended red, where the lists of checks read,
+    `checks.WORKFLOW_RED`, whether something holds `checks` red for good, where the lists of checks read,
     and `checks.RUNNING` while a check has no result; with `triage` (module docstring, "Triage") also `triage`, the
     view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
@@ -2735,9 +2735,9 @@ async def _check_facts(
         alone = {
             **checks.light_alone(*both, verdicts, left.ignored, required, leave_out=verdicts | {MIGRATIONS}, rows=rows),
             **checks.running(workflows, runs, *both, verdicts=verdicts | {MIGRATIONS}, ignored=left.ignored),
-            **checks.workflow_red(workflows, runs),
+            **checks.workflow_red(workflows, names, runs, both[0], verdicts=verdicts, ignored=left.ignored),
         }
-        details = check_details.with_passed(
+        details = check_details.with_workflows(
             {
                 "not_started": [] if runs is None else check_details.not_started(config, workflows, runs, *both),
                 "helpers": check_details.helpers(both[0], left.ignored or frozenset()),

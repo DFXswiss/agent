@@ -32,8 +32,10 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    (ADR-538 section 3a, steps 5 and 7); one it answered itself (``400 model_not_allowed``, ``403
    turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``,
    ``503 combination_unavailable``) carries ``gateway_refusal: true``, as every answer
-   the first program's gateway gives itself. Known gap, issue #1398: the relay form of the relay-only program skips
-   the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
+   the first program's gateway gives itself. A request the provider refused as too long is ``guest.error
+   context_overflow``, and the first accepted one with tools after it carries ``context_answered``, as the first
+   program's (``gateway`` module docstring; ``_journal``). Known gap, issue #1398: the relay form of the relay-only
+   program skips the slot, the turn gate and the budget and journals no usage, and the relay reports no usage either.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
@@ -61,7 +63,6 @@ from agent_guest.gateway import (
     GATEWAY_REFUSAL,
     RESPONSE_DROPPED,
     Gateway,
-    append_record,
     attempted,
     gateway_for,
     guarded,
@@ -278,7 +279,23 @@ def _note(meter: ResponsesMeter, kind: str) -> None:
             _UNTYPED_LOCK.release()
 
 
-def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse) -> Callable[..., None]:
+def _offers_tools(raw: bytes) -> bool:
+    """The Responses request is one of the agent's own loop: it offers tools. Narrower than ``_acts``: the program's
+    request for a summary of the conversation offers none but names ``tool_choice`` ``auto`` (pinned program 0.166.0),
+    and its answer is no sign that the conversation fits."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return False
+    return isinstance(data, dict) and bool(data.get("tools"))
+
+
+def _journal(
+    gateway: Gateway, call: RelayCall, credential: Credential, upstream: http.client.HTTPResponse
+) -> Callable[..., None]:
+    """What is journaled once the answer ended: the ``usage`` of the request and, when the provider refused it as too
+    long, the overflow - the order, the mark and the meaning of ``context_answered`` of the first program's gateway
+    (``gateway.Gateway._settle``, ``journal_usage``, ``overflowed``)."""
     status = upstream.status
     wait = provider_wait(upstream.getheader("Retry-After"))
     named = upstream.getheader(SUBSCRIPTION_HEADER)
@@ -287,7 +304,13 @@ def _journal(call: RelayCall, credential: Credential, upstream: http.client.HTTP
         body = usage_body(call, credential, status, meter, named=named)
         if status >= 400 and wait is not None:
             body["retry_after"] = wait
-        append_record(call.control, "usage", body, call.session_id)
+        gateway.journal_usage(
+            call.session_id,
+            body,
+            answers=lambda: 200 <= status < 300 and meter.accepted and _offers_tools(call.raw),
+        )
+        if meter.overflow:
+            gateway.overflowed(call.session_id)
         if 200 <= status < 300:  # after the record: a line that cannot be written loses none
             _note(meter, _media_type(upstream))
 
@@ -441,7 +464,7 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
         body = _Body(connection, upstream)  # a relay-only program: unmetered, known gap (issue #1398)
     else:
         meter = ResponsesMeter(status=upstream.status)
-        body = _Metered(connection, upstream, meter, _journal(call, credential, upstream), slot)
+        body = _Metered(connection, upstream, meter, _journal(gateway, call, credential, upstream), slot)
     return Response(status=upstream.status, body=body, content_type=_content_type(call, upstream), headers=headers)
 
 

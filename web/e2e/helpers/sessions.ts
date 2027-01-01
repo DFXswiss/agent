@@ -7,6 +7,7 @@ import { verifyPlatformLog } from '../../src/core/log/platform';
 import { epochKey } from '../../src/core/log/state';
 import { compiledRootKey } from '../../build/manifest.ts';
 import { directorOrigin } from '../fixtures/env.ts';
+import { walk } from './director.ts';
 import type { PageUser } from './user.ts';
 
 async function call(path: string, body: unknown): Promise<unknown> {
@@ -45,6 +46,17 @@ export async function childSession(
     model_id: options.model ?? null,
   })) as { session_id: string };
   return answer.session_id;
+}
+
+/**
+ * A subagent session of `parent` whose turn really runs: it enters `working` by a transition its device reports, with
+ * which the hub derives what it does and stores it. `childSession` only inserts a row, and the hub calls one without that
+ * stored meaning unknown, never working (ADR-4759, `agent_hub.sessions.work.served`).
+ */
+export async function workingChild(parent: string, options: { model?: string | null } = {}): Promise<string> {
+  const child = await childSession(parent, { ...options, state: 'prompt_delivering' });
+  await walk(child, ['working']);
+  return child;
 }
 
 /** A `session.output` event with `text` (the text protocol of a session, KONZEPT E-46). */
