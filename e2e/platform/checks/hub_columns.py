@@ -108,7 +108,8 @@ CATEGORIES: dict[str, str] = {
     "webhooks": "GitHub's webhooks (ADR-798 addendum 1, ADR-1937): every accepted delivery in the clear (rule E-94), "
     "the hub's own hook secret, counts, and the mirror the hub derives from the deliveries (ADR-2032)",
     "opssources": "Operations sources (ADR-4755): name and public origin of each hub environment a platform operator "
-    "registered, the digest of its report token, and the newest state, colour and measured values of each",
+    "registered, the digest of its report token, and the newest state, colour and measured values of each, with the "
+    "names of the single tests of a run",
     "workflows": "Workflows and statuses (ADR-906 section 1): structure, positions, conditions, resolutions, boards; "
     "names sealed",
     "issuetypes": "Issue types, the hierarchy and keys (ADR-906 section 2): level, icon code, colour name, parents, "
@@ -906,9 +907,9 @@ github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_
   app_id:number
 github_hook_delivered: webhooks | hook_id:uuid deliveries:number last_received_at:time
 ops_source: opssources | id:uuid kind:code name:code origin:code token_sha256:bytes created_by:uuid created_at:time
-  retired_at:time
-ops_report: opssources | source_id:uuid kind:code state:code colour:code value:json measured_at:time received_at:time
-  stale_at:time changed_at:time
+  retired_at:time log_store:flag interval_seconds:number
+ops_report: opssources | source_id:uuid kind:code state:code colour:code value:clear measured_at:time received_at:time
+  stale_at:time changed_at:time passed_tests:clear
 github_hub_word: metrics | identity:code resource:code rate_limit:number remaining:number reset_at:time
   written_at:time
 github_limit_change: metrics | identity:code resource:code at:time rate_limit:number
