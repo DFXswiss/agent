@@ -588,11 +588,13 @@ def test_every_reader_of_the_inputs_has_a_transaction_without_compilation(
 ) -> None:
     """`pulls.NO_JIT` holds for the transaction alone: in autocommit it ends before the statement it is for. The writers
     of a task, each job that reads the inputs and the supervision, run as the hub runs them, have both the transaction
-    and the setting when the statement is sent. `test_inputs_timing.py` measures the reads that way."""
+    and the setting when the statement is sent. `test_inputs_timing.py` measures the reads that way. A job that looks for
+    its tasks itself gets one right before it runs: the scheduler's pass after a new task derives the record of every
+    waiting one, so a task inserted earlier may have nothing left to read."""
     context = situation.hub.app.state.hub
+    wg, owner = situation.desk.wg, situation.scene.writer.id
     task, session = situation.working()
     key = UUID(task)
-    waiting = situation.insert_task(situation.desk.wg, situation.scene.writer.id, state="scheduling")
     monkeypatch.setattr(supervision_store, "candidates", lambda *_args: [key])
     monkeypatch.setattr(supervision_jobs, "_after", [supervision_store.FIRST])
     supervised = SimpleNamespace(
@@ -601,16 +603,26 @@ def test_every_reader_of_the_inputs_has_a_transaction_without_compilation(
         config=SimpleNamespace(features=Switches("dev", frozenset({PULL_SUPERVISION}))),
     )
 
+    def backfill() -> None:
+        situation.insert_task(wg, owner)  # without a record
+        jobs.backfill(context)
+
+    def recheck() -> None:
+        situation.insert_task(wg, owner, state="scheduling")  # waits for a device
+        jobs.recheck(context)
+
     def standstill_count() -> None:
-        situation.desk.execute("UPDATE hub.task_attention SET hub_next = NULL WHERE task_id = %s", waiting)
+        underived = situation.insert_task(wg, owner)
+        # a record without a next step of the hub (`hub_next`)
+        situation.insert_record(underived, wg, owner, ("working", "working"), situation.hub.clock())
         standstill.count(context)
 
     ways: dict[str, Callable[[], object]] = {
         "a new task": situation.working,
         "a transition": lambda: situation.step(session, "idle"),
         "a prompt": lambda: situation.prompt(task),
-        "attention.backfill": lambda: jobs.backfill(context),
-        "attention.recheck": lambda: jobs.recheck(context),
+        "attention.backfill": backfill,
+        "attention.recheck": recheck,
         "the events of the pull requests": lambda: jobs.follow(context, [key]),
         "the signals": lambda: attention_signals.follow(context, [key]),
         "attention.standstill": standstill_count,
