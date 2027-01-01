@@ -478,7 +478,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Type: counter
   - Labels: `outcome` (`sent`, `failed`)
 - Metric: `agent_hub_pull_facts_waiting` (open heads whose facts of auto-merge are older than their newest change, or than 780 s without one, as the pull reader last measured them) / `agent_hub_pull_facts_wait_seconds` (how long the oldest of them waits) /
-  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head to the build of its facts) / `agent_hub_pull_facts_late_total` (builds taken more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
+  `agent_hub_pull_facts_lag_seconds` (seconds from a change of an open head, or from when it became due, to its kept facts) / `agent_hub_pull_facts_late_total` (facts kept more than 120 s after the change); kept in the hub process, hub textfile, `agent_hub.pulls.metrics.Facts`
   - Type: gauge / gauge / histogram / counter
   - Labels: –
 - Metric: `agent_hub_coordinator_standstill` (open pull requests the hub leads that stand still by a defect of the hub, [ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md): `silent` waits without a named reason for 2 minutes,
