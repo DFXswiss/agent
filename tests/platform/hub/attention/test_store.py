@@ -525,8 +525,8 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
-    generic plan), the statement finds an open link and a running operation by the indexes that lead with the task and
-    scans neither table. The other task's rows are never read as this task's."""
+    generic plan), the statement finds an open link, one that is not closed and a running operation by the indexes that
+    lead with the task and scans neither table. The other task's rows are never read as this task's."""
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
@@ -540,7 +540,7 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
             assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
-            for index in ("pr_link_task_open", "operation_task_running"):
+            for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}
                 assert keys == {"Index Cond: (task_id = t.id)"}, (mode, index, plan)

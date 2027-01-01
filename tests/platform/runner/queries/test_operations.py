@@ -112,6 +112,7 @@ def test_a_step_of_an_earlier_session_on_another_device_is_read_from_the_hub(rig
 
     async def body(k: RKit) -> None:
         sid = await k.session(1)
+        await k.pull()  # the device began the workgroup's scope: before that a named event waits for the begin
         op_id, result = uuid7(), {"url": "https://github.example/octo-org/hello/pull/1#issuecomment-1", "comment_id": 1}
         good = _result(k, op_id, {"status": "succeeded", "result": result})
         _at_hub(k, op_id, "succeeded", event=good)

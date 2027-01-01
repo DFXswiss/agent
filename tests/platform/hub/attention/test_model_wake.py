@@ -339,7 +339,8 @@ def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatc
     execute = psycopg.Connection.execute
 
     def noted(connection: Any, query: Any, *rest: Any, **options: Any) -> Any:
-        sent.append(query)
+        if not str(query).startswith("RESET ALL"):  # the pool resets the connections lent before in a thread of its own
+            sent.append(query)
         return execute(connection, query, *rest, **options)
 
     monkeypatch.setattr(psycopg.Connection, "execute", noted)
