@@ -1171,9 +1171,7 @@ def hand_off_safely(
                 unread=unread,
                 branches=branches,
             )
-        return Reads(
-            reads, frames, unread, branches, moved=event == "pull_request" and payload.get("action") in MOVING
-        )
+        return Reads(reads, frames, unread, branches, moved=event == "pull_request" and payload.get("action") in MOVING)
     except Exception as exc:  # whatever fails, the delivery is stored all the same
         LOG.warning(
             "pulls.handoff event=%s seq=%d failed (%s); the reconciliation reads it", event, seq, type(exc).__name__
