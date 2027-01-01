@@ -573,6 +573,212 @@ def test_an_end_before_the_last_turns_ping_keeps_the_turns_id_and_wakes_the_pare
     run(rig, body)
 
 
+@pytest.mark.parametrize("snapshots", [("stopped",), ("stopping", "stopped")])
+def test_an_end_after_a_failed_ping_of_the_last_turn_keeps_the_turns_id_and_wakes_the_parent(
+    rig: Rig, snapshots: tuple[str, ...]
+) -> None:
+    """Review 2 of #5080: the ping of the last turn failed, so the parent never learned of that turn. The end that
+    follows `idle` without a `suspended` snapshot is then no release: it is the first ping the parent gets with that
+    turn's ID, and it wakes the parent. Told again, it is sent once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        record = found.controller.notify
+        failed: list[Any] = []
+
+        async def refuse(_context: Any, ping: Any) -> None:
+            failed.append(ping)
+            raise RuntimeError("the guest does not answer")
+
+        found.controller.notify = refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in failed] == [(turns.ping_id(child, request), True)]
+        assert found.pinged == []
+        found.controller.notify = record
+        for step in snapshots:
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 1  # once
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("lost", ["the call failed after the store", "the memory of the daemon"])
+def test_an_end_after_a_stored_ping_of_the_last_turn_has_a_ping_of_its_own(rig: Rig, lost: str) -> None:
+    """Review 2 of #5133: the ping of the last turn is stored for the parent, which has it or gets it with the next
+    flush. That the call which stored it failed afterwards, or that this daemon no longer remembers it, changes nothing
+    of that: the end with that turn's ID would be dropped as a repeat, so it has the ID of a release and wakes nobody.
+    """
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        record = found.controller.notify
+        stored: list[Any] = []
+
+        async def store(_context: Any, ping: Any) -> None:
+            await sql(
+                env,
+                "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, %s, %s)",
+                ping.ping_id,
+                ping.parent_session_id,
+                ping.kind,
+                ping.child_session_id,
+            )
+            stored.append(ping)
+            if lost == "the call failed after the store":
+                raise RuntimeError("the wake could not be read")
+
+        found.controller.notify = store
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in stored] == [(turns.ping_id(child, request), True)]
+        found.controller.notify = record
+        found.controller.remote.told.clear()
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.released_ping_id(child, request), False)]
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 1  # once
+
+    run(rig, body)
+
+
+def storing(env: Any, calls: list[Any]) -> Any:
+    """A `notify` that keeps each ping for the parent once, as `pings.send.Pinger.store` does, and notes every call."""
+
+    async def notify(_context: Any, ping: Any) -> None:
+        await sql(
+            env,
+            "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            ping.ping_id,
+            ping.parent_session_id,
+            ping.kind,
+            ping.child_session_id,
+        )
+        calls.append(ping)
+
+    return notify
+
+
+def test_an_end_told_under_its_last_turns_id_is_told_under_it_again_after_a_restart(rig: Rig) -> None:
+    """Review 2 of #5218: the ping of the last turn failed before it was stored, so the end was told under that turn's
+    ID and is stored under it. A daemon started since finds that row beside the closed turn; it is the end's own ping,
+    not the turn's, so the end is repeated under the same ID, which the parent drops, and never as a release."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+
+        async def refuse(_context: Any, _ping: Any) -> None:
+            raise RuntimeError("the guest does not answer")
+
+        found.controller.notify = refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)]
+        assert await env.rows("SELECT end_ping::text FROM runner.remote_child WHERE session_id = %s", child) == [
+            (turns.ping_id(child, request),)
+        ]
+
+        found.controller.remote = remote.Remote(found.controller)  # the restart
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)] * 2
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [
+            (turns.ping_id(child, request),)
+        ]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("restart", ["before the end", "after the end was told"])
+def test_a_stop_the_parent_asked_for_is_no_release_after_a_restart(rig: Rig, restart: str) -> None:
+    """Review 2 of #5218: the last turn's ping is stored and the parent stops the child itself. A daemon started since
+    no longer remembers the stop (`asked`); the child's row does, so the end keeps the turn's ID and no ping of a
+    release reaches the parent for a stop it asked for."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)]
+        op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+        async def stop_routed() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(stop_routed, "the routed stop")
+        if restart == "before the end":
+            found.controller.remote = remote.Remote(found.controller)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await task
+        await settle_remote(found)
+        if restart != "before the end":
+            found.controller.remote = remote.Remote(found.controller)
+            await settle_remote(found)
+        assert not found.controller.remote.asked  # the memory of the stop is gone
+        told = {(ping.ping_id, ping.wake) for ping in calls}
+        assert told == {(turns.ping_id(child, request), True)}
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [
+            (turns.ping_id(child, request),)
+        ]
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

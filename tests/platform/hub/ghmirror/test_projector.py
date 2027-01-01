@@ -903,6 +903,27 @@ def test_a_pull_request_the_mirror_did_not_know_asks_what_its_page_shows(
     assert asked.ASKED.take() is None
 
 
+def test_the_merge_commit_of_a_known_pull_request_asks_after_its_commit(
+    hub_pool: ConnectionPool[Any], writer: Connection
+) -> None:
+    """Review 2 of #5209 (KONZEPT E-105): a merge request may wait for the merge commit the mirror names, so the
+    delivery that brings it asks (`mergestore` then begins the merge executor's pass); a close without a merge does not.
+    Red before: only the first row of a pull request asked."""
+    repo = double()
+    merged = pull(1, state="merged", merged_at=3000, closed=3000, merged_sha="e" * 40)
+    for number in (1, 2):
+        stored(writer, Sent("pull_request", gh.pull_request(repo, pull(number), "opened", 2000)), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 2
+    asked.ASKED.clear()
+    closed = pull(2, state="closed", closed=3000)
+    stored(writer, Sent("pull_request", gh.pull_request(repo, closed, "closed", 3000)), NOW)
+    stored(writer, Sent("pull_request", gh.pull_request(repo, merged, "closed", 3000, "maintainer")), NOW)
+    assert projector.drain(_context(hub_pool, on=True)) == 2
+    assert asked.ASKED.take() == ((asked.MIRRORED, repo.id, 1), frozenset())
+    assert asked.ASKED.take() is None
+    assert one(writer, "SELECT merge_sha FROM hub.gh_pull WHERE number = 1") == ("e" * 40,)
+
+
 @pytest.mark.parametrize("classes", [False, True])
 def test_the_job_reads_a_review_2_by_the_switch_finding_classes(
     hub_pool: ConnectionPool[Any], writer: Connection, classes: bool

@@ -35,7 +35,7 @@ from ..operations.kit import OpGuest
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWNER, deciding
 from ..settle import until
-from .kit import TASK, SKit, run
+from .kit import TASK, SKit, knows_retry, run
 from .kit import setup as kit_setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -369,7 +369,10 @@ def test_a_turn_a_rate_limit_ended_is_continued_and_its_answer_is_the_instructio
         await settle_turn(found)
         assert ("failed", "agent_exited") not in await found.ops.kit.transitions(child)
         assert found.pinged == []
-        # it waits for the next try and does not work, and its answer says so with the beginning of the wait (E-106)
+        # it waits for the next try and does not work, and its answer says so with the beginning of the wait (E-106); a
+        # guest whose contracts do not know `cause` reads the state alone
+        assert await result(found, parent, child) == {"session_id": child, "state": "idle", "instruction_id": first}
+        await knows_retry(found)
         waits = await result(found, parent, child)
         assert "final_text" not in waits
         assert (waits["session_id"], waits["state"], waits["instruction_id"]) == (child, "idle", first)
@@ -403,6 +406,7 @@ def test_a_refused_sign_in_loses_no_instruction_and_ends_no_child(rig: Rig) -> N
 
     async def body(env: Any) -> None:
         found = await setup(env)
+        await knows_retry(found)
         schedule = {"waits": [{"after_s": 10, "spread_s": 60}], "attempts": {"authentication_failed": 515}}
         fallback = {"api": 6, "retry": {**schedule, "worked_s": 900, "pace": {"answer_s": 60, "refused_s": 300}}}
         session_env = found.ops.kit.session_env

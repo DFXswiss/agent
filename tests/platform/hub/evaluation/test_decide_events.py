@@ -11,15 +11,19 @@ the job's next cycle, and no stored view sent a frame.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import httpx
 import psycopg
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
@@ -30,10 +34,13 @@ from agent_hub.features import RECORDS_DECIDE
 from agent_hub.jobs.runner import JobRunner, no_offsets
 from agent_hub.mergepolicy import tree
 from agent_hub.pulls import frames, handoff, store, told
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.pulls.queue import DirtyQueue
-from tests.platform.hub.conftest import FixedClock
+from agent_hub.pulls.reader import Reader
+from tests.platform.hub.conftest import FIXED_NOW, FixedClock
 from tests.platform.hub.evaluation import test_decide_db as scene
-from tests.platform.hub.mergepolicy.corpus import NOW
+from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
+from tests.platform.hub.pulls.github_double import FakePull, FakeRepo, GitHub
 from tests.platform.hub.pulls.test_repo_revision_timing import _repo
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
@@ -85,7 +92,7 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
     def reset() -> None:
         decide._after[0], decide._OUTDATED[0], decide._BATCH_AT[0] = decide.FIRST, False, 0.0
-        decide._BEGAN[0] = -decide.SPACING_SECONDS
+        decide._BEGAN[0], decide._LOOKED[0] = -decide.SPACING_SECONDS, decide.NO_LOOK
         decide._ASKED.clear()
         told.TOLD.clear()
 
@@ -247,6 +254,133 @@ def test_a_view_that_ages_is_pushed_at_its_time_without_an_event(owner: Owner, h
     during(hub_pool, running, steps)
     print(f"aged: {late[0] * 1000:.0f} ms after its time")
     assert 0 <= late[0] < EVENT_SECONDS
+
+
+def test_a_view_that_ages_while_a_pass_runs_is_pushed_within_a_second_too(
+    owner: Owner, hub_pool: Pool, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4848. Red before: the pass that ran at that time asked only for views that age after its end, so
+    this one waited for the batch, up to a minute."""
+    repo = scene._seed(owner)
+    ahead, other, decides = 3.0, scene.OPEN_WITHOUT, decide.decide_switched
+    began, base = time.perf_counter(), NOW + timedelta(seconds=hubfacts.MAX_AGE_S - 60 - ahead)
+    ages_at = began + ahead
+    found: list[float] = []
+
+    def slow(connection: Any, repo_id: UUID, number: int, *more: Any, **named: Any) -> str:
+        """The decision of `other` takes long: here over the time at which the view of `NUMBER` ages."""
+        if number == other:
+            time.sleep(0.45)
+        return decides(connection, repo_id, number, *more, **named)
+
+    def running() -> Any:
+        return base + timedelta(seconds=time.perf_counter() - began)
+
+    def steps() -> None:
+        ahead_of_it = ages_at - 0.2 - time.perf_counter()
+        assert ahead_of_it > 0, "the first pass took too long for this test"
+        time.sleep(ahead_of_it)
+        found.append(page.after(lambda: decide.again(repo, other), lambda: scene._marks(owner) == {NUMBER: True}))
+
+    monkeypatch.setattr(decide, "decide_switched", slow)
+    during(hub_pool, running, steps)
+    print(f"aged during a pass: {(found[0] - ages_at) * 1000:.0f} ms after its time")
+    assert 0 <= found[0] - ages_at < EVENT_SECONDS
+
+
+def test_a_view_that_ages_right_after_a_look_is_pushed_within_a_second_of_two_long_decisions(
+    owner: Owner, hub_pool: Pool, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5145: the view ages 50 ms after the look a pass begins with, and two decisions of 450 ms follow.
+    Red before: neither looked again and the spacing came on top, so the frame followed 1.10 s after that time."""
+    repo = scene._seed(owner)
+    ahead, others, decides = 3.0, (scene.OPEN_WITHOUT, scene.CLOSED), decide.decide_switched
+    began, base = time.perf_counter(), NOW + timedelta(seconds=hubfacts.MAX_AGE_S - 60 - ahead)
+    ages_at = began + ahead
+    found: list[float] = []
+
+    def slow(connection: Any, repo_id: UUID, number: int, *more: Any, **named: Any) -> str:
+        if number in others:
+            time.sleep(0.45)
+        return decides(connection, repo_id, number, *more, **named)
+
+    def running() -> Any:
+        return base + timedelta(seconds=time.perf_counter() - began)
+
+    def both() -> None:
+        """One pass takes both names: the first is kept without a wake."""
+        decide._ASKED[(repo, others[1])] = None
+        decide.again(repo, others[0])
+
+    def steps() -> None:
+        ahead_of_it = ages_at - 0.05 - time.perf_counter()
+        assert ahead_of_it > 0, "the first pass took too long for this test"
+        time.sleep(ahead_of_it)
+        found.append(page.after(both, lambda: scene._marks(owner) == {NUMBER: True}))
+
+    monkeypatch.setattr(decide, "decide_switched", slow)
+    during(hub_pool, running, steps)
+    print(f"aged right after a look: {(found[0] - ages_at) * 1000:.0f} ms after its time")
+    assert 0 <= found[0] - ages_at < EVENT_SECONDS
+
+
+def test_a_cleared_read_failure_is_pushed_while_the_next_page_of_the_reconciliation_still_waits(
+    owner: Owner, hub_pool: Pool, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4848: the first page commits what makes the facts of a repository decide again. Red before: the job
+    was woken only after the whole reconciliation, and never when GitHub refused a later page."""
+    name, clock = scene.APP.name.lower(), FixedClock(NOW)
+    row = _repo(scene._seed(owner), org_id=scene.ORG, full_name=name)
+    pulls = {number: FakePull(number, HEAD) for number in (NUMBER, scene.OPEN_WITHOUT)}
+    github = GitHub({name: FakeRepo(default_branch="develop", pulls=pulls)}, page=1)
+    answers, asked, go_on = github._reconcile, threading.Event(), threading.Event()
+
+    def paged(repo: FakeRepo, variables: dict[str, Any]) -> dict[str, Any]:
+        if variables.get("cursor") is not None:
+            asked.set()
+            assert go_on.wait(20)
+            raise httpx.ConnectError("the later page never comes")
+        return answers(repo, variables)
+
+    monkeypatch.setattr(github, "_reconcile", paged)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    # the double's tokens and rate windows are of the day of `FIXED_NOW`
+    app = GitHubApp(
+        AppCredentials(app_id=42, installation_id=77, key=key),
+        transport=github.transport(),
+        clock=FIXED_NOW.timestamp,
+        api_url="https://api.github.test",
+    )
+    reads = Reader(app, queue=DirtyQueue())
+    context = scene._context(hub_pool, clock)
+    took: list[float] = []
+
+    def failed() -> None:
+        store.set_read_failure(owner, row, store.Failure("unavailable", 503, None, 0, clock()), clock())
+        told.outdated()
+
+    def steps() -> None:
+        clock.advance(1)
+        page.seconds(failed, lambda: scene._marks(owner) == {NUMBER: True})
+        clock.advance(1)
+        with ThreadPoolExecutor(1) as alone:
+            reading: list[Future[Any]] = []
+
+            def reconcile() -> None:
+                reading.append(alone.submit(reads.loop.run_until_complete, reads.reconcile(context, row, clock())))
+
+            try:
+                took.append(page.seconds(reconcile, lambda: scene._marks(owner) == {NUMBER: False}))
+                assert asked.wait(20), "the second page is asked"
+                assert not reading[0].done(), "and nothing answered it when the page was told"
+            finally:
+                go_on.set()
+            with pytest.raises(GitHubAppError):
+                reading[0].result(20)
+
+    during(hub_pool, clock, steps)
+    print(f"cleared with the first page: {took[0] * 1000:.0f} ms")
+    assert took[0] < EVENT_SECONDS
 
 
 def test_a_repository_whose_failed_read_was_followed_by_a_good_one_counts_as_changed(owner: Owner) -> None:

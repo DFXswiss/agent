@@ -287,7 +287,8 @@ TABLES = {
     # 20261231221100_workvm_unheard: the failures of a work VM its session did not get, for the next call
     "workvm_unheard": ["workvm_id", "kind", "message", "failed_at"],
     # 0043 (HOT-37, ADR-111): what of a session's repository directories is already in git
-    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at"],
+    # 20270101173843_git_tree_executable (ADR-4681) adds executable, NULL where the modes are not known
+    "git_tree": ["session_id", "dir", "commit_sha", "repo", "branch", "files", "pushed", "updated_at", "executable"],
     # 0006 (RUN-09): the last response number of a device request
     "device_request": ["id", "kind", "user_id", "state", "updated_at", "last_seq"],
     # 0002 (RUN-04): latest profile events for the harness context of a session; 0009 (KOR-03): keyed per scope
@@ -509,6 +510,7 @@ TABLES = {
         "due_seq",  # 20261214134542_checkpoint_request_seq
         "rest_reported",  # 20261231150500_rest_reported (ADR-4681)
         "workspace_state",
+        *("terminal_attaches", "terminal_open"),  # 20270101120500_terminal_attaches (ADR-4681)
     ],
     # 0031 (KOR-57, ADR-082 section 6): the main orchestrator in a session of this device
     "orchestrator": [
@@ -735,6 +737,9 @@ TABLES = {
         "ended_at",
         # 20261215151501_subagent_retry (#1310): the first child of the chain of a subagent's attempts
         "retry_of",
+        # 20270101220501_remote_child_end_ping (#5218): the ID its end was told with, and the parent's own stop
+        "end_ping",
+        "stop_asked",
     ],
     "remote_child_event": [
         "event_id",
@@ -968,6 +973,52 @@ def test_the_wrapper_migration_drops_platform_keys_without_a_wrapper(runner_dsn:
             "SELECT epoch, source, wrapped_by FROM runner.scope_key WHERE scope_id = %s", (owner,)
         ).fetchall()
     assert rows == [(2, "wrap", None)]
+
+
+def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270101120500_terminal_attaches` (ADR-4681 section 8): the runner before may have forgotten a terminal, so a
+    rest is checked again while the VM has files; without one only its report is made again, and a turn keeps all."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270101120500_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    resting, gone, working = uid(), uid(), uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        for vm, state in (("vm-00000001", "stopped"), ("vm-00000002", "deleted")):
+            conn.execute(
+                "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+                " VALUES (%s, %s, 'g1', %s, 'x', 2, 4096)",
+                (vm, f"lima-{vm}", state),
+            )
+        for session, vm, ended in (
+            (resting, "vm-00000001", True),
+            (gone, "vm-00000002", True),
+            (working, "vm-00000001", False),
+        ):
+            ids = (session, uid(), uid(), uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state)"
+                " VALUES (%s, %s, %s, %s, %s, 'idle')",
+                (*ids, vm),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, workspace_state,"
+                " rest_reported) VALUES (%s, %s, %s, %s, %s, 'git', 'git')",
+                (*ids, ended),
+            )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT session_id, terminal_open, rest_reported, workspace_state, terminal_attaches"
+            " FROM runner.context_session"
+        ).fetchall()
+    assert {str(row[0]): row[1:] for row in rows} == {
+        resting: (True, None, "git", 0),
+        gone: (False, None, "git", 0),
+        working: (False, "git", "git", 0),
+    }
 
 
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:

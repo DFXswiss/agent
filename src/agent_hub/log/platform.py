@@ -313,9 +313,7 @@ def _invite(state: PlatformState, body: dict[str, object], seq: int) -> Platform
     return replace(state, invites=_put(state.invites, invite_id, invite), user_invites=user_invites)
 
 
-def _certify(
-    state: PlatformState, body: dict[str, object], seq: int, enrolled: Mapping[str, object]
-) -> PlatformState:
+def _certify(state: PlatformState, body: dict[str, object], seq: int, enrolled: Mapping[str, object]) -> PlatformState:
     found = state.invites.get(cast(str, body["invite_id"]))
     if found is None or found.kind != "device":
         fail("invite_not_in_log")
@@ -482,9 +480,7 @@ def _applied(
     if state is None:
         return PlatformState(root=root, seq=0, head=head), text
     kind = cast(str, body["type"])
-    after = (
-        _certify(state, body, seq, enrolled) if kind == "device_certify" else _TRANSITIONS[kind](state, body, seq)
-    )
+    after = _certify(state, body, seq, enrolled) if kind == "device_certify" else _TRANSITIONS[kind](state, body, seq)
     return replace(after, seq=seq, head=head), text
 
 

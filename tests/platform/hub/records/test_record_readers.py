@@ -60,6 +60,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       (`tests/platform/hub/coordinator/test_carry.py`, `tests/platform/hub/coordinator/test_scope.py`).
     - The proof of an unchanged base reads the comparison of the reviewed record (`coordinator/basehold.py`, `HELD`)
       only while `records_decide` is on (ADR-3099; `tests/platform/hub/coordinator/test_carry.py`).
+    - The next step the list of pull requests shows reads whether the Review 1 record of a head decides
+      (`coordinator/nextstep.py`, `_REVIEWED`) only while `records_decide` is on
+      (`tests/platform/hub/coordinator/test_lost_job.py`).
     - The figures of the pull request process (`coordinator/figurestore.py`) read the review records and their
       comparisons under no switch: they decide nothing and only read
       (`tests/platform/hub/coordinator/test_figurestore.py`).
@@ -121,6 +124,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
         "coordinator/basehold.py",
         "coordinator/carry.py",
         "coordinator/figurestore.py",
+        "coordinator/nextstep.py",
         "coordinator/scope.py",
         "coordinator/store.py",
         "evaluation/cli.py",
