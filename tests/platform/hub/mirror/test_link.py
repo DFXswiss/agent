@@ -78,6 +78,8 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """The jobs of the hub that were woken."""
     names: list[str] = []
     monkeypatch.setattr(told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "wake", lambda name, after=0.0: names.append(name))
+    monkeypatch.setattr(red_told, "TOLD", red_told.Told())
     monkeypatch.setattr(hubdecide, "wake", lambda name, after=0.0: names.append(name))
     monkeypatch.setattr(merge_asked, "wake", names.append)
     return names
@@ -314,9 +316,10 @@ def test_a_process_that_connects_asks_for_the_quota_and_the_hub_looks_at_everyth
     mirror, hub = Link(context, MIRROR), Link(context, HUB)
     with psycopg.connect(**hub_config.database.connect_kwargs(), autocommit=True) as own:
         mirror.connected(own)
-        assert woken == []
+        assert (woken, red_told.TOLD.lost()) == ([], False)
         hub.connected(own)
-        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB}
+        assert set(woken) >= {told.JOB, hubdecide.JOB, merge_asked.JOB, red_told.JOB}
+        assert red_told.TOLD.lost() is True
         assert kept() == [((merge_asked.EVERY,), frozenset())]
         texts = heard(writer, 2)
         assert [json.loads(text)["k"] for text in texts] == ["hello", "hello"]

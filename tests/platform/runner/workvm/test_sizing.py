@@ -17,7 +17,6 @@ from agent_runner import vm_size
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
-from agent_runner.store.migrate import migrate
 from agent_runner.subagents import guest_features
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, resources
@@ -47,9 +46,8 @@ ENLARGED = (
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     created.workspace = {"ci.sh": DECLARED}
     created.scripts.update({"bash ci.sh": (b"ok\n", "exited", 0), "jest": (b"ok\n", "exited", 0)})
 

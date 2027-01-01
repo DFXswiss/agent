@@ -21,7 +21,6 @@ from agent_runner.assignments import reconcile as assignment_step
 from agent_runner.orgs.book import book_for
 from agent_runner.reconcile.engine import Engine, Run
 from agent_runner.reconcile.reconcile import STEPS as BASE_STEPS
-from agent_runner.store.migrate import migrate
 from agent_runner.sync import outbox
 from agent_runner.sync import reconcile as outbox_step
 
@@ -32,9 +31,8 @@ ORG_A, ORG_B = pid("a/org"), pid("b/org")
 WG_A, WG_B = pid("a/wg/default"), pid("b/wg/default")
 
 
-def rig_for(runner_dsn: str) -> Rig:
-    assert migrate(runner_dsn).status == "applied"
-    return Rig(runner_dsn)
+def rig_for(migrated_dsn: str) -> Rig:
+    return Rig(migrated_dsn)
 
 
 async def reconcile(env: Env) -> Run:
@@ -95,9 +93,9 @@ async def held(env: Env) -> list[tuple[str, str]]:
     return [(str(a), str(b)) for a, b in rows]
 
 
-def test_events_of_an_unassigned_workgroup_are_discarded_with_an_audit(runner_dsn: str) -> None:
+def test_events_of_an_unassigned_workgroup_are_discarded_with_an_audit(migrated_dsn: str) -> None:
     async def body() -> None:
-        async with rig_for(runner_dsn).env(standard_world("a", "b")) as env:
+        async with rig_for(migrated_dsn).env(standard_world("a", "b")) as env:
             await reconcile(env)
             # the session of workgroup a writes its last output while the device is being unassigned
             await enqueue(env, "event", event(ORG_A, "wg", WG_A, "a1"))
@@ -128,9 +126,9 @@ def test_events_of_an_unassigned_workgroup_are_discarded_with_an_audit(runner_ds
     asyncio.run(body())
 
 
-def test_events_of_an_org_that_removed_the_device_are_discarded(runner_dsn: str) -> None:
+def test_events_of_an_org_that_removed_the_device_are_discarded(migrated_dsn: str) -> None:
     async def body() -> None:
-        async with rig_for(runner_dsn).env(standard_world("a", "b")) as env:
+        async with rig_for(migrated_dsn).env(standard_world("a", "b")) as env:
             await reconcile(env)
             await enqueue(env, "event", event(ORG_A, "wg", WG_A, "a1"))
             await enqueue(env, "event", event(ORG_A, "org", ORG_A, "a2"))
@@ -153,12 +151,12 @@ def test_events_of_an_org_that_removed_the_device_are_discarded(runner_dsn: str)
     asyncio.run(body())
 
 
-def test_queues_without_verified_evidence_are_kept(runner_dsn: str) -> None:
+def test_queues_without_verified_evidence_are_kept(migrated_dsn: str) -> None:
     """A stopped org (rollback or fork), a scope of no verified org and a scope the device may still read keep their
     queues: their items are neither sent nor discarded, and the other scopes go on."""
 
     async def body() -> None:
-        async with rig_for(runner_dsn).env(standard_world("a", "b")) as env:
+        async with rig_for(migrated_dsn).env(standard_world("a", "b")) as env:
             await reconcile(env)
             stranger = pid("x/wg")
             await env.rows("DELETE FROM runner.scope_key WHERE scope_id IN (%s, %s) RETURNING 1", WG_A, WG_B)
@@ -183,12 +181,12 @@ def test_queues_without_verified_evidence_are_kept(runner_dsn: str) -> None:
     asyncio.run(body())
 
 
-def test_a_stopped_org_keeps_sending_with_its_keys(runner_dsn: str) -> None:
+def test_a_stopped_org_keeps_sending_with_its_keys(migrated_dsn: str) -> None:
     """A stopped org keeps its keys and log head (`assignments.teardown`): its items are sealed and pushed like any
     other; the hub, whose copy of the log is authoritative, decides on them."""
 
     async def body() -> None:
-        async with rig_for(runner_dsn).env(standard_world("a", "b")) as env:
+        async with rig_for(migrated_dsn).env(standard_world("a", "b")) as env:
             await reconcile(env)
             book_for(env.context).stopped[ORG_A] = "log_rollback"
             await enqueue(env, "event", event(ORG_A, "wg", WG_A, "a1"))
@@ -204,9 +202,9 @@ def test_the_outbox_step_is_discovered_after_the_assignments() -> None:
     assert steps["assignments"] < steps["outbox"] < steps["sessions"]
 
 
-def test_discarding_an_empty_queue_writes_no_audit(runner_dsn: str) -> None:
+def test_discarding_an_empty_queue_writes_no_audit(migrated_dsn: str) -> None:
     async def body() -> None:
-        async with rig_for(runner_dsn).env(standard_world("a")) as env:
+        async with rig_for(migrated_dsn).env(standard_world("a")) as env:
             assert await outbox_step.discard(env.context, env.sync, "wg", WG_A) == 0
             assert await env.audits() == []
             assert "outbox_discarded" not in env.log()

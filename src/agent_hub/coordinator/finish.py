@@ -40,7 +40,7 @@ from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
-from agent_hub.merging.requests import OPEN_LINK, off_at
+from agent_hub.merging.requests import OPEN_LINK, off_at, settings_of
 from agent_hub.pulls.unchanged import known
 
 from . import machine, store
@@ -75,15 +75,16 @@ _SET = (
     + orders.COVERING.format(link="l", task="lt")
     + " IS NOT NULL), t.wg_id, p.org_id,"
     " EXISTS (SELECT 1 FROM hub.merge_freeze z WHERE z.org_id = p.org_id AND z.frozen),"
-    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge q"
-    " WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.setting <> 'off'),"
+    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM "
+    + settings_of("p.repo_id", "p.number")
+    + " q WHERE q.setting <> 'off'),"
     " COALESCE((SELECT g.github_approvals FROM hub.wg_merge_constraints g WHERE g.wg_id = t.wg_id), 0)"
     " FROM hub.core_pull p, hub.task t WHERE p.repo_id = %s AND p.number = %s AND t.id = %s"
 )
 """Whether a person set a link of the pull request `off`, whether the task's workgroup has a merge account
 (`automerge.store.Link.blocker`), whether a person's merge order covers it, the workgroup and the organization, whether
 its merges are frozen (`merging.freeze.frozen`), the conditions of every link of the pull request
-(`pr_link_auto_merge_by_pull`) and the approvals the workgroup's merge constraints ask for."""
+(`merging.requests.settings_of`) and the approvals the workgroup's merge constraints ask for."""
 _CHECKS = (
     "SELECT c.kind, c.name, c.status, c.conclusion FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
     " ON f.repo_id = p.repo_id AND f.number = p.number JOIN hub.core_check c ON c.repo_id = p.repo_id"
@@ -250,9 +251,11 @@ def _asks(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
 
 
 def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) -> dict[str, Any]:
-    """What the merge requests of a finished head no hold keeps from its merge add to the facts of the machine (module
-    docstring): one that waits or runs, or when the newest one ended, with its reason, or the hold of a stopped link or
-    of a person's cancel, after which the hub orders no merge on the same facts."""
+    """What the newest merge request of a finished head no hold keeps from its merge adds to the facts of the machine
+    (module docstring), each with the request's reason as `merge_code`: `merging` while it waits or runs; the hold
+    `SET_OFF` once it was cancelled, by a person or while no link is left that auto-merge would take; the hold
+    `MERGE_STOPPED` where the hub stopped the merge of a link at this head and no such link is left; else `merge_ended`,
+    when it ended, None without a request of this head."""
     found = connection.execute(_MERGING, (repo_id, number)).fetchone()
     state, code, at, persons, stopped, left = found or (None, None, None, False, False, False)
     if state in ("queued", "running"):
@@ -267,11 +270,12 @@ def merging_of(connection: psycopg.Connection[Any], repo_id: UUID, number: int) 
 def _named_by(
     connection: psycopg.Connection[Any], repo_id: UUID, number: int
 ) -> dict[int, tuple[list[int], bool, bool]]:
-    """Every pull request `_NAMED_BY` finds from `number` on, whatever their count: the numbers its text names, whether
-    the hub leads it and whether nothing may keep it from `done`. Each page starts at up to `RING_MAX` named ones no
-    page answered yet and answers at least these: what is sent is as bounded as what comes back, and the reads end."""
+    """Every open pull request `_NAMED_BY` finds from `number` on, whatever their count: the numbers its text names,
+    whether the hub leads it and whether nothing may keep it from `done` for ever. Each page starts at up to `RING_MAX`
+    numbers no page answered yet, `number` or named ones, and answers at least these, a closed one by leaving it out:
+    what is sent is bounded, a page holds at most twice as many, and the reads end."""
     found: dict[int, tuple[list[int], bool, bool]] = {}
-    answered: set[int] = set()  # read, or not open
+    answered: set[int] = set()  # in `found`, or known to be not open
     left = {number}
     while left:
         start = sorted(left)[:RING_MAX]
@@ -280,7 +284,7 @@ def _named_by(
         found.update(page)
         named = {name for names, _leads, _ends in page.values() for name in names}
         answered.update(start, page)
-        if len(page) < RING_MAX:  # the page read to the end: a named one it does not hold is not open
+        if len(page) < RING_MAX:  # below its limit, so all from `start` on: a named one it does not hold is not open
             answered |= named
         left = (left | named) - answered
     return found

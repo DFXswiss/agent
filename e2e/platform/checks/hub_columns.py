@@ -475,6 +475,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
+device_ping_turn: notifications | device_id:uuid round_at:time turn_ends_at:time from_ping:uuid to_ping:uuid
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
   reported_by:uuid ready_since:time ahead:flag
 session_release: tasks | session_id:uuid seq:number kind:code at:time requested_at:time target:uuid cut:flag
@@ -659,11 +660,11 @@ ci_handover: cichecks | id:uuid org_id:uuid wg_id:uuid task_id:uuid session_id:u
 ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number command:clear cwd:clear
   cpus:number timeout_seconds:number n:number attempt:number held:flag state:code reason:code not_before:time
   counts:json exit_code:number duration_ms:number url:clear url_at:time posted:clear created_at:time started_at:time
-  ended_at:time
+  ended_at:time base_url:clear
 ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
-  settled_at:time created_at:time ended_at:time basis:code
+  settled_at:time created_at:time ended_at:time base_sha:code basis:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
@@ -685,13 +686,18 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes green_kinds:codes
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
-  attempts:number tried_at:time place:number
+  attempts:number tried_at:time place:number free_at:time
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
-  green_sha:code
+  green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
   entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
-  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
+  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear pulls_total:number
+core_branch_repair: corepulls | id:uuid org_id:uuid repo_id:uuid cause_id:uuid state:code reason:code attempt:number
+  shares_id:uuid run_id:uuid head_sha:code since:time next_at:time ended_at:time held_since:time
+core_branch_repair_order: corepulls | id:uuid org_id:uuid repair_id:uuid kind:code attempt:number task_id:uuid
+  ordered_at:time delivered_at:time delivered_by:uuid session_id:uuid failed_at:time failed:code task_created:flag
+core_branch_repair_owner: corepulls | repo_id:uuid org_id:uuid owner_id:uuid wg_id:uuid set_by:uuid set_at:time
 core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
   carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
@@ -744,6 +750,7 @@ core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number
   changed_at:time wgs:uuids work:json outside:json stored_at:time merge_hold:clear
 core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
   counted_at:time
+core_repo_worked: corepulls | repo_id:uuid org_id:uuid worked_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
@@ -795,7 +802,7 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
   ancestry_branch:clear ancestry_tip:code ancestry_doubt_at:time ancestry_void_at:time ancestry_cursor:number
-  ancestry_cycle:number
+  ancestry_cycle:number blocked:flag
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
@@ -1299,7 +1306,7 @@ workflow_run_outside: corepulls | id:uuid org_id:uuid repo:code workflow:code br
 workflow_run_request: corepulls | id:uuid org_id:uuid repo:code action:code workflow:code branch:clear number:number
   head_sha:code heavy:flag run_id:number run_attempt:number failed_only:flag made_run_id:number actor_id:uuid
   agent_id:uuid lead_agent:uuid lead_name:code idempotency_key:code state:code reason:code created_at:time
-  claimed_at:time ended_at:time
+  claimed_at:time ended_at:time red_cause_id:uuid
 workflow_status: workflows | id:uuid workflow_id:uuid org_id:uuid category:code position:number category_default:flag
   archived_at:time archived_by:uuid move_to:uuid archive_noted_at:time
 workflow_transition: workflows | id:uuid workflow_id:uuid org_id:uuid from_status_id:uuid to_status_id:uuid

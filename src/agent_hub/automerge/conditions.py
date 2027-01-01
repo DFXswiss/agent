@@ -340,6 +340,13 @@ class Facts:
     light_open: bool = False
     """A check beside the rows of the heavy runs is red, runs or is missing (`hubfacts.light_open`): shown only, as the
     reason `checks` of a draft (`draft_reason`), and asked by no decision."""
+    checks_running: bool = False
+    """A check of the head has no result yet (`rules.checks.RUNNING`): asked only by whether the task is told of a
+    reason (`store._told`), by no condition; false in the facts of a build that does not name it."""
+    workflow_red: bool | None = None
+    """A required workflow ended without success (`rules.checks.WORKFLOW_RED`), also without a red check of its own:
+    asked only by whether the task is told of a reason (`store._told`), by no condition; None in the facts of a build
+    that does not name it, which counts as red there."""
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
