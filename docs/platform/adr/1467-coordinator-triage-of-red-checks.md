@@ -80,6 +80,7 @@ The rules below for automatic retries still apply to other repositories.
 - Then `triage` says `going`, the coordinator reads the head as pending and waits in the step `checks`, at most `CHECKS_WAIT`, and the next build after the run's end orders the `rerun`.
 - The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
+  Amended on 2027-01-01: it waits longer, at most `CHECKS_WAIT`, while the job is left to a session that took the place of the one that got it ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 10).
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
   The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
   Of these it takes only those at their first attempt, by `rerun` and by the webhook mirror alike (#4916).
