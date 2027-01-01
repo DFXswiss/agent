@@ -53,8 +53,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    write nothing a report of the part changes, except behind a transition of their own session, where they keep their
    place. Every item is answered and its rows are left in the order of the queue all the same. A part that runs again
    with a savepoint per item (rule 3) runs its items in their order. An item that names an event before it in the
-   part finds it in `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
-   organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
+   part finds it in `PushContext.arriving`. The lock order is the one of a registration
+   (`agent_hub.operations.register`): organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
    rows of the items, scope heads, the common rows. When it cannot be kept after all - an event is refused or asks
    for a reseal, another call stored one of the events since the checks, a `usage` item wrote the limit of an
    access - the part is rolled back and run again shorter (`EventsFirst`, `apart`): the leading events alone, or the
