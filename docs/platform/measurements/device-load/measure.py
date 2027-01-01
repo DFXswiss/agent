@@ -123,29 +123,42 @@ def compute(share: float, stop: threading.Event) -> None:
         stop.wait(STRETCH_S * (1 / share - 1))
 
 
-LONGEST = "longest_statement_seconds"
-"""Where `longest_statements` keeps the longest single statement of an owner, beside the hub's own sum."""
+LONGEST, LONGEST_WAIT = "longest_statement", "longest_pipeline_wait_seconds"
+"""Where `longest_statements` keeps, beside the hub's own sum, the longest single statement of an owner with its shape
+and its longest wait of a pipeline."""
+SHAPE_CHARS = 80
+"""As many characters of a statement's shape go into the figures of a request."""
 
 
 def longest_statements(timing: Any) -> None:
-    """From now on every owner of statements (`timing.Owner`) also keeps its longest single one. The hub itself keeps
-    only their number and their sum per request; the measurement needs the single maximum."""
-    add = timing.Owner.add
+    """From now on every owner of statements (`timing.Owner`) also keeps its longest single one, with its shape. The hub
+    itself keeps only their number and their sum per request; the measurement needs the single maximum.
 
-    def added(owner: Any, seconds: float) -> None:
-        add(owner, seconds)
+    What the hub counts as one statement is not always one: every wait of a connection while a pipeline is on counts
+    under the fixed shape `timing.PIPELINE_SHAPE` and may cover several statements (a report runs its statements in
+    pipelines). So the longest such wait is kept apart and never named a statement."""
+    record = timing.TIMINGS.statement
+
+    def recorded(name: str, shape: Any, seconds: float) -> None:
+        record(name, shape, seconds)
+        owner = timing.CURRENT.get()
+        if owner is None:
+            return
         with owner._lock:  # several worker threads of one request may run statements
-            if seconds > owner.__dict__.get(LONGEST, 0.0):
-                owner.__dict__[LONGEST] = seconds
+            if shape == timing.PIPELINE_SHAPE:
+                owner.__dict__[LONGEST_WAIT] = max(seconds, owner.__dict__.get(LONGEST_WAIT, 0.0))
+            elif seconds > owner.__dict__.get(LONGEST, (0.0, ""))[0]:
+                owner.__dict__[LONGEST] = (seconds, shape.text[:SHAPE_CHARS])
 
-    timing.Owner.add = added
+    timing.TIMINGS.statement = recorded
 
 
 class Control(lane.Control):  # type: ignore[misc, name-defined]
     """Notes the device requests and the processor time of a phase."""
 
     def attach(self, _server: Any) -> None:
-        """As `lane.Control.attach`, and each request with its longest single statement in ms as a seventh value."""
+        """As `lane.Control.attach`, and each request with three more values: its longest single statement in ms, the
+        shape of that statement and its longest wait of a pipeline in ms."""
         from agent_hub.http import timing
 
         longest_statements(timing)
@@ -155,6 +168,7 @@ class Control(lane.Control):  # type: ignore[misc, name-defined]
             record(method, route, kind, seconds)
             owner = timing.CURRENT.get()
             if owner is not None and route.startswith("/v1/device/"):
+                longest, shape = owner.__dict__.get(LONGEST, (0.0, ""))
                 self.requests.append(
                     [
                         f"{method} {route}",
@@ -163,7 +177,9 @@ class Control(lane.Control):  # type: ignore[misc, name-defined]
                         owner.pool_wait_seconds * 1000,
                         owner.statement_seconds * 1000,
                         owner.statements,
-                        owner.__dict__.get(LONGEST, 0.0) * 1000,
+                        longest * 1000,
+                        shape,
+                        owner.__dict__.get(LONGEST_WAIT, 0.0) * 1000,
                     ]
                 )
 
@@ -404,24 +420,35 @@ def report(title: str, phase: str, found: Json) -> None:
     calls = {"all": requests, **dict(sorted(calls.items(), key=lambda item: -len(item[1])))}
     print(
         "\n| Call | Requests | Over 100 ms | Median | p99 | Slowest | thread | connection | db | rest | Statements"
-        " | Longest thread | Longest connection | Longest db | Most statements | Longest statement |"
+        " | Longest thread | Longest connection | Longest db | Most statements | Longest statement"
+        " | Longest pipeline wait |"
     )
-    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+    shapes: dict[str, tuple[float, str]] = {}
     for name, those in calls.items():
         ms = [request[1] for request in those]
         parts = [lane.split(request[:6]) for request in those]
         means = " | ".join(f"{sum(p[key] for p in parts) / len(parts):.1f}" for key in lane.PARTS[1:])
         longest = " | ".join(f"{max(p[key] for p in parts):.1f}" for key in lane.PARTS[1:4])
-        single = [request[6] for request in those if len(request) > 6]  # figures of before the value have none
+        single = [(request[6], request[7]) for request in those if len(request) > 8]  # older figures have none
+        waits = [request[8] for request in those if len(request) > 8]
+        if single:
+            shapes[name] = max(single)
         print(
             f"| `{name}` | {len(those)} | {sum(value > lane.BUDGET_MS for value in ms)} | {percentile(ms, 0.5):.1f}"
             f" | {percentile(ms, 0.99):.1f} | {max(ms):.1f} | {means} | {sum(r[5] for r in those) / len(those):.1f}"
-            f" | {longest} | {max(r[5] for r in those)} | {f'{max(single):.1f}' if single else '-'} |"
+            f" | {longest} | {max(r[5] for r in those)} | {f'{shapes[name][0]:.1f}' if single else '-'}"
+            f" | {f'{max(waits):.1f}' if waits else '-'} |"
         )
     print("\n(thread, connection, db and rest: the mean in ms. Longest thread and connection: the longest wait of one")
     print("request for a worker thread and for a connection. Longest db: the largest sum of the statements of one")
-    print("request, no wait and not one statement. Longest statement: the longest single statement, transaction")
-    print("commands included. Each maximum is of whichever request had it.)")
+    print("request, no wait and not one statement. Longest statement: the longest single statement or transaction")
+    print("command. Longest pipeline wait: the longest wait of a connection while a pipeline was on, which may cover")
+    print("several statements. Each maximum is of whichever request had it.)")
+    if shapes:
+        print("\nThe longest single statement of each call:\n")
+        for name, (longest_ms, shape) in shapes.items():
+            print(f"- `{name}`: {longest_ms:.1f} ms, `{shape}`")
     tenths = [0] * 10
     for number, request in enumerate(requests):  # in the order of their ends
         tenths[number * 10 // len(requests)] += request[1] > lane.BUDGET_MS

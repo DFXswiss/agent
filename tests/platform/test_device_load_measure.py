@@ -102,37 +102,99 @@ def test_only_the_phase_of_the_pulls_tells_its_figures_per_request(
     assert "Per request" not in capsys.readouterr().out
 
 
-def test_an_owner_keeps_its_longest_single_statement(load: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The hub keeps the number and the sum of a request's statements; the measurement adds the single maximum."""
-    monkeypatch.setattr(timing.Owner, "add", timing.Owner.add)  # the script's change does not stay
-    load.longest_statements(timing)
+@pytest.fixture
+def figures(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The hub's timing with figures of its own, so what the script hangs on them does not stay."""
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    return timing
+
+
+def owned(owner: Any, work: Any) -> None:
+    token = timing.CURRENT.set(owner)
+    try:
+        work()
+    finally:
+        timing.CURRENT.reset(token)
+
+
+def test_an_owner_keeps_its_longest_single_statement_and_pipeline_wait(load: ModuleType, figures: Any) -> None:
+    """The hub keeps the number and the sum of a request's statements; the measurement adds the single maximum with
+    its shape. A wait of a pipeline may cover several statements, so it is kept apart and is never the statement."""
+    load.longest_statements(figures)
     owner, other = timing.Owner("POST", "/v1/device/outbox"), timing.Owner("GET", "/v1/device/pull")
-    for seconds in (0.002, 0.030, 0.004):
-        owner.add(seconds)
-    assert (owner.statements, round(owner.statement_seconds, 6)) == (3, 0.036)  # the hub's own figures stay
-    assert owner.__dict__[load.LONGEST] == 0.030
-    assert load.LONGEST not in other.__dict__  # an owner without a statement has none
+
+    def work() -> None:
+        timing.statement_done("SELECT 1 FROM hub.session WHERE id = %s", 0.002)
+        timing.statement_done("UPDATE hub.session SET state = %s WHERE id = %s", 0.030)
+        timing.statement_done(None, 0.050, fixed=timing.PIPELINE_SHAPE)
+        timing.statement_done(None, 0.040, fixed=timing.PIPELINE_SHAPE)
+        timing.statement_done("COMMIT", 0.004, command=True)
+
+    owned(owner, work)
+    assert (owner.statements, round(owner.statement_seconds, 6)) == (5, 0.126)  # the hub's own figures stay
+    seconds, shape = owner.__dict__[load.LONGEST]
+    assert (seconds, shape.startswith("UPDATE hub.session SET state")) == (0.030, True)
+    assert len(shape) <= load.SHAPE_CHARS
+    assert owner.__dict__[load.LONGEST_WAIT] == 0.050
+    assert not {load.LONGEST, load.LONGEST_WAIT} & set(other.__dict__)  # an owner without a statement has none
+    timing.statement_done("SELECT 1", 0.09)  # a statement of no owner is nobody's maximum
+    assert owner.__dict__[load.LONGEST][0] == 0.030
+
+
+def test_the_control_notes_each_device_request_with_its_longest_statement(
+    load: ModuleType, figures: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`Control.attach`: the six values of `lane.Control.attach`, then the longest single statement in ms, its shape
+    and the longest wait of a pipeline in ms; a request outside the device routes is not noted."""
+    monkeypatch.setattr(load.Control, "run", lambda _self: None)  # no phase is ordered here
+    control = load.Control()
+    control.attach(None)
+    owner = timing.Owner("POST", "/v1/device/outbox")
+    owner.waited("thread", 0.003)
+    owner.waited("pool", 0.001)
+
+    def work() -> None:
+        timing.statement_done("SELECT 1 FROM hub.session WHERE id = %s", 0.020)
+        timing.statement_done(None, 0.050, fixed=timing.PIPELINE_SHAPE)
+        timing.TIMINGS.request("POST", "/v1/device/outbox", "plain", 0.1)
+        timing.TIMINGS.request("GET", "/v1/tasks", "plain", 0.1)
+
+    owned(owner, work)
+    [noted] = control.requests
+    assert noted[0] == "POST /v1/device/outbox"
+    assert [round(value, 6) for value in noted[1:7]] == [100.0, 3.0, 1.0, 70.0, 2, 20.0]
+    assert noted[7].startswith("SELECT")
+    assert round(noted[8], 6) == 50.0
+    assert load.lane.split(noted[:6])["rest"] == pytest.approx(26.0)  # the parts are those of the six values
+    silent = timing.Owner("GET", "/v1/device/pull")  # a request without a statement
+    owned(silent, lambda: timing.TIMINGS.request("GET", "/v1/device/pull", "plain", 0.005))
+    assert control.requests[-1][5:] == [0, 0.0, "", 0.0]
 
 
 def test_the_table_tells_the_longest_single_statement(load: ModuleType, capsys: pytest.CaptureFixture[str]) -> None:
-    """Of whichever request had it, per call and over all; figures taken before the value existed show a dash."""
+    """Of whichever request had it, per call and over all, with its shape below the table and the longest wait of a
+    pipeline beside it; figures taken before the values existed show a dash."""
     requests = [
-        ["POST /v1/device/outbox", 40.0, 1.0, 2.0, 30.0, 5, 12.5],
-        ["POST /v1/device/outbox", 20.0, 0.0, 0.0, 15.0, 3, 14.3],
-        ["GET /v1/device/pull", 5.0, 0.0, 0.0, 3.0, 2, 2.0],
+        ["POST /v1/device/outbox", 40.0, 1.0, 2.0, 30.0, 5, 12.5, "INSERT INTO hub.event", 21.0],
+        ["POST /v1/device/outbox", 20.0, 0.0, 0.0, 15.0, 3, 14.3, "UPDATE hub.session", 9.0],
+        ["GET /v1/device/pull", 5.0, 0.0, 0.0, 3.0, 2, 2.0, "SELECT 1", 0.0],
     ]
     found = {"seconds": 2.0, "cpu_s": 0.01, "switches": 50, "threads": {"MainThread": 0.01}, "requests": requests}
     load.report("hub", "1", found)
     told = capsys.readouterr().out
     rows = {line.split(" | ")[0]: line for line in told.splitlines() if line.startswith("| `")}
-    assert rows["| `all`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 |")
-    assert rows["| `POST /v1/device/outbox`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 |")
-    assert rows["| `GET /v1/device/pull`"].endswith("| 0.0 | 0.0 | 3.0 | 2 | 2.0 |")
-    assert "Longest statement |\n" in told
+    assert rows["| `all`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 | 21.0 |")
+    assert rows["| `POST /v1/device/outbox`"].endswith("| 1.0 | 2.0 | 30.0 | 5 | 14.3 | 21.0 |")
+    assert rows["| `GET /v1/device/pull`"].endswith("| 0.0 | 0.0 | 3.0 | 2 | 2.0 | 0.0 |")
+    assert "Longest statement | Longest pipeline wait |\n" in told
+    assert "- `all`: 14.3 ms, `UPDATE hub.session`\n" in told
+    assert "- `GET /v1/device/pull`: 2.0 ms, `SELECT 1`\n" in told
     load.report("hub", "1", {**found, "requests": [request[:6] for request in requests]})
-    rows = [line for line in capsys.readouterr().out.splitlines() if line.startswith("| `")]
+    told = capsys.readouterr().out
+    rows = [line for line in told.splitlines() if line.startswith("| `")]
     assert len(rows) == 3
-    assert all(line.endswith("| - |") for line in rows)
+    assert all(line.endswith("| - | - |") for line in rows)
+    assert "The longest single statement of each call" not in told
 
 
 def test_the_script_runs_the_phase_of_the_pulls_by_its_name(
