@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_platform import devicereq, subscriptions
+from agent_platform import devicereq, refusals, subscriptions
 from agent_platform.account import Account
 from agent_platform.credentials import put_record
 from agent_platform.errors import PlatformError
@@ -572,16 +572,49 @@ def test_check_writes_the_picture_and_sends_a_persons_click_or_the_relay(
     assert "next" not in done
 
 
-def test_check_refuses_bad_clicks_and_a_click_of_an_agent(tool: Tool, hub: HubFake, account: User) -> None:
+def test_check_refuses_bad_clicks(tool: Tool, hub: HubFake, account: User) -> None:
     root = uuid7()
     for argv in (("--click", "0.1,0.2", "--relay"), ("--click", "a,b"), ("--click", "0.5"), ("--click", "1.5,0.5")):
         found = tool.run("subscriptions", "check", "--request", root, *argv)[1]
         assert found["error"] == "invalid_argument", argv
+
+
+@pytest.mark.parametrize("step", [{"step": "verify", "frame": 1}, {"step": "needs_human", "vnc_available": False}])
+def test_an_agents_click_is_answered_with_the_providers_demand_and_never_sent(
+    monkeypatch: pytest.MonkeyPatch, step: Json
+) -> None:
+    """ADR-4749 D15 and section 6: the provider's check asks for a human, so an agent's click is not carried out -
+    and it is answered, never refused as a wrong argument and never dropped: the answer names the click as not done,
+    why, the closest ways and the state of the login, and nothing is sent to the device."""
+    root = uuid7()
+    prepared = {"id": root, "kind": "claude.login", "device": uuid7(), "keys": (b"", b""), "org": None}
+    response = {"seq": 1, "status": "verified", "final": False, "body": step}
+    view = {"state": "accepted", "expires_at": None, "picture": None, "responses": [response]}
+    sent: list[Any] = []
+    monkeypatch.setattr(subscriptions, "resume", lambda *_args, **_options: prepared)
+    monkeypatch.setattr(subscriptions, "read", lambda *_args: view)
+    monkeypatch.setattr(subscriptions, "submit", lambda *args, **_options: sent.append(args))
     agent = SimpleNamespace(actor=uuid7(), user_id=uuid7())
     args = SimpleNamespace(wait=0, click="0.5,0.5", relay=False, request=root, out=None)
-    with pytest.raises(PlatformError) as refused:
-        subscriptions.check(cast(Any, agent), args, cast(Any, None))
-    assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "human_only")
+    with refusals.running() as ledger:
+        found = subscriptions.check(cast(Any, agent), args, cast(Any, None))
+    assert sent == []
+    assert (found["request_id"], found["step"]) == (root, step["step"])
+    assert "next" in found  # the state of the login and what it waits for
+    assert ledger.act_missing is True
+    [entry] = ledger.refused
+    assert (entry["step"], entry["error"]) == ("click", "device_request_failed")
+    assert (entry["reason"], entry["failure"], entry["request_id"]) == ("provider_asks_human", "human_check", root)
+    for way in ("--relay", "--automatic", "API key"):
+        assert way in entry["next"], way
+    # the person's own identity sends the click as before
+    sent.clear()
+    own = uuid7()
+    person = SimpleNamespace(actor=own, user_id=own)
+    with refusals.running() as ledger:
+        subscriptions.check(cast(Any, person), args, cast(Any, None))
+    assert [(call[2], call[3]) for call in sent] == [("claude.login", {"click": {"x": 0.5, "y": 0.5}})]
+    assert (ledger.act_missing, ledger.refused) == (False, [])
 
 
 @BOTH

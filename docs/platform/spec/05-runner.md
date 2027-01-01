@@ -5237,7 +5237,8 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   pictures; the request service refuses to seal a response body with a picture field) – every 2 s when it changed and
   after each click, at most 80 per login; a follow-up `{click: {x, y}}`
   (fractions of the picture) of the user's own identity is clicked at that viewport point (an agent's click is
-  ignored, `click_refused`); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
+  never carried out, log line `click_refused`, and is answered `needs_human {vnc_available}`, once for each picture, so
+  the agent learns that the provider's check waits for a person; ADR-4749 D15 and section 6); when the check is gone: progress `verified`; `{relay: true}`, no click within 180 s or
   the pictures used up: `human_check`.
   Without `extended` in the root the check gives up at once.
   The owner may send

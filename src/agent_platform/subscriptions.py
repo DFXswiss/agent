@@ -181,9 +181,14 @@ subscriptions do not replace each other:
   check for humans (`verify`; the picture of its frame from the hub's relay, `devicereq.picture` - the hub stores no
   pictures, ADR-100 amendment of 2026-12-12) is written to FILE as JPEG, `--click` sends the click of a **person**
   into that picture
-  (fractions of its width and height; only when the tool signs as the user itself - an own-identity agent is refused
-  with `human_only`, the device would ignore its click), `--relay` gives the automation up (the device answers the
-  link). The check for humans is done by a person; the platform only carries the click.
+  (fractions of its width and height; only when the tool signs as the user itself), `--relay` gives the automation up
+  (the device answers the link). The check for humans is done by a person; the platform only carries the click. The
+  click of an agent with its own identity is not sent and never dropped without a word (ADR-4749 D15 and section 6):
+  the answer is `not_done` with the entry `click` (`device_request_failed`, `provider_asks_human`), the state of the
+  login and the closest ways; a device that gets such a click all the same answers it `needs_human`.
+- `subscriptions add|login [--show-page | --out FILE]`: the page of the sign-in for an agent
+  (`agent_platform.signinpage`): its address and code in the answer or a file, never in a browser the tool starts, on
+  standard error or in a text of the answer.
 - Every login's root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
 - `subscriptions add|login --vnc` (ADR-106, only with a device that announced `vnc`):
@@ -210,7 +215,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
-from agent_platform import devicereq, refusals, resign, subaddresses, sublist, subsummary, vnc, weblinks
+from agent_platform import devicereq, refusals, resign, signinpage, subaddresses, sublist, subsummary, vnc, weblinks
 from agent_platform.account import Account, Names, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -239,7 +244,6 @@ from agent_platform.devicereq import (
     progress,
     read,
     resume,
-    show_in_browser,
     submit,
     wait,
 )
@@ -1543,6 +1547,7 @@ def _run_login(
     it was sent says what is running (`_resumable`)."""
     kind = entry["kind"]
     form = login_form(kind)
+    asked = signinpage.ask(args)
     if form.switched:
         _require_program(account)
     screen = getattr(args, "vnc", False) is True
@@ -1558,9 +1563,7 @@ def _run_login(
             # the person takes the check over by VNC; then the login goes on by itself (ADR-106)
             taken = vnc.take_over(account, "login", prepared["id"], prepared["device"], prepared["keys"], org=org)
             found = wait(account, prepared, args.wait, STEPS - {"verify"})
-        if found["step"] == "authorize":
-            show_in_browser(context.environ, found["url"], _browser_text(prepared, found))
-        result = _result(record_id, prepared, found, org)
+        result = _page(asked, context, prepared, _result(record_id, prepared, found, org), opens=True)
     except PlatformError as error:
         raise _resumable(error, record_id, prepared, known) from None
     if taken is not None:
@@ -1580,6 +1583,28 @@ def _browser_text(prepared: dict[str, Any], found: dict[str, Any]) -> str:
     from agent_platform import creds  # noqa: PLC0415 - creds imports modules that build on this one
 
     return creds.confirm_text(found) if prepared["kind"] == PROGRAM_LOGIN else "authorize the Claude login at"
+
+
+def _page(
+    asked: signinpage.Ask, context: Context, prepared: dict[str, Any], result: dict[str, Any], *, opens: bool
+) -> dict[str, Any]:
+    """The answer of a step of a login in the caller's form (`agent_platform.signinpage`): an agent asks for the page
+    and gets its address and code in the answer or a file, never in a text, a browser's arguments or standard error."""
+    command = f"agent-platform subscriptions login --request {prepared['id']}"
+    then = (
+        f"then `{command} --wait 120` answers how the login ended"
+        if prepared["kind"] == PROGRAM_LOGIN
+        else f"then `{command} --code` with the code the page shows on stdin"
+    )
+    return signinpage.shown(
+        asked,
+        context.environ,
+        result,
+        what=lambda code: _browser_text(prepared, {} if code is None else {"user_code": code}),
+        then=then,
+        again=f"{command} --wait 0",
+        opens=opens,
+    )
 
 
 def _send(
@@ -1617,6 +1642,7 @@ def add(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if not _optional_label(args.name, LIMITS["name"]) or not _optional_label(args.note, LIMITS["note"]):
         raise PlatformError("invalid_argument", reason="label")
     _wait_option(args)
+    signinpage.ask(args)  # both forms of the page at once are refused before anything is sent
     raw["program"] = bool(args.program)
     raw["mailbox"] = _mailbox_option(args, context)
     raw["orgs"] = args.org
@@ -1659,8 +1685,10 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     request, code = getattr(args, "request", None), getattr(args, "code", False) is True
     if (args.id is None) == (request is None) or (code and request is None):
         raise PlatformError("invalid_argument", reason="login_target")
+    asked = signinpage.ask(args)
     if request is not None:
-        return _follow(account, request, args.wait, context.read_stdin().strip() if code else None)
+        prepared, found = _follow(account, request, args.wait, context.read_stdin().strip() if code else None)
+        return _page(asked, context, prepared, found, opens=False)
     entry = entry_of({"email": args.email, "automatic": args.automatic})
     record_id = uuid_argument(args.id)
     answer = fetch(account, record_id)
@@ -1692,9 +1720,12 @@ def _held(account: Account, record_id: str, answer: dict[str, Any]) -> tuple[str
     return org, found
 
 
-def _follow(account: Account, request: str, seconds: int, code: str | None) -> dict[str, Any]:
+def _follow(
+    account: Account, request: str, seconds: int, code: str | None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """`subscriptions login --request`: the login of either program an earlier call started, until it is done; `code`
-    is the authorization code of the first program's one (the second program's takes none, its user enters it there)."""
+    is the authorization code of the first program's one (the second program's takes none, its user enters it there).
+    Returns the prepared request and the answer."""
     prepared = resume(account, request, LOGIN_KINDS)
     org = prepared["org"]
     if code is not None:
@@ -1708,7 +1739,7 @@ def _follow(account: Account, request: str, seconds: int, code: str | None) -> d
     found = wait(account, prepared, seconds, frozenset({"done", "failed"}))
     result = _result(None, prepared, found, org)
     result.update(_checked(account, prepared, found, org))
-    return result
+    return prepared, result
 
 
 def _entries(account: Account, args: Any, context: Context) -> list[dict[str, Any]]:
@@ -1840,13 +1871,20 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     if args.click is not None and args.relay:
         raise PlatformError("invalid_argument", reason="click")
     point = None if args.click is None else _point(args.click)
-    if point is not None and account.actor != account.user_id:
-        raise PlatformError("invalid_argument", reason="human_only")
     given = None if getattr(args, "org", None) is None else uuid_argument(args.org)
     prepared = resume(account, args.request, LOGIN_KINDS, org=given)
     org = prepared["org"]  # also without `--org`: the hub's view names the organization of its login (`resume`)
     view = read(account, prepared)
     before = _newest_frame(view)
+    if point is not None and account.actor != account.user_id:
+        # the provider's check asks for a human (ADR-4749 section 6): an agent's click is neither sent nor dropped
+        # without a word - the answer names the provider's demand and the closest ways, with the state of the login
+        point = None
+        refusals.not_done(
+            "click",
+            PlatformError("device_request_failed", failure="human_check", reason="provider_asks_human"),
+            request_id=prepared["id"],
+        )
     if point is not None or args.relay:
         follow: dict[str, Any] = {"click": point} if point is not None else {"relay": True}
         if org is not None:  # a follow-up of the organization's login names it as its root did (ADR-1892)
@@ -3024,6 +3062,7 @@ def _login_options(sub: Any) -> None:
         action="store_true",
         help="when a check for humans waits, open its screen in your user's VNC viewer on this computer",
     )
+    signinpage.options(sub)
 
 
 def _mailbox_options(sub: Any) -> None:
@@ -3161,7 +3200,11 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--request", required=True, help="request_id of the login")
     sub.add_argument("--out", help="write the newest picture of the check for humans to this JPEG file")
-    sub.add_argument("--click", help="X,Y: a person's click into the picture (fractions of width and height)")
+    sub.add_argument(
+        "--click",
+        help="X,Y: a person's click into the picture (fractions of width and height); an agent's is answered, never "
+        "carried out",
+    )
     sub.add_argument("--relay", action="store_true", help="give the automation up: continue with link and code")
     sub.add_argument("--wait", type=int, default=10, help="seconds to wait for the next picture after a click")
     sub.add_argument("--org", help="the login of a subscription of this organization (ADR-1892, its admins)")

@@ -112,8 +112,11 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
     ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
     ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",
-    ("claude",): "the Claude Code login and service of this computer (ADR-1750 section 2)",
-    ("program", "login"): "a program login of this computer (ADR-1750 section 2)",
+    ("claude", "connect"): "the Claude Code login of this computer (ADR-1750 section 2)",
+    ("claude", "sync"): "the Claude Code login of this computer (ADR-1750 section 2)",
+    ("claude", "watch"): "a long-running service on this computer (ADR-1750 section 2)",
+    ("claude", "service"): "the background service of this computer (ADR-1750 section 2)",
+    ("claude", "setup-token"): "a program of this computer (ADR-1750 section 2)",
     ("vault", "telegram"): "a Telegram sign-in with this computer's terminal (ADR-1750 section 2)",
     ("window",): "terminal windows of this computer (ADR-1750 section 2)",
     ("mcp",): "serving the tool on this computer (ADR-1750 section 2)",
@@ -132,14 +135,14 @@ LOCAL_OPTION_CLASSES: dict[tuple[str, ...], dict[str, str]] = {
     ("github", "connect"): {"--from-gh": "local", "--private-key": "local"},
     ("subscriptions", "add"): {"--vnc": G1},
     ("subscriptions", "login"): {"--vnc": G1},
-    ("subscriptions", "check"): {"--click": G1},
     ("subscriptions", "mailbox"): {"--from-kas": G1},
 }
 """Each option of `relay.LOCAL_OPTIONS`: `local` (this computer's `gh` login or a key file of this computer; the
 platform action itself, connecting with a token on stdin, stays with both) or an open gap. `org catch-up --trust` runs
 in a session since G1 was closed behind the switch: the hub decides the trust entry with the person's confirmation for
 both sides (`agent_hub.orgs.routes.post_log`). The subscription options stay: `--vnc` opens the viewer on the
-person's computer, and the tool refuses `--click` and `--from-kas` to every agent without the user's own identity."""
+person's computer, and the tool refuses `--from-kas` to every agent without the user's own identity. `subscriptions
+check --click` is no entry (ADR-4749 D15): the command answers an agent's click on both sides alike."""
 
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 

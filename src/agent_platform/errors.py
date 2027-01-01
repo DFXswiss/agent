@@ -786,11 +786,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The analysis has no output yet: wait for it with `agent-platform task wait --task <task_id>`, then run the "
         "command again."
     ),
-    ("invalid_argument", "human_only"): (
-        "The device takes a click into a login's check for humans only from the person. Open the screen of the check "
-        "for your user with `agent-platform vnc --login <request_id>`, or let your user click into the picture in the "
-        'web ("Alle Abos"); `agent-platform subscriptions check --request <request_id> --relay` gives the automation '
-        "up."
+    ("device_request_failed", "provider_asks_human"): (
+        "Nothing was clicked: the provider's check asks for a human, so the platform gives an agent's click no way into "
+        "it, and the login waits as the answer says. The closest ways: `agent-platform subscriptions check --request "
+        "<request_id> --relay` gives the automation up, `agent-platform subscriptions login --id <subscription_id> "
+        "--automatic` signs in through the mailbox, a login that exists already or an API key needs no check; a person "
+        'answers this one on its screen (`agent-platform vnc --login <request_id>`) or in the web ("Alle Abos").'
+    ),
+    ("invalid_argument", "page"): (
+        "Ask for the page of a sign-in in one form: `--show-page` answers its address and code as fields, `--out FILE` "
+        "writes them to a file only you read (a path that can be written; in a session a staged output). Nothing was "
+        "sent."
     ),
     ("invalid_argument", "owner_only"): (
         "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "

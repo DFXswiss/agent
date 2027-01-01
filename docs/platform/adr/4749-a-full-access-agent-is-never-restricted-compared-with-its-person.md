@@ -284,13 +284,13 @@ The working rules on who merges into `main` without an order stay as they are (s
   Place: `automation/engine.py`, `_person`, repaired by pull request #4749 itself.
   Blocks today: nothing; before, a rule took the change of an agent for the change of nobody.
   Set by: [ADR-906](906-work-management.md), "The actor of a trigger", in its text before 2026-12-31.
-- **D15, sign-in pages the tool opens and waits for.**
-  Place: `src/agent_platform/creds.py`, `devicereq.py`, `mailboxes.py` and `telegrambot.py`.
-  Blocks: the agent gets no address and code it could finish the sign-in with.
-  In the session of the hosted orchestrator the tool refuses `claude`, `program login`, `vault telegram` and `mailbox signin` altogether (`src/agent_platform/relay.py`).
-  A click an agent sends with `subscriptions check --click` is refused by the tool, or dropped by the device with only a line in its log (`src/agent_runner/login/requests.py:372`).
-  The silence is the platform's own defect; that the provider asks for a human is section 6.
-  Set by: [E-39](../KONZEPT.md#e-39), ADR-100 section 4 and ADR-1528 section 3; for GitHub and Telegram no decision names the agent.
+- **D15, the two sign-ins that run on the computer of the tool.**
+  Place: `src/agent_platform/mailsignin.py` with `mailboxes.py`, and `telegramlogin.py` with `vault.py`.
+  Blocks: `mailbox signin` needs a listener on the computer of the tool and names its page only on the terminal; `vault telegram` reads phone, code and password from the terminal while it runs.
+  In the session of the hosted orchestrator the tool refuses both altogether (`src/agent_platform/relay.py`): the guest has neither the listener's browser nor the client library of the Telegram sign-in.
+  Opened since: `github connect`, `claude login`, `program login`, `subscriptions add` and `subscriptions login` answer the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), `claude login` and `program login` run in a session, and an agent's click into a check for humans is answered by the tool and by the device instead of being refused as a wrong argument or dropped.
+  That click is never carried out: that the provider asks for a human is section 6.
+  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
 ### 5. Superseded decisions
 

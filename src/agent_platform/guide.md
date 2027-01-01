@@ -2187,6 +2187,10 @@ agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
 agent-platform github connect --request <request_id> --wait 120  # until done
+agent-platform github connect --show-page  # an agent: `address` and `code` of the device page as fields (`secret_fields`), no browser
+agent-platform github connect --out page.json   # or in a file only you read (JSON, mode 0600); the answer names the file alone
+agent-platform claude login --email me@example.com --show-page   # the same for the page of a login: also `program login`,
+agent-platform subscriptions login --id <subscription_id> --out page.json   # `subscriptions add` and `subscriptions login`
 printf '%s' "$GITHUB_TOKEN" | agent-platform github connect --token -  # an existing token instead (see below)
 agent-platform github disconnect
 agent-platform credentials release-github --wg <wg_id>   # the agents of your tasks there act with your own account
@@ -2208,6 +2212,21 @@ agent-platform github capacity --hours 24                 # GitHub use per crede
 agent-platform github capacity --identity installation:31 # one credential by endpoint, caller, task and cache savings per hour (admins)
 agent-platform github quota --range 24h                  # the share of the hourly GitHub quota left over time, per App and account (admins)
 ```
+
+**The page of a sign-in, for an agent.**
+Where a provider signs an account in on a page (`github connect`, `claude login`, `program login`, `subscriptions add`
+and `subscriptions login`), the device answers the page's address and, where there is one, a code to enter there.
+On your user's computer the tool opens that page in the browser.
+An agent asks for the page instead: `--show-page` answers `address` and `code` as fields named in `secret_fields`,
+`--out FILE` writes them to a file only you read and names only the file.
+In both forms the tool starts no browser and writes nothing to standard error, and no text of the answer carries the
+address or the code.
+In a session the answer carries neither unless you ask, and `next` names the command that answers them.
+`waiting_for` says what a step that has not ended waits for; a sign-in that ended is `done` or fails with the device's
+code (`device_request_failed`).
+Finish the page with a login released to you, then follow the request with the command `next` names.
+What the provider's page asks of the account's owner (a signed-in session there, a second factor, a check for humans)
+is the provider's: the platform answers no check for humans, also not with an agent's click.
 
 **GitHub with an existing token.**
 Instead of the device page, `github connect --from-gh` stores the GitHub CLI login
@@ -2900,7 +2919,7 @@ printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbo
 agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
-agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
+agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user); an agent's is never carried out: the answer is `not_done` with `provider_asks_human`, the state of the login and the closest ways
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>

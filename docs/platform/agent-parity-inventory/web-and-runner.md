@@ -311,6 +311,7 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 
 - Verdict: `impossible for a program`: the provider asks for a human, ADR-4749 section 6.
 - That the runner drops the click without telling the agent is the platform's own defect, to be opened by group D (D15).
+  Repaired: the device answers an agent's click `needs_human`, once for each picture, and still never carries it out.
 - Blocks: a click an agent sends into a provider's check; the runner ignores it and writes `click_refused` to its log.
 - Decision: [E-39](../KONZEPT.md#e-39) and [ADR-100](../adr/100-parallel-subscription-logins.md) section 4.
 - Protects: the account at the provider, which asks for a human.

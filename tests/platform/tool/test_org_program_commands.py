@@ -7,16 +7,28 @@ with the organization's key only."""
 from __future__ import annotations
 
 import json
+import stat
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qsl
 
 import pytest
 
-from agent_platform import cli, credentials, creds, devicereq, kas_mailbox, orgsubs, sublist, subscriptions
+from agent_platform import (
+    cli,
+    credentials,
+    creds,
+    devicereq,
+    kas_mailbox,
+    orgsubs,
+    signinpage,
+    sublist,
+    subscriptions,
+)
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import open_credential
 from agent_runner.crypto.encoding import body_json, format_time
@@ -550,7 +562,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[Json, str | None, str | 
     for serving in ("serving_device", "org_serving_device"):
         monkeypatch.setattr(devicereq, serving, lambda *args: ("d1", ("kem", "sig"), able(args[-1])))
     monkeypatch.setattr(subscriptions, "submit", submit)
-    monkeypatch.setattr(subscriptions, "show_in_browser", lambda *_args: None)
+    monkeypatch.setattr(signinpage, "show_in_browser", lambda *_args: None)
     step = {"step": "authorize", "url": "https://example.com/device", "user_code": "ABCD-1234"}
     monkeypatch.setattr(subscriptions, "wait", lambda *_args: step)
     return found
@@ -590,6 +602,47 @@ def test_a_new_login_names_its_id_whether_the_organization_holds_one_or_not(
     assert sent.pop() == ({**root, "email": "seat@example.com"}, found.org, rid)
     assert f"subscriptions use --id {rid} --org {TEAM}" in automatic["then"]
     assert sent == []
+
+
+def test_the_page_of_a_login_is_answered_to_an_agent_that_asks_for_it(
+    routes: Routes,
+    sent: list[tuple[Json, str | None, str | None]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """ADR-4749 D15: the address and the code of the provider's page reach the agent in the answer (`--show-page`) or a
+    file only it reads (`--out`), and nowhere else: no browser is started, nothing goes to standard error, and no text
+    of the answer carries them."""
+    found = routes.account
+    opened: list[Any] = []
+    monkeypatch.setattr(signinpage, "show_in_browser", lambda *args: opened.append(args))
+    argv = ("add", "--for-org", found.org, "--program")
+    address, code = "https://example.com/device", "ABCD-1234"
+    shown = _run(found, *argv, "--show-page")
+    assert (shown["step"], shown["address"], shown["code"]) == ("authorize", address, code)
+    assert shown["secret_fields"] == ["address", "code"]
+    assert shown["waiting_for"] == signinpage.WAITING["authorize"]
+    texts = json.dumps({name: value for name, value in shown.items() if name not in ("address", "code")})
+    assert address not in texts and code not in texts
+    assert "subscriptions login --request r1 --wait 120" in shown["next"]
+    out = tmp_path / "page.json"
+    filed = _run(found, *argv, "--out", str(out))
+    assert address not in json.dumps(filed) and code not in json.dumps(filed)
+    assert filed["page"] == {"path": str(out), "fields": ["address", "code"]}
+    assert json.loads(out.read_text(encoding="utf-8")) == {"address": address, "code": code}
+    assert stat.S_IMODE(out.stat().st_mode) == 0o600
+    assert opened == []
+    printed = capsys.readouterr()
+    assert address not in printed.err and code not in printed.err and code not in printed.out
+    # both forms at once are refused before anything is sent
+    del sent[:]
+    assert _reason(found, *argv, "--show-page", "--out", str(out)) == ("invalid_argument", "page")
+    assert sent == []
+    # without either option on a person's computer the page opens in its browser, as before
+    person = _run(found, *argv)
+    assert (person["url"], person["user_code"]) == (address, code)
+    assert [(call[1], call[2]) for call in opened] == [(address, f"enter the code {code} at")]
 
 
 def test_an_address_of_a_login_by_hand_is_refused_before_it_is_sent(

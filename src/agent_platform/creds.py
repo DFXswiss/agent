@@ -91,7 +91,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities, orgkas, refusals
+from agent_platform import githubapp, identities, orgkas, refusals, signinpage
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -125,7 +125,6 @@ from agent_platform.devicereq import (
     org_serving_device,
     resume,
     serving_device,
-    show_in_browser,
     submit,
     wait,
 )
@@ -609,10 +608,12 @@ def github_connect(account: Account, args: Any, context: Context) -> dict[str, A
     ways = [args.token is not None, args.from_gh, args.app is not None]
     if (args.token is not None and args.token != "-") or sum(ways) > 1 or (any(ways) and args.request is not None):
         raise PlatformError("invalid_argument")
+    asked = signinpage.ask(args)
     options = identities.connect_body(args)
     if args.request is not None:
         prepared = resume(account, args.request, ("github.connect",))
-        return _connected(account, args, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+        found = wait(account, prepared, args.wait, frozenset({"done", "failed"}))
+        return _github_page(asked, context, prepared, _connected(account, args, prepared, found), opens=False)
     # the hub prefers a device that runs the way asked for (`can`), as the web's choice does (KOR-65)
     purpose = REQUEST if args.token is not None or args.from_gh else GITHUB_SIGN_IN
     if args.app == "oauth_app":
@@ -628,9 +629,23 @@ def github_connect(account: Account, args: Any, context: Context) -> dict[str, A
     body = options if args.app is None else {"app": args.app, **options}
     prepared = submit(account, target, "github.connect", body, org=args.org)
     found = wait(account, prepared, args.wait, frozenset({"device_code", "done", "failed"}))
-    if found["step"] == "device_code":
-        show_in_browser(context.environ, found["verification_uri"], f"enter the code {found['user_code']} at")
-    return _connected(account, args, prepared, found)
+    return _github_page(asked, context, prepared, _connected(account, args, prepared, found), opens=True)
+
+
+def _github_page(
+    asked: signinpage.Ask, context: Context, prepared: dict[str, Any], result: dict[str, Any], *, opens: bool
+) -> dict[str, Any]:
+    """The answer of a step of GitHub's device page in the caller's form (`agent_platform.signinpage`)."""
+    command = f"agent-platform github connect --request {prepared['id']}"
+    return signinpage.shown(
+        asked,
+        context.environ,
+        result,
+        what=lambda code: f"enter the code {code} at",
+        then=f"then `{command} --wait 120` answers how the connection ended",
+        again=f"{command} --wait 0",
+        opens=opens,
+    )
 
 
 def github_disconnect(account: Account) -> dict[str, Any]:
@@ -643,7 +658,30 @@ def github_disconnect(account: Account) -> dict[str, Any]:
     return {"status": "disconnected", "revoked_at_github": False, "revoke_at": GITHUB_SETTINGS_URL}
 
 
+def _login_page(
+    asked: signinpage.Ask, context: Context, prepared: dict[str, Any], result: dict[str, Any], *, opens: bool
+) -> dict[str, Any]:
+    """The answer of a step of a login of either program in the caller's form (`agent_platform.signinpage`)."""
+    second = prepared["kind"] == PROGRAM_LOGIN
+    command = f"agent-platform {'program' if second else 'claude'} login --request {prepared['id']}"
+    then = (
+        f"then `{command} --wait 120` answers how the login ended"
+        if second
+        else f"then `{command} --code` with the code the page shows on stdin"
+    )
+    return signinpage.shown(
+        asked,
+        context.environ,
+        result,
+        what=lambda code: confirm_text({"user_code": code}) if second else "authorize the Claude login at",
+        then=then,
+        again=f"{command} --wait 0",
+        opens=opens,
+    )
+
+
 def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    asked = signinpage.ask(args)
     if args.request is not None:
         prepared = resume(account, args.request, ("claude.login",))
         org = prepared.get("org")
@@ -656,7 +694,7 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
             target = (prepared["device"], prepared["keys"])
             prepared = submit(account, target, "claude.login", answer, prepared["id"], org=org)
         found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
-        return _login_step(account, prepared, found, org)
+        return _login_page(asked, context, prepared, _login_step(account, prepared, found, org), opens=False)
     if args.code:
         raise PlatformError("invalid_argument")
     body: dict[str, Any] = {"mode": args.mode}
@@ -676,9 +714,7 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
     device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_PARALLEL, assign=True, feature=OWN_WORDS)
     prepared = submit(account, (device, keys), "claude.login", body)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "verify", "done", "failed"}))
-    if found["step"] == "authorize":
-        show_in_browser(context.environ, found["url"], "authorize the Claude login at")
-    return _login_step(account, prepared, found, None)
+    return _login_page(asked, context, prepared, _login_step(account, prepared, found, None), opens=True)
 
 
 PROGRAM_KIND = "openai_subscription"
@@ -711,15 +747,24 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     reading of its quota are the elected key holder's."""
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
+    asked = signinpage.ask(args)
     if args.request is None:
         return run_program_login(
-            account, context, device=args.device, seconds=args.wait, org=org, mode=args.mode, email=args.email
+            account,
+            context,
+            device=args.device,
+            seconds=args.wait,
+            org=org,
+            mode=args.mode,
+            email=args.email,
+            asked=asked,
         )
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
     found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
-    return _login_step(account, prepared, found, prepared["org"])
+    step = _login_step(account, prepared, found, prepared["org"])
+    return _login_page(asked, context, prepared, step, opens=False)
 
 
 def _login_step(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
@@ -792,6 +837,7 @@ def run_program_login(
     org: str | None = None,
     mode: str = "manual",
     email: str | None = None,
+    asked: signinpage.Ask = signinpage.Ask(),  # noqa: B008 - a frozen value
 ) -> dict[str, Any]:
     """Send the login of the owner's primary record of the second program and follow it for `seconds` (`program_login`);
     a login by the subscription's ID is `subscriptions login`. It goes only to a device that takes the options
@@ -817,9 +863,7 @@ def run_program_login(
         body["owner"] = org
     prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org)
     found = wait(account, prepared, seconds, frozenset({"authorize", "verify", "done", "failed"}))
-    if found["step"] == "authorize":
-        show_in_browser(context.environ, found["url"], confirm_text(found))
-    return _login_step(account, prepared, found, org)
+    return _login_page(asked, context, prepared, _login_step(account, prepared, found, org), opens=True)
 
 
 # --- commands ---
@@ -901,6 +945,12 @@ def _flow_options(sub: Any) -> None:
     sub.add_argument("--device", help="the execution device (default: an online one of the user)")
     sub.add_argument("--request", help="request_id of an earlier call: continue that flow")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (0-600)")
+
+
+def _sign_in_options(sub: Any) -> None:
+    """The options of a flow that may answer the page of a sign-in (`agent_platform.signinpage`)."""
+    _flow_options(sub)
+    signinpage.options(sub)
 
 
 def register(tree: Tree) -> None:
@@ -1048,7 +1098,7 @@ def register(tree: Tree) -> None:
     sub.add_argument(
         "--installation", type=int, action="append", help="with --app-id: an installation ID (repeatable; default all)"
     )
-    _flow_options(sub)
+    _sign_in_options(sub)
     tree.command(
         group,
         "disconnect",
@@ -1076,7 +1126,7 @@ def register(tree: Tree) -> None:
         "sign in with (default: the mailbox's)",
     )
     sub.add_argument("--code", action="store_true", help="send the authorization code from stdin (with --request)")
-    _flow_options(sub)
+    _sign_in_options(sub)
     _register_program(tree)
 
 
@@ -1162,4 +1212,4 @@ def _register_program(tree: Tree) -> None:
     )
     sub.add_argument("--mode", choices=["manual", "automatic"], default="manual")
     sub.add_argument("--email", help="with --mode automatic: the address to sign in with (default: the mailbox's)")
-    _flow_options(sub)
+    _sign_in_options(sub)

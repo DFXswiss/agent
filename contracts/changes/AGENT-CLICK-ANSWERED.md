@@ -1,0 +1,14 @@
+# AGENT-CLICK-ANSWERED – an agent's click into a check for humans gets an answer
+
+A description only; no field, type or value changes, so no client or hub reads anything new from the schema.
+
+- `requests/claude.login.response.json` (and `requests/program.login.response.json`, which refers to it): the step
+  `needs_human {vnc_available}` is also the device's answer to a follow-up `{click}` of an agent
+  (`agent_runner.login.requests.HumanCheck.click`, ADR-4749 section 4, D15).
+  The click is never carried out, since the provider's check asks for a human (ADR-4749 section 6); before, the device
+  dropped it with a line in its own log and the agent got no answer.
+  The device answers once for each picture of the check, so an agent's clicks never use up the responses of a request.
+  Every client already reads the step: the web client (`web/src/core/requests/bodies.ts`) and the agent tool
+  (`agent_platform.devicereq`) take it from any login, with or without `vnc` in the root.
+  An older device keeps dropping the click; the agent tool answers an agent's click itself and sends none
+  (`agent_platform.subscriptions.check`), so no agent waits for such a device.

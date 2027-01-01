@@ -97,8 +97,14 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("credentials", "move-kas"): "moves the person's own KAS login with the person's own key: only the person",
     ("credentials", "delete-kas"): "removes the organization's KAS login: never in a session, only the person",
     # the computer the tool runs on: in a session the guest's account that holds the agent's keys
-    ("claude",): "the Claude Code login and service of this computer: the session's guest has none of its own",
-    ("program", "login"): "a program login of this computer: the session's guest has none of its own",
+    # `claude login` and `program login` are no entry (ADR-4749 D15): they ask a device for the login, as
+    # `subscriptions login` does, and answer its page to the agent (`agent_platform.signinpage`); the commands below
+    # read or write the Claude Code login and service of the computer itself
+    ("claude", "connect"): "stores the Claude Code login of this computer: the session's guest has none of its own",
+    ("claude", "sync"): "syncs the Claude Code login of this computer: the session's guest has none of its own",
+    ("claude", "watch"): "syncs the Claude Code login of this computer in a loop: a long-running service",
+    ("claude", "service"): "the background sync service of this computer: the session's guest runs none",
+    ("claude", "setup-token"): "runs `claude setup-token` on this computer: the session's guest has no such program",
     ("vault", "telegram"): "signs a Telegram account in on this computer with its standard input and error",
     ("window",): "terminal windows of this computer: a session has none",
     ("mcp",): "serves the tool on this computer: only the guest runs its server",
@@ -115,11 +121,11 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer (a key the
     # MCP server staged for the call is admitted, `unstaged`)
     ("github", "connect"): ("--from-gh", "--private-key"),
-    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b),
-    # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
+    # the steps of a subscription login on the person's computer: the viewer of the screen (ADR-106 section 3b) and
+    # replacing the mailbox passwords at the provider (`owner_only`). `subscriptions check --click` is no entry
+    # (ADR-4749 D15): the command answers an agent's click itself, in a session as anywhere
     ("subscriptions", "add"): ("--vnc",),
     ("subscriptions", "login"): ("--vnc",),
-    ("subscriptions", "check"): ("--click",),
     ("subscriptions", "mailbox"): ("--from-kas",),
     # `org catch-up --trust`, the person's confirmation of an organization (ADR-082 section 9.1), is no entry since
     # ADR-1750 gap G1: the hub decides its `trust` entry for every agent of the user alike

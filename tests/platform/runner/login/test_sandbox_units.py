@@ -744,6 +744,7 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
     flow = Flow(
         [
             follow({"click": {"x": 0.5, "y": 0.5}}, agent=True),
+            follow({"click": {"x": 0.6, "y": 0.6}}, agent=True),
             follow({"click": {"x": 2, "y": 0.5}}),
             follow({"code": "x"}),
             follow({"click": {"x": 0.1, "y": 0.25}}),
@@ -753,7 +754,8 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
     assert check_human(flow, box) == ["verified"]
     assert box.actions == ["click_at 128.0 200.0"]
     # the picture first, through the hub's relay, then the stored `verify`, which names the frame only (ADR-100
-    # amendment of 2026-12-12: the hub stores no pictures)
+    # amendment of 2026-12-12: the hub stores no pictures). An agent's click is never carried out and never left
+    # without an answer (ADR-4749 D15): the device says once for the picture that the check waits for a person
     assert flow.sent == [
         {
             "relayed": 1,
@@ -761,7 +763,9 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
             "image": {"width": 960, "height": 600, "data": base64.b64encode(SHOT.jpeg).decode()},
         },
         {"step": "verify", "frame": 1},
+        {"step": "needs_human", "vnc_available": False},
     ]
+    assert [line for line in flow.lines if "click_refused" in line] != []
 
 
 def test_an_admin_answers_the_check_of_the_organizations_login_and_an_admins_agent_does_not() -> None:
