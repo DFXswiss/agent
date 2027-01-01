@@ -163,6 +163,8 @@ def _apart(path: Path, wants: list[str], seconds: float) -> None:
             error = verdict.recv()
         except EOFError:
             raise CheckDied from None
+        if time.monotonic() > deadline:  # this thread stood still before or after the wait: the verdict came late
+            raise TimeoutError
         answered = True
     finally:
         verdict.close()
