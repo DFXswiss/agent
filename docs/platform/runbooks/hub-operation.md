@@ -590,7 +590,7 @@ The mirror's TLS key is the one deliberate exception to "no secret on disk", bec
 Rollback: remove `AGENT_HUB_GIT_MIRROR_ORIGIN` and restart the hub.
 From then on the hub gives no ticket and sends no signal.
 A ticket already given is taken by the mirror for up to 330 seconds after it was given, while the clocks agree: the hub signs a read ticket for 300 seconds (`FETCH_S` of `agent_hub.gitmirror.ticket`), and the mirror takes one until 30 seconds after its end, its allowance for a difference between the two clocks (`SKEW_SECONDS` of `agent_gitmirror.ticket`).
-The 330 seconds hold while the two clocks agree: the mirror judges the end of a ticket by its own clock, so a mirror whose clock runs behind the hub's takes a ticket longer by exactly that lag.
+The mirror judges the end of a ticket by its own clock, so a mirror whose clock runs behind the hub's takes a ticket longer by exactly that lag.
 So wait 330 seconds after the restart, and as much longer as the mirror's clock runs behind (compare `date -u` on the hub's host and in the mirror's VM), before you count on no device reading from the mirror; a read that began before goes on to its end.
 Where the wait must not depend on a clock, stop the mirror's service instead: then no ticket is taken at all.
 The mirror's service itself runs on and keeps fetching from GitHub until it is stopped.

@@ -159,8 +159,8 @@ removed it until the pin moved); its pull requests need no author report, and th
   of crowding the shards (`whole_suite_shards`).
   A count pinned in the code goes stale as test files are added: on 14 December twenty-eight shards no longer held the
   suite, and all of them ran out of time.
-  The count is capped at `MAX_SHARDS` (192, three quarters of the 256 jobs GitHub allows in one matrix; 128 while a
-  shard ran four workers); a suite that needs more runs in 192 shards, and the log of `plan` says so.
+  The count is capped at `MAX_SHARDS` (256, the jobs GitHub allows in one matrix; 128 while a shard ran four workers, then
+  192 until the suite outgrew it); a suite that needs more runs in 256 shards, and the log of `plan` says so.
   A test file that alone holds more than `SHARD_SECONDS` runs in pieces of its tests: `ceil(seconds / SHARD_SECONDS)`
   pieces of equal seconds, placed like files, each shard of a piece keeping every n-th test of the file in collection
   order (`PYTEST_SHARD_SPLIT` of the job `runner`, `deal` of `scripts/pytest_shard.py`), so no shard holds more than

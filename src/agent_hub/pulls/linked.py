@@ -1146,8 +1146,10 @@ def _settle_sql() -> LiteralString:
         ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR UPDATE OF l SKIP LOCKED),'
         # 5. the writes: the locked watch rows by their locked state, a missing one inserted (a row committed since
         # the statement began is left to the next pass); an update writes the columns `watch.reader_ended` writes, so
-        # a link both jobs may settle ends in the same row whichever writes it (module docstring, "Two jobs")
-        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state, checked_at = %(now)s, polled_at = %(now)s,"
+        # a link both jobs may settle ends in the same row whichever writes it (module docstring, "Two jobs"); the
+        # time never moves back, as there: a writer that held the row before may have stored a later one
+        " updated AS (UPDATE hub.pr_link_watch w SET state = d.state,"
+        " checked_at = GREATEST(%(now)s, w.checked_at), polled_at = %(now)s,"
         " conflict_key = NULL, conflict_since = NULL, conflict_at = NULL, reason = NULL"
         " FROM (SELECT v.wg_id, v.epoch, v.tag,"
         " CASE WHEN n.pull = 'open' THEN 'checking' ELSE n.pull END AS state FROM watched v"

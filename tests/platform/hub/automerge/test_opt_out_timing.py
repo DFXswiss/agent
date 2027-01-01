@@ -109,6 +109,13 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         " SELECT wg_id, epoch, tag, COALESCE(outcome, 'clean'), now(), now() FROM hub.pr_link WHERE wg_id = %s",
         (wg,),
     )
+    # every watch row names the pull request of its link, as the devices report it, also of the links without task links
+    # (`UNMAPPED_EVERY`): those are known by their watch row alone (`merging.requests.settings_of`)
+    owner.execute(
+        f"UPDATE hub.pr_link_watch w SET repo_id = %s, number = 1 + s.i / {2 * OPEN_EVERY} FROM generate_series(1, %s)"
+        f" s(i) WHERE w.wg_id = %s AND w.epoch = 1 AND w.tag = {TAG.format(i='s.i')}",
+        (repo, LINKS, wg),
+    )
     # every link with its involvement rows, the rows a device writes for each succeeded operation
     owner.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"

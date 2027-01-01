@@ -125,11 +125,12 @@ SELECT {V7}, %(org)s, %(wg)s, {TASK}, {MAIN_TEXT}::uuid, {V7}, %(writer)s, 'test
 FROM generate_series(1, {OPERATIONS}) n CROSS JOIN {OWNED};
 INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, driver_state)
 SELECT {TASK}, 'coordinator', 1, 'on', %(writer)s, 'web', %(now)s, jsonb_build_object('step',
-  CASE WHEN p.number %% 2 = 1 THEN 'fixing' ELSE 'review_1' END, 'repo',
+  CASE WHEN p.number %% 2 = 1 THEN 'fixing' WHEN p.number %% 4 = 0 THEN 'review_2' ELSE 'review_1' END, 'repo',
   (SELECT r.full_name FROM hub.core_repo r WHERE r.id = p.repo_id), 'number', p.number, 'head', p.head_sha, 'since',
   %(at)s::text, 'carry', repeat('c', 2000), 'order', jsonb_build_object('kind',
-  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' ELSE 'review_1' END, 'at', %(at)s::text, 'delivered_at',
-  %(at)s::text, 'session_id', {MAIN_TEXT}), 'others', (SELECT jsonb_object_agg('example-org/old#' || n,
+  CASE WHEN p.number %% 2 = 1 THEN 'fix_review' WHEN p.number %% 4 = 0 THEN 'review_2' ELSE 'review_1' END, 'at',
+  %(at)s::text, 'delivered_at', %(at)s::text, 'session_id', {MAIN_TEXT}),
+  'others', (SELECT jsonb_object_agg('example-org/old#' || n,
   jsonb_build_object('step', 'closed', 'repo', 'example-org/old', 'number', n, 'carry', repeat(md5(n::text), 60)))
   FROM generate_series(1, 20) n)) FROM {OWNED};
 INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
@@ -145,7 +146,7 @@ that leads them, with a kept state of 20 further pull requests, links to 40 ende
 with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
 page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
 fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
-are read too."""
+are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )

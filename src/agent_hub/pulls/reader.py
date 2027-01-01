@@ -471,7 +471,8 @@ class Reader:
             # the reviews of their heads that only took the base branch in (ADR-2930), before what reads the reviews; no
             # condition of it is the switch of the hub's own Ready and merge there
             await review_carry.judge_outside(context, self._outside(context), self.scope)
-            await outside_read.read_due(context, self._outside(context), self.scope)
+            # each read also says of a finished head without any check why the hub does not merge it
+            await outside_read.read_due(context, self._outside(context), self.scope, after=outside_merge.unchecked)
             # and the facts of auto-merge of those ready for the hub's merge (`agent_hub.records.outside_merge`)
             await outside_merge.build_due(context, self._outside(context), self.scope)
         except Held:
@@ -1152,6 +1153,7 @@ class Reader:
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
             if page.branches:  # last: it holds the row of the setting
                 renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        _views_outdated(changed or bool(outdated))
         effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:
@@ -1396,7 +1398,7 @@ class Reader:
             found = self.found.get(Key.pull(repo.id, number))
             if found is not None and found.unsaid:
                 self._recovered(repo, whole, now)
-        if written.moved:  # an opening or an end no delivery said: the stored states of its links follow at once
+        if written.moved:  # an opening, an end or a task's title no delivery said: its links' states follow at once
             from agent_hub.contexts import linkstates  # noqa: PLC0415 - the contexts area imports the pulls area
 
             linkstates.wake()
@@ -1533,6 +1535,14 @@ def set_apart(apart: bool) -> None:
         found.reconciles, found.beside = not apart, apart
         if not apart:
             found.under_way.release()  # alone it holds none, and a stopped hub runs no further pass
+
+
+def _views_outdated(changed: bool) -> None:
+    """Right after the commit of the first page of a reconciliation that `changed` something: a cleared read failure or
+    a moved base decides which stored views are current, so their pages follow this commit, whatever the other pages
+    take and whether they fail (KONZEPT E-105)."""
+    if changed:
+        told.outdated()
 
 
 def app_of(config: Any) -> GitHubApp | None:

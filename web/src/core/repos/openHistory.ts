@@ -4,9 +4,9 @@
 //
 // - `loadOpenHistory`: `GET /v1/orgs/{org}/pulls/open-history?form=3&days=&person=&age=`. The answer names the filter
 //   its points count (`counts`), and one of another filter than the page asked for is refused. While the hub works out
-//   the past of the repositories that count now it answers `building` without a point
-//   and since when GitHub gives no usable answer, or since when the hub waits for its budget of requests to GitHub, if
-//   it does (contracts/changes/PULLS-COURSE.md).
+//   the past of the repositories that count now it answers `building` without a point. It says since when GitHub gives no
+//   usable answer, or since when the hub waits for its budget of requests to GitHub, if it does: for the past it still
+//   needs, and beside a line for the newest check of it (contracts/changes/PULLS-COURSE.md).
 // - `historyChartData`: the points as the shared chart takes them.
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
@@ -33,8 +33,8 @@ export interface HistoryPoint {
 /** The answer of the hub (module comment). */
 export interface OpenHistory {
   readonly state: HistoryState;
-  /** Since when the hub gets no usable answer from GitHub for a past it still needs, in Unix milliseconds; null while
-   *  none fails and unless `state` is `building`. */
+  /** Since when the hub gets no usable answer from GitHub, in Unix milliseconds, null while none fails: while `state` is
+   *  `building` for a past it still needs, beside a line for any repository the line counts. */
   readonly failedSince: number | null;
   /** Since when the hub's budget of requests to GitHub holds the read of such a past, likewise. */
   readonly heldSince: number | null;

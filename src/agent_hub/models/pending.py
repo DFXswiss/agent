@@ -97,6 +97,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub import signals
 from agent_hub.audit.chain import BRIEF_WAIT_MS, AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import turns
@@ -657,8 +658,7 @@ def _list(connection: Connection, upto: datetime | None, now: datetime) -> list[
 def _drained(  # noqa: PLR0917 - the figures of one line
     listed: Sequence[Pending], held: int, more: int, work: Round, now: datetime, begun: float
 ) -> int:
-    """End a drain: write its log line when it had rows (module docstring), and let the worker go on with the rows
-    whose time was up; the rows of its list."""
+    """End a drain: write its log line when it had rows (module docstring); the rows of its list."""
     if listed:
         LOG.info(
             "access.pending_drained rows=%d decided=%d unchanged=%d combined=%d held=%d failed=%d more=%d"
@@ -674,8 +674,6 @@ def _drained(  # noqa: PLR0917 - the figures of one line
             (now - min(row.requested_at for row in listed)).total_seconds(),
             time.perf_counter() - begun,
         )
-    if more:
-        worker.queue(after_answer, DECISIONS)
     return len(listed)
 
 
@@ -695,6 +693,8 @@ def drain(context: Any) -> int:
             ended = [(row, _turn(context, connection, row, work, wait_ms)) for row in left]
             more += sum(how == MORE for _row, how in ended)
             left = [row for row, how in ended if how == HELD]
+    if more:
+        worker.queue(after_answer, DECISIONS)
     return _drained(listed, len(left), more, work, now, begun)
 
 
@@ -702,7 +702,8 @@ def left_over(context: Any) -> int:
     """The job `models.access_pending`: the rows older than `GRACE_SECONDS` (module docstring); the rows of its list,
     which is read once as that of `drain`. A pass ends after a few held locks or a second of long waits, also in the
     middle of a row, which the next pass goes on with (`agent_hub.jobs.turns`); a row whose time was up is the worker's
-    from then on."""
+    from then on. It is handed over with the signal, as a new row is: what follows the decisions of a signal, such as
+    the look at renewed logins (`agent_hub.sessions.model_wake.on_access`), then comes after the rest of the row too."""
     bound.bind(context.config)
     begun, now, more = time.perf_counter(), context.clock(), 0
     with context.pool.connection() as connection, LEFT.round() as pass_:
@@ -714,6 +715,8 @@ def left_over(context: Any) -> int:
                 more += ended == MORE
                 if ended == HELD:
                     raise AuditHeld
+    if more:
+        signals.emit(SIGNAL)
     return _drained(listed, len(LEFT.left()), more, work, now, begun)
 
 

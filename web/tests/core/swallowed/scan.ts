@@ -6,8 +6,9 @@
 // of the same class (`this.save()`), an import, also of a whole file (`import * as`, `import()`), and through a file
 // that only exports it again.
 //
-// A refusal is turned into nothing by a handler that holds nothing but an empty value (`null`, `false`, `undefined`, `0`,
-// `''`, `[]`, `{}`) or no statement at all: `.catch(() => null)`, `.then(done, () => false)`, `catch { return null; }`.
+// A refusal is turned into nothing by a handler that answers the same whatever was refused: no statement at all, or
+// nothing but a value written there as it is, an empty one (`null`, `false`, `[]`) as well as one that says it was done
+// (`true`, `'saved'`, `{ ok: true }`): `.catch(() => null)`, `.then(done, () => true)`, `catch { return { ok: true }; }`.
 // The handler may also be a function given by its name (`.catch(noop)`), found as a call of it would be. A handler that
 // reads the error, sets a state or calls anything is taken for one that handles it.
 //
@@ -17,7 +18,8 @@
 // - a handler that is a value (`.catch(props.onError)`) or comes from a package;
 // - a request whose method is no literal where it is asked for;
 // - a handler that does something, but not for the person (a line on the console);
-// - a caller that drops the `false` a function answers for a failure of its own.
+// - a caller that drops the `false` a function answers for a failure of its own;
+// - a handler that answers with a name for a fixed value (`catch { return DONE; }`).
 import { posix } from 'node:path';
 import ts from 'typescript';
 import { parse, type Source, walk } from '../explanations/scan';
@@ -172,16 +174,27 @@ function throws(node: ts.Node): boolean {
   return found;
 }
 
-function isNothing(node: ts.Expression | undefined): boolean {
-  if (node === undefined || node.kind === ts.SyntaxKind.NullKeyword || node.kind === ts.SyntaxKind.FalseKeyword) {
-    return true;
+const FIXED: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.FalseKeyword,
+  ts.SyntaxKind.TrueKeyword,
+]);
+
+/** Whether an answer is the same whatever the hub refused, and why: no value, or one written there as it is. */
+function isFixed(node: ts.Expression | undefined): boolean {
+  if (node === undefined || FIXED.has(node.kind)) return true;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression(node)) {
+    return isFixed(node.expression);
   }
-  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node)) return isNothing(node.expression);
   if (ts.isIdentifier(node)) return node.text === 'undefined';
-  if (ts.isVoidExpression(node)) return ts.isNumericLiteral(node.expression);
-  if (ts.isArrayLiteralExpression(node)) return node.elements.length === 0;
-  if (ts.isObjectLiteralExpression(node)) return node.properties.length === 0;
-  return (ts.isNumericLiteral(node) || ts.isStringLiteralLike(node)) && ['0', ''].includes(node.text);
+  if (ts.isVoidExpression(node) || ts.isPrefixUnaryExpression(node)) {
+    return isFixed(ts.isVoidExpression(node) ? node.expression : node.operand);
+  }
+  if (ts.isArrayLiteralExpression(node)) return node.elements.every(isFixed);
+  if (ts.isObjectLiteralExpression(node)) {
+    return node.properties.every((one) => ts.isPropertyAssignment(one) && isFixed(one.initializer));
+  }
+  return ts.isNumericLiteral(node) || ts.isStringLiteralLike(node);
 }
 
 const isIdle = (node: ts.Block): boolean =>
@@ -189,13 +202,13 @@ const isIdle = (node: ts.Block): boolean =>
     (one) =>
       ts.isBreakOrContinueStatement(one) ||
       ts.isEmptyStatement(one) ||
-      (ts.isReturnStatement(one) && isNothing(one.expression)),
+      (ts.isReturnStatement(one) && isFixed(one.expression)),
   );
 
 /** Whether a handler turns what it is given into nothing (module comment). */
 function drops(handler: ts.Node): boolean {
   if (!isFn(handler) || handler.body === undefined) return false;
-  return ts.isBlock(handler.body) ? isIdle(handler.body) : isNothing(handler.body);
+  return ts.isBlock(handler.body) ? isIdle(handler.body) : isFixed(handler.body);
 }
 
 /** Whether a refusal of `node` ends before it leaves `root`, or `node` is no part of what `root` runs itself. `body`

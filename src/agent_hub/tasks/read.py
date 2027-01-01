@@ -587,7 +587,7 @@ def _counted(
     joins: Sequence[str] = (),
 ) -> tuple[list[tuple[Any, ...]], list[tuple[str | None, int]]]:
     """The rows of the counters - `(status, urgency, category, reason, fresh, count)` of the tasks of the conditions,
-    `fresh` whether the record entered its category at or after `today` (the start of the reader's day) - and, with
+    `fresh` whether the reason the record names began at or after `today` (the start of the reader's day) - and, with
     `group`, the tasks that match every filter of `ticket` per value of that field: both from one statement, so the
     groups add up to the `total` of the same snapshot. The groups come in their order (the largest count first, then
     the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more). `joins` are the

@@ -5,7 +5,8 @@ so here after its commit (`announce`, `ended` for the mirror of GitHub), and the
 repositories at once and ends the red phases of those no longer listed. Where a verdict only waits for a known time,
 `Told.remind` wakes the job then. All of it lives in the hub process only and decides nothing: what it loses with a
 restart, the job's own sweep judges all the same. The mirror process, which reconciles the branches and projects the
-deliveries without that job (ADR-4716), sends what it announces to the hub (`relay`, `agent_hub.mirror.link`).
+deliveries without that job (ADR-4716), sends what it announces to the hub (`relay`, `agent_hub.mirror.link`); after a
+connection on which such a message may have been lost, `again` lets the job sweep at once.
 """
 
 from __future__ import annotations
@@ -43,6 +44,7 @@ class Told:
         self._lock = threading.Lock()
         self._repos: set[UUID] = set()
         self._later: set[tuple[datetime, UUID]] = set()
+        self._lost = False
 
     def tell(self, repos: Iterable[UUID]) -> None:
         with self._lock:
@@ -54,6 +56,16 @@ class Told:
             found, self._repos = self._repos, set()
             return found
 
+    def lose(self) -> None:
+        with self._lock:
+            self._lost = True
+
+    def lost(self) -> bool:
+        """Whether announcements may have been lost since the last look."""
+        with self._lock:
+            found, self._lost = self._lost, False
+            return found
+
     def remind(self, repo: UUID, at: datetime, now: datetime) -> None:
         """Judge the branches of `repo` again at `at`; asked for the same time again it wakes the job once."""
         with self._lock:
@@ -62,12 +74,12 @@ class Told:
             self._later.add((at, repo))
         wake(JOB, max((at - now).total_seconds(), 0.0) + MARGIN)
 
-    def due(self, now: datetime) -> set[UUID]:
-        """The repositories whose time has come."""
+    def due(self, now: datetime) -> set[tuple[datetime, UUID]]:
+        """The times that have come, each with its repository: no event announced these."""
         with self._lock:
             found = {item for item in self._later if item[0] <= now}
             self._later -= found
-            return {repo for _at, repo in found}
+            return found
 
 
 TOLD = Told()
@@ -90,6 +102,12 @@ def announce(repos: Iterable[UUID]) -> None:
         to(found)
         return
     TOLD.tell(found)
+    wake(JOB)
+
+
+def again() -> None:
+    """Announcements of another process may have been lost: the job judges every branch at once."""
+    TOLD.lose()
     wake(JOB)
 
 

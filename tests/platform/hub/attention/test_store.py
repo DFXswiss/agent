@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -527,12 +527,46 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert (record.kind, record.seq) == (("done", "idle"), 3)
 
 
+def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
+    """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first. The
+    rehearsal alone does not: its transaction begins without it (`agent_hub.operations.rehearsal.BEGIN`)."""
+    task, _session = situation.working()
+    hub, key = situation.hub, UUID(task)
+    ways: dict[str, Callable[[Any], object]] = {
+        "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
+        "moved": lambda connection: store.moved(connection, [key], hub.clock()),
+        "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
+    }
+    for name, way in ways.items():
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL jit = on")
+            way(connection)
+            assert connection.execute("SHOW jit").fetchone() == ("off",), name
+
+
+def test_a_sequential_scan_is_found_by_the_whole_name_of_its_table(migrated_db: HubDatabase) -> None:
+    """Real plans of the server: each listed table is found alone, with an alias and without one, also where its name is
+    the beginning of another one's, and a table that is not listed is not found as one whose name begins it."""
+    with migrated_db.admin() as admin:
+        for setting in ("enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan"):
+            admin.execute(f"SET {setting} = off")
+        for table in (*test_inputs_timing.SCANNED, "pr_link_pull"):
+            for alias in ("", " x"):
+                rows = admin.execute(f"EXPLAIN SELECT * FROM hub.{table}{alias}").fetchall()
+                plan = "\n".join(str(line) for (line,) in rows)
+                assert f"Seq Scan on {table}" in plan, plan
+                expected = [table] if table in test_inputs_timing.SCANNED else []
+                assert test_inputs_timing.scanned(plan) == expected, plan
+
+
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
     migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Another task holds 20,000 links and operations. Whether the planner knows the task or not (its custom and its
-    generic plan), the statement finds an open link, one that is not closed and a running operation by the indexes that
-    lead with the task and scans neither table. The other task's rows are never read as this task's."""
+    """Another task holds 20,000 links, a watch row of each and as many operations. Whether the planner knows the task
+    or not (its custom and its generic plan), the statement finds an open link, one that is not closed and a running
+    operation by the indexes that lead with the task and scans none of these tables (`test_inputs_timing.scanned`).
+    The other task's rows are never read as this task's."""
     monkeypatch.setattr(test_inputs_timing, "ROWS", 20_000)
     task, other = test_inputs_timing._seed(migrated_db)
     now = datetime.now(UTC)
@@ -545,7 +579,7 @@ def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(
             admin.execute(f"SET plan_cache_mode = {mode}")
             found = psycopg.ClientCursor(admin).execute("EXPLAIN EXECUTE inputs(%s, %s)", ([task], now)).fetchall()
             plan = "\n".join(str(line) for (line,) in found)
-            assert not [scan for scan in test_inputs_timing.SCANNED if scan in plan], (mode, plan)
+            assert not test_inputs_timing.scanned(plan), (mode, plan)
             for index in ("pr_link_task_open", "pr_link_task_kept", "operation_task_running"):
                 # an index named without this condition would be walked over the rows of every task
                 keys = {key.strip() for scan, key in pairwise(plan.splitlines()) if index in scan}

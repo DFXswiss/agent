@@ -32,8 +32,13 @@ INACTIVE = ("stopping", "stopped", "failed")
 FINAL = ("stopped", "failed")
 """Session states whose undelivered pings are no longer listed."""
 STATE_LIMIT = 1000
-"""At most this many undelivered pings in one device state (chosen by `undelivered_read`; the rest follows after
-delivery)."""
+"""At most this many undelivered pings in one device state (chosen by `undelivered_read`)."""
+TURNING_SHARE = 4
+"""One part in this many of a full page goes through the pings the rest of the page leaves out (`undelivered_read`)."""
+TURN_SECONDS = 90
+"""How long that part shows the same pings. A runner reads 30 seconds after the end of its last run
+(`agent_runner.reconcile.engine.PERIOD_S`, a test compares them), so with runs of up to a minute it reads in every turn,
+whatever the distance between its reads is."""
 
 
 def _scope_clause(level: str) -> str:
@@ -118,13 +123,26 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
       resting session reads a whiteboard ping only with its next prompt, so in the same turn the others go first.
     - Then the newest first: the device stores a ping it was sent once, so the newest is the one it may not know yet.
 
+    That order alone would list the same page for ever while nobody acknowledges it: the sessions may rest or find no
+    room. So it fills only the front of a full page, and the last part (`TURNING_SHARE`) goes through all the pings the
+    front leaves out, whatever their kind, the oldest first: every `TURN_SECONDS` the next ones. A round has as many
+    turns as they need and shows each of them, so a device that reads at least once per turn gets each within two rounds
+    while the pings left out stay the same. Each round starts at another place, taken from the hash of its number: a
+    device that reads less often, even once per round, does not meet the same turn for ever, but has no such bound. One
+    listing is enough, since the device keeps what it was sent. Which ones it shows follows from the time alone: nothing
+    is written for it, and every hub process, also after a restart, goes on with the same round.
+
     The page itself is sorted as before: the wakes the hub still tries, the whiteboard pings, the wakes it gave up, each
     oldest first."""
     from agent_hub.failover import watchdog  # noqa: PLC0415 - as in `steps.holds_sql`
     from agent_hub.notifications import steps  # noqa: PLC0415 - it imports this module
 
+    turning = STATE_LIMIT // TURNING_SHARE
     return Read(
-        "SELECT f.id, f.session_id, f.kind, f.level, f.ref, f.created_at FROM (SELECT t.*, row_number() OVER"
+        "SELECT f.id, f.session_id, f.kind, f.level, f.ref, f.created_at FROM (SELECT r.*, GREATEST(r.total"
+        " - %(front)s, 1) AS waiting, row_number() OVER (PARTITION BY r.nth > %(front)s ORDER BY r.created_at, r.id)"
+        " - 1 AS waits FROM (SELECT o.*, row_number() OVER (ORDER BY o.later, o.place, o.entry) AS nth,"
+        " count(*) OVER () AS total FROM (SELECT t.*, row_number() OVER"
         " (PARTITION BY t.later, t.entry ORDER BY t.turn, t.entry AND t.rests, t.created_at DESC, t.id DESC) AS place"
         " FROM (SELECT p.id, p.session_id, p.kind, p.level, p.ref, p.created_at, e.entry,"
         " s.state = ANY(%(rests)s) AS rests, p.gave_up_at IS NOT NULL AS gave_up,"
@@ -135,8 +153,14 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
         " CROSS JOIN LATERAL (SELECT p.kind = %(entry)s AND NOT EXISTS (SELECT 1 FROM hub.task c WHERE c.id ="
         " CASE WHEN p.kind = %(entry)s AND p.level = 'task' THEN p.ref::uuid END) AS entry OFFSET 0) e"
         " WHERE s.device_id = %(device)s"
-        " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t"
-        " ORDER BY t.later, place, t.entry LIMIT %(limit)s) f ORDER BY f.gave_up, f.entry, f.created_at, f.id",
+        " AND p.delivered_at IS NULL AND p.attempts IS DISTINCT FROM 0 AND s.state <> ALL(%(final)s)) t) o) r) f"
+        # a round has the turns that all that wait need, `turning` of them at each, and starts at a hashed place
+        " CROSS JOIN LATERAL (SELECT (f.waiting - 1) / GREATEST(%(turning)s, 1) + 1 AS turns) n"
+        " CROSS JOIN LATERAL (SELECT mod(%(now_turn)s::bigint"
+        " + (hashint8(%(now_turn)s::bigint / n.turns)::bigint & 2147483647), n.turns) AS place) w"
+        " WHERE f.nth <= %(front)s"
+        " OR mod(f.waits + f.waiting - %(turning)s * w.place, f.waiting) < %(turning)s"
+        " ORDER BY f.gave_up, f.entry, f.created_at, f.id",
         {
             "device": device_id,
             "now": now,
@@ -144,7 +168,9 @@ def undelivered_read(device_id: UUID, now: datetime) -> Read:
             "rests": list(steps.RESTS),
             "holding": list(watchdog.HOLDING_REASONS),
             "entry": ENTRY,
-            "limit": STATE_LIMIT,
+            "front": STATE_LIMIT - turning,
+            "turning": turning,
+            "now_turn": int(now.timestamp()) // TURN_SECONDS,
         },
     )
 

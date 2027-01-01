@@ -796,6 +796,35 @@ def test_the_result_of_an_earlier_end_replaces_no_later_one(first: bool) -> None
     assert reader._awaiting(awaited, [again]) == {again}
 
 
+@pytest.mark.parametrize("first", [True, False], ids=["first_page", "second_page"])
+def test_a_run_that_passed_was_opened_again_and_failed_ends_red(first: bool) -> None:
+    """Review 1 of #5078: re-run 22 passed, was opened again and failed. Two answers do not list it yet, one names its
+    failure and the next one is outdated and names the pass again: the CI becomes red and no run stays awaited."""
+    found = reader.Reader(None)
+    failed = run_of(21, "CI", "failure")
+    passed, last = run_of(22, "CI", "success", ended=1), run_of(22, "CI", "failure", ended=2)
+    try:
+        model = Model([(failed, first)])
+        model.remember(found)
+        steps = [(run_of(22, "", "success", ended=1), [failed]), (run_of(22, "", None), [failed])]
+        for delivered, answers in [*steps, (run_of(22, "", "failure", ended=2), [last, passed])]:
+            model.write([delivered])
+            for answer in answers:
+                model.answer([(answer, first)])
+                model.reconcile(found)
+        model.answer([(last, first)])
+        reads, _extra = model.reads(found)
+        assert model.ci == "failure"
+        assert reads <= 2, "one that names the last result and one that confirms it"
+        # the tries may be used up by then: the read after `AGAIN_SECONDS` settles the run at the latest
+        model.read()
+        model.remember(found)
+        assert model.ci == "failure"
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+
+
 def test_a_kept_run_is_awaited_under_the_workflow_the_answer_names() -> None:
     awaited = frozenset(map(row_of, (run_of(22, "", "success"), run_of(24, "", "success", "lint"))))
     unfinished = run_of(24, "CI", None, "lint")
