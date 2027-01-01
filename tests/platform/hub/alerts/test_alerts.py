@@ -651,10 +651,10 @@ def test_a_silent_device_whose_connection_is_ended_later_keeps_its_violation(
 
 
 @pytest.mark.parametrize("pass_of", [jobs.run, jobs.run_connections])
-def test_a_loss_during_a_pass_is_left_to_the_next_one(
+def test_a_loss_between_the_time_of_a_pass_and_its_read_begins_once(
     watch: Watch, tmp_path: Path, woken: list[float], pass_of: Any
 ) -> None:
-    """The time of a pass is never older than what it read: a device that is lost right after that time is lost once."""
+    """A loss stamped after the time of the pass, but committed before its read, belongs to that pass and begins once."""
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
     found = context(watch, tmp_path)
@@ -666,14 +666,153 @@ def test_a_loss_during_a_pass_is_left_to_the_next_one(
         return now
 
     found.clock = clock
-    assert pass_of(found) is False
-    found.clock = watch.hub.clock
+    begin = watch.now()
     assert pass_of(found) is True
-    lost = own_rows(watch)[watch.shared.id]
-    assert lost == ("pending", True, watch.now())
+    found.clock = watch.hub.clock
+    assert own_rows(watch)[watch.shared.id] == ("pending", True, begin)
     watch.hub.clock.advance(1)
     assert pass_of(found) is False
-    assert own_rows(watch)[watch.shared.id] == lost
+    assert own_rows(watch)[watch.shared.id] == ("pending", True, begin)
+
+
+Steps = tuple[tuple[str, float], ...]
+"""What happens to the shared device, one after the other, each a millisecond later: its connection begins or ends, or it
+sends a heartbeat; with how long before its commit the change was stamped."""
+BEGIN, END, BEAT = ("begin", 0.0), ("end", 0.0), ("beat", 0.0)
+LATE_BEGIN, LATE_END = ("begin", 0.7), ("end", 0.4)
+LOST_NOW, LOST_NEXT = ("pending", "pass"), ("pending", "next")
+FIRING, FIRES_NOW = ("firing", "before"), ("firing", "pass")
+OK = ("ok", "")
+# The table of ADR-4754: the state before the pass; what is committed after the time of the pass and before its read;
+# what is committed after the read, before the pass stores anything; the row after the pass; the row after the next one;
+# the begin of the firing periods that are kept then.
+ORDERS: dict[str, tuple[str, Steps, Steps, tuple[str, str], tuple[str, str], list[str]]] = {
+    "a heartbeat just in time": ("nearly silent", (), (BEAT,), OK, OK, []),
+    "a heartbeat too late": ("silent", (), (BEAT,), LOST_NOW, OK, []),
+    "a silent connection is ended": ("silent", (), (END,), LOST_NOW, LOST_NOW, []),
+    "a loss before the read": ("connected", (END,), (), LOST_NOW, LOST_NOW, []),
+    "a loss after the read": ("connected", (), (END,), OK, LOST_NEXT, []),
+    "a loss committed late": ("connected", (), (LATE_END,), OK, LOST_NEXT, []),
+    "lost and back before the read": ("connected", (END, BEGIN), (), OK, OK, []),
+    "lost and back around the read": ("connected", (END,), (BEGIN,), LOST_NOW, OK, []),
+    "lost and back after the read": ("connected", (), (END, BEGIN), OK, OK, []),
+    "firing, back before the read": ("firing", (BEGIN,), (), OK, OK, ["before"]),
+    "firing, back after the read": ("firing", (), (BEGIN,), FIRING, OK, ["before"]),
+    "firing, back committed late": ("firing", (), (LATE_BEGIN,), FIRING, OK, ["before"]),
+    "firing, back and lost before the read": ("firing", (BEGIN, END), (), LOST_NOW, LOST_NOW, ["before"]),
+    "firing, back and lost around the read": ("firing", (BEGIN,), (END,), OK, LOST_NEXT, ["before"]),
+    "firing, back and lost after the read": ("firing", (), (BEGIN, END), FIRING, LOST_NEXT, ["before"]),
+    "firing, back and lost committed late": ("firing", (), (LATE_BEGIN, LATE_END), FIRING, LOST_NEXT, ["before"]),
+    "firing and silent, ended": ("firing and silent", (END,), (), FIRING, FIRING, []),
+    "firing and silent, heard": ("firing and silent", (), (BEAT,), FIRING, OK, ["before"]),
+    "firing and silent, heard and ended": ("firing and silent", (), (BEAT, END), FIRING, LOST_NEXT, ["before"]),
+    "due": ("due", (), (), FIRES_NOW, FIRES_NOW, []),
+    "due, back before the read": ("due", (BEGIN,), (), OK, OK, []),
+    "due, back after the read": ("due", (), (BEGIN,), FIRES_NOW, OK, ["pass"]),
+    "due, back and lost before the read": ("due", (BEGIN, END), (), LOST_NOW, LOST_NOW, []),
+    "due, back and lost around the read": ("due", (BEGIN,), (END,), OK, LOST_NEXT, []),
+    "due, back and lost after the read": ("due", (), (BEGIN, END), FIRES_NOW, LOST_NEXT, ["pass"]),
+    "due, back and lost committed late": ("due", (), (LATE_BEGIN, LATE_END), FIRES_NOW, LOST_NEXT, ["pass"]),
+    "never connected, connected and lost late": (
+        "due, never connected",
+        (),
+        (LATE_BEGIN, LATE_END),
+        FIRES_NOW,
+        LOST_NEXT,
+        ["pass"],
+    ),
+}
+
+
+def change(watch: Watch, steps: Steps) -> None:
+    for what, ago in steps:
+        watch.hub.clock.advance(0.001)
+        at = watch.now() - timedelta(seconds=ago)
+        if what == "begin":
+            reconnect(watch, ago=ago)
+            continue
+        column = "disconnected_at" if what == "end" else "last_heartbeat_at"
+        query = f"UPDATE hub.device_presence SET {column} = %s WHERE device_id = %s AND disconnected_at IS NULL"
+        watch.desk.execute(query, at, watch.shared.id)
+
+
+def around_the_read(
+    watch: Watch, patch: pytest.MonkeyPatch, before: Steps, after: Steps, real: Any = inputs.presences
+) -> None:
+    """The next read of the presences has these changes right before and right after it, each committed by itself."""
+    steps = [before, after]
+
+    def presences(connection: Any) -> Any:
+        change(watch, steps.pop(0) if steps else ())
+        found = real(connection)
+        change(watch, steps.pop(0) if steps else ())
+        return found
+
+    patch.setattr(inputs, "presences", presences)
+
+
+def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> None:
+    """The shared device in the state `start`, as a pass a moment ago stored it."""
+    online, due = watch.hub.config.device_online_seconds, rules.DISCONNECTED.for_seconds
+    watch.desk.execute("DELETE FROM hub.alert_state")
+    watch.desk.execute("DELETE FROM hub.device_presence WHERE device_id = %s", watch.shared.id)
+    if start != "due, never connected":
+        watch.desk.online(watch.shared)
+    if start in ("firing", "due"):
+        watch.desk.offline(watch.shared)
+    if start == "firing and silent":
+        watch.hub.clock.advance(online)
+    figures(watch, f"{USED} 0.4")
+    judged(watch, tmp_path)
+    if start.startswith("firing"):
+        watch.desk.execute("UPDATE hub.alert_state SET state = 'firing', rank = 0 WHERE state = 'pending'")
+    if start.startswith("due"):
+        since = watch.now() - timedelta(seconds=due - 1)
+        watch.desk.execute("UPDATE hub.alert_state SET since = %s WHERE state = 'pending'", since)
+    watch.hub.clock.advance({"nearly silent": online - 0.0005, "silent": online}.get(start, 1))
+
+
+@pytest.mark.parametrize("judged", [evaluate, connections])
+def test_every_order_of_a_change_and_a_pass(
+    watch: Watch, tmp_path: Path, woken: list[float], judged: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The table of ADR-4754, row by row: what is committed before the read of a pass belongs to it, what is committed
+    later to the next one, whatever its stamp, and no connection in between is lost."""
+    found = {}
+    for name, (start, before, after, *_) in ORDERS.items():
+        begin_as(watch, tmp_path, judged, start)
+        kept = len(periods(watch))
+        stored = own_rows(watch).get(watch.shared.id)
+        named = {} if stored is None else {stored[2]: "before"}
+        rows = []
+        for moment in ("pass", "next"):
+            named[watch.now()] = moment
+            with monkeypatch.context() as patch:
+                around_the_read(watch, patch, *((before, after) if moment == "pass" else ((), ())))
+                judged(watch, tmp_path)
+            state, _, since = own_rows(watch).get(watch.shared.id, ("ok", False, None))
+            rows.append(OK if state == "ok" else (state, named.get(since, str(since))))
+            watch.hub.clock.advance(1)
+        found[name] = (*rows, [named.get(since, str(since)) for since in periods(watch)[kept:]])
+    assert found == {name: tuple(order[3:]) for name, order in ORDERS.items()}
+
+
+def test_a_short_pass_that_finds_nothing_new_leaves_the_list_as_a_page_shows_it(
+    watch: Watch, tmp_path: Path, woken: list[float], published: publish.MemoryPublisher
+) -> None:
+    """No frame tells a page of such a pass, so the rows it reads anew end when those it shows do. A row that had ended
+    is another thing: the page shows it as unknown until it is told."""
+    fired(watch, tmp_path)
+    reader = admin(watch)
+    shown_rows = read(reader)
+    published.clear()
+    assert connections(watch, tmp_path) is False
+    assert (read(reader), frames(published)) == (shown_rows, [])
+    watch.hub.clock.advance(STALE_SECONDS)
+    assert connections(watch, tmp_path) is True
+    [row] = of(read(reader), DISCONNECTED)
+    assert (row["state"], row["evaluated_at"]) == ("firing", format_time(watch.now()))
+    assert {item.data["changed"] for item in frames(published)} == {True}
 
 
 def crowd(watch: Watch, lost: int) -> list[str]:
@@ -690,10 +829,11 @@ def test_a_device_that_moves_up_in_a_full_list_is_no_missed_event(
     watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture
 ) -> None:
     """Two listed devices leave and two others take their places: one that was lost all the time, which is no event, and
-    one that was lost since, which is one."""
+    one that was lost since, which is one. The first has waited as long as it was lost, not since it is listed."""
     many = crowd(watch, judge.SERIES_MAX + 1)
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
+    begin = watch.now()
     assert {device for device, row in own_rows(watch).items() if device and row[1]} == set(many[:-1])
     assert own_rows(watch)[None][1] is True  # the rule says that there are more
     caplog.clear()
@@ -707,12 +847,59 @@ def test_a_device_that_moves_up_in_a_full_list_is_no_missed_event(
     evaluate(watch, tmp_path)
     listed = {device for device, row in own_rows(watch).items() if device and row[1]}
     assert listed == {*many[2:], watch.shared.id}
-    told = [item.getMessage() for item in caplog.records if jobs.MISSED_METRIC in item.getMessage()]
-    assert [device for device in (*many, watch.shared.id) if any(device in line for line in told)] == [
-        *many[:2],
-        watch.shared.id,
-    ]
-    assert len(told) == 3
+    assert own_rows(watch)[many[-1]] == ("pending", True, begin)
+    assert told_as_missed(caplog) == {*many[:2], watch.shared.id}
+
+
+def told_as_missed(caplog: pytest.LogCaptureFixture) -> set[str]:
+    """The devices whose change the log names as one no event told, each once."""
+    lines = [item.getMessage() for item in caplog.records if jobs.MISSED_METRIC in item.getMessage()]
+    found = {line.split("device=")[1].split(":")[0] for line in lines}
+    assert len(lines) == len(found)
+    return found
+
+
+def test_a_loss_committed_late_is_a_missed_event_in_a_full_list_too(
+    watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The loss is stamped before an evaluation that could not see it. No event tells it, and the device comes into the
+    list only as others leave: what counts is what that evaluation saw, not the stamp."""
+    many = crowd(watch, judge.SERIES_MAX + 1)
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    watch.hub.clock.advance(1)
+    with monkeypatch.context() as patch:
+        around_the_read(watch, patch, (), (LATE_END,))
+        evaluate(watch, tmp_path)
+    assert watch.shared.id not in own_rows(watch)
+    caplog.clear()
+    watch.hub.clock.advance(1)
+    for device in many[:2]:
+        leave(watch, device)
+    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    assert own_rows(watch)[watch.shared.id][:2] == ("pending", True)
+    assert told_as_missed(caplog) == {*many[:2], watch.shared.id}
+
+
+def test_the_rows_of_the_release_before_end_nothing_and_tell_no_missed_event(
+    watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    """That release notes nothing of a lost device and keeps no row of one the list has no room for."""
+    many = crowd(watch, judge.SERIES_MAX + 1)
+    figures(watch, f"{USED} 0.4")
+    evaluate(watch, tmp_path)
+    begin = watch.now()
+    watch.desk.execute("DELETE FROM hub.alert_state WHERE state = 'pending' AND NOT listed AND labels <> '{}'")
+    watch.desk.execute("UPDATE hub.alert_state SET seen = NULL")
+    caplog.clear()
+    leave(watch, many[0])
+    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+    evaluate(watch, tmp_path)
+    assert {own_rows(watch)[device] for device in many[1:-1]} == {("pending", True, begin)}
+    assert own_rows(watch)[many[-1]] == ("pending", True, watch.now())
+    assert told_as_missed(caplog) == {many[0]}
 
 
 @pytest.mark.parametrize("whole", [True, False])
@@ -730,7 +917,7 @@ def test_the_frame_names_no_time_of_a_violation_that_left_a_full_list(
     watch.desk.execute(away, "active", first)
     watch.hub.clock.advance(1)
     assert evaluate(watch, tmp_path) is True  # the rule says that there are more
-    assert first not in own_rows(watch)
+    assert own_rows(watch)[first][:2] == ("pending", False)
 
     watch.hub.clock.advance(60)
     watch.desk.execute(
@@ -747,8 +934,11 @@ def test_the_frame_names_no_time_of_a_violation_that_left_a_full_list(
     figures(watch, f"{USED} 0.4")
     assert (evaluate if whole else connections)(watch, tmp_path) is True
     assert own_rows(watch)[first][1] is True
-    assert own_rows(watch)[others[-1]][:2] == ("ok", False)
+    assert own_rows(watch)[others[-1]] == ("pending", False, watch.now())
     assert {item.data["evaluated_at"] for item in frames(published)} == {format_time(watch.now())}
+    if whole:
+        end = format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+        assert {item.data["stale_at"] for item in frames(published)} == {end}
 
 
 def test_the_first_event_of_an_empty_hub_is_judged_and_the_evaluation_stays_unknown(

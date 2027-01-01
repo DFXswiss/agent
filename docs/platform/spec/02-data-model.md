@@ -3808,9 +3808,11 @@ The backup exports none of them: a restored hub projects its audit again.
     Derived, in no export; the row of an item that is gone is removed, and the jobs' next passes fill the table again.
     What the rows are derived from keeps its own history; whether the log store answers the hub stands only here, so each change of it is the audit row `ops.log_access`.
 - Table: `alert_state`
-  - Columns: (`rule`, `labels` jsonb) PK, `state` in `ok`, `pending`, `firing`, `no_data`, `rank` 0-4, `listed` bool, `since`, `value` null, `reason` null, `evaluated_at`, `stale_at`
+  - Columns: (`rule`, `labels` jsonb) PK, `state` in `ok`, `pending`, `firing`, `no_data`, `rank` 0-4, `listed` bool, `since`, `value` null, `reason` null, `evaluated_at`, `stale_at`, `seen` null (hub migration `20270101134500_alert_state_seen`)
   - Notes: the platform's alert rules as the hub evaluated them last (ADR-4754): one row per rule with the labels `{}` and one per series of a rule that was ever not in order; `listed` marks the rows `GET /v1/platform/alerts` shows and `rank` their place.
     The job `alerts.evaluate` writes it every 60 s, and `alerts.connections` the rows of the rule `agent-runner-hub-disconnected` with each change of a connection; from `stale_at` on a row counts as unknown.
+    A lost device the list has no room for has its row too, `pending` and not listed.
+    `seen` is what the evaluation saw of a lost device, its last sign of life as text, empty before the first; the next evaluation compares it for equality alone, and it is null in every other row.
     A label `device` holds the ID of a device, never its name.
     Derived, in no export.
   - History trigger `alert_state_history` (hub migration `20270101001040_alert_state_history`, E-66): when a row that fired changes its state, its old `state` and `since` are kept in `row_history` with its rule and labels: the period in which it fired, from `since` until the time of that row; selected by nobody (`none`), so no export carries it.

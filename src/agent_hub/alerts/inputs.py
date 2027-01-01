@@ -131,9 +131,12 @@ class Presence:
         """Whether the device is connected."""
         return self.ended_at is None and not self.silent(now, online_seconds)
 
-    def stood(self, at: datetime, online_seconds: int) -> bool:
-        """Whether the device was connected at the past time `at` or has connected since, lost again or not."""
-        return not self.silent(at, online_seconds) and (self.ended_at is None or self.ended_at > at)
+    @property
+    def seen(self) -> str:
+        """What a pass notes of a lost device, for the next one to compare: its last sign of life, empty before the
+        first. Only a device that is connected gives one, and its end gives none, so a lost device with another note was
+        connected in between, whatever the times say."""
+        return "" if self.heard_at is None else self.heard_at.astimezone(UTC).isoformat()
 
 
 def presences(connection: Any) -> dict[str, Presence]:

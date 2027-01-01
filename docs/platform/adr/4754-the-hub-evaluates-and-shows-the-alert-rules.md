@@ -47,6 +47,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
    A frame only on a change would leave an open page unable to tell a quiet hour from a hub that stopped evaluating, or it would have to ask by an interval, which E-105 forbids.
    The page reads the list again on a change only.
    The times are those of the oldest row shown, so a pass over one rule (point 10) never claims that all were evaluated.
+   A pass over one rule that finds nothing new sends no frame, and so it stores no row again either: a row ends at the same time for an open page and for a new one.
 8. **The device stands in the labels by its ID.**
    Its name is joined for the reader with the right; the frame, the audit and the rule texts name none.
 9. **One pass writes at a time**, held by two advisory locks of the transaction, one of which the release before this one knows.
@@ -57,14 +58,58 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
     It also wakes itself at the moment a pending row has lasted the rule's `for`.
     The pass once a minute stays: it samples the figures of all other rules, and for the connections it is the safety net only.
     A device that came, left or changed its connection and that it finds 15 s or more later is one no event told, and is logged as a defect (`agent_alert_connection_missed_total`).
-    In a list that is full, a device that only moves up and did not change since the last evaluation is none.
-    Wakes are no queue: when a device connects and is lost again before a pass, its presence row still shows that it was connected after the older violation began, by its last sign of life and the end of its connection; that violation ends, and the new one begins anew.
-    The begin of the connection is no measure for it: it is stamped before its commit, so a pass may judge the device later than that and not see it.
-    A pass takes the state of a connection and this past from one read, since two reads of one transaction may see different states.
-    A table of transitions was the alternative; the presence row already keeps what the rule needs of them.
+    Of this rule each lost device the list has no room for keeps a row too, outside the list, so a device that only moves up in a full list is known and is no such defect, and its violation goes on.
+    Wakes are no queue: a device can connect and be lost again before a pass.
+    So a pass notes with the row of a lost device what it saw of it, its last sign of life (`seen`), and the next one compares the note for equality: a lost device with another one was connected in between, so its violation ends and the new one begins anew.
+    A comparison of times was tried first and failed: a change is stamped before its commit, so a pass may be later than the stamp and not have seen it.
+    The state and the note come from one read, since two reads of one transaction may see different states, and the time of the pass is taken right before that read.
+    It is the clock of the hub, which also stamps every connect, heartbeat and end; the time of a PostgreSQL statement beside them would compare two clocks.
+    Where the clocks of two hub processes differ, the window of the heartbeat (`AGENT_HUB_DEVICE_ONLINE_SECONDS`) is off by that difference, as for every other reader of it; what a pass notes and what the safety net counts as a change do not depend on it.
+    A table of transitions was the alternative; the note is enough for this rule.
     The first event of an empty or restored database is judged too; the other rules are then stored without data and already ended, so the evaluation is shown as unknown until its first pass, and the device with its fresh state.
     The signal and the wake stay in their process, so no message exists that a hub process of an older release could refuse; such a process leaves the rule to the pass once a minute.
     A wake of the whole evaluation was no choice: right after a start the hub holds no figures yet, so it would turn every other rule to `no_data`.
+
+### Every order of a change and a pass
+
+For both jobs alike: what is committed before the read of a pass belongs to it, what is committed later to the next one, whatever its stamp.
+"Lost" is a pending violation since the named pass, "period kept" the end of a firing one.
+`test_every_order_of_a_change_and_a_pass` runs each row with both jobs.
+
+| Before the pass | Committed before the read | Committed after the read | This pass stores | The next pass stores |
+|---|---|---|---|---|
+| connected, heartbeat nearly too old | - | heartbeat | connected | connected |
+| connected, heartbeat too old | - | heartbeat | lost since this pass | connected |
+| connected, heartbeat too old | - | end of the silent connection | lost since this pass | the same |
+| connected | end | - | lost since this pass | the same |
+| connected | - | end, also stamped before the pass | connected | lost since the next pass |
+| connected | end, connect | - | connected | connected |
+| connected | end | connect | lost since this pass | connected |
+| connected | - | end, connect | connected | connected |
+| firing | connect | - | connected, period kept | connected |
+| firing | - | connect, also stamped before the pass | firing as before | connected, period kept |
+| firing | connect, end | - | lost since this pass, period kept | the same |
+| firing | connect | end | connected, period kept | lost since the next pass |
+| firing | - | connect, end, also stamped before the pass | firing as before | lost since the next pass, period kept |
+| firing, silent | end of the silent connection | - | firing as before | the same |
+| firing, silent | - | heartbeat | firing as before | connected, period kept |
+| firing, silent | - | heartbeat, end | firing as before | lost since the next pass, period kept |
+| pending, due in this pass | - | - | firing since this pass | the same |
+| pending, due in this pass | connect | - | connected | connected |
+| pending, due in this pass | - | connect | firing since this pass | connected, period kept |
+| pending, due in this pass | connect, end | - | lost since this pass | the same |
+| pending, due in this pass | connect | end | connected | lost since the next pass |
+| pending, due in this pass, also of a device that never connected | - | connect, end, also stamped before the pass | firing since this pass | lost since the next pass, period kept |
+
+A change no event told is a difference between what the last evaluation stored of a device and what this pass finds, 15 s or more after its stamp:
+
+| The pass of `alerts.evaluate` finds | Logged |
+|---|---|
+| a device that is lost, back or gone and was not so at the last evaluation, in the list or outside it | yes |
+| the same, committed after the read of the last evaluation with an earlier stamp | yes |
+| a lost device that connected and was lost again since the last evaluation | yes |
+| a lost device that only comes into the list as others leave it | no |
+| a silent device whose connection has not ended yet | no, its end is the event |
 
 ## Consequences
 
