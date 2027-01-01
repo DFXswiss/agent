@@ -994,7 +994,7 @@ def test_diagnose_says_of_a_resting_task_what_its_record_says(
         ("starting", "continues", "task_starting"),
     ],
 )
-def test_diagnose_names_a_task_that_does_not_rest_by_its_state(
+def test_diagnose_names_a_task_that_does_not_rest_by_its_state(  # noqa: PLR0917 - the cases
     tool: Tool, hub: HubFake, account: User, state: str, hub_next: str, reason: str
 ) -> None:
     """ADR-4759, ADR-4783: the record decides only where it asks a person or the wait depends on a silent device."""
