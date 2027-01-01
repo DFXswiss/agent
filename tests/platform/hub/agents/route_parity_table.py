@@ -278,7 +278,7 @@ ELSEWHERE: Mapping[str, str] = {
     "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "C2": "commands the tool does not offer; the hub's route is C1",
-    "C3": "an operation a device registers, no writing route of a person: tests/platform/hub/operations/test_readying.py",
+    "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "D2": "a read, no writing route: tests/platform/hub/stream/test_vnc_tunnel.py",
     "D7": "the tool alone",

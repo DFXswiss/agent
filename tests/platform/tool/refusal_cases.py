@@ -407,6 +407,7 @@ READS: dict[str, Case] = {
     "release overview": "--wg {wg} --pull 7",
     "confirmations list": "",
     "platform fleet": "",
+    "platform alerts": "",
     "platform source list": "",
     "platform fleet-series": "--range 24h --device {unknown}",
     "github webhook list": "",
