@@ -289,6 +289,18 @@ function Work({ work }: { readonly work: OpenWork | null }) {
           )}
         </span>
       )}
+      {work.place !== undefined && (
+        <span data-testid="pulls.every.work.place">{t('pulls.every.work.place', { place: String(work.place) })}</span>
+      )}
+      {work.repeats !== null && (
+        <span
+          className="min-w-0 text-red-800 [overflow-wrap:anywhere]"
+          data-testid="pulls.every.work.repeats"
+          data-repeats={work.repeats.reason}
+        >
+          {t(`pulls.every.work.repeats.${work.repeats.reason}`, { count: String(work.repeats.count) })}
+        </span>
+      )}
       {by !== null && by.id !== null && (
         <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.every.work.by" data-by={by.kind}>
           <NameWithId name={t(`pulls.every.work.by.${by.kind}`)} id={by.id} testId="pulls.every.work.by.name" />

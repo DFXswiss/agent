@@ -614,6 +614,38 @@ def works(desk: Desk, actor: Any = None, *, stored: bool = True) -> dict[int, Js
     return {item["number"]: item["work"] for item in read(desk, actor=actor)["pulls"]}
 
 
+def test_a_step_a_page_from_before_does_not_know_comes_as_unknown_with_its_word(desk: Desk, seed: Seed) -> None:
+    """Red before: a page loaded before the deployment refused the whole list for one such row."""
+    assert set(nextstep.STEPS) >= every.LATER_STEPS
+    assert every.UNKNOWN == nextstep.UNKNOWN
+    app = work_world(desk, seed)["app"]
+    before = works(desk)
+    for step in sorted(every.LATER_STEPS):
+        seed.run(
+            f"UPDATE {shown.CORE.shown} SET work = work || jsonb_build_object('step', %(step)s::text)"
+            " WHERE repo_id = %(app)s AND number = 1",
+            {"step": step, "app": app},
+        )
+        for asked in (read, former):
+            found = {item["number"]: item["work"] for item in asked(desk)["pulls"]}
+            assert found == {**before, 1: {**before[1], "step": "unknown", "unknown": step}}, step
+
+
+def test_the_place_in_the_queue_comes_beside_the_word_of_its_step(desk: Desk, seed: Seed) -> None:
+    work_world(desk, seed)
+    since = format_time(seed.now - timedelta(minutes=5))
+    queued = {"wait_reason": "heavy_queue", "queued_since": since, "queue_place": 2}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{others,example-org/app#1}',"
+        " (driver_state #> '{others,example-org/app#1}') || %(queued)s::jsonb)"
+        " WHERE driver_state #> '{others,example-org/app#1}' IS NOT NULL",
+        {"queued": json.dumps(queued)},
+    )
+    found = works(desk)[1]
+    assert (found["kind"], found["step"], found["unknown"]) == ("waiting", "unknown", "heavy_queue")
+    assert (found["by"], found["since"], found["place"]) == ({"kind": "hub", "id": None}, since, 2)
+
+
 def test_the_next_step_of_every_open_pull_request(desk: Desk, seed: Seed) -> None:
     """The field `work` (ADR-3368) of the task's newest pull request and of its others, of a task without the mode, of a
     word the hub does not know, of no task, of the owner's merge, and of a task of a hidden workgroup."""

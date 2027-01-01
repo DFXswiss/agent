@@ -19,7 +19,8 @@ KONZEPT E-101) and works out nothing:
   person;
 - `work`, what happens next on it: the kind of its state, the next step, who has it, since when and until when
   (`agent_hub.coordinator.nextstep`, ADR-3368): the full answer for a caller who reads the workgroups it names, else the
-  one without them.
+  one without them. A step a page that was open during a deployment may not know yet comes as `unknown` with its word
+  (`LATER_STEPS`).
 
 `form` (`FORM`) asks for this answer. A request without it comes from a client from before #4386 - a page that was open
 during the deployment - and gets the words that client knows until it is loaded again (`_former`): one state `review`
@@ -89,6 +90,25 @@ workgroup the caller reads (`agent_hub.pulls.persons`, ADR-1516 section 16)."""
 FORM_WG = "2"
 """`form` of a client from before section 16: it knows the same words, and a person it names is one of a workgroup."""
 FORMS = (FORM_WG, FORM)
+UNKNOWN = "unknown"
+LATER_STEPS = frozenset(
+    {
+        "session_asked",
+        "review_waits_device",
+        "parked",
+        "session_busy",
+        "session_paused",
+        "session_updating",
+        "session_offline",
+        "no_device",
+        "heavy_queue",
+        "base_red",
+        "rounds_pause",
+    }
+)
+"""The steps of `work` added since the page checks the word it gets (`_work`): a page loaded before one of them refuses
+the whole list for a word it does not know, but it knows the step `unknown` beside the hub's own word. A new word of
+`agent_hub.coordinator.nextstep.STEPS` belongs here too."""
 STATES = (*shown.STATES, shown.REVIEW)
 """The filter `state`: each state, and the former one of both `shown.REVIEWS`."""
 
@@ -242,8 +262,16 @@ def _row(row: Sequence[Any], names: Mapping[str, str], wgs: frozenset[UUID]) -> 
         "person_id": str(person) if visible else None,
         "next": actor,
         "age": age.name(hours),
-        "work": work,
+        "work": _work(work),
     }
+
+
+def _work(work: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """The stored `work` in words every client takes: a step of `LATER_STEPS` as `unknown` with its word in `unknown`,
+    which the present client reads as that step again (`web/src/core/repos/openAll.ts`)."""
+    if work is None or work["step"] not in LATER_STEPS:
+        return work
+    return {**work, "step": UNKNOWN, "unknown": work["step"]}
 
 
 def _former(row: Mapping[str, Any]) -> dict[str, Any]:

@@ -8,7 +8,9 @@ equivalent, so the runner meters on every device kind, also while no price list 
 `cpus`, `memory_mib` and `disk_gib`; from 3 (the VM packages, 13-work-vm.md section 2) that it takes a `runtime` item
 without a size name, which a runner of the packages leaves out (`agent_hub.outbox.bodies.RuntimeBody`); from 4
 (ADR-1106, contracts/changes/MAC-BOOKING-RUNTIME.md) that it takes `names_booking` and `booking_id` on a `runtime` item
-of a dedicated Mac, which the runner writes on every Mac item it meters from then on. `active` tells that a price list
+of a dedicated Mac, which the runner writes on every Mac item it meters from then on; from 5 (ADR-062 section 3,
+contracts/changes/ADR-062-ticks-of-a-runtime-item.md) that it takes the `ticks` of a combined `runtime` item, without
+which the runner combines none. `active` tells that a price list
 is in force. The provider also binds the start credit (`agent_hub.billing.binding`).
 """
 
@@ -21,7 +23,7 @@ from agent_hub.billing import binding, credit
 from agent_hub.billing.prices import in_force_read
 from agent_hub.device.state import Section, StateRequest
 
-API = 4
+API = 5
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
