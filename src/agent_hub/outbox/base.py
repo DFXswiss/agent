@@ -74,7 +74,8 @@ class EventsFirst(Exception):
 class AuditFirst(Exception):
     """A part without events holds a row other pushes write (`PushContext.took_shared_row`) and would now wait for the
     audit lock, which another transaction holds that may wait for the row. The caller rolls the part back and runs it
-    again with the audit lock before its first item (`process(..., audited=True)`)."""
+    again with the audit lock before its first item (`process(..., audited=True)`), shorter when it holds an item whose
+    own row comes before that lock (`agent_hub.outbox.process.own_rows`)."""
 
 
 class SavepointsFirst(Exception):
@@ -140,7 +141,8 @@ class PushContext:
     """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     audited: bool = False
     """Whether the part surely holds the audit lock: taken before its first item (`agent_hub.outbox.process`, rules 2a
-    and 2c) or without waiting behind a shared row (`behind_shared_row`)."""
+    and 2c) or without waiting, behind a shared row (`behind_shared_row`) or for the audit row of a refused item
+    (`before_refusal`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
     reports: bool = False

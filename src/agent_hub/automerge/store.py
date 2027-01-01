@@ -2759,9 +2759,10 @@ def restarts(state: State | None) -> bool:
 
 _TAKE_BACK = (
     "UPDATE hub.pr_link_auto_merge os SET setting = %(setting)s, set_by = %(user)s, set_at = %(now)s"
-    " FROM hub.pr_link ol, ("
-    + merge_requests.NEWEST_ROW.format(alias="m", wg="%(wg)s", epoch="%(epoch)s", tag="%(tag)s")
-    + ") mp WHERE ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
+    " FROM hub.pr_link ol, hub.pr_link g CROSS JOIN LATERAL ("
+    + merge_requests.TIE
+    + ") mp(repo_id, number) WHERE g.wg_id = %(wg)s AND g.epoch = %(epoch)s AND g.tag = %(tag)s"
+    " AND ol.wg_id = os.wg_id AND ol.epoch = os.epoch AND ol.tag = os.tag"
     " AND os.repo_id = mp.repo_id AND os.number = mp.number AND os.setting = 'off' AND os.wg_id = %(wg)s"
     " AND (os.epoch, os.tag) <> (%(epoch)s, %(tag)s)"
     " RETURNING os.epoch, os.tag, ol.task_id, os.conditions"
@@ -2770,8 +2771,9 @@ _TAKE_BACK = (
 workgroup (`PULL_OFF`): an `off` holds for the pull request, so the person's newer word for it holds for it as well, and
 the agent tool's `pr auto-merge ... inherit`, which sets the task's newest link, frees a pull request an older link
 held. An `off` of a link of another workgroup stays, also for an admin, who may set that one as well: the setting names
-one workgroup. The other links are found by the pull request their setting row keeps (`merging.requests.off_at`), one
-probe of the partial index `pr_link_auto_merge_off`."""
+one workgroup. The pull request of the set link is the one it is tied to (`merging.requests.TIE`), also by its watch
+row alone, as the link shows the `off` it takes back. The other links are found by the pull request their setting row
+keeps (`merging.requests.off_at`), one probe of the partial index `pr_link_auto_merge_off`."""
 _TAKE_BACK_NAMED = (
     "WITH me AS MATERIALIZED (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND epoch = %(epoch)s AND tag = %(tag)s),"
     # `pull`: the one pull request the link is, none where names or ties contradict each other

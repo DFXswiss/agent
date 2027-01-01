@@ -987,6 +987,9 @@ def test_the_held_runs_are_never_approved_without_the_assessment_s_word_or_off_a
     assert "ci_approve" not in kinds(replace(fork, base="staging"), allowed)  # off the route
     assert "ci_approve" not in kinds(replace(fork, state="closed"), allowed)
     assert kinds(fork, replace(allowed, holds=("draft_hold:held",))) == ["draft_hold", "status"]
+    # Review 2 of #2494: where the platform runs the light checks itself no runner takes the runs an approval releases
+    assert "ci_approve" in kinds(fork, allowed)
+    assert "ci_approve" not in kinds(replace(fork, repo="DFXswiss/backend"), allowed)
 
 
 @pytest.mark.parametrize(

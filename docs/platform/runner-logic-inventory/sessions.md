@@ -905,6 +905,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - kind: policy-check, schedule
 - decides: that a child is stopped once its parent ended, and that a suspended child of a resting parent is ended for good when its VM is switched to a new golden (it has no checkpoint and cannot move).
   For a parent without a session row on the device the hub decides whether it rests (`parent_rests` of the device state, ADR-093 addendum PR-4761).
+  A job running in a work VM the child's end would delete keeps the child (ADR-093 addendum PR-5102).
 - inputs: local session rows of the whole line of ancestors, open prompts and pauses on this device, locks.
 - hub knows today: the outcome (`stopped`); it does not order either end.
 - two devices differ: none in policy; but a subagent is ended because of a maintenance step of the device, which the hub learns only afterwards.
