@@ -4583,6 +4583,7 @@ wipe never changes the identity (legacy rule).
   - Keys: index `creation_post_branch` (`repo`, `head`, `base`, `sent_at`), index `creation_post_operation` (`operation_id`)
   - Notes: one row per `POST` of `github.create_pull_request`, committed before it leaves the device and ended with its answer; still `sent` when that was lost (`operations.creations`).
     `unknown` is an operation from before the table that may have sent one: its own session claims nothing by it, and a find of another session stays undecided beside it.
+    One that failed at its second attempt or later counts whatever its last failure was (runner migration `20270101124500_creation_post_repeated`).
     References only, never content; the rows of a task go with its operations when the task is deleted
 - Table: `guest_cursor`
   - Columns: `vm_id` PK, `journal_seq`
