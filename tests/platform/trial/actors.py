@@ -1549,16 +1549,23 @@ class Crew:
             return "disturbance: the device is away"
         if state is None and not work.seen and work.published is not None and self._hidden(work.published):
             return "disturbance: GitHub refuses the hub, which never read the pull request"
-        named = None if found is None else found.removeprefix("wait: ")
-        if named in WORKED | TURNS and found is not None and found != named and sum(work.busy.values()) == 0:
+        return None if found is None else f"{found}{self._untrue(found, work, main)}"
+
+    def _untrue(self, found: str, work: Work, main: Session | None) -> str:
+        """What the trial's own world says against `found`, where that is a wait the hub names: nobody does the work, no
+        run is open, or the devices do not confirm it; empty without an objection."""
+        named = found.removeprefix("wait: ")
+        if named == found:
+            return ""
+        if named in WORKED | TURNS and sum(work.busy.values()) == 0:
             at_work = main is not None and main.state == "working" and not main.hangs
             if named not in TURNS or not at_work:
-                return f"{found}{IDLE}"
-        if named in CHECKED and found != named and not self._runs(work):
-            return f"{found}{NO_RUN}"
-        if named in OF_DEVICES and found != named and not self.confirmed(named, main):
-            return f"{found}{WRONG}"
-        return found
+                return IDLE
+        if named in CHECKED and not self._runs(work):
+            return NO_RUN
+        if named in OF_DEVICES and not self.confirmed(named, main):
+            return WRONG
+        return ""
 
     def confirmed(self, named: str, main: Session | None) -> bool:
         """Whether the trial's own devices confirm the reason `named` of `OF_DEVICES`. The session is offline while its
