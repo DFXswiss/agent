@@ -3467,6 +3467,7 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   When the hub's ping was stored first, after the end of that turn, the device makes no second one.
 - Delivery journaled (`ping.delivered`) and audited (`ping.delivered`) for every ping; for a hub ping the audit also
   marks the hub `session_ping` row delivered; a ping only the runner made has no hub row (KOR-07).
+  The accepted wake prompt of a ping delivers that ping as well, `via` `hook` (`pings/session_state.py`, ADR-4685): the guest reports only a ping it holds, and after a move or a resume it may not hold this one.
   Never via `Stop` (a `Stop` hook answer with context would force the session to continue).
 
 ## 10. Model access (ADR-010, ADR-025, ADR-081)

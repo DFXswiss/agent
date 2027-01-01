@@ -74,6 +74,9 @@ What the three tasks show:
 - Only that acknowledgement (`ping.delivered`) proves that the session was told.
   A turn the hub hears of proves nothing: a device that was away reports the beginning and the end of an old turn and the end of the step in one batch, all received at once.
   The session journals the delivery in the turn that shows it, so the acknowledgement arrives before the end of that turn.
+  The prompt that wakes the session for a ping names the end itself, so the device acknowledges the ping when the session accepted that prompt (`agent_runner.pings.session_state`).
+  This counts also when its virtual machine does not hold the ping, because the session moved to another one or was resumed before the ping was sent.
+  No other accepted prompt acknowledges a ping.
 - 10 minutes after the third attempt the hub gives up and stores `undelivered` on the ping.
 - No attempt counts while the session starts, holds its prompts on purpose (credit, budget, model quota), or while its device is offline; after an hour offline the hub gives up with `device_offline`.
 - A task whose wake the hub gave up shows `blocked/wake_undelivered` until its session begins a turn, by the clock of the hub and by that of its device: a turn of before that is reported late does not clear it.

@@ -6304,8 +6304,12 @@ covers that.
   - Items: MI-17
 - Module: `src/agent_runner/pings/reconcile.py`
   - Items: none - stores hub's pings (the scope filter to own live sessions is carrying out)
+- Module: `src/agent_runner/pings/same_end.py`
+  - Items: none - keeps one ping for an end the hub names with an ID of its own
 - Module: `src/agent_runner/pings/send.py`
   - Items: MI-17
+- Module: `src/agent_runner/pings/session_state.py`
+  - Items: none - records the delivery of a ping whose wake prompt the guest accepted
 - Module: `src/agent_runner/pings/subagent_finished.py`
   - Items: MI-17
 - Module: `src/agent_runner/pings/wake.py`

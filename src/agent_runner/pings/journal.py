@@ -8,8 +8,10 @@ audit `ping.delivered {ping_id, kind, via}` (05-runner.md section 9). For a hub 
 marks the hub's `session_ping` row delivered; the runner's own pings (`subagent.finished`, `operation.finished`) have no
 hub row, or one with the same ID (ADR-4685), and the hub audits them without one (KOR-07; before, RUN-14 recorded them
 locally only). A ping the hub knows under another ID (`runner.ping.hub_id`, `same_end`) is acknowledged under both: the
-hub counts a wake as delivered only by this acknowledgement. A later delivery of the same ping (the tool after the hook)
-changes nothing. An unknown ping is logged; a body that is not `{ping_id, via}` is refused (`JournalRecordInvalid`).
+hub counts a wake as delivered only by this acknowledgement. The accepted wake prompt of a ping delivers it as well
+(`session_state`, `via` `hook`: the session got it without asking). A later delivery of the same ping (the tool after
+the hook) changes nothing. An unknown ping is logged; a body that is not `{ping_id, via}` is refused
+(`JournalRecordInvalid`).
 """
 
 from __future__ import annotations
@@ -43,6 +45,18 @@ async def ping_delivered(journal: Any, conn: AsyncConnection[Any], record: Journ
     if session is None:
         return
     ping_id, via = parse(record.body)
+    if await deliver(journal.env, conn, session, ping_id, via=via):
+        return
+    known = await (
+        await conn.execute("SELECT 1 FROM runner.ping WHERE id = %s AND session_id = %s", (ping_id, session.id))
+    ).fetchone()
+    if known is None:
+        journal.env.log(f"runner.pings delivered_unknown ping_id={ping_id} session_id={session.id}")
+
+
+async def deliver(env: Any, conn: AsyncConnection[Any], session: LocalSession, ping_id: str, *, via: str) -> bool:
+    """Mark a ping of the session delivered and acknowledge it under each of its IDs; False, without a change, when it
+    was delivered before or is no ping of the session."""
     row = await (
         await conn.execute(
             "UPDATE runner.ping SET delivered_at = now(), via = %s WHERE id = %s AND session_id = %s"
@@ -51,17 +65,13 @@ async def ping_delivered(journal: Any, conn: AsyncConnection[Any], record: Journ
         )
     ).fetchone()
     if row is None:
-        known = await (
-            await conn.execute("SELECT 1 FROM runner.ping WHERE id = %s AND session_id = %s", (ping_id, session.id))
-        ).fetchone()
-        if known is None:
-            journal.env.log(f"runner.pings delivered_unknown ping_id={ping_id} session_id={session.id}")
-        return
+        return False
     kind, hub_id = row
-    journal.env.log(f"runner.pings delivered ping_id={ping_id} session_id={session.id} kind={kind} via={via}")
-    await acknowledge(journal.env, conn, session, ping_id, kind=kind, via=via)
+    env.log(f"runner.pings delivered ping_id={ping_id} session_id={session.id} kind={kind} via={via}")
+    await acknowledge(env, conn, session, ping_id, kind=kind, via=via)
     if hub_id is not None:
-        await acknowledge(journal.env, conn, session, hub_id, kind=kind, via=via)
+        await acknowledge(env, conn, session, hub_id, kind=kind, via=via)
+    return True
 
 
 async def acknowledge(

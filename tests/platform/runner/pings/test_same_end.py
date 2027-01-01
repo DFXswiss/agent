@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.credentials import acting
 from agent_runner.pings import reconcile, subagent_finished, wake
 from agent_runner.pings.send import Pinger, install
 from agent_runner.subagents import instructions, turns
@@ -16,6 +17,7 @@ from ..reconcile.rig import Rig
 from ..sessions.kit import NOW, session_id
 from .kit import PKit, ping_id, run
 
+AT = "2026-12-31T10:00:00.000Z"
 CHILD = session_id(20)
 FIRST, SECOND = session_id(31), session_id(32)
 """The IDs of two instructions of the subagent."""
@@ -219,6 +221,59 @@ def test_two_listed_ends_of_one_subagent_stay_two_pings(rig: Rig) -> None:
         await sees(p, parent, own)
         await sees(p, parent, ping_id(2))
         assert await acknowledged(p) == [(own, "hook"), (ping_id(1), "hook"), (ping_id(2), "hook")]
+
+    run(rig, body)
+
+
+async def accepts(p: PKit, session: str, ping: str) -> None:
+    """The guest accepted the prompt that wakes the session for the ping."""
+    async with p.env.pool.connection() as conn:
+        await acting.continuation(
+            conn, session_id=session, prompt_id=wake.wake_id(ping), actor_id=None, cause=wake.CAUSE
+        )
+    state = {"state": "prompt_accepted", "prompt_id": wake.wake_id(ping), "at": AT}
+    await p.journal([(session, "session.state", state)])
+
+
+@pytest.mark.parametrize("was_sent", [True, False], ids=["sent-to-the-vm-before", "not-sent-yet"])
+def test_an_accepted_wake_delivers_its_ping_without_the_guest_s_own_report(rig: Rig, was_sent: bool) -> None:
+    """The guest that takes the wake prompt does not hold the ping: it was sent to the VM the session had before, or not
+    yet when the session was resumed. The turn began for it, so the hub is told under both IDs, and once."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1, state="idle")
+        own = await instructed(p, parent, FIRST)
+        if was_sent:
+            await lists(p, parent, 1)
+        else:
+            async with p.env.pool.connection() as conn:
+                await conn.execute(
+                    "INSERT INTO runner.ping (id, session_id, kind, ref, hub_id) VALUES (%s, %s, %s, %s, %s)",
+                    (own, parent, "subagent.finished", CHILD, ping_id(1)),
+                )
+        assert sent(p) == ([own] if was_sent else [])
+        assert await acknowledged(p) == []
+        await accepts(p, parent, own)
+        both = [(own, "hook"), (ping_id(1), "hook")]
+        assert await acknowledged(p) == both
+        await p.pinger.flush()  # the ping still reaches the guest, which shows it in this turn
+        assert sent(p) == [own]
+        await sees(p, parent, own)
+        assert await acknowledged(p) == both
+
+    run(rig, body)
+
+
+def test_another_accepted_prompt_delivers_no_ping(rig: Rig) -> None:
+    """Only the prompt that names the end tells it: a turn begun for anything else proves nothing (ADR-4685)."""
+
+    async def body(p: PKit) -> None:
+        parent = await p.session(1, state="idle")
+        own = await instructed(p, parent, FIRST)
+        await tells(p, parent, own)
+        await accepts(p, parent, ping_id(7))
+        assert await acknowledged(p) == []
+        assert [row[6] for row in await p.rows()] == [False]
 
     run(rig, body)
 
