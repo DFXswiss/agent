@@ -1680,6 +1680,9 @@
   "src/agent_hub/pulls/device_reviews.py": {
    "BASE_MAX": "size"
   },
+  "src/agent_hub/pulls/device_writer.py": {
+   "BRANCH_MAX": "external"
+  },
   "src/agent_hub/pulls/etag_figures.py": {
    "DROPPED_MAX": "resource"
   },

@@ -189,6 +189,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
         "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
         "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
+        "HOT-33",  # point 16: a device asks which account writes a core repository
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}

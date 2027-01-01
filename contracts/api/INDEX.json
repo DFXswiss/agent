@@ -8468,6 +8468,26 @@
     },
     {
       "method": "GET",
+      "path": "/v1/device/core-writer/{owner}/{name}",
+      "name": "device-core-writer",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "owner": "github_owner",
+        "name": "github_repo_name"
+      },
+      "request_kind": "query",
+      "request": "api/device-core-writer.request.json",
+      "response": "api/device-core-writer.response.json",
+      "read_resource": "device.core_writer",
+      "streaming": false,
+      "owner": "HOT-33"
+    },
+    {
+      "method": "GET",
       "path": "/v1/device/core-repos",
       "name": "device-core-repos",
       "section": "6.1",

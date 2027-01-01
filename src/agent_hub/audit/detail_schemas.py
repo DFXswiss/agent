@@ -3821,6 +3821,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.core_pull": {"properties": {}, "required": []},
     "read.device.core_repos": {"properties": {}, "required": []},
     "read.device.core_reviews": {"properties": {}, "required": []},
+    "read.device.core_writer": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
     "read.device.early_stop_rule": {"properties": {}, "required": []},
     "read.device.fix_orders": {"properties": {}, "required": []},
@@ -5550,6 +5551,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 }
             ],
             "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
+            "cause": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}],
             "number": [{"type": "integer", "minimum": 1}],
             "begun": [{"type": "boolean", "enum": [True]}],
             "mid": [{"type": "boolean", "enum": [True]}],

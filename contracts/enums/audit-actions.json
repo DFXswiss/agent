@@ -1294,6 +1294,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_writer",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
