@@ -676,7 +676,9 @@ Steps (each idempotent):
   `replayed` with the hub's position at the item was compared: the combined item is acknowledged; after the first measurement the item is divided and the others follow.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each push and the answer to the next (`push.SERIES_S`; a hub that is restored is away for longer); else the runner goes on asking.
   The time is taken from a clock that goes on while the host sleeps.
-  A hub that answers more slowly is asked until 12 answers in a row agreed (`push.PATIENCE`), with no failed request and no pause above 10 s between an answer and the next push: a hub that is away for longer would fail one of them.
+  A hub that answers more slowly is asked until 12 answers in a row agreed (`push.PATIENCE`), with no failed request and no pause above 10 s between an answer and the next push: a hub that is away for longer fails one of them or answers it late.
+  So the first answer, also the one with the hub's position, that comes more than 10 s after the one before starts the count anew; later ones count, because this is how the hub answers.
+  Only when such a hub is restored in just the last of these requests may a late push make the runner give a charged item another number.
   Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or those 12 answers agreed; else the runner goes on asking (`position_late origin_seq=…`).
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone: an item written less than 30 minutes ago (the hub keeps a receipt for an hour) was never taken by the hub, and the conflict is handled like any other.

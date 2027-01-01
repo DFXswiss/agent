@@ -118,6 +118,8 @@ device can therefore neither cause nor avoid a charge.
   After three conflicts the same time holds for the hub's position, which the new number follows.
   For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed and none was sent more than 10 s after the answer before.
   A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
+  A request held through the restore comes back late instead of failing, so the first answer that comes more than 10 s after the one before, also the one with the hub's position, starts the count anew.
+  The exception is a hub that had already needed more than 10 s for an answer about this item and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
   When all three are `replayed`, the receipt was deleted: an item written less than half an hour ago cannot be the one it belonged to, and the conflict is repaired or fatal like any other; an older one that met a conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   The exception is an older item that meets no conflict of its own, also while one of several items is narrowed: answered `replayed`, it counts as acknowledged, because its receipt may have gone long before the conflict.
   The same holds for an item that was asked for without any conflict and grew old meanwhile, such as during an hour without a connection.

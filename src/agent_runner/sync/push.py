@@ -91,10 +91,14 @@ Answer handling:
   push may then store the item. Three answers in a row that agree decide (`_weigh`; the middle one is the other
   body's), when no more than `SERIES_S` lie between the start of each push and the answer to the next: no hub is
   restored in that time, so both are about the same state of it. Else the runner goes on asking, until `PATIENCE`
-  answers in a row agreed, each request following the answer before within `SERIES_S` and none failing: a hub that is
-  away for longer meets one of them, which then fails. Three
+  answers in a row agreed, each request following the answer before within `SERIES_S` and none failing. A hub that is
+  away for longer meets one of them, which then fails, or is held and answered late: so the first answer that comes
+  more than `SERIES_S` after the one before starts the count anew (`_held`). Later ones count, or a hub that always
+  needs so long would be asked without end; only when such a hub is restored in just the last of these requests may a
+  late push make the runner give a charged item another number. Three
   conflicts: the hub has a foreign item there, and the conflict is one like any other; the hub's position, which the
-  repair needs, must come as soon after the last of them (`position_late`: the runner asks on). A conflict between
+  repair needs, must come as soon after the last of them, or after `PATIENCE` answers as above, of which it is then the
+  last (`position_late`: the runner asks on). A conflict between
   two `replayed`: the receipt is there, so the hub has the body that was `replayed`. Nothing follows (`_taken`), since
   nobody knows which of the others it has when that is the first measurement. Three `replayed`: the receipt is gone and
   nothing was compared (`_unproven`). An item written less than `RECEIPT_S` ago cannot be the one it belonged to, since
@@ -221,7 +225,7 @@ OTHER = {FIRST: COMBINED, COMBINED: FIRST}
 PATIENCE = 10
 """After so many agreeing answers in a row, without a failed request or a pause above `SERIES_S`, the time the answers
 take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for
-good."""
+good. The first answer that took longer than `SERIES_S` starts the count anew (`_held`)."""
 OLD = "old"
 """The log's word for an item that met no conflict and whose receipt is gone (`_taken`)."""
 DIFFERS = "conflict"
@@ -354,6 +358,9 @@ class Pusher:
         self._begun = 0.0
         # how many answers in a row agreed with the one before the last, without a failed request (`PATIENCE`)
         self._steady = 0
+        # when the last answer about it came, also the one with the hub's position, and whether one took too long (`_held`)
+        self._came = 0.0
+        self._slow = False
         # whether the combined item itself met a conflict, or several items did that are narrowed (`_narrows`)
         self._met = False
         self._narrows = False
@@ -649,7 +656,7 @@ class Pusher:
         """Ask which body of a combined item the hub has under its number (module docstring), after its `answer` to this
         one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then."""
         await self._remember(origin_seq, met)
-        self._asked, self._question, self._answers, self._steady = origin_seq, body, [], 0
+        self._asked, self._question, self._answers, self._steady, self._slow = origin_seq, body, [], 0, False
         return await self._weigh(pushed, origin_seq, answer)
 
     async def _remember(self, origin_seq: int, met: bool) -> None:
@@ -660,15 +667,17 @@ class Pusher:
     async def _weigh(self, pushed: int, origin_seq: int, answer: str) -> PushOutcome:
         """The next step after `answer` to the open question (module docstring): three answers in a row that agree
         settle it, else the other body is asked for."""
+        paused = bool(self._answers) and self._begun - self._came > SERIES_S
+        # a pause of the runner says nothing about how long the hub needs
+        held = self._held(self._came if self._answers and not paused else self._begun)
         if answer == DIFFERS and self._question == COMBINED and not self._met:
             await self._remember(origin_seq, met=True)
-        self._answers = [*self._answers[-2:], (self._begun, self.elapsed(), answer)]
+        self._answers = [*self._answers[-2:], (self._begun, self._came, answer)]
         body, self._question = self._question, OTHER[self._question]
         given = [one for _begun, _came, one in self._answers]
         near = all(later[1] - one[0] <= SERIES_S for one, later in pairwise(self._answers))
         agree = len(given) == 3 and given[0] == answer
-        paused = agree and self._answers[2][0] - self._answers[1][1] > SERIES_S
-        self._steady = self._steady + 1 if agree and not paused else 0
+        self._steady = self._steady + 1 if agree and not (paused or held) else 0
         if agree and (near or self._steady >= PATIENCE):
             if given[1] == answer:
                 return await (self._repair if answer == DIFFERS else self._unproven)(pushed, origin_seq)
@@ -676,6 +685,19 @@ class Pusher:
                 return self._taken(origin_seq, body)
         self.line(f"runtime_asked origin_seq={origin_seq} question={self._question}")
         return PushOutcome(more=True)
+
+    def _held(self, before: float) -> bool:
+        """Note that an answer came now, the one before it at `before`, and tell whether it is the first of this item
+        that took longer than `SERIES_S`: its request may have been held while the hub was restored. Once one did,
+        this is how the hub answers, and the next ones count (`PATIENCE`)."""
+        self._came = self.elapsed()
+        late = self._came - before > SERIES_S
+        first, self._slow = late and not self._slow, self._slow or late
+        return first
+
+    def _failed(self) -> None:
+        """A request failed: the hub may have been away, so the answers that agree count anew (`PATIENCE`)."""
+        self._steady, self._came = 0, self.elapsed()
 
     async def _answered_asked(
         self, pushed: int, batch: _Batch, replayed: bool, position: int
@@ -812,9 +834,11 @@ class Pusher:
         try:
             reason, hub_last = await self._conflict_reason(pushed, first)
         except HubTransportError:
-            self._steady = 0
+            self._failed()
             raise
-        late = self.elapsed() - self._begun > SERIES_S and self._steady < PATIENCE
+        if self._held(self._came):
+            self._steady = 0
+        late = self._came - self._begun > SERIES_S and self._steady < PATIENCE
         if self._asked is not None and late:
             # the hub may have been restored since its last answer, and may have taken the item from a late push
             self.line(f"position_late origin_seq={first}")
@@ -880,7 +904,7 @@ class Pusher:
         try:
             answer = await self._post(body)
         except HubTransportError:
-            self._steady = 0  # the hub may have been away (`PATIENCE`)
+            self._failed()
             raise
         except HubRefusal as refusal:
             compared = self._compared(refusal, batch)

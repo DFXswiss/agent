@@ -614,6 +614,75 @@ def test_a_hub_restored_while_it_is_asked_for_its_position_charges_the_item_once
     run(body)
 
 
+@pytest.mark.parametrize(
+    ("held", "late", "slept"),
+    [(12, "combined", False), (15, "first", True), (None, "combined", False), (None, "first", False)],
+    ids=["twelfth-push", "twelfth-push-after-a-sleep", "position", "position-first-tick"],
+)
+def test_a_request_held_while_a_slow_hub_is_restored_charges_the_item_once(
+    harness: Harness, held: int | None, late: str, slept: bool
+) -> None:
+    """The last answer the decision needs does not fail: it is given after the restore, when the hub took the item from
+    a push that was still under way. The host's own sleep before does not make the hub one that always needs so long."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            answers_take(env, 6.0)
+            route, asked, restored = env.hub.route, list[str](), list[int]()
+
+            def holding(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                asked.append(method)
+                if not restored and (method == "GET" if held is None else len(asked) == held):
+                    restored.append(env.hub.last)
+                    env.hub.stored = {1: env.hub.stored[1]}
+                    pass_time(env, RESTORE_S)
+                    had = sent if late == "combined" else resync.per_tick(sent)[0]
+                    under_way = [{"origin_seq": 2, "item_kind": "runtime", "body": had}]
+                    assert env.hub.outbox({"items": under_way, "needs": ["ticks"]})[0] == 200
+                return route(method, target, body)
+
+            env.hub.route = holding  # type: ignore[method-assign]
+            if slept:
+                for _ in range(4):
+                    await env.sync.pusher.push_once()
+                pass_time(env, RESTORE_S)
+            await env.sync.pusher.drain()
+            assert restored == [3]
+            assert charged() == expected(sent)
+            assert ("runner.sync position_late origin_seq=2\n" in env.log()) == (held is None)
+            assert "conflict_recovered" not in env.log()
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+def test_the_asking_ends_when_only_the_position_comes_slowly(harness: Harness) -> None:
+    """Every push is answered at once and every position after 12 s: twelve answers agree all the same, counted from
+    the first slow one, because an answer with the position ends the pause before the next push."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            charged = book(env)
+            route = env.hub.route
+
+            def slow(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                pass_time(env, 12.0 if method == "GET" else 0.0)
+                return route(method, target, body)
+
+            env.hub.route = slow  # type: ignore[method-assign]
+            for _ in range(14):
+                await env.sync.pusher.push_once()
+            assert charged() == expected(sent)
+            assert env.log().count("runner.sync position_late origin_seq=2\n") == 10
+            assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
+            assert (await state(env))[1] is None
+
+    run(body)
+
+
 def test_the_time_between_two_answers_counts_the_sleep_of_the_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """Linux has `CLOCK_BOOTTIME`; on macOS `CLOCK_MONOTONIC` goes on, and `time.monotonic` reads another clock."""
     asked: list[int] = []
