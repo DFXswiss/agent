@@ -223,7 +223,7 @@ While records decide (`docs/platform/pull-request-records.md`), the hub takes th
 A missing confirmation never counts as confirmed, and a class added or changed after the reviews of the head is never merged on.
 A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
 A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
-A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.
+A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person, or their agent with full access on that person's order, then merges it.
 
 ## Every view in one place (web client)
 
@@ -692,6 +692,9 @@ Each of these is a `merge_blocker` with the harm `rule`:
 - The change adds an entry to ADR-4749 section 4, an expected failure to the guard, or another list, mark or switch that lets a restriction stand.
 - The change copies or exports a person's passkey or hardware key, imitates a gesture, or records an agent's act as the person's own gesture.
 - The change gives an agent more than its person has, or the rights of another person, or drops the agent from the audit.
+- The change limits or delays an act of the agent where the person's own act is not, for example by a quota or a waiting time for agents, or by holding the act until the person was informed, has read the notice or has answered; a notice that fails holds nothing either.
+- The change opens a security-relevant step to the agent without informing the person at once, or without a revocation of the agent ending its pending requests and every approval of it whose merge or rollout has not happened yet (ADR-4749 sections 2 and 7).
+- The change counts a person and their agent, or two agents of one person, as two approvers where a second one is asked for (ADR-4749 section 7).
 
 **A change that opens a step on sign-in, keys, release approval or acts on GitHub** gets one more check: nobody but the person's own agent with full access gains anything.
 Try each of these against the change, and take a way through as a `merge_blocker`:
