@@ -414,7 +414,7 @@ def test_a_login_stored_after_the_time_of_a_child_ends_the_blocks_at_its_own_tim
 @pytest.mark.parametrize(
     ("path", "lasting"), [("the registration", False), ("the net", False), ("the net", True)], ids=str
 )
-def test_a_stored_login_that_cannot_be_looked_at_is_tried_once_more_and_holds_no_start(  # noqa: PLR0917 - the cases
+def test_a_stored_login_that_cannot_be_looked_at_is_tried_once_more_and_holds_no_start(
     keys: Keys, parent: tuple[str, Any], monkeypatch: pytest.MonkeyPatch, path: str, lasting: bool
 ) -> None:
     """A passing failure does not decide the child by the block of the former login; a lasting one does not keep it from
