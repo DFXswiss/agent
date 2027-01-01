@@ -250,7 +250,6 @@ Nobody saw that these wakes changed nothing.
   Not chosen: to change its kind or head, since a retired `start` would no longer count as the start of its head.
   Not chosen: to give the replacement the row of the retired order, since both would have one prompt ID, and a late report of the old text would count for the new one.
   Not chosen: a trigger or a row policy of the database, since a column every listing already asks for is enough.
-  Nor is the replacement held back: the older code can list a retired order for as long as its pull request keeps the head, and the step that is open would wait for that.
 - Not chosen: a second supervision beside the guard, since two mechanisms would wake one state twice, and a longer pause between endless wakes, since each one still starts a model turn that changes nothing.
 
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into

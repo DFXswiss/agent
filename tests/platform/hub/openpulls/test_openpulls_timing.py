@@ -265,7 +265,11 @@ def test_taking_back_the_orders_of_former_tasks_stays_below_the_maximum(
             assert len(connection.execute(store._RETIRE, (now, orders)).fetchall()) == ORDERS - 1
 
     def offered() -> None:
-        ops.desk.execute("UPDATE hub.core_pull_order SET retired_at = NULL WHERE id = ANY(%s)", orders)
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET retired_at = NULL, session_id = coalesce(session_id, retired_session),"
+            " retired_session = NULL WHERE id = ANY(%s)",
+            orders,
+        )
 
     resets: tuple[tuple[str, Callable[[], None], Callable[[], None]], ...] = (
         (f"_FORMER ({ORDERS - 1})", former, lambda: None),
