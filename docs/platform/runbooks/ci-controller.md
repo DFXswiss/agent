@@ -777,6 +777,7 @@ What to expect and to look for:
 - **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
+  While it cannot be written no new check run is created (`ci.github_failed … error=hub_awaited`), and each goes out with the first write that succeeds; a run that stands still gets its result.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
