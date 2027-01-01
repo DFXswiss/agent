@@ -2,9 +2,9 @@
 wakes the collection, so a change the hub learns of reaches an open page at once (KONZEPT E-105): a device that came
 or went, has another capacity or changed whether it is reachable, an enrolment, an operator's change, a new state of
 the backup or of the waiting subscriptions, whose count is woken itself, and the end of a stored measurement; and the
-items of the registered operations sources and of the firing alerts with what wakes their own jobs. That a release closes or opens a device wakes
-the collection as well is tested with the release (`tests/platform/hub/monitoring/test_release_rollout.py`) and the
-bus."""
+items of the registered operations sources and of the firing alerts with what wakes their own jobs. That a release
+closes or opens a device wakes the collection as well is tested with the release
+(`tests/platform/hub/monitoring/test_release_rollout.py`) and the bus."""
 
 from __future__ import annotations
 
@@ -290,7 +290,7 @@ STATE = (
 ALERTS = {"alert", "alerts"}
 
 
-def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int, reason: str | None = None) -> None:
+def state(watch: Watch, rule: str, labels: dict[str, str], word: str, rank: int, *, reason: str | None = None) -> None:
     """One listed row of the evaluation of now, in its state for an hour."""
     now = watch.now()
     end = now + timedelta(seconds=STALE_SECONDS)
@@ -365,13 +365,32 @@ def test_that_nothing_fires_is_said_only_while_the_hub_evaluates(
     assert told(published) == [operator]
 
 
-def test_figures_that_are_too_old_are_no_all_clear(watch: Watch) -> None:
-    state(watch, VOLUME, {}, "no_data", 3, reason=rules.FIGURES_OLD)
+@pytest.mark.parametrize(
+    "reason", [rules.FIGURES_OLD, rules.NO_SERIES, rules.NO_HISTORY, rules.DEVICE_ONLY, rules.CI_CONTROLLER]
+)
+def test_a_rule_that_was_not_judged_is_no_all_clear(watch: Watch, reason: str) -> None:
+    """Whatever kept the hub from judging a rule: nobody knows that it does not fire."""
+    not_judged = ("alerts", None, "not_judged", GREY)
+    state(watch, VOLUME, {}, "no_data", 3, reason=reason)
+    state(watch, "agent-hub-database-growth", {}, "ok", 4)
+    state(watch, "agent-hub-former", {}, "no_data", 3, reason=reason)  # no rule of the catalogue any more
     jobs.store_alerts(context_of(watch.hub))
-    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    assert alerts(watch) == [not_judged]
+    (line,) = read(watch.hub)["items"]
+    assert line["value"] == {"not_judged": 1, "rules": len(rules.RULES)}
+    assert line["stale_at"] == format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+    state(watch, FAILING, {}, "no_data", 3, reason=rules.NO_HISTORY)
+    state(watch, FAILING, {"device": watch.shared.id}, "no_data", 3, reason=rules.NO_HISTORY)  # its series: unlisted
+    watch.desk.execute("UPDATE hub.alert_state SET listed = false WHERE labels <> '{}'::jsonb")
+    jobs.store_alerts(context_of(watch.hub))
+    assert read(watch.hub)["items"][0]["value"]["not_judged"] == 2  # rules, not rows
+    watch.desk.execute("DELETE FROM hub.alert_state WHERE rule = %s", FAILING)
     state(watch, FAILING, {"device": watch.shared.id}, "firing", 1)
     jobs.store_alerts(context_of(watch.hub))
-    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), ("alerts", None, "unknown", GREY)]
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW), not_judged]  # beside an alert as well
+    watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, reason = NULL WHERE state = 'no_data'")
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # every rule judged: the alerts speak for themselves
 
 
 def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) -> None:

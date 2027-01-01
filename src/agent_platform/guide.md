@@ -2963,7 +2963,7 @@ It also names the hub time the answer was built for (`built_at`) and whether it 
 `platform operations` (ADR-4753) gives the state of every item in operation as the hub stored it: per item its `kind`, `name`, `state`, `colour` (`green`, `yellow`, `red`, `grey`), `measured_at` and `stale_at`, the worst first or with `--order kind` by kind, and in `summary` the number of items per colour (null while the hub holds no current count).
 An item whose measurement is missing or too old is `grey`, never `green`; its `state` is then the last known one.
 A registered operations source (`hub_env`, `live_tests`) is one item with the state of its worst result, which `value.result` names; `platform source list` gives every result.
-A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`) or that this is not known (`unknown`), and `platform alerts` gives every rule.
+A firing alert (`alert`) is one item with its rule in `ref` and its beginning in `value.since`; the item `alerts` says that none fires (`ok`), that this is not known (`unknown`) or how many rules have no data and were not judged (`not_judged`), and `platform alerts` gives every rule.
 `platform alerts` gives every alert rule of the platform with the state the hub evaluated last (`firing`, `pending`, `no_data` or `ok`), the most urgent first.
 A rule with `no_data` names its `reason`, and a row with `stale: true` was not evaluated again in time: its state no longer counts, also an `ok`.
 The hub only shows these states and sends no message about them.

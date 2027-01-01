@@ -127,10 +127,19 @@ function AlertFigures({ alert }: { readonly alert: FiringAlert }) {
 function Figures({ item }: { readonly item: OperationsItem }) {
   const { t, locale } = useI18n();
   const { used_percent: used, waiting, version, last_seen_at: seen, last_success_at: good } = item.value;
+  const { not_judged: open, rules } = item.value;
   const at = typeof seen === 'string' ? Date.parse(seen) : typeof good === 'string' ? Date.parse(good) : NaN;
   const result = decidingResult(item);
   return (
     <>
+      {typeof open === 'number' && typeof rules === 'number' && (
+        <span data-testid="platform-operations.item.not-judged">
+          {t('platform-operations.value.not_judged', {
+            count: formatNumber(open, locale),
+            total: formatNumber(rules, locale),
+          })}
+        </span>
+      )}
       {result !== null && (
         <span data-testid="platform-operations.item.result">{t(`platform-operations.result.${result}`)}</span>
       )}
@@ -160,10 +169,12 @@ function ItemState({ row: { item, old } }: { readonly row: OperationsRow }) {
   const alert = firingAlert(item);
   const quiet = item.kind === 'alerts' && item.state === 'ok';
   const state = t(quiet ? 'platform-operations.state.quiet' : `platform-operations.state.${stateWord(item.state)}`);
+  // an evaluation that has ended says nothing about now: "last known: no alert is firing" would read as an all-clear
+  const ended = item.kind === 'alerts' && old;
   return (
     <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-700">
       <span data-testid="platform-operations.item.state" data-state={item.state}>
-        {old ? t('platform-operations.state.last', { state }) : state}
+        {ended ? t('platform-operations.state.unknown') : old ? t('platform-operations.state.last', { state }) : state}
       </span>
       {alert === null ? <Figures item={item} /> : <AlertFigures alert={alert} />}
     </span>

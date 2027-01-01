@@ -1,11 +1,11 @@
 {
   "as_of": "2026-12-31T10:00:05.000Z",
   "summary": {
-    "total": 5,
+    "total": 6,
     "green": 1,
     "yellow": 1,
     "red": 2,
-    "grey": 1,
+    "grey": 2,
     "measured_at": "2026-12-31T10:00:00.000Z",
     "stale_at": "2026-12-31T10:01:00.000Z"
   },
@@ -58,6 +58,21 @@
       "measured_at": "2026-12-31T09:59:40.000Z",
       "stale_at": "2026-12-31T10:02:10.000Z",
       "changed_at": "2026-12-31T09:20:00.000Z"
+    },
+    {
+      "key": "alerts",
+      "kind": "alerts",
+      "ref": null,
+      "name": null,
+      "state": "not_judged",
+      "colour": "grey",
+      "value": {
+        "not_judged": 3,
+        "rules": 40
+      },
+      "measured_at": "2026-12-31T09:59:40.000Z",
+      "stale_at": "2026-12-31T10:02:10.000Z",
+      "changed_at": "2026-12-31T08:00:00.000Z"
     },
     {
       "key": "backup",

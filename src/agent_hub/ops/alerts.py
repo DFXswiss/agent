@@ -1,14 +1,19 @@
-"""The firing alerts on the operations page (ADR-4753 decision 10, 08-monitoring.md section 8.2), for the job `ops.alerts`.
+"""The firing alerts on the operations page (ADR-4753 decision 10, 08-monitoring.md section 8.2), for the job
+`ops.alerts`.
 
 The states are those the job `alerts.evaluate` stored in `hub.alert_state` (ADR-4754); no rule is judged here.
 
 - `alert`: one item per firing series, `critical` red and `warning` yellow. `value` has since when it fires, its labels
   and the name of the device they name. Where more series fire than the hub lists one by one, the rule's own row says so
   (`more_series`): that is a note at the first item of the rule (`value.more`), no further alert.
-- `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". It is green `ok` only while
-  the last evaluation holds, had the hub's figures and found nothing that fires. It is grey `unknown` when no evaluation
-  holds or the figures were too old for a rule. While an alert fires and nothing is missing, the alerts speak for
-  themselves and the line is absent.
+- `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". It is green `ok` only
+  while the last evaluation holds, judged every rule and found nothing that fires. It is grey `unknown` when no
+  evaluation holds. It is grey `not_judged` while the evaluation holds and a listed rule is `no_data`, for whatever
+  reason - the hub does not hold its input, its figures were too old, it has no series or no history yet: such a rule
+  was not judged, so nobody knows that it does not fire. `value` then says how many of how many rules that are
+  (`not_judged`, `rules`). A rule whose missing series means that all is well is stored as in order by the
+  evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires and every rule was judged,
+  the alerts speak for themselves and the line is absent.
 
 An alert whose evaluation has ended stays as the last known one, in grey."""
 
@@ -31,17 +36,16 @@ Connection = psycopg.Connection[Any]
 ALERT, EVALUATION = "alert", "alerts"
 KINDS = frozenset({ALERT, EVALUATION})
 """The kinds the job `ops.alerts` owns."""
-FIRING, OK, UNKNOWN = "firing", "ok", "unknown"
+FIRING, OK, UNKNOWN, NOT_JUDGED = "firing", "ok", "unknown", "not_judged"
 COLOURS = {"critical": RED, "warning": YELLOW}
 FIRING_SQL = (
     "SELECT a.rule, a.labels, a.reason, a.since, a.evaluated_at, a.stale_at, coalesce(d.host_name, d.name_hint)"
     " FROM hub.alert_state a LEFT JOIN hub.device d ON d.id = (a.labels ->> 'device')::uuid"
     " WHERE a.listed AND a.state = 'firing' ORDER BY a.rank, a.rule, a.labels"
 )
-EVALUATED_SQL = (
-    "SELECT max(evaluated_at), max(stale_at), coalesce(bool_or(listed AND state = 'no_data' AND reason = %s), false)"
-    " FROM hub.alert_state"
-)
+EVALUATED_SQL = "SELECT max(evaluated_at), max(stale_at) FROM hub.alert_state"
+NOT_JUDGED_SQL = "SELECT DISTINCT rule FROM hub.alert_state WHERE listed AND state = 'no_data'"
+"""The rules with a listed row without data: of a rule without data the evaluation lists the rule's own row."""
 _BY_ID = {rule.id: rule for rule in rules.RULES}
 
 
@@ -52,13 +56,15 @@ def _key(rule: str, labels: dict[str, str]) -> str:
 
 
 def evaluation_item(
-    evaluated_at: datetime | None, stale_at: datetime | None, missing: bool, firing: bool, now: datetime
+    evaluated_at: datetime | None, stale_at: datetime | None, not_judged: int, firing: bool, now: datetime
 ) -> Item | None:
-    """The line of the evaluation (module docstring); None while the alerts speak for themselves."""
+    """The line of the evaluation (module docstring); None while the alerts speak for themselves. `not_judged` is the
+    number of rules of the catalogue the evaluation could not judge."""
     if evaluated_at is None or stale_at is None or stale_at <= now:
         return Item(EVALUATION, EVALUATION, UNKNOWN, GREY, measured_at=evaluated_at)
-    if missing:
-        return Item(EVALUATION, EVALUATION, UNKNOWN, GREY, measured_at=evaluated_at, stale_at=stale_at)
+    if not_judged:
+        value = {"not_judged": not_judged, "rules": len(rules.RULES)}
+        return Item(EVALUATION, EVALUATION, NOT_JUDGED, GREY, value=value, measured_at=evaluated_at, stale_at=stale_at)
     if firing:
         return None
     return Item(EVALUATION, EVALUATION, OK, GREEN, measured_at=evaluated_at, stale_at=stale_at)
@@ -83,8 +89,9 @@ def items(connection: Connection, now: datetime) -> list[Item]:
         found.append(
             Item(key, ALERT, FIRING, colour, name, rule.title, value, measured_at=evaluated_at, stale_at=stale_at)
         )
-    evaluated = connection.execute(EVALUATED_SQL, (rules.FIGURES_OLD,)).fetchone()
+    evaluated = connection.execute(EVALUATED_SQL).fetchone()
     assert evaluated is not None  # an aggregate has one row, always
-    last, end, missing = evaluated
-    line = evaluation_item(last, end, missing, bool(found), now)
+    last, end = evaluated
+    not_judged = sum(1 for (name,) in connection.execute(NOT_JUDGED_SQL).fetchall() if name in _BY_ID)
+    line = evaluation_item(last, end, not_judged, bool(found), now)
     return found if line is None else [*found, line]

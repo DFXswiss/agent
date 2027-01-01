@@ -9,8 +9,8 @@ ADR-027 section 3 (additive), ADR-4753.
   `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
 - The kinds `hub_env` and `live_tests` are the registered operations sources (ADR-4755), one item each with the state of its worst stored result; `value.result` names that result where the source has several.
 - The kind `alert` is a firing series of an alert rule (ADR-4754): `ref` is the rule, `value` has `since`, `labels`, `device_name` and, where more series fire than the hub lists, `more`.
-  The kind `alerts` is the evaluation itself: `ok` while nothing fires, `unknown` when that is not known, absent while alerts fire.
-- `value` is one of the closed forms of the schema, one per kind that stores figures (`device`, `hub`, `volume`, `backup`, `subscriptions`, a source, `alert`) and the empty one; a writer that stores a further figure adds its form here first.
+  The kind `alerts` is the evaluation itself: `ok` while every rule was judged and nothing fires, `unknown` while no evaluation holds, `not_judged` with `value` `{not_judged, rules}` while rules without data were not judged, absent while alerts fire and every rule was judged.
+- `value` is one of the closed forms of the schema, one per kind that stores figures (`device`, `hub`, `volume`, `backup`, `subscriptions`, a source, `alert`, `alerts`) and the empty one; a writer that stores a further figure adds its form here first.
 
 ## Live channel
 

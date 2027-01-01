@@ -58,6 +58,7 @@
   "state.not_checked": "Nothing checked",
   "state.firing": "Firing",
   "state.quiet": "No alert is firing",
+  "state.not_judged": "Not every rule could be judged",
   "state.other": "Another state",
   "result.hub": "concerns the hub",
   "result.postgres": "concerns the database",
@@ -71,5 +72,6 @@
   "value.seen": "last seen {time}",
   "value.good": "last good one {time}",
   "value.since": "began {time}",
-  "value.more": "More of this rule are firing than are listed here"
+  "value.more": "More of this rule are firing than are listed here",
+  "value.not_judged": "{count} of {total} rules have no data"
 }

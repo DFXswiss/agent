@@ -60,6 +60,7 @@ const STATES: readonly string[] = [
   'passed',
   'not_checked',
   'firing',
+  'not_judged',
 ];
 
 /** The code itself where the catalog has a word for it, else `other`. */

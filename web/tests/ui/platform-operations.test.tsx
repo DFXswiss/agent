@@ -299,10 +299,24 @@ describe('the operations page', () => {
     await open(w);
     expect([text(rows()[0]!, 'link'), text(rows()[0]!, 'state')]).toEqual(['Alert rules', 'No alert is firing']);
     expect(colours()).toEqual(['green']);
+    // past the end of the evaluation the page gives no all-clear as the last known state either
+    await pass(60_000);
+    expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual(['Not known', 'No current data']);
+    expect(document.body.textContent).not.toContain('No alert is firing');
     w.client.on(ROUTE, () => rules('grey', 'unknown', { stale_at: null }));
     act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
     await pass();
     expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual(['Not known', 'No current data']);
+    expect(document.body.textContent).not.toContain('No alert is firing');
+    // rules without data were not judged: no all-clear, and how many of how many
+    w.client.on(ROUTE, () => rules('grey', 'not_judged', { value: { not_judged: 3, rules: 40 } }));
+    act(() => void applyFrame(w.store, 'platform_operations', {}, 0));
+    await pass();
+    expect([text(rows()[0]!, 'state'), text(rows()[0]!, 'colour')]).toEqual([
+      'Not every rule could be judged',
+      'No current data',
+    ]);
+    expect(text(rows()[0]!, 'not-judged')).toBe('3 of 40 rules have no data');
     expect(document.body.textContent).not.toContain('No alert is firing');
   });
 

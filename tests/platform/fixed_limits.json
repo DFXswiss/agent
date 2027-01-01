@@ -5720,6 +5720,8 @@
    "/properties/entries/maxItems": "answer"
   },
   "contracts/api/platform-operations.response.json": {
+   "/$defs/value_device/properties/reasons/maxItems": "answer",
+   "/$defs/value_volume/properties/used_percent/maximum": "integer",
    "/properties/items/maxItems": "page"
   },
   "contracts/api/platform-ops-sources.response.json": {

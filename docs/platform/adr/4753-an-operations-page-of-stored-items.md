@@ -65,7 +65,9 @@ Status: Accepted (2026-12-31), on the order of the platform's owner: the platfor
 10. **A firing alert is one line, and silence is never taken for an all-clear.**
     The job `ops.alerts` reads the states [ADR-4754](4754-the-hub-evaluates-and-shows-the-alert-rules.md) stores and writes one item of the kind `alert` per firing series, critical red and warning yellow; it judges no rule.
     Where more series of a rule fire than the hub lists one by one, a note at the first of them says so, and no further alert is counted.
-    The kind `alerts` is the evaluation itself: green only while the last evaluation holds, had the hub's figures and found nothing firing, and grey when the hub stopped evaluating, never did, or had only old figures.
+    The kind `alerts` is the evaluation itself: green only while the last evaluation holds, judged every rule and found nothing firing, and grey when the hub stopped evaluating or never did.
+    A listed rule without data, for whatever reason, was not judged: while there is one, the line is grey and says how many of how many rules that are, also beside firing alerts.
+    Counting only the rules with old figures as not judged was the alternative; a rule without a series or without history is as little known to be quiet, so the line would have given an all-clear nobody measured.
     Every stored evaluation wakes the job after its commit, and the end of the last one makes a pass due as well.
     Here one line per result is right, unlike for a source: each firing series is a thing of its own to act on.
     The lines link to `/platform/alerts`, which shows every rule; that the firing ones stand in both places is the exception of decision 8, extended to them.

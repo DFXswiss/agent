@@ -58,6 +58,7 @@
   "state.not_checked": "Nichts geprüft",
   "state.firing": "Ausgelöst",
   "state.quiet": "Kein Alarm ausgelöst",
+  "state.not_judged": "Nicht jede Regel konnte beurteilt werden",
   "state.other": "Anderer Zustand",
   "result.hub": "betrifft den Hub",
   "result.postgres": "betrifft die Datenbank",
@@ -71,5 +72,6 @@
   "value.seen": "zuletzt gesehen {time}",
   "value.good": "letztes gutes {time}",
   "value.since": "begonnen {time}",
-  "value.more": "Von dieser Regel sind mehr ausgelöst, als hier stehen"
+  "value.more": "Von dieser Regel sind mehr ausgelöst, als hier stehen",
+  "value.not_judged": "{count} von {total} Regeln haben keine Daten"
 }

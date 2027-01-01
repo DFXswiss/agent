@@ -107,7 +107,7 @@
       "additionalProperties": false
     },
     "value_none": {
-      "description": "An item without a figure: the database, the log access, the evaluation of the alert rules, and every item that was not measured.",
+      "description": "An item without a figure: the database, the log access, the evaluation of the alert rules while it judged every rule or is not known, and every item that was not measured.",
       "type": "object",
       "additionalProperties": false
     },
@@ -259,6 +259,27 @@
       ],
       "additionalProperties": false
     },
+    "value_alerts": {
+      "description": "Kind `alerts` in the state `not_judged`: the evaluation holds, and rules without data were not judged.",
+      "type": "object",
+      "properties": {
+        "not_judged": {
+          "description": "How many rules the evaluation could not judge.",
+          "type": "integer",
+          "minimum": 1
+        },
+        "rules": {
+          "description": "How many rules the hub's catalogue has.",
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "not_judged",
+        "rules"
+      ],
+      "additionalProperties": false
+    },
     "item": {
       "type": "object",
       "properties": {
@@ -320,6 +341,9 @@
             },
             {
               "$ref": "#/$defs/value_alert"
+            },
+            {
+              "$ref": "#/$defs/value_alerts"
             }
           ]
         },
