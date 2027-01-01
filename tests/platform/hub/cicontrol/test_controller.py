@@ -1163,6 +1163,33 @@ def test_a_plan_beside_the_reports_at_the_end_of_the_wait_looks_again_right_afte
     assert again not in woken
 
 
+@pytest.mark.parametrize("waited", [False, True])
+def test_the_close_of_the_last_task_of_a_pull_request_begins_a_plan(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, waited: bool
+) -> None:
+    """The task closes before the end of the wait, which no plan saw while the task was open, or after it: the signal of
+    its close begins the plan, which wakes the next one for that end or takes the head at once (KONZEPT E-105)."""
+    woken: list[float] = []
+    monkeypatch.setattr(jobs, "wake", lambda name, after=0.0: woken.append(after) if name == PLAN_JOB else None)
+    nobody_leads(scene)
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    opened = datetime.now(UTC) - unled.SETTLE
+    scene.set(created_at=opened - timedelta(seconds=60) if waited else opened + timedelta(seconds=60))
+    jobs.plan(scene.context)
+    assert (woken, scene.checks()) == ([], {})  # an open task leads it
+    before = runner.wakes(PLAN_JOB)
+    closed = scene.checkpoints.scene.writer.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert runner.wakes(PLAN_JOB) > before
+    jobs.plan(scene.context)
+    if waited:
+        assert (woken, set(scene.checks())) == ([], {"checks", "format"})
+        return
+    assert scene.checks() == {}
+    [after] = woken
+    assert 30 < after <= 60
+
+
 @pytest.mark.parametrize("taken_over", [True, False])
 def test_every_audit_row_of_a_head_names_the_ground_it_was_taken_on(scene: Scene, *, taken_over: bool) -> None:
     """Who is responsible for the pull request changes while its checks run."""

@@ -2720,6 +2720,7 @@ One rule goes beyond section 18.1 ([ADR-1921](../adr/1921-the-develop-merge-gate
 
 - No open task created it or is named by its title, and five minutes passed since it was opened (`agent_hub.prflow.unled.IS_ONE`).
   A plan that sees a younger one wakes the next plan for the end of that wait, so no later interval decides when the checks begin ([E-105](../KONZEPT.md#e-105)).
+  A task that closes or opens again begins a plan as well (`cicontrol.signals`), because the last open task of a pull request can close shortly before or after the end of that wait.
 - No open task is responsible for it otherwise, such as one that took it over: that task has the Review 1 given, so the hold stays (`cicontrol.store.UNLED`).
 - It goes into the default branch of the repository, so the definition of its checks is one that was merged there.
 - Its head is proven to lie in the repository itself, by the kept facts or by the mirror of GitHub (`cicontrol.store.OWN`); a fork's head, or one nobody has proven yet, gets no check.
