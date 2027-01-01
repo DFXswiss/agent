@@ -1293,6 +1293,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record (the reason as `reason`) with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 `task wait` answers with the same `agent_state`, `agent_reason` and `next_action`.
+Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, and `agent_since` the time that reason began.
+`stands_since` is since when nothing of the task has worked (null while something works), `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
+`hub_next` is `works` (an agent works), `continues` (the task waits and goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request) or `watches_pull` (the task rests and the hub follows its open pull request).
+It is `nothing` when the hub starts nothing by itself (write to the task), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
+`agent-platform diagnose --task` names a resting task by the same `hub_next`: `task_idle` for `nothing`, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
 A prompt still in the task's queue is waited for also then, as for every waiting task: `prompt_pending` is true when the time runs out first.
@@ -1323,7 +1328,7 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `stop.at` is the time the hub received the stop that still holds, also after a pause and a resume of the session without a turn.
 - `stop.continues` true with `stop.retry_at` says that the platform continues the turn by itself at that time (`agent_state` `paused`, `agent_reason` `model_retry`).
 - The same holds while another state stands in front of the continuation, such as a wait for quota or an operation that waits for a person: `agent_state` and `agent_reason` then name that state, and `stop.retry_at` still names the time of the continuation.
-- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_reason` `github_wait`) and goes on by itself.
+- `stop.continues` true without `stop.retry_at` says that the platform itself still waits for GitHub in front of the stop (`agent_state` `waits`, `agent_reason` `github_wait`) and goes on by itself.
 - `stop.continues` false says that nothing continues it at a known time: the task waits for a person (`agent_state` `question` with `agent_reason` `model_refused`, `failed` with `model_access_missing`) or for quota with no continuation due, and a new prompt starts the next turn.
 - `model_access_missing` on an `idle` task says that a subagent of it waits since `since` for a model access that does not exist: it goes on by itself once a login or a key is stored that serves it.
 - A task that waits for its next try after a refusal never counts as working: its attention record is `blocked/model_retry` with `since`, the beginning of the wait.
@@ -2075,9 +2080,16 @@ agent-platform repos disallow --wg <wg_id> --repo owner/name
 
 A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
 The command succeeds only when both are done.
+Every save names the digest of its merge constraints in the signed header of the settings event, and the hub sets the constraints of the event only for a publication with that digest.
+The hub does not take a save a connected agent makes with a version of this tool from before that: the command fails with `hub_refused` and `hub_error` `client_outdated`, nothing is stored, and the settings, their merge constraints and the workgroup's merges stay as they were; update `agent-platform` and run the command again.
 When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
 `repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
 `wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
+The same read compares what the hub keeps for the stored settings event with the settings themselves, and so do `repos allow` and `repos disallow` that change nothing.
+When they differ, the command publishes those of the stored settings where its account has write access to the workgroup, which the hub answers with the dispute (`disputed`; the hub merges nothing for the workgroup and tells the admins until the settings are saved again).
+Where that is not possible, the state is null with the reason `constraints_differ` and its `cause`, and a change of nothing fails with `constraints_unpublished` and that reason.
+A publication the hub refused for another reason is also named in `refused` of the answer (`contest_merge_constraints`), which then ends with `partly_refused`.
+Settings this user cannot read and settings that do not fit their contract are never compared or published.
 
 **Devices**
 

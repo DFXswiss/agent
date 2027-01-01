@@ -43,7 +43,7 @@ from agent_hub.pulls import every, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
-from tests.platform.hub.pulls.decisions import JUDGE, judge
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.quiet import quiet
 
 REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
@@ -223,6 +223,7 @@ def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, r
         if statement.strip():
             owner.execute(statement, params)
     owner.execute(JUDGE, judge(desk.hub.clock()))  # the hub's merge decision of every pull request
+    settle(owner, desk.hub.clock(), records=records)  # and what then holds each
     owner.execute(ANALYZE)
     assert scene.admin.browser.put(f"/v1/orgs/{scene.org}/pull-overview", json={"repos": SETTING}).status_code == 200
     assert stored(desk) == REPOS * OPEN

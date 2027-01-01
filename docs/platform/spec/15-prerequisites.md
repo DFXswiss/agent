@@ -836,6 +836,13 @@ packages that add them.
   - Why it is needed: the central executor gives a build's head archive only to the device the hub placed the build on and takes its image archive only from it, so no other device reads the code or pushes an image (ADR-538 section 4c point 4)
   - Handling: the step the platform starts (E-05): the request over the archive channel is refused; the device of the current placement takes the archive by its own order
   - Started by: runner
+- Code: `other_repository`
+  - Where: background read of GitHub for the chart of the open pull requests over time (the job `pulls.lives`, stored in `hub.pull_life_repo.failure`)
+  - Class: `technical`
+  - Why it is needed: GitHub gives the name of a renamed or deleted repository to another one; the answer for the name is of another repository than the hub's own row names, and its pull requests must not count in the past of the one before (ADR-1516 section 17)
+  - Handling: the step the platform starts (E-05): the hub asks again every five minutes, and once its list of the repositories holds the new ID it reads the past anew by itself; until then the page says since when it has no usable answer
+    Where that lasts, an admin looks the repository up on GitHub and, where it was renamed, writes its new name into the list of the repositories of the page.
+  - Started by: hub, admin
 - Code: `oversized`
   - Where: operation
   - Class: `technical`
@@ -1429,7 +1436,8 @@ packages that add them.
     For H3e the runner is too old by its version: below 7 its own Ready rule would judge Review 2 with the base's `review2_model`, so the hub gives it no gate work (ADR-1932, amendment of 2026-12-22 point 3); `MINIMUM` stays 6, so its VM work goes on.
     The rule is in [platform-release.md §0.2](../runbooks/platform-release.md#02-release-order-and-the-compatibility-window).
     A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
-  - Handling: the step the platform starts (E-05): for a missing field the message names the missing registration field; for a refusal by version (H3e) every `github.update_pull_request` of the device's sessions is refused, a person marks a pull request ready or the hub writes it where it can; in both cases the operator updates the device's runner to the hub's release
+  - Handling: the step the platform starts (E-05): for a missing field the message names the missing registration field; for a refusal by version (H3e) every `github.update_pull_request` of the device's sessions is refused, a person marks a pull request ready or the hub writes it where it can; in both cases the operator updates the device's runner to the hub's release.
+    A `label_ci` without its `person` is the exception: the message gives a general reason and names no field
   - Started by: operator
 - Code: `params_lost`
   - Where: operation (hub, the routing of a registration that names `handover`, ADR-538 section 4b point 1)

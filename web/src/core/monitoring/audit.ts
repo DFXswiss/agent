@@ -681,6 +681,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.placement',
   'task.queue_wait',
   'task.rank',
+  'task.standstill',
   'task.supervision',
   'task.todo_add',
   'task.todo_done',

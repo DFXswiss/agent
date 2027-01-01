@@ -274,7 +274,7 @@ def test_a_reconciliation_asks_the_policy_once_per_base(scene: Scene, monkeypatc
     """Review 2 of #1947 on 55814a19: the reconciliation compares the stored Review 2 model of every open pull request
     with a Review 2 comment against the policy's model of its base, read once per base and reconciliation
     (`reader._differs`, `models`): two such pull requests into develop ask the policy once."""
-    second = "e" * 40
+    second = "14" * 20  # no other head: GitHub names one list of checks for a commit
     scene.github.repos[NAME].pulls[14] = FakePull(
         14,
         second,
@@ -757,6 +757,63 @@ def test_a_reconciliation_completes_once_its_refused_read_is_read_again(
     assert scene.pull(12, "title") == ("01a273cf - Hub pulls: renamed",)
     assert scene.reader.reconciling == {}
     assert _marks(scene) == (started, started)
+
+
+@pytest.mark.parametrize("kind", ["branch", "pull"])
+def test_a_run_that_waits_for_its_place_orders_the_next_read(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #4974: a run began while GitHub was asked, and the mirror proves its pass. It counts at once, and the
+    reader asks again by itself, since no delivery orders a read of a branch; that read gives the run its place."""
+    scene.run()
+    repo, head = scene.repo(), D_SHA if kind == "branch" else HEAD
+    key = Key.branch_of(repo.id, "develop") if kind == "branch" else Key.pull(repo.id, 11)
+
+    def begins() -> None:
+        scene.clock.advance(1)
+        now = scene.clock()
+        began = handoff.Check("check_run", head, "late", "in_progress", None, 99, now, None, now, apart=True)
+        core = handoff.Repo(repo.id, UUID(str(repo.org_id)), "develop", frozenset(repo.branches))
+        with scene.writer.transaction():
+            assert handoff.write_check(scene.writer, core, began, now)
+            scene.writer.execute(
+                "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+                " fact_digest, seq, as_of, written_at, source, owner) SELECT 99, github_id, %s, 'late', 777, 'vendor',"
+                " 'completed', 'success', sha256('f'), 1, %s, %s, 'delivery', 'dfxswiss' FROM hub.core_repo"
+                " WHERE id = %s",
+                (head, now, now, repo.id),
+            )
+
+    row = "SELECT workflow, conclusion FROM hub.core_check WHERE github_id = 99"
+    with monkeypatch.context() as patch:
+        if kind == "branch":
+            meanwhile(scene, patch, begins)
+            scene.clock.advance(60)
+            scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+        else:
+            answer = scene.github._pull
+            done: list[bool] = []
+
+            def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+                found = answer(fake, variables)
+                if not done:
+                    done.append(True)
+                    begins()
+                return found
+
+            patch.setattr(scene.github, "_pull", late)
+            scene.clock.advance(3)
+            scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, by_reconcile=False))
+    assert tuple(scene.one(row)) == (derive.apart(99), "success")
+    table, which = ("core_branch", "name = 'develop'") if kind == "branch" else ("core_pull", "number = 11")
+    assert scene.one(f"SELECT ci FROM hub.{table} WHERE repo_id = %s AND {which}", repo.id) == ("success",)
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    assert key in [item.key for item in scene.reader.queue.take(1000)]
+    if kind == "branch":
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    else:
+        scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, by_reconcile=False))
+    assert tuple(scene.one(row)) == ("", "success")
 
 
 def test_a_read_error_of_an_older_read_writes_nothing(scene: Scene) -> None:

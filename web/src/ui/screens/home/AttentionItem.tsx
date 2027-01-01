@@ -13,7 +13,7 @@
 // verified log does not let the user read is never shown (the hub does not send one; this is the second check).
 import { memo, useEffect, useState } from 'react';
 import { ensureTask } from '../../../core/attention/load';
-import { exactTime, relativeTime } from '../../../core/calm/time';
+import { exactTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
 import { localTimeZone } from '../../../core/i18n';
 import { type OrgState, WG } from '../../../core/log/state';
@@ -22,8 +22,9 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
-import { durationLabel, TaskEntry } from '../tasks/TaskItem';
+import { TaskEntry } from '../tasks/TaskItem';
 import { Actions } from './Actions';
+import { AgentSince } from './AgentSince';
 import { AgentStateLine } from './AgentStateLine';
 import { PullLine } from './PullLine';
 import { SessionTree } from './SessionTree';
@@ -89,11 +90,7 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
             person={row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined}
           />
           {/* since when, for people (C7): a relative time or a duration, the exact local time in the detail */}
-          <span className="text-gray-700" data-testid="attention.item.since">
-            {row.since_kind === 'done' || row.since_kind === 'none'
-              ? t(`attention.since.${row.since_kind}`, { time: relativeTime(since, { ...zone, now }) })
-              : t(`attention.since.${row.since_kind}`, { duration: durationLabel(locale, now - since) })}
-          </span>
+          <AgentSince attention={row} now={now} testId="attention.item.since" />
           {agent === 'working' && row.subagents_total > 0 && (
             <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>
               {t('attention.subagents', { active: row.subagents_active, total: row.subagents_total })}

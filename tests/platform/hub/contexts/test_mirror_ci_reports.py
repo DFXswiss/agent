@@ -260,7 +260,7 @@ ABSENT, UNPROVEN = ("create", None, "absent"), ("create", None, "unproven")
 def test_a_creation_delivered_right_before_the_bound_is_never_declared_missing(scene: Reports) -> None:
     """The finding of the review: the delivery comes at 119 s and is projected after the question at 120 s. Red on the
     old state: the mirror counted as current, so the device made the run a second time."""
-    asked = creation(age=10**8)  # the times GitHub names in these payloads lie far back
+    asked = creation(age=10**8, sent="in_progress")  # the times GitHub names in these payloads lie far back
     assert scene.decided(asked) == [WAIT]
     scene.later(SETTLED - 1)
     waits(scene, own(11, "agent/lint"))
@@ -268,6 +268,19 @@ def test_a_creation_delivered_right_before_the_bound_is_never_declared_missing(s
     assert scene.decided(asked) == [WAIT]
     projected(scene)
     assert scene.decided(asked) == [("adopt", 11, None)]
+
+
+@pytest.mark.parametrize("report", ["in_progress", "success"])
+def test_the_run_of_an_earlier_attempt_never_stands_for_the_newest_one(scene: Reports, report: str) -> None:
+    """Both answers of GitHub are lost, and the delivery of the first run comes first. Red on the old state: the run
+    that says `queued` was taken up for the newest attempt, whose own run the controller then made a second time."""
+    asked = creation(age=10**8)
+    assert scene.decided(asked) == [WAIT]
+    asked = {**asked, "attempts": 2, "sent": report, "report": report}
+    scene.send(("check_run", run(11, "queued", 2, name="agent/lint", app=display.app())))
+    assert scene.decided(asked) == [WAIT]
+    scene.send(own(12, "agent/lint", None if report == "in_progress" else report))
+    assert scene.decided(asked) == [("adopt", 12, None)]
 
 
 def test_the_record_proves_a_creation_missing_once_it_is_whole_and_settled(scene: Reports) -> None:
@@ -459,6 +472,11 @@ SKEW = int(cireports.SKEW.total_seconds())
         ({}, heard(DAY, unproven=True), False, (), DONE),
         ({"report": "success"}, heard(DAY, unproven=True), False, (), UNPROVEN),  # granted for another report only
         ({"sent": "success"}, heard(5), True, (listed(9, ended="success"),), ("adopt", 9, None)),
+        ({"sent": "in_progress"}, heard(5), True, (listed(9),), WAIT),  # the run of an earlier attempt
+        ({"sent": "in_progress"}, heard(SETTLED), True, (listed(9),), ABSENT),
+        ({"sent": "success"}, heard(5), True, (listed(9),), WAIT),
+        ({"sent": "success"}, heard(5), True, (listed(10), listed(9, ended="success")), ("adopt", 9, None)),
+        ({"sent": None, "report": "in_progress"}, heard(5), True, (listed(9),), ("adopt", 9, None)),  # nobody knows
         ({"sent": "failure"}, heard(5), True, (listed(9, ended="success"),), WAIT),  # not the one that was sent
         ({"sent": "failure"}, heard(SETTLED), True, (listed(9, ended="success"),), ABSENT),
         ({"sent": None}, heard(5), True, (listed(9, ended="success"),), WAIT),

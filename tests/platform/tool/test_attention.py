@@ -403,7 +403,7 @@ def test_an_overview_list_of_an_older_hub_keeps_what_the_hub_listed(world: World
 
 
 SHARED = Path(__file__).resolve().parents[3] / "contracts/fixtures/api/orgs-attention.response/valid/agent-states.json"
-SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "waits_for")
+SERVED = ("agent_state", "since_kind", "overview", "situation", "next_action", "hub_next", "stands_since", "waits_for")
 
 
 def test_the_tool_prints_the_hubs_values_of_the_shared_fixture(world: World, hub: HubFake, tool: Tool) -> None:
