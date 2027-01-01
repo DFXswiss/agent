@@ -32,6 +32,10 @@ the pass (`rebuild`); only a pass that cannot read which lists exist stops the s
 
 `models.names` runs at start and every hour: the names of the model catalog are kept in `hub.model_name`, from which
 every answer that names a model reads them (`agent_hub.models.names`).
+
+`models.lists` runs every 10 s and when a change it shows is committed (wakeable, at least 2 s after its last pass): the
+model list of each organization for each of its members is kept in `hub.org_model_list`, which `GET
+/v1/orgs/{org}/models` answers as it is (`agent_hub.models.lists`, KONZEPT E-101, ADR-5092).
 """
 
 from __future__ import annotations
@@ -42,7 +46,7 @@ from uuid import UUID
 from agent_hub.billing import binding
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
-from agent_hub.models import candidate_rows, dfx, names, occasions, pending, verdict_key
+from agent_hub.models import candidate_rows, dfx, lists, names, occasions, pending, verdict_key
 from agent_hub.sessions import model_wake
 from agent_hub.stream.publish import hint
 
@@ -86,6 +90,13 @@ JOBS = (
         names.fill_pass,
         initial_delay_seconds=names.FILL_SECONDS,
         at_start=True,
+    ),
+    Job(
+        lists.NAME,
+        lists.INTERVAL_SECONDS,
+        lists.Pass(),
+        wakeable=True,
+        spacing_seconds=lists.SPACING_SECONDS,
     ),
     Job("models.dfx_keys", INTERVAL_SECONDS, keys_pass, initial_delay_seconds=5.0),
     Job("models.access_review", occasions.REVIEW_SECONDS, occasions.review, initial_delay_seconds=20.0, wakeable=True),

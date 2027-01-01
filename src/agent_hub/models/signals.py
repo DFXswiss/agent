@@ -8,6 +8,9 @@
   notification worker tells the person who can renew it (`agent_hub.sessions.model_wake.on_refused`, ADR-4686).
 - `access.candidate_rows` (`org`, `owner` or `platform`): a committed write moved prepared candidate lists; the
   notification worker builds them right after the answer (`agent_hub.models.candidate_rows.after_answer`, ADR-1963).
+
+Both `access.pending` and `access.candidate_rows` also begin the next pass of the job `models.lists`, which computes the
+stored model lists the change concerns again (`agent_hub.models.lists.on_personal`, `on_moved`, ADR-5092).
 """
 
 from __future__ import annotations
@@ -15,12 +18,12 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from agent_hub import signals
-from agent_hub.models import candidate_rows, pending
+from agent_hub.models import candidate_rows, lists, pending
 from agent_hub.sessions import model_wake
 from agent_hub.sessions.transitions import LOGIN_REFUSED_SIGNAL
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
-    pending.SIGNAL: [pending.on_pending, model_wake.on_access],
+    pending.SIGNAL: [pending.on_pending, model_wake.on_access, lists.on_personal],
     LOGIN_REFUSED_SIGNAL: [model_wake.on_refused],
-    candidate_rows.SIGNAL: [candidate_rows.on_moved],
+    candidate_rows.SIGNAL: [candidate_rows.on_moved, lists.on_moved],
 }
