@@ -1785,6 +1785,10 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_page,0,0,,500,
+
+WORK coordinator.saved_settings,0,0,,500,
+
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,

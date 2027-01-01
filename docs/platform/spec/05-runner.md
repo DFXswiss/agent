@@ -5298,7 +5298,7 @@ Otherwise:
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
 (`vnc/tunnel.py`: AES-256-GCM per direction, the record number as nonce).
 It ends `ended` (the check passed or was
-given up, the login or the browser session ended), `idle` (120 s without a record of the viewer), `closed`,
+given up, the login or the browser session ended), `idle` (`idle_seconds` without a record of the viewer; 900 s, the request's whole time, so `timeout` comes first, ADR-106 §4c), `closed`,
 `unpaired` (120 s), `timeout`, `broken` or `unreachable`; `workvm-vnc stop` on every path; final
 `{step:"done", reason}`.
 The hub's remote screen channels wait up to 120 s for the other end of the tunnel (`unpaired`) after their accept; the hub times them to the accept, so the wait is no answer time ([E-87](../KONZEPT.md#e-87), [ADR-4525](../adr/4525-every-endpoint-has-its-own-maximum-response-time.md)).

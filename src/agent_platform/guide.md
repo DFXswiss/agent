@@ -1286,7 +1286,7 @@ record (the reason as `reason`) with its `since_kind`, `overview`, `situation` a
 Why a task stands still and what comes next (`task show` and `task wait`): `agent_reason` is the reason, and `agent_since` the time that reason began.
 `stands_since` is since when nothing of the task has worked (null while something works), `wait_until` when the task goes on by itself where that is known, and `hub_next` what the hub does next.
 `hub_next` is `works` (an agent works), `continues` (the task waits and goes on by itself), `person` (a person has the next step), `merges` (the hub merges the pull request) or `watches_pull` (the task rests and the hub follows its open pull request).
-It is `nothing` when the hub starts nothing by itself (write to the task), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
+It is `nothing` when the hub starts nothing by itself (write to the task; it may still close a task whose result is delivered), `unknown` when the device it depends on is silent or carries out a test the hub cannot see, and null for a closed task and from an older hub.
 `agent-platform diagnose --task` names a resting task by the same `hub_next`: `task_idle` for `nothing`, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`.
 No session asks a new question; one asked before that rule stays open until a person answers it, also while the agent works on in a turn the platform started (a subagent finished): `agent_state` stays `question`.
 While the task no longer works and waits for that answer (`next_action` `answer` or `approve`), `task wait` returns at once, without waiting for the final message of the turn.
@@ -1298,6 +1298,8 @@ What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
 - `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
   The reason `model_retry` means that the task waits for nothing but the continuation of a turn the model provider refused: its record is `blocked/model_retry`, and `stop` names the class of the refusal.
+  That class is the one of the session the `model_retry` entry of `task.waits` names, never the one of another session of the task.
+  `stop.reason` is null where the answer does not show the stop of that session, or where such entries name sessions of different classes.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.
@@ -2882,6 +2884,7 @@ agent-platform subscriptions check --request <request_id> --relay   # give the a
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
+agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider

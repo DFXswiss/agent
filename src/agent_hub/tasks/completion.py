@@ -1346,8 +1346,9 @@ def closes_sql() -> str:
         " AND w.epoch = l.epoch AND w.tag = l.tag AND w.state = 'merged') LIMIT 1)"
     )
     facts = (
-        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.session_id, l.outcome {own} AND l.outcome IS NOT NULL"
-        f" ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l WHERE {obligations.FACTS_UNREAD} LIMIT 1)"
+        f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, l.outcome {own}"
+        f" AND l.outcome IS NOT NULL ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l"
+        f" WHERE {obligations.FACTS_PENDING} LIMIT 1)"
     )
     reopened = (
         "(SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"

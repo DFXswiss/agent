@@ -92,6 +92,11 @@ def _next(record: Attention, task_state: str = "idle", **facts: Any) -> str | No
         (Attention("done", "idle"), "idle", {"prompt_waits": True}, "continues"),
         (Attention("done", "pull_checks_red"), "idle", {"prompt_waits": True, "pull_open": True}, "continues"),
         (Attention("done", "idle"), "idle", {"prompt_waits": True, "silent_since": AT}, "unknown"),
+        # also to a stuck task, and to one whose end is not proven
+        (Attention("blocked", "ended_early"), "idle", {"prompt_waits": True}, "continues"),
+        (Attention("blocked", "end_unchecked"), "idle", {"prompt_waits": True}, "continues"),
+        (Attention("blocked", "files_unsaved"), "idle", {"prompt_waits": True}, "continues"),
+        (Attention("blocked", "ended_early"), "idle", {"prompt_waits": True, "silent_since": AT}, "unknown"),
         (Attention("done", "idle"), "idle", {"closes": True}, "continues"),
         # an operation of a resting task runs on a silent device; who has the pull request is known all the same
         (Attention("done", "idle"), "idle", {"silent_since": AT}, "unknown"),
