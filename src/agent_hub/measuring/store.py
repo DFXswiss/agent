@@ -91,12 +91,15 @@ class Report:
 
 @dataclass(frozen=True)
 class Change:
-    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`)."""
+    """A line of a list as the measured commit has it (`was`) and as the repository's script wrote it (`becomes`).
+    `measured` is whether its duration is the one the VM that measured the row reported
+    (`agent_hub.measuring.publish.marked`)."""
 
     list: str
     entry: str
     was: str
     becomes: str
+    measured: bool = False
 
 
 @dataclass(frozen=True)
