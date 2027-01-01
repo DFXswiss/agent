@@ -117,7 +117,7 @@
         }
       ],
       "copy": "src/agent_runner/crypto/deploy/approval.py",
-      "sha256": "2a0d65fbb972d5a4a53ac10fb4f08bcbb8be4b6c38ec63edc68c34d705e3abad",
+      "sha256": "36e7f77f6b0ef64706cc61a831b204a0bcdd7be8cf178fa2bd3ae26a9863eb0c",
       "source": "src/agent_hub/deploy/approval.py"
     },
     {
@@ -424,8 +424,8 @@
     },
     {
       "copy": "tests/platform/runner/crypto/deploy/test_approval.py",
-      "copy_sha256": "a702ee1f28c7273a36356ed32e4e0b02439aa0f78c6af3682305f05e716291f7",
-      "sha256": "b0adb45461e10dc02467f7b0187618b8560a7ed8d5f9be5b96f7e394a182ee0c",
+      "copy_sha256": "03c89b1f45ec8ac803d76634882ca6ee3e2f71c6a3fd83aa4f15bc2a665a487d",
+      "sha256": "e23a384b153979f71da9f1baed5ce1a3499945a385e43584850ee6c49d7e1fbc",
       "source": "tests/platform/hub/deploy/test_approval.py"
     },
     {

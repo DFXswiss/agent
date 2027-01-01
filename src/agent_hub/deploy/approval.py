@@ -10,7 +10,10 @@ key and decide the same way; this module is the one rule set (the agent tool run
   (`agent_hub.deploy.gate`), `meta.request` is its SHA-256, `meta.not_after` its `not-after`, and its repository,
   environment, branch and target are the target's. A signature counts only when `meta.request` names such a proposal,
   its namespace is `dfx-deploy-prd`, `meta.fingerprint` is the key's and it verifies over the proposal's text (an
-  Ed25519 key or an approval passkey, `verify_approval`). A status counts only with the device's signature in
+  Ed25519 key or an approval passkey, `verify_approval`). The signature of an agent's own key counts only for an agent
+  with full access that the reader's own verified log proves as active and unrevoked (`Agents`, `agent_unproven`
+  otherwise; ADR-5312 section 9): the hub hands out no entry of a revoked agent, and the reader still decides by its
+  own log. A status counts only with the device's signature in
   `dfx-deploy-status` and a text that names the target. Every other entry is a `Refusal` with its reason, never a
   refusal of the mailbox.
 - `state_of` is the state of one request as section 7 shows it: the distinct fingerprints of the signatures that
@@ -27,7 +30,7 @@ Every refusal is `Refused` with one of `CODES` and, where the gate gave one, its
 from __future__ import annotations
 
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -55,6 +58,7 @@ CODES = frozenset(
         "fingerprint_mismatch",
         "key_type_unsupported",
         "signature_invalid",
+        "agent_unproven",
         "status_invalid",
         "request_expired",
         "request_superseded",
@@ -62,6 +66,13 @@ CODES = frozenset(
         "key_signed",
     }
 )
+
+
+Agents = Callable[[bytes], bool | None]
+"""What the reader's own verified membership log says of an Ed25519 key (ADR-5312 section 9, ADR-4880 section 7): None
+when it is the key of no agent, True for the own key of an active agent with full access that no log of its person
+revokes, False for the key of any other agent. The reader builds it from the log it verified itself, never from an
+answer of the hub."""
 
 
 class Refused(Exception):
@@ -149,9 +160,11 @@ def _string(data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + data
 
 
-def verify_approval(armored: str, text: str) -> str:
+def verify_approval(armored: str, text: str, agents: Agents | None = None) -> str:
     """Verify an approval signature over `text` in `dfx-deploy-prd`: an Ed25519 key, or an approval passkey whose
-    signature carries user verification and the origin `ORIGIN` (T2). Returns the key's fingerprint."""
+    signature carries user verification and the origin `ORIGIN` (T2). Returns the key's fingerprint. With `agents` an
+    Ed25519 key that is the own key of an agent counts only for an agent the reader's verified log proves
+    (`agent_unproven` otherwise)."""
     try:
         blob = sshsig.blob_of_armored(armored)
         parsed = sshsig.parse(blob)
@@ -167,6 +180,8 @@ def verify_approval(armored: str, text: str) -> str:
             if sshsig.ed25519_key_blob(raw) != key:
                 raise Refused("entry_invalid")
             sshsig.verify_ed25519(blob, message, raw, sshsig.NS_PRD)
+            if agents is not None and agents(raw) is False:
+                raise Refused("agent_unproven")
         elif key.startswith(_string(sshsig.SK_ECDSA)):
             point, application = sshsig.parse_sk_key_blob(key)
             sshsig.verify_webauthn(blob, message, point=point, application=application, origin=ORIGIN)
@@ -219,8 +234,9 @@ def _opened(item: object, target: Target) -> tuple[int, dict[str, Any], dict[str
     return int(item["seq"]), header, body
 
 
-def read(items: Sequence[object], target: Target) -> Mailbox:
-    """Open and check every entry (module docstring); entries are taken in the order of their `seq`."""
+def read(items: Sequence[object], target: Target, agents: Agents | None = None) -> Mailbox:
+    """Open and check every entry (module docstring); entries are taken in the order of their `seq`. `agents`: what the
+    reader's verified log says of the key of a signature (`Agents`)."""
     opened: list[tuple[int, dict[str, Any], dict[str, Any]]] = []
     refused: list[Refusal] = []
     for index, item in enumerate(items):
@@ -253,7 +269,7 @@ def read(items: Sequence[object], target: Target) -> Mailbox:
             proposal = proposals.get(request_id)
             if proposal is None:
                 raise Refused("proposal_unknown")
-            fingerprint = verify_approval(str(body["sig"]), proposal.request.text)
+            fingerprint = verify_approval(str(body["sig"]), proposal.request.text, agents)
             if fingerprint != meta["fingerprint"]:
                 raise Refused("fingerprint_mismatch")
             signatures.append(Signature(seq, request_id, fingerprint, str(body["sig"])))

@@ -5083,10 +5083,16 @@ side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; a
 
 `github.release_review` (`agent_runner.github.release_review`, ADR-1821 section 7) gives the GitHub approval of a release of DFXswiss/agent with the platform's GitHub App, in the name of the person who approved it with their passkey.
 Only a central executor carries it out (E-62): a device no valid central certificate names (`central.role.current`) answers `failed` `forbidden` without an outcome, before it reads anything.
-The central executor refuses a request that an agent or a session signed, parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
+For a request the person signed, the central executor parses the release text strictly (`github.release_text`), verifies the passkey SSHSIG over exactly this text for the RP ID and origin of its own `hub_url` (`crypto.deploysig.sshsig`, a checked copy of the hub's module) and checks the expiry.
+A request that the person's agent signed it takes only from an agent with full access (ADR-5312 section 9).
+The verified log of the organization whose App record it writes with proves the agent as active with the access `full` and unrevoked (`crypto.log.wraps.require_full_agent`).
+The agent's statement for the act `release_approve` verifies over the executor's own organization, the request ID and the SHA-256 of the text, on its own clock and once (`require_full_act`).
+The Ed25519 SSHSIG of the agent's key of that log verifies over exactly the text.
+Every other request of an agent or a session, and a body of the other form, ends `review_invalid`.
 It opens the App record `dfx-agent` of an organization the person is an active member of, by the verified log (`credentials.acting.opened_for_release`); no personal record is used, neither the person's nor the operator's.
 It then asks the hub every 10 seconds, for at most 10 minutes, whether it may write (`POST /v1/device/requests/{id}/release-review`, [03-api.md](03-api.md) §6.1), and compares the approvals the hub keeps with the App's bot account.
 Every answer before a write must name the SHA-256 of the text in the body as `release`; another, a missing or a malformed value ends the request `review_invalid` without a write, so the pull request and the commit written are those of the release whose passkey approval the hub verified.
+For a request of an agent the answer must also name in `agent` the agent and the generation that the executor's log proves; the hub answers the question of a revoked agent's request no more, and without an answer nothing is written.
 Only when the hub lets it, it submits one review `APPROVE` with that head as `commit_id`, its only request to GitHub about the pull request; the answer to the question is used for 10 seconds and the write ends after 30, the opening of the record and the App's token included.
 That the executor, when its first question does not settle it, learns the hub's answer and the kept approval by asking again on a timer is a defect against [E-105](../KONZEPT.md#e-105).
 The hub's facts confirm the review; after an unclear answer it writes again only when the hub lets it, which bounds the writes to 3, and after an answer that names the review as made never.

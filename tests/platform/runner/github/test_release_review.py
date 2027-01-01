@@ -39,11 +39,12 @@ from agent_runner.sync.http import HubTransportError
 
 from ..central.kit import DEVICE, central, certificate
 from ..credentials.identity_kit import ORG_A, IdentityHub, identity_body
-from ..credentials.kit import ALICE, WALL, CredHub, Env, github_body, kit_env, make_record, ms, seal_request
+from ..credentials.kit import ALICE, WALL, CredHub, Env, github_body, kit_env, make_record, ms, pid, seal_request
 from ..reconcile.rig import HUB_URL
 from ..requests.test_agents import agent_world
 from ..settle import settle
 from . import test_app
+from .test_release_review_agent import body_of as agent_body_of
 
 Json = dict[str, Any]
 PULL, BASE, HEAD, TREE = 2274, "1" * 40, "2" * 40, "3" * 40
@@ -161,15 +162,17 @@ def run(
     record: Json | None = None,
     apps: tuple[Json, ...] | None = None,
     desired: Callable[[Env], Json | None] = named,
+    world: Any = None,
     **request: Any,
 ) -> tuple[Json, str | None]:
     """Process one request on a central executor (`desired`); its answer and the plain outcome it posted beside it.
     `record` is what the person connected themselves (default: nothing), `apps` the company records of the
-    organization (default: the App's)."""
+    organization (default: the App's), `world` the logs the device verified (default: alice with her agent `bot`,
+    whose certificate names no kind of access)."""
     found: list[tuple[Json, str | None]] = []
 
     async def main() -> None:
-        async with kit_env(dsn, agent_world(), github_url="https://github.mock") as env:
+        async with kit_env(dsn, world or agent_world(), github_url="https://github.mock") as env:
             sessions = SimpleNamespace(env=SimpleNamespace(desired=desired(env)))
             patched.setattr(gateways, "running_service", lambda _context: sessions)
             env.context.config.hub_url = HUB_URL
@@ -680,6 +683,70 @@ def test_a_hub_that_does_not_hand_out_the_credential_is_no_failure_of_the_person
     monkeypatch.setattr(acting, "opened_for_release", unreachable)
     github = GitHub()
     refused(run(store_dsn, github, body_of(release())), "review_unreachable", github)
+
+
+BOT = {"id": pid("bot"), "gen": 1}
+"""How the hub names alice's agent `bot` and the generation its approval is stored with."""
+
+
+def full_world(*steps: Callable[[Any], object]) -> Any:
+    """`agent_world` after alice stated in the log that `bot` has full access (ADR-4880 section 1), then `steps`."""
+    return agent_world(lambda log: log.add("agent_access", "alice", subject=pid("bot"), access="full"), *steps)
+
+
+def agent_body(text: str, **changes: Any) -> Json:
+    """The body `bot` hands in with its own approval of `text` in alice's organization."""
+    return agent_body_of(text, org=ORG_A, expires=NOW + timedelta(minutes=4), **changes)
+
+
+def by_bot(dsn: str, github: GitHub, body: Json, world: Any = None) -> tuple[Json, str | None]:
+    return run(dsn, github, body, world=world or full_world(), user="bot", signer="bot")
+
+
+def test_the_agent_with_full_access_orders_the_review_with_its_own_approval(store_dsn: str) -> None:
+    """ADR-5312 section 9: the executor takes the agent on its own signature, the log and the hub's answer that names
+    it, and writes the same one review as for the person. Red on the old state: every request of an agent ended
+    `review_invalid`."""
+    kept = judged("wait", "unconfirmed", [101], agent=BOT)
+    github = GitHub(write(agent=BOT), judged("wait", "unconfirmed", agent=BOT), kept)
+    answer = by_bot(store_dsn, github, agent_body(release()))
+    assert answer == ({"step": "done", "outcome": "given"}, "given")
+    assert github.written == [{"event": "APPROVE", "commit_id": HEAD}]
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome"),
+    [
+        pytest.param(refusal(404, "not_found"), "review_unreachable", id="the hub serves the revoked agent no more"),
+        pytest.param(refusal(503, "unavailable"), "review_unreachable", id="the hub does not answer"),
+        pytest.param(judged("ended", "unapproved"), "review_invalid", id="the approval counts no longer"),
+        pytest.param(write(), "review_invalid", id="the hub names no agent"),
+        pytest.param(write(agent={"id": pid("bot"), "gen": 2}), "review_invalid", id="another stored generation"),
+        pytest.param(write(agent={"id": pid("bot8"), "gen": 1}), "review_invalid", id="another agent"),
+    ],
+)
+def test_the_executor_writes_nothing_for_an_agent_the_hub_does_not_stand_for(
+    store_dsn: str, answer: Json, outcome: str
+) -> None:
+    """The device asks the hub before it acts on the signature of an agent, and refuses when the hub says that the
+    agent is revoked, when it gives no answer and when its answer is not about exactly this agent: approve, revoke
+    before the write, and no review is written."""
+    github = GitHub(answer)
+    refused(by_bot(store_dsn, github, agent_body(release())), outcome, github)
+    assert github.calls == []
+
+
+def test_an_agent_the_log_does_not_prove_orders_no_review(store_dsn: str) -> None:
+    """Without a kind of access in the log, with a statement for another organization and with a key that is not its
+    own the agent's request ends before the hub is asked and before a record opens for a write."""
+    for body, world in (
+        (agent_body(release()), agent_world()),
+        (agent_body_of(release(), org=pid("org/b"), expires=NOW + timedelta(minutes=4)), full_world()),
+        (agent_body(release(), key=b64u_encode(Passkey().point)), full_world()),
+    ):
+        github = GitHub(write(agent=BOT))
+        refused(by_bot(store_dsn, github, body, world), "review_invalid", github)
+        assert (github.asked, github.calls) == (0, [])
 
 
 def test_the_device_reads_a_release_text_exactly_as_the_hub_does() -> None:

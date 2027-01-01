@@ -4729,6 +4729,8 @@ It goes to a valid central executor only (`403 device_not_assigned` for any othe
 A device that is no valid central executor any more neither fetches nor answers it (`404 not_found`), and a runner that is none answers it `failed` `forbidden`.
 Before every write the central executor asks the hub (`POST /v1/device/requests/{id}/release-review`), and it reads nothing at GitHub.
 It writes only when the `release` of that answer is the SHA-256 of the text in the body.
+The person's agent with full access hands in `{text, signature, key, agent_proof}` with its approval, signed by itself: its own Ed25519 key, its SSHSIG over the text and the statement `{challenge, expires, signature}` it signed for the act `release_approve` (ADR-5312 section 9).
+The central executor verifies all of it against the verified log of its organization and writes only when the hub's answer names that agent.
 The central executor answers once, `done` with the `outcome` and `final`, and posts the same outcome beside the sealed response
 (`outcome` of `POST /v1/device/requests/{id}/responses`), since the hub cannot open it.
 The hub keeps it in `hub.release_review`; `given` moves the pull request's `changed_at`, so its facts are read anew.
@@ -7187,7 +7189,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the hub never stores it: it relays the newest one per request in the unlogged `hub.request_picture` (an older or equal frame is answered and dropped) until the next response after that frame's `verify`, the request's end or, at the latest, the next `requests.expire` pass after its expiry; no audit row, no stream frame (the `verify` response that follows tells the browsers)
 - Endpoint: `POST /v1/device/requests/{id}/release-review` **(ADR-1821 section 7)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.release_review` (`403 forbidden` otherwise)
-  - Request → Response: `{}` → `{state, reason, release, approved, no_access}`: whether it may write the GitHub approval now, judged from the hub's database alone
+  - Request → Response: `{}` → `{state, reason, release, approved, no_access, agent}`: whether it may write the GitHub approval now, judged from the hub's database alone
+    - `agent` (ADR-5312 section 9): `{id, gen}` of the agent with full access that signed the request and the generation its approval of the release is stored with, null for a request the person signed; a request whose agent is revoked is not served (`404 not_found`), and `state` `ended` with `reason` `unapproved` says that the agent's approval counts no longer (its key is no approval key any more, or the receiving device lists it no longer)
     - `state` `write`: one write, recorded in `hub.release_review.written_at` before the answer
     - `state` `wait`: `reason` `facts_missing` (no facts of the pull request, or older than 180 seconds) or `unconfirmed` (an earlier write for the same commit, and no facts whose read began more than 60 seconds after it)
     - `state` `ended`: `reason` `expired`, `not_open`, `stale_head`, `stale_base`, `replaced` or `exhausted` (the request had its 3 writes, `hub.release_review.writes`, and facts read after the last one are kept); nothing is written any more

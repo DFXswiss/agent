@@ -134,18 +134,65 @@ The person approves the same request with a key of their own; both approvals sta
 - **A replayed request.** A request nonce is used once, and a challenge is acted on once.
 - **An altered request.** The request signature covers the whole body, and the proof covers the act, the target and the SHA-256 of the content; another text does not verify.
 
-### 9. Receivers outside the hub
+### 9. A receiver asks the hub before it acts on an agent's signature
 
-A deploy gate that verifies an approval itself decides on its own list of keys and its own clock.
-ADR-4880 section 7 says what such a receiver checks before it takes an agent on its certificate, and nothing of this decision replaces that.
-A device that fetched a signature entry decides without the hub, on its own list: its operator removes the line of an agent's key when the agent is revoked, as for a retired passkey.
-The open points of ADR-4880 hold for this group unchanged.
+**The rule.**
+A device that receives a signature of an agent asks the hub for the standing of that agent before it acts on the signature.
+It does not act when the hub answers that the agent is revoked, and it does not act when the hub does not answer.
+The hub's answer only ever holds an act back: what the device does, for whom and on which text follows from what the device verified itself.
 
-## What stays with the tool and the runner
+This is the hub's own statement that ADR-4880 names as the follow-up of its open point O2, for the steps of this group.
+The checks of ADR-4880 section 7 stay beside it: the device's own organization, its own clock, its own memory of the challenges it took and the verified log of its organization.
 
-- The agent tool has no command yet for the release approval, the deploy signature and the release of production (ADR-4749 section 4, B1, B4 and B5); the hub's routes are open.
-- The executor that writes the platform's approving review on GitHub takes the request of a person's device.
-  A release an agent approved is merged when GitHub's own rules of the target branch are met without that review.
+**The central executor and the GitHub approval of a release** (`agent_runner.github.release_review`).
+The agent hands the sealed request of the review in with its approval, signed by itself.
+The executor takes it only when all of this holds:
+
+1. The executor names the organization itself: the one whose record of the platform's GitHub App it writes with.
+2. The verified log of that organization proves the sender as an active agent of this active person with the access `full`, and no verified log of the person revokes it (`require_full_agent`).
+   A log that proves no kind of access passes nobody.
+3. The agent's statement for the act `release_approve` verifies with the agent's key of that log over what the executor builds itself: its organization, the request of the release text and the SHA-256 of that text, on the executor's clock and once (`require_full_act`).
+4. The key of the body is the agent's key of the log, and its SSHSIG verifies over exactly the release text.
+5. Before every write the executor asks the hub (`POST /v1/device/requests/{id}/release-review`).
+   The hub serves the request of a revoked agent no longer, so the answer is a refusal and nothing is written; without an answer nothing is written either.
+   The answer names the agent and the generation the approval is stored with, and the executor writes only when both are those of the agent its log proves.
+   When the agent's approval counts no longer (its key is no approval key any more, or the operator's list names it no longer) the hub answers `ended` with `unapproved`.
+
+A request in the form of a person from an agent, and one in the form of an agent from a person, is `review_invalid`.
+
+**A deploy device and a signature entry.**
+The hub hands out no signature entry of a revoked agent (section 3).
+A device that verifies approvals itself reads its mailbox again right before it acts and acts only on the entries of that answer; without an answer it does not act.
+Its own list of keys and its own clock decide as before, and its operator removes the line of an agent's key when the agent is revoked.
+
+**A reader of a mailbox** (`agent_hub.deploy.approval`, the agent tool's `deploy pending`, `deploy sign` and `deploy sign-own`).
+The signature of an agent's own key counts only for an agent with full access that the reader's own verified log proves as active and unrevoked (`agent_unproven` otherwise).
+While a log of the person is missing, no key of an agent counts.
+
+### 10. The commands of the agent tool
+
+The agent takes every step of this group with its own key, without a prompt on a terminal, without a key file and without a browser (`agent_platform.ownkey`):
+
+| Step | Command |
+|---|---|
+| B2, an approval key | `release key-register`, `release key-retire`; `release keys` lists |
+| B3, a deploy device | `deploy target-add` |
+| B4, a deploy signature | `deploy sign-own <request ID>` |
+| B1, a release approval | `release approve --wg --pull` |
+| B5, the canary of a release | `release canary --wg --pull` |
+
+The tool signs a challenge of the hub only when its act, its target, its person, its agent and the SHA-256 of its content are the tool's own values for the step.
+`release approve` stores the agent's sealed signature entry in the device's mailbox, answers the challenge and hands in the request of the GitHub approval, sealed to the central executor the hub prefers and signed by the agent.
+
+## What stays open
+
+- **The kind of access in the log.**
+  The central executor and a reader of a mailbox take an agent only when the log proves the kind `full` (ADR-4880 section 1).
+  Only the person's own key states it, in the certificate of a pairing (`v: 3`) or with `agent_access`.
+  No client writes either yet, so at those two receivers every agent is refused today; the hub's own steps (sections 4 to 7) do not depend on it.
+- **The approval page of the web client** counts the signatures of a deploy request without the check of the reader's log.
+- **The web view of what an agent made.**
+  `GET /v1/me/approval-passkeys?agent_keys=true` lists the keys of the person's agents, and `PUT /v1/deploy-targets/{id}/ask` with `take_over` takes a device over; the web client shows neither yet.
 
 ## Rejected
 
@@ -165,5 +212,6 @@ The open points of ADR-4880 hold for this group unchanged.
 ## Consequences
 
 - `agents.scope.EXCEPTIONS` no longer names the release approval, and `ORCHESTRATOR_EXCEPTIONS` no longer names a route of this group.
-- The entries B1 to B5 leave ADR-4749 section 4, and their marks leave the route guard.
-- A deploy gate outside this repository takes an agent's signature once its operator lists the agent's key.
+- The entries B2 to B5 leave ADR-4749 section 4, and their marks leave the route guard; B1 keeps the entry of the kind of access in the log.
+- A deploy gate outside this repository takes an agent's signature once its operator lists the agent's key, and reads its mailbox again before it acts (section 9).
+- The central executor needs the runner version of this pull request to take the request of an agent (`runner_raises/PR-5312.json`); an older one answers it `review_invalid`.

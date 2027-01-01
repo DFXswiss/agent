@@ -2,8 +2,9 @@
 release pull request `staging` -> `main` is the single merge order (`gate.REQUIRED` distinct keys).
 
 `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, a person in the browser or their agent with full access,
-never a session: `403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the release text the
-device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's signature over it
+never a session: `403 mode_needs_instruction`) takes `{target, seq, text, proposal_sig, credential_id, signature}`: the
+release text the device of deploy target `target` proposed as entry `seq` of its sealed mailbox (ADR-849), the device's
+signature over it
 that the browser read from the reader's box, and one approval - a WebAuthn assertion of one of the caller's active
 approval keys (`auth.approval_keys`: the passkey they sign in with, or a dedicated approval passkey) over exactly that
 text, wrapped as an SSHSIG. The hub checks, in this order, and stores nothing on a refusal:
@@ -788,13 +789,16 @@ def _renews(connection: Connection, row: tuple[Any, ...] | None, merged: str | N
     return review.renews(connection, row[7]) or (merged is not None and personal.ended(connection, row[7]))
 
 
-def _release(connection: Connection, scope: Scope, body: Approval, *, slot: UUID, root_key: bytes) -> RequestRow | None:
-    """The device request the ordering approval releases to the central executor, None without one."""
+def _release(
+    connection: Connection, scope: Scope, body: Approval, *, slot: UUID, root_key: bytes, agent: UUID | None = None
+) -> RequestRow | None:
+    """The device request the ordering approval releases to the central executor, None without one. `agent`: the agent
+    with full access that approves, which signed the request of the review itself."""
     if body.act is not None and body.act.request is not None:
         return personal.request(connection, scope, body.act.request, slot=slot, root_key=root_key)
     if body.review is None:
         return None
-    return review.release(connection, scope.person, body.review, scope.now, slot=slot, root_key=root_key)
+    return review.release(connection, scope.person, body.review, scope.now, slot=slot, root_key=root_key, sender=agent)
 
 
 def approve(
@@ -865,7 +869,7 @@ def approve(
         # the device request before the first audit row, as every other path locks them (`review`, module
         # docstring); its own audit row is kept back as well (`requests.store.create_request`), and so are those of the
         # device requests it expires or replaces (`requests.store.audit_state`, Review 1 of #4464)
-        released = _release(connection, scope, body, slot=row[0], root_key=root_key) if orders else None
+        released = _release(connection, scope, body, slot=row[0], root_key=root_key, agent=by) if orders else None
         gesture = (
             UUID(uuid7(int(now.timestamp() * 1000))),
             row[0],

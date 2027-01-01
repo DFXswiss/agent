@@ -1,0 +1,5 @@
+{
+  "text": "dfx-agent-release-v1\nrepository DFXswiss/agent\nenvironment prd\ntarget agent-core/agent-hub\npull 2274\nbranch main\nbase 1111111111111111111111111111111111111111\nhead-branch staging\nhead 2222222222222222222222222222222222222222\ntree 3333333333333333333333333333333333333333\nartifact source\nissued 2026-12-24T09:00:00Z\nnot-after 2026-12-25T09:00:00Z\nnonce 00000000000000000000000000000000\n",
+  "signature": "-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n",
+  "key": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+}

@@ -21,7 +21,8 @@ agent tool's twins of the web client's `web/src/core/deploy/targets.ts`, `deploy
   entries opened with its reader key and checked by `agent_runner.crypto.deploy.approval`, the copy of the hub's
   reference the approval page follows (the device's signature over the proposal, the gate's parser, expiry,
   supersession by a newer proposal or a deployed status), with label, repository, commit, expiry, the compare link and
-  the signatures on the platform (distinct fingerprints that verify over the text); and in `asked` the hub's list of
+  the signatures on the platform (distinct fingerprints that verify over the text; the signature of an agent's own key
+  only for an agent with full access that the verified logs prove, `_agents`); and in `asked` the hub's list of
   the requests that wait for the person (`GET /v1/orgs/{org}/deploy-attention`), each with its approval page.
 - `deploy sign <request ID> --key <file> [--wg]`: the same checks for that request and that the key has not signed it,
   then the full text, the compare link and a confirmation read from stdin (the text on stderr); then
@@ -90,6 +91,7 @@ from agent_runner.crypto.ids import is_uuid7, uuid7
 from agent_runner.crypto.kdf import KEY_BYTES, SALT_BYTES, hkdf
 from agent_runner.crypto.keys import ed25519_verify, x25519_private, x25519_private_raw, x25519_public_raw
 from agent_runner.crypto.log.state import WG
+from agent_runner.crypto.log.wraps import require_full_agent
 
 # --- the sealed record of a target (04-crypto.md section 4.4b, `agent_hub.deploy.record`) ---
 
@@ -928,10 +930,37 @@ def _reader_target(place: Place) -> approval.Target:
     )
 
 
+def _agents(account: Account, org: str) -> approval.Agents:
+    """What this reader's own verified logs say of an Ed25519 key that signed in `org` (`approval.Agents`, ADR-5312
+    section 9): the key of an agent counts only for an active agent with full access of its person that no verified
+    log of the user revokes (`require_full_agent`). While a log of the user is missing, no key of an agent counts: a
+    revocation may stand in the log that was not read."""
+    state = account.org_log(org).state
+    logs = account.all_user_logs()
+    others = [] if logs is None else [log.state for log in logs if log.state.org != org]
+
+    def standing(raw: bytes) -> bool | None:
+        key = b64u_encode(raw)
+        owners = [found for found in state.principals.values() if found.parent is not None and found.sig == key]
+        if not owners:
+            return None
+        if logs is None:
+            return False
+        for found in owners:
+            try:
+                require_full_agent(state, org, str(found.parent), found.id, others)
+            except CryptoError:
+                continue
+            return True
+        return False
+
+    return standing
+
+
 def _mailbox(account: Account, place: Place) -> tuple[approval.Mailbox, bool]:
     entries, cut, _received = _entries(account, str(place.target.shown["id"]))
     items = [{"entry": entry, "seq": seq} for seq, entry in entries]
-    return approval.read(items, _reader_target(place)), cut
+    return approval.read(items, _reader_target(place), _agents(account, place.org)), cut
 
 
 def _request_view(place: Place, state: approval.RequestState) -> dict[str, Any]:

@@ -68,6 +68,7 @@ class Release:
         _mailbox, self.target = configure_mailbox(checkpoints)
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
         self.keys: list[Any] = []
+        self.named: Any = None
         self.text = release_text(self.hub.clock())
         self.seq, self.signed = self.target.propose(self.text)
         self.announce([FEATURE])
@@ -138,6 +139,7 @@ class Release:
         if status == 200:
             wanted = None if body["reason"] == "replaced" else text.request_id(self.text)
             assert body.pop("release") == wanted
+            self.named = body.pop("agent")  # the agent whose approval the request stands for, None for the person's
         return status, body
 
     def shown(self) -> Any:

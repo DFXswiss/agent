@@ -166,22 +166,13 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group B: production
 
-The hub's part of B1 to B5 is open since [ADR-5312](5312-the-approval-of-production-is-open-to-the-full-access-agent.md): the person's agent with full access registers its own approval key and a deploy device, stores the signature of its own key and approves a release with a proof of its own key, and its approval counts for the canary.
-B2 and B3 are closed by it.
-What is left of the others is the tool:
+B2 to B5 are open from end to end since [ADR-5312](5312-the-approval-of-production-is-open-to-the-full-access-agent.md): the person's agent with full access registers its own approval key (`release key-register`) and a deploy device (`deploy target-add`), stores the signature of its own key (`deploy sign-own`), approves a release with a proof of its own key (`release approve`) and creates its canary (`release canary`).
+What is left:
 
 - **B1, approving a release.**
-  Place: the tool; the command `deploy sign` sends a release request to the page of the pull request.
-  Blocks: no command gives the approval of `POST /v1/workgroups/{wg}/release-approvals`; an agent sends the signed call itself.
-  Set by: [ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) sections 4 and 5, [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) section 5.
-- **B4, signing a deploy.**
-  Place: the tool; the command `deploy sign` reads the person's word only from a terminal.
-  Blocks: every signature of the command without a terminal; an agent sends the signed call `POST /v1/deploy-targets/{id}/signatures` itself.
-  Set by: ADR-849 sections 1, 3 and 6.
-- **B5, the canary of a release.**
-  Place: the tool has no command for it.
-  Blocks: the hub nothing more; an agent sends the signed call `api POST /v1/tasks` itself.
-  Set by: ADR-1821 section 13.
+  Place: `agent_runner/github/release_review.py`, `approved_by_agent`; the hub's approval and the merge it orders are open.
+  Blocks: the platform's approving review on GitHub for a release an agent approved, while the log of the organization proves no kind of access for that agent; no client writes the kind yet (ADR-5312, "What stays open").
+  Set by: [ADR-4880](4880-a-full-access-agent-proves-an-act-with-its-own-key.md) sections 1 and 7.
 - **B6, starting the reviews of a release.**
   Place: `tasks/service.py`, `_check_review`, repaired at the hub by pull request #4749 itself: only an agent that acts as a session is refused.
   Blocks today: the hub nothing more; the tool has no command of its own yet, only the signed call `api POST /v1/tasks`.
