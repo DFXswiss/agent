@@ -9,7 +9,6 @@ freeze each stop the queued merge before its write."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import timedelta
 from types import SimpleNamespace
@@ -1325,13 +1324,13 @@ def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(c
     assert len(writer.calls) == 2  # each request written once
 
 
-def _failing(code: str) -> Callable[[Pinned], str | None]:
-    """A `merged_at` whose read of GitHub fails with `code`."""
+def _fails(writer: Writer, code: str) -> None:
+    """From now on the read of GitHub whether a request merged fails with `code`."""
 
     def merged_at(request: Pinned) -> str | None:
         raise WriterError(code)
 
-    return merged_at
+    writer.merged_at = merged_at  # type: ignore[method-assign]
 
 
 @pytest.mark.parametrize("reason", sorted(requests.PASSING_ENDS))
@@ -1344,12 +1343,12 @@ def test_a_restart_during_an_outage_keeps_the_reason_a_request_ends_with(checkpo
     ident = queued(checkpoints, 98, engine)
     run(checkpoints, engine, writer)
     if reason == executor.READ_FAILED:
-        writer.merged_at = _failing("http_502")  # type: ignore[method-assign]
+        _fails(writer, "http_502")
     for attempts in range(2, executor.MAX_ATTEMPTS + 1):
         clock.advance(4 * executor.RECHECK_SECONDS + 1)
         run(checkpoints, engine, writer)
         assert state(checkpoints, ident)[:3] == ("queued", reason, attempts)
-    writer.merged_at = _failing(SCOPE_UNKNOWN)  # type: ignore[method-assign]
+    _fails(writer, SCOPE_UNKNOWN)
     for _ in range(2):  # the scope stays unknown for a while: no attempt, the same reason, the longer wait
         clock.advance(4 * executor.RECHECK_SECONDS + 1)
         run(checkpoints, engine, writer)
@@ -1375,7 +1374,7 @@ def test_an_unknown_scope_names_the_writer_where_no_missing_answer_came_before(c
         executor.MAX_ATTEMPTS,
         ident,
     )
-    writer.merged_at = _failing(SCOPE_UNKNOWN)  # type: ignore[method-assign]
+    _fails(writer, SCOPE_UNKNOWN)
     run(checkpoints, engine, writer)
     assert state(checkpoints, ident)[:3] == ("queued", executor.UNWRITTEN, executor.MAX_ATTEMPTS)
     writer.merged_at = lambda request: None  # type: ignore[method-assign]
