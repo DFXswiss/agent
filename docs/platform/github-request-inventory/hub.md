@@ -152,7 +152,7 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
   Before it leaves the run out it asks for the jobs of the run, once per run and attempt while the answer proves them.
   A build that left such a run out asks for the tip once more at its end; H-124 answers that read of the tip where the build makes it already.
   It also asks for the workflow runs (H-24) of a head with a skipped check run where the lifecycle names no workflow, which such a build did not ask before.
-  In such a repository `warm` then also asks for them ahead for the next head built there and its merge commit, whether or not that one has a skipped check run.
+  `warm` asks none of these reads ahead for the next head built there: what is asked only for a skipped check run is not learned (`hubfacts._only_here`), so a head without one asks neither for the workflow runs nor for a tip.
 - Amended on 2027-01-01: #5140 lets the pass of `pulls.read` read the merge base of each head whose light checks the hub runs (H-129, `pulls.mergebase.read_due`, the reader client).
   `cicontrol.links` takes it from the database and asks for the download link of that commit as well (H-114); no new exit.
   While GitHub names no merge base, the head is asked again after `RETRY_SECONDS` (30 s), as long as a check of it waits.

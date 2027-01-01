@@ -32,8 +32,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
    device's silence (ADR-4759). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
    of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
-   that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a);
-   it is never served, and its start counts as an occasion (`seq` +1, `since` stays);
+   that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a),
+   which is never served, or of a failed task that the hub's wakes for its pull request are used up (rule 2), which the
+   row serves as `pulls_unfinished`; its start counts as an occasion (`seq` +1, `since` stays);
 4. records, for a change, the stream frame `attention` (the `attention_row`, for the readers of the task's workgroup)
    and, when an occasion of `needs_decision` / `blocked` starts, the signal `task.attention` (`task_id`, `org_id`,
    `wg_id`, `owner_id`, `category`, `reason`, `seq`, `task_state`; sent after the commit, the notifications area
@@ -75,6 +76,7 @@ from agent_hub.attention.derive import (
     NO_AGENT_STEP,
     OCCASIONS,
     PENDING,
+    PULLS_UNFINISHED,
     PULLS_UNHEARD,
     QUESTION_TYPES,
     QUIET_WAITS,
@@ -133,9 +135,10 @@ ROW_FIELDS = (
 QUOTA_REASONS = frozenset({QUOTA_CHOICE[1], QUOTA_WAIT[1], GITHUB_WAIT, MODEL_RETRY, CONFIRMATION})
 """The reasons whose rows carry `wait_until` (ADR-081 section 5; `github_wait`, HOT-52; `model_retry`, FIX-02
 amendment 2026-12-11; `confirmation`, the end of the hold, ADR-4759); every other row leaves the field out."""
-ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id"
-"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner."""
-ROW_WIDTH = len(ROW_FIELDS) + 1
+ROW_COLUMNS = ", ".join(f"a.{name}" for name in ROW_FIELDS) + ", a.owner_id, a.need"
+"""The stored fields of the row (`ROW_FIELDS`), then what `attention_json` derives the rest from: the task's owner and
+what the record says beside its reason."""
+ROW_WIDTH = len(ROW_FIELDS) + 2
 """The number of `ROW_COLUMNS`."""
 _STORED = (
     "org_id, wg_id, owner_id, category, reason, ref_kind, ref_id, since, seq, subagents_total, subagents_active,"
@@ -367,6 +370,12 @@ def _credit_counts(row: tuple[Any, ...], *, held: bool) -> bool:
     return held or waits(main_state, main_reason, wait_until) or quota_paused(main_state, main_reason)
 
 
+def _asks_pulls(row: tuple[Any, ...]) -> bool:
+    """Whether the record of an `_INPUTS` row asks what the task's open pull requests lack: of an idle task (rule 6),
+    and of a failed one whose wakes are used up, which says so only while an agent has the next step (`_read`)."""
+    return bool(row[19]) and (row[0] == "idle" or (row[0] == "failed" and row[25] is not None))
+
+
 def _held(connection: Connection, main_ids: Sequence[UUID | None]) -> Callable[[], set[UUID]]:
     """The main sessions of `main_ids` with an open hold of the urgency rule (rule 2a a, which counts it only for a live
     main session; ADR-1148 section 7), one statement for all of them on the partial index of the open hold - read only
@@ -492,10 +501,7 @@ def read_inputs_all(
         connection, [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle"], now
     )
     pulls_sent = pulls.lacks_sent(
-        connection,
-        [task_id for task_id in ordered if rows_by_task[task_id][0] == "idle" and rows_by_task[task_id][19]],
-        now,
-        known=pull_known,
+        connection, [task_id for task_id in ordered if _asks_pulls(rows_by_task[task_id])], now, known=pull_known
     )
     # every statement is sent: their answers are read in the order they went out
     for row in [] if turns_sent is None else turns_sent.fetchall():
@@ -794,11 +800,14 @@ def attention_json(row: tuple[Any, ...]) -> dict[str, Any]:
     """A raw row in the order of `ROW_COLUMNS` as the `attention_row` (`wait_until` only for a quota reason) with what
     the clients show of it, derived on every read (`agent_hub.attention.derive`): the state word and its "since" kind,
     the overview and the situation of an open task, the next step and the person the record waits for. Nothing of it
-    is stored, so a record written by an older release reads with the same values."""
-    (owner,) = row[len(ROW_FIELDS) :]
+    is stored, so a record written by an older release reads with the same values. `pulls_unfinished` is there, and
+    true, only for a failed task whose wakes are used up as well (ADR-1517 section 10)."""
+    owner, need = row[len(ROW_FIELDS) :]
     found = {name: as_json(value) for name, value in zip(ROW_FIELDS, row[: len(ROW_FIELDS)], strict=True)}
     if found["reason"] not in QUOTA_REASONS:
         del found["wait_until"]
+    if need == PULLS_UNFINISHED[1]:
+        found["pulls_unfinished"] = True
     return {
         **found,
         **served(found["category"], found["reason"], owner=owner, ref_id=found["ref_id"]),

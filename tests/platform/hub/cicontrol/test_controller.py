@@ -10,7 +10,7 @@ import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import replace
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import psycopg
@@ -28,13 +28,14 @@ from agent_hub.features import CI_CHECK_ANYWHERE
 from agent_hub.jobs import runner
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
-from agent_hub.prflow import checkrun
+from agent_hub.prflow import checkrun, unled
 from agent_hub.pulls import mergebase
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.scheduler import diskroom, occupancy
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import (
     BACKEND,
+    BASE,
     BASE_LINK,
     LINK,
     MERGE_BASE,
@@ -960,6 +961,122 @@ def test_a_hub_that_takes_over_a_release_runs_and_awaits_no_heavy_check(scene: S
 def test_a_pull_request_of_nobody_gets_no_check(scene: Scene) -> None:
     scene.review()
     scene.set(responsible_task=None)
+    scene.turn()
+    assert scene.checks() == {}
+
+
+def nobody_leads(scene: Scene, *, facts: str | None = '{"fork": false}', setting: bool = True) -> str:
+    """The pull request was opened ten minutes ago and its one task is closed; the fixed task of the organization,
+    which only a `setting` names."""
+    scene.set(created_at=datetime.now(UTC) - timedelta(minutes=10), responsible_task=None)
+    scene.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", scene.task)
+    if facts is not None:
+        scene.desk.execute(
+            "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
+            " built_at, source_read_at) SELECT repo_id, number, org_id, head_sha, base, %s::jsonb, true, now(), now()"
+            " FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+            facts,
+            scene.repo,
+            NUMBER,
+        )
+    fixed, _session = scene.checkpoints.outbox.session()
+    if setting:
+        scene.desk.execute(
+            "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at) VALUES (%s, %s, 30, %s,"
+            " now())",
+            str(scene.desk.org),
+            fixed,
+            uuid7(),
+        )
+    return str(fixed)
+
+
+def mirrored(scene: Scene, home: int | None) -> None:
+    """The mirror holds the pull request with its head in the repository `home`; 7 is the repository itself."""
+    owner = scene.kept()
+    scene.desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
+        " head_repository_id, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_digest, fact_digest, seq, as_of, written_at, source) VALUES (1, %s, 7, %s, 'open', false, false,"
+        " 'feature', %s, %s, 'develop', %s, '{}', '{}', now(), false, '{}', sha256('t'), sha256('f'), 1, now(), now(),"
+        " 'delivery')",
+        owner,
+        NUMBER,
+        HEAD,
+        home,
+        BASE,
+    )
+
+
+@pytest.mark.parametrize("draft", [False, True])
+def test_a_pull_request_no_task_leads_runs_its_light_checks_without_a_review(scene: Scene, *, draft: bool) -> None:
+    """ADR-1921, amendment of 2027-01-01: the fixed task of the organization bears them."""
+    fixed = nobody_leads(scene)
+    scene.set(draft=draft)
+    scene.turn()
+    found = scene.orders()
+    assert [order["check"]["name"] for order in found] == ["checks", "format"]
+    assert {order["owner"]["task_id"] for order in found} == {fixed}
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    assert scene.github.last() == ("success", "2 of 2 passed")
+    assert {(row[3]["basis"], row[3]["event"]) for row in audit_rows(scene.desk, "ci.job")} == {
+        ("repository_task", "pull_request")
+    }
+    assert scene.desk.rows("SELECT DISTINCT priority FROM hub.ci_placement") == [(store.OTHER,)]
+
+
+def test_a_closed_task_bears_the_checks_of_the_pull_request_it_left(scene: Scene) -> None:
+    nobody_leads(scene)
+    scene.set(responsible_task=scene.task)
+    scene.turn()
+    assert {order["owner"]["task_id"] for order in scene.orders()} == {scene.task}
+    assert {row[3]["basis"] for row in audit_rows(scene.desk, "ci.job")} == {"pull_request"}
+
+
+@pytest.mark.parametrize(
+    ("facts", "home", "runs"),
+    [
+        (None, 7, True),
+        ("{}", 7, True),
+        (None, None, False),
+        (None, 8, False),
+        ("{}", 8, False),
+        ('{"fork": true}', 8, False),
+    ],
+)
+def test_the_checks_run_only_for_a_head_proven_to_lie_in_the_repository_itself(
+    scene: Scene, facts: str | None, home: int | None, *, runs: bool
+) -> None:
+    nobody_leads(scene, facts=facts)
+    scene.turn()
+    assert scene.checks() == {}  # no proof yet
+    mirrored(scene, home)
+    scene.turn()
+    assert bool(scene.checks()) is runs
+
+
+def test_a_pull_request_just_opened_waits_for_the_link_of_its_task(scene: Scene) -> None:
+    nobody_leads(scene)
+    scene.set(created_at=datetime.now(UTC))
+    scene.turn()
+    assert scene.checks() == {}
+    scene.set(created_at=datetime.now(UTC) - unled.SETTLE - timedelta(seconds=1))
+    scene.turn()
+    assert set(scene.checks()) == {"checks", "format"}
+
+
+def test_an_open_task_keeps_the_review_before_the_checks(scene: Scene) -> None:
+    nobody_leads(scene)
+    scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task)
+    scene.turn()
+    assert scene.orders() == []
+    assert scene.github.last() == ("pending", "waiting for a clean Review 1 record of this head")
+
+
+def test_a_pull_request_no_task_leads_gets_no_check_without_a_fixed_task(scene: Scene) -> None:
+    nobody_leads(scene, setting=False)
     scene.turn()
     assert scene.checks() == {}
 

@@ -3,7 +3,17 @@ network of the probe of the operations sources, in which no test reaches a real 
 
 from __future__ import annotations
 
+import pytest
+
+from agent_hub.ops import jobs
 from tests.platform.hub.monitoring.conftest import desk, fleet, fresh_state, published, watch, world
 from tests.platform.hub.opssources.conftest import network
 
 __all__ = ["desk", "fleet", "fresh_state", "network", "published", "watch", "world"]
+
+
+@pytest.fixture(autouse=True)
+def first_passes() -> None:
+    """What a process knows of its passes (`agent_hub.ops.watch`) begins anew with every test."""
+    for found in jobs.WATCHES.values():
+        found.reset()
