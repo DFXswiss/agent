@@ -1,0 +1,6 @@
+{
+  "mode": "coordinator",
+  "step": "observe",
+  "reason": "many_rounds",
+  "count": 10
+}

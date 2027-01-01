@@ -280,10 +280,11 @@ describe('the records of the head', () => {
     async function opened() {
       const t = await taskWorld();
       let hold: unknown = null;
+      let slow: Promise<unknown> | null = null;
       t.client.on(PULL_ROUTE(t), () => {
         throw new HubError('not_found', 404);
       });
-      t.client.on(`${PULL_ROUTE(t)}/records`, () => ({
+      const answer = () => ({
         records: [],
         next: null,
         pull: {
@@ -297,7 +298,8 @@ describe('the records of the head', () => {
           hold,
         },
         head_records: [reviewRecord(R1, 1, {})],
-      }));
+      });
+      t.client.on(`${PULL_ROUTE(t)}/records`, () => (slow === null ? answer() : slow.then(answer)));
       features(t, { pull_records: true, pull_records_all_repositories: true });
       show(t);
       await screen.findByTestId('records.reviews');
@@ -305,7 +307,11 @@ describe('the records of the head', () => {
       const becomes = (reason: string | null) => {
         hold = reason === null ? null : { reason, merged_by: 'hub', at: AT };
       };
-      return { t, becomes, reads: () => t.client.of(`${PULL_ROUTE(t)}/records`).length };
+      /** The next answers wait for `promise`; null: they come at once. */
+      const waits = (promise: Promise<unknown> | null) => {
+        slow = promise;
+      };
+      return { t, becomes, waits, reads: () => t.client.of(`${PULL_ROUTE(t)}/records`).length };
     }
 
     it('shows a new and an ended hold with the live frame', async () => {
@@ -335,6 +341,36 @@ describe('the records of the head', () => {
         'light_refused',
       );
       expect(reads()).toBe(2);
+    });
+
+    it('reads a change again once it is shown, when the page was hidden before its answer came', async () => {
+      // the document's own value, shadowed for this test and given back by removing the shadow
+      let visibility: DocumentVisibilityState = 'visible';
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+      const turns = (value: DocumentVisibilityState) => {
+        visibility = value;
+        act(() => {
+          document.dispatchEvent(new Event('visibilitychange'));
+        });
+      };
+      try {
+        const { t, becomes, waits, reads } = await opened();
+        const slow = held<unknown>();
+        waits(slow.promise);
+        becomes('ready_refused');
+        act(() => frames.pulls(t.store, { org_id: t.org }));
+        await waitFor(() => expect(reads()).toBe(2));
+        turns('hidden');
+        await act(async () => slow.resolve(null));
+        expect(screen.queryByTestId('records.hold')).toBeNull();
+        waits(null);
+        turns('visible');
+        // long before the page would ask by itself
+        expect(await screen.findByTestId('records.hold', {}, { timeout: 900 })).toBeVisible();
+        expect(reads()).toBe(3);
+      } finally {
+        delete (document as { visibilityState?: DocumentVisibilityState }).visibilityState;
+      }
     });
   });
 

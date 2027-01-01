@@ -272,7 +272,7 @@ def _left(
     """`left` inside its savepoint."""
     key = (req.session_id, req.ticket, device, req.kind)
     state = db.execute(SESSION_SQL, (f"{occupancy.TRY_WAIT_MS}ms", req.session_id)).fetchone()
-    if state is None or starts.over(db, device, req, task_id=task_id, state=state[0], task_state=state[1]):
+    if state is None or starts.over(req.kind, state=state[0], task_state=state[1]):
         return starts.close_or_leave(db, req, key, now)
     if req.kind == "run":
         assert req.operation_id is not None

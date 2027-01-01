@@ -21,6 +21,14 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   below the runner's minimum while the current golden reaches it, `vm.guest_stand`).
 - `golden_disk` (HOT-38): ok `measured` (value: MiB of all golden instances); warn `unused` (value: the goldens the
   clean-up removes: not current, no VM, not being built).
+- `stopped_vms` (`doctor.storage`): the stopped VMs a cause keeps from the switch to the newest golden (ADR-093 section
+  1), with their bytes, the causes with the oldest `since` of each, and the goldens only they keep. Ok `none` / `held`;
+  warn `held_too_long` when a cause is older than the hub's `decisions.vm_held_warn_s`, `after_unknown` while the hub
+  sent no such figure, `unknown` when the store cannot be read. It never deletes anything.
+- `disk_room` (`doctor.storage`): ok `room` while the free disk takes beside its reserve the larger of one more VM start
+  (`vm.diskfit`, the rule of the device's last check and of the hub; the switch to a new golden needs it as well) and
+  the build of a golden (`vm.golden.BUILD_DISK_GIB`); warn `low` when it does not, or `unreadable`. Value
+  `free_mib=<n>,room_mib=<n>,needed_mib=<n>,build_mib=<n>`.
 - `landlock`: ok for Landlock ABI >= 4 in the golden's build record; warn `record_missing`; fail for ABI < 4.
 - `login_cli`: the host program of the subscription login (`LOGIN_ARGV`, default `claude setup-token`, 05 section
   11.2), looked up with the login's own `relay.resolve` in the daemon's `PATH` (the `PATH` of the installed
@@ -157,6 +165,7 @@ from agent_runner.config import (
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.platform import verify_platform_log
+from agent_runner.doctor import storage
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
@@ -170,8 +179,8 @@ from agent_runner.store import pool as store_pool
 from agent_runner.store.cluster import AUTH_METHOD
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.sync.outbox import LOCK_ID as OUTBOX_LOCK_ID
+from agent_runner.vm import diskfit, guest_stand
 from agent_runner.vm import golden as golden_module
-from agent_runner.vm import guest_stand
 from agent_runner.vm import lima as lima_module
 from agent_runner.workvm import firewall, volume
 from agent_runner.workvm import image as workvm_image
@@ -291,6 +300,8 @@ class DoctorOptions:
     """The boundary check of the installed slots (None: `doctor.cli.read_boundary`)."""
     container: Callable[[str], str | None] | None = None
     """The readiness of the login container's image (None: `doctor.cli.container_ready`)."""
+    disk: Callable[[Path], diskfit.Figures | None] = storage.measure
+    """The free space of the device's volumes, by the Lima home of its VMs."""
 
 
 def find_volume() -> volume.Volume | None:
@@ -320,6 +331,8 @@ class StoreFacts:
     """`application_name` -> (connections not idle, connections waiting for the outbox lock) of the running daemon."""
     goldens: list[guest_stand.GoldenUse] = field(default_factory=list)
     """Every golden version with its VMs and disk space (`vm.guest_stand.golden_uses`, HOT-38)."""
+    held_vms: list[storage.HeldVm] = field(default_factory=list)
+    """The stopped VMs a cause keeps from the golden switch (`doctor.storage.read_held`)."""
     work_image: str | None = None
     """The newest `ready` work image (`runner.workvm_image`, HOT-60)."""
     workvm_waiting: tuple[int, int] = (0, 0)
@@ -430,6 +443,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 )
             }
             goldens = [] if lima_home is None else guest_stand.golden_uses(conn, lima_home)
+            held_vms = [] if lima_home is None else storage.read_held(conn, lima_home)
             table = conn.execute("SELECT to_regclass('runner.workvm_image')").fetchone()
             work = (
                 conn.execute(
@@ -462,6 +476,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         state=state,
         connections=connections,
         goldens=goldens,
+        held_vms=held_vms,
         work_image=None if work is None else str(work[0]),
         workvm_waiting=(int(waiting[0]), int(waiting[1])),
         workvm_granted_s=None if started[0] is None else max(int(started[0]), 0),
@@ -541,6 +556,22 @@ def check_golden_disk(facts: StoreFacts) -> Check:
     if unused:
         return Check("golden_disk", WARN, "unused", unused)
     return Check("golden_disk", OK, "measured", sum(use.bytes or 0 for use in facts.goldens) // MIB)
+
+
+def check_stopped_vms(facts: StoreFacts, after_s: int | None, wall: float) -> Check:
+    """`stopped_vms` (`doctor.storage`); `after_s` is the hub's `decisions.vm_held_warn_s`, None without one."""
+    if not facts.reachable:
+        return Check(storage.STOPPED_VMS, WARN, "unknown")
+    good, detail, value = storage.stopped_vms(
+        facts.held_vms, facts.goldens, after_s, datetime.fromtimestamp(wall, tz=UTC)
+    )
+    return Check(storage.STOPPED_VMS, OK if good else WARN, detail, value)
+
+
+def check_disk_room(figures: diskfit.Figures | None) -> Check:
+    """`disk_room` (`doctor.storage`)."""
+    good, detail, value = storage.disk_room(figures)
+    return Check(storage.DISK_ROOM, OK if good else WARN, detail, value)
 
 
 def check_landlock(facts: StoreFacts, records: Path) -> Check:

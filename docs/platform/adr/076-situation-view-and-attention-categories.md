@@ -126,6 +126,7 @@ A turn the platform starts itself (`platform_prompt`) is no input of a person.
       For each the first of these holds, and with several the record names the one furthest from its merge:
       - `done/pull_unread`: the hub keeps no row of it (the link is not named yet, or its repository is not listed and no review of it is recorded), or it does not know GitHub's state of it;
       - `done/pull_late_<cause>`: the hub did not start the review of its head, or its light checks after a clean Review 1, within 15 minutes, one reason per cause (ADR-1417, addendum "A review needs no fresh read");
+      - `done/pull_many_rounds`, `done/pull_job_again`: it had ten or more rounds of defects and repairs, or the same job came again three times or more without a result ([ADR-4718](4718-every-round-of-a-pull-request-counts.md));
       - `done/pull_draft`: it is a draft;
       - `done/pull_conflict`: it has a conflict with its base;
       - `done/pull_checks_red`: a check of its head or of GitHub's merge commit failed, also the judgement of its migrations; migrations the hub could not read are no failed ones;
