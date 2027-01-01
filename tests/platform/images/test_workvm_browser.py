@@ -545,7 +545,7 @@ def test_a_vault_secret_is_typed_twice_and_never_answered(helper: Helper, site: 
     assert (sent["ok"], sent["title"]) == (True, "Welcome")
     assert "pw=\u2022\u2022\u2022\u2022" in sent["url"]
     assert unseen(sent)
-    read = helper.call("browser_evaluate", expression="[location.href, decodeURIComponent(location.search)]")
+    read = helper.call("browser_evaluate", expression="[location.href, unescape(location.search)]")
     assert read["ok"] is True
     assert unseen(read)
 

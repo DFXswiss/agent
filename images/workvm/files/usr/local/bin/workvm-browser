@@ -375,20 +375,19 @@ function legacyForm(value) {
 // also its parts between them, since a page may write those characters in any character set
 function secretForms(value) {
   const parts = value.split(/[^\x00-\x7f]+/).filter((part) => part !== value && part.length >= 4);
-  const json = JSON.stringify(value).slice(1, -1);
+  const quoted = (text) => JSON.stringify(text).slice(1, -1);
+  const html = (text) =>
+    text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  // as it is, with the spaces a page folds and with the `+` a form writes for them; each also inside JSON and HTML
+  const plain = [value, value.replace(/\s+/g, ' ').trim(), value.replace(/ /g, '+')];
   const url = encodeURIComponent(value);
   const base64 = Buffer.from(value, 'utf8').toString('base64');
-  const html = value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const forms = [
-    value,
-    value.replace(/\s+/g, ' ').trim(),
-    json,
-    JSON.stringify(json).slice(1, -1),
+    ...plain.flatMap((text) => [text, quoted(text), quoted(quoted(text)), html(text), quoted(html(text))]),
     url,
     url.replace(/%20/g, '+'),
     new URLSearchParams({ v: value }).toString().slice(2),
     encodeURI(value),
-    html,
     base64,
     base64.replace(/=+$/, ''),
     Buffer.from(value, 'utf8').toString('base64url'),

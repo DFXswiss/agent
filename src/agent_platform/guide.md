@@ -1108,7 +1108,7 @@ agent-platform browser list --session <session_id>            # its browser sess
 agent-platform browser show --session <session_id> [--browser <browser_id>] [--limit 20]   # the action record
 agent-platform browser frames --session <session_id> --output live [--kbps 1000] [--seconds 60]   # watch live
 agent-platform browser open --url https://example.com         # a sandbox browser you operate yourself: no prompt, no model
-agent-platform browser click --session <session_id> --target e12   # likewise navigate, snapshot, type, press, select, scroll, wait, ...
+agent-platform browser click --session <session_id> --target e12   # every other step: below, "A browser you operate yourself"
 agent-platform browser run --session <session_id> < steps.json     # several steps in one call
 agent-platform browser handover --session <session_id>        # a check for humans: your user does it, then you go on
 agent-platform browser close --session <session_id>           # at the end
@@ -1910,6 +1910,26 @@ watch.
 Every command names that session, and answers the page after it: `page_url`, `title`, `snapshot` with a ref per element, and `closes_at`.
 Each step starts the idle time again (600 s, or `--idle` 60 to 3600), so the browser stays open while you work.
 `browser open --session <session_id>` opens the browser of a session that exists.
+
+One command per step:
+
+```sh
+agent-platform browser navigate --session <session_id> --url https://example.com   # or --history back|forward|reload
+agent-platform browser snapshot --session <session_id>                         # the page as it is now
+agent-platform browser click --session <session_id> --at 640 400               # a point, when no element fits
+agent-platform browser hover --session <session_id> --target e12
+agent-platform browser type --session <session_id> --target "#user" --text ada [--submit]
+agent-platform browser select --session <session_id> --target e12 --value CH
+agent-platform browser press --session <session_id> --key Enter
+agent-platform browser scroll --session <session_id> --dy 600                  # or --target: into view
+agent-platform browser wait --session <session_id> --text Welcome              # or --gone, --url, --ms
+agent-platform browser screenshot --session <session_id> --output page.png [--full-page]
+agent-platform browser tabs --session <session_id> --action list               # new, select or close with --index, --url
+agent-platform browser upload --session <session_id> --target e12 --file report.pdf
+agent-platform browser download --session <session_id> --target e12 --output report.pdf
+agent-platform browser evaluate --session <session_id> --expression document.title
+agent-platform browser dialog --session <session_id> --action accept           # how the next dialogs are answered
+```
 
 Give the steps of a form in one call:
 

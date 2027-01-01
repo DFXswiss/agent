@@ -2801,3 +2801,27 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
 - Step: next:org_admin
   - Way without a person: `workflow-run rerun --repo --run --org` (the agent of an account that is an admin of the organization, person or agent; ADR-3800)
   - Kind: built
+- Step: next:browser_failed
+  - Way without a person: `browser snapshot --session`, then the command again (the browser is the sandbox's, which the agent operates itself; ADR-5285)
+  - Kind: built
+- Step: next:action_failed
+  - Way without a person: `browser snapshot --session`, then the corrected step, or `browser run --session` with the steps that are left
+  - Kind: built
+- Step: next:no_browser
+  - Way without a person: `browser open`, or `browser open --session` in the same session
+  - Kind: built
+- Step: next:step_invalid
+  - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
+  - Kind: built
+- Step: next:not_offered
+  - Way without a person: `session show --session`, then the command again
+  - Kind: built
+- Step: next:conversation_ended
+  - Way without a person: `browser snapshot --session`, then the step again when it did not run
+  - Kind: built
+- Step: next:session_not_started
+  - Way without a person: `quotas` (which models the account reaches), then `browser open` again
+  - Kind: built
+- Step: next:steps
+  - Way without a person: `browser run --session` with a JSON list on stdin
+  - Kind: built
