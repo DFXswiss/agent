@@ -12,7 +12,8 @@ runs behind the lock at a time, and the turns keep the next ones ready.
 
 The two kinds have turns of their own, so a registration, whose session waits for the answer, never waits behind the
 pushes of all devices: `PUSHES` for the outbox pushes that carry reports (`agent_hub.outbox.process.REPORTS`),
-`REGISTRATIONS` for `POST /v1/device/operations`. Together they hold at most half of the device pool.
+`REGISTRATIONS` for `POST /v1/device/operations` and for the steps of a start that come ahead of the outbox, whose
+session waits as well (`agent_hub.outbox.ahead`). Together they hold at most half of the device pool.
 """
 
 from __future__ import annotations

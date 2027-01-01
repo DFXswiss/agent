@@ -117,6 +117,8 @@ class PushContext:
     clock: Clock | None = None
     """The hub's clock, for a session transition that judges which devices are online under its locks
     (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
+    ahead: bool = False
+    """The push brings the steps of a start before older items of its device (`agent_hub.outbox.ahead`)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 
@@ -193,6 +195,14 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
+    taken: bool = False
+    """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
+    (`agent_hub.outbox.ahead`). It changed nothing now."""
+
+    @property
+    def status(self) -> str:
+        """The answer of an item that was not refused: `replayed` for one the hub took before (`taken`)."""
+        return "replayed" if self.taken else "ok"
 
     def together(self, write: Write, rows: list[Any]) -> None:
         """Leave `rows` to be written by `write` with those of the push's other items, once, as the last writes of the

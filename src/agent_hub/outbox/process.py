@@ -62,7 +62,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    that the audit chain refuses or a model refusal of one of its values - `DATA_REFUSALS`) rolls the savepoint back and
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
-   with both states, HOT-44); the sequence continues. A single item's content never fails the whole push; a failure
+   with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
+   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's content never fails the whole push; a failure
    of the hub's own state (any other exception, also a plain `ValueError`) always does.
 3a. **Kinds that are no longer kept.** A new `event` item of a kind of `UNLOGGED_KINDS` (work VMs are not logged,
    ADR-3022) is acknowledged `ok` with its receipt and leaves nothing else: it is neither checked nor stored, no
@@ -216,7 +217,8 @@ class Outcome:
     @property
     def stores(self) -> bool:
         """An item was stored, with its receipt (rule 4). A part may commit without one: another push holds the work VM
-        of its first new item, its first event asks for a reseal, or it holds nothing but resends."""
+        of its first new item, its first event asks for a reseal, or it holds nothing but resends (the step of a start
+        the hub took ahead of the queue counts as one, `agent_hub.outbox.ahead`)."""
         return any(result.status in ("ok", "rejected") for result in self.results)
 
     def join(self, part: Outcome) -> None:
@@ -738,7 +740,7 @@ def _audit_rejected(push: PushContext, rejected: Sequence[tuple[Planned, str]]) 
     )
 
 
-def _keep(outcome: Outcome, item: ItemContext) -> None:
+def keep(outcome: Outcome, item: ItemContext) -> None:
     """What an applied item leaves for after the commit; a refused item's is dropped with its context."""
     outcome.effects.extend(item.effects)
     outcome.after.extend(item.after)
@@ -923,6 +925,7 @@ def _run_items(
             break
         code = phase.rejected.get(seq)
         refusal = None if code is None else Refusal(code)
+        answer = "ok"
         if refusal is None and seq not in unlogged:
             stored = phase.stored.get(seq)
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
@@ -931,9 +934,10 @@ def _run_items(
             if refusal is None:
                 _leave_rows(item)
                 handled.kept.append((entry, item))
+                answer = item.status
         code = None if refusal is None else refusal.code
         if refusal is None:
-            outcome.results.append(Result(seq, "ok"))
+            outcome.results.append(Result(seq, answer))
         else:
             outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
             handled.rejected.append((entry, refusal.code))
@@ -1057,7 +1061,7 @@ def process(
         if checked is not None and entry.item.item_kind == "event":
             item.stored = phase.stored[entry.origin_seq]
             run_item(item, entry.item, parsed[entry.origin_seq])  # runs no statement (`NO_STATEMENTS`)
-        _keep(outcome, item)
+        keep(outcome, item)
     outcome.effects.extend(settled)
     outcome.reads = push.reads
     if phase.reseal is None and len(planned) == size < len(rest):

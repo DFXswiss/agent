@@ -89,6 +89,9 @@ class FakeHub:
     device_state: dict[str, Any] | None = None
     # the most new items one push stores (the hub runs only some parts of a push), None: all of them
     stores: int | None = None
+    # the bodies of the steps that came ahead of the queue (`ahead`); an older hub refuses such a push
+    taken: set[bytes] = field(default_factory=set)
+    knows_ahead: bool = True
     # observation and fault injection
     requests: list[Received] = field(default_factory=list)
     violations: list[str] = field(default_factory=list)
@@ -255,10 +258,35 @@ class FakeHub:
 
     # --- outbox rules (03-api.md section 6.1) ---------------------------------------------------------------------
 
+    def ahead(self, items: list[dict[str, Any]]) -> tuple[int, dict[str, Any]]:
+        """The steps of a start before the older items: known again by their body, the stream untouched."""
+        results: list[dict[str, Any]] = []
+        for item in items:
+            self.check(f"outbox/{item['item_kind']}.json", item["body"])
+            result = {"origin_seq": item["origin_seq"], "status": "ok"}
+            error = self.reject(item)
+            if canonical(item["body"]) in self.taken:
+                result["status"] = "replayed"
+            elif error is not None:
+                result.update(status="rejected", error=error)
+                state = self.hub_state(item)
+                if state is not None:
+                    result["state"] = state
+            else:
+                self.taken.add(canonical(item["body"]))
+            results.append(result)
+        answer = {"acked_through": self.last, "results": results}
+        self.check("api/device-outbox.response.json", answer)
+        return 200, answer
+
     def outbox(self, body: Any) -> tuple[int, dict[str, Any]]:
         self.check("api/device-outbox.request.json", body)
         if len(canonical(body)) > 4 * 1024 * 1024:
             return 413, {"error": "size_exceeded"}
+        if "ahead" in body and not self.knows_ahead:
+            return 400, {"error": "request_invalid"}
+        if body.get("ahead"):
+            return self.ahead(body["items"])
         staged: dict[int, bytes] = {}
         results: list[dict[str, Any]] = []
         last = self.last
@@ -281,7 +309,9 @@ class FakeHub:
                     results.append({"origin_seq": seq, "status": "reseal"})
                     break
             error = self.reject(item)
-            if error is None:
+            if canonical(item["body"]) in self.taken:
+                results.append({"origin_seq": seq, "status": "replayed"})  # it came ahead of the queue
+            elif error is None:
                 results.append({"origin_seq": seq, "status": "ok"})
             else:
                 result = {"origin_seq": seq, "status": "rejected", "error": error}

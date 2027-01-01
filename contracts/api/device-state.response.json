@@ -1924,6 +1924,11 @@
           "const": true,
           "description": "this hub takes null for agent_version and model_id of a session_transition: the session has none any more, while a field left out keeps the reported one; a runner sends null only to a hub that sends this one"
         },
+        "starts_ahead": {
+          "type": "boolean",
+          "const": true,
+          "description": "this hub takes the steps of a session's start (vm_assigning, vm_ready) before the older items of the device's outbox, in a push of their own with ahead (POST /v1/device/outbox, ADR-048); a runner sends such a push only to a hub that sends this one"
+        },
         "agent_profiles": {
           "type": "object",
           "description": "rights profiles (ADR-094 section 3; KOR-51): the effective profile of every session of the device (null = every right) and what every profile name resolves to in each assigned workgroup - to a device that has not announced orchestrator.lookups the built-in orchestrator without its read-only lookups and every profile without the right browser.input also without browser.open (ADR-912 section 4), and only to a device that announced profile.tools what it applies beyond the types (withheld_tools, brief, children_at_hub; rule E-76, ADR-1012 section 2); always sent by a hub of this release, optional in the schema for older hubs",

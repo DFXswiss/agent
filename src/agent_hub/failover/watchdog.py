@@ -313,7 +313,7 @@ def _lag_sql(device: str) -> str:
     return (
         "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
         " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
-        f" ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
+        f" AND NOT r.ahead ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
         " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
     )
 
@@ -321,7 +321,8 @@ def _lag_sql(device: str) -> str:
 LAG_SQL = _lag_sql("%s")
 """How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
 a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
-newest report of each by the primary key of its transitions."""
+newest report of each by the primary key of its transitions. The steps of a start that came ahead of the device's outbox
+(`agent_hub.outbox.ahead`) are on time whatever waits there, so they say nothing of it and are left out."""
 CONNECTED_LAGS_SQL = (
     f"SELECT p.device_id, ({_lag_sql('p.device_id')}) FROM hub.device_presence p"
     " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY p.device_id"

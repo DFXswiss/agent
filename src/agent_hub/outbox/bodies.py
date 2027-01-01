@@ -265,10 +265,12 @@ class RawItem(BaseModel):
 
 
 class OutboxRequest(BaseModel):
-    """Body of `POST /v1/device/outbox`: 1 to 500 items."""
+    """Body of `POST /v1/device/outbox`: 1 to 500 items; with `ahead` the steps of one start before the older items of
+    the device (`agent_hub.outbox.ahead`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
     items: list[RawItem] = Field(min_length=1, max_length=MAX_ITEMS)
+    ahead: bool = False
 
 
 # --- item bodies ------------------------------------------------------------------------------------------------------
