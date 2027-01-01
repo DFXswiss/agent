@@ -60,11 +60,12 @@ class Passes:
         sweep = before is None or now - before >= timedelta(seconds=SWEEP_SECONDS)
         changed: set[UUID] = set()
         found: list[store.Standing] = []
+        own: set[notices.Key] = set()
         if sweep:
             self.swept_at = now
         if sweep or announced:
             asked = None if sweep else sorted(announced)
-            with transaction(context.pool) as connection:
+            with transaction(context.pool) as connection:  # a branch no longer followed writes no notice
                 ended = store.close_unlisted(connection, now, asked)
             changed |= {gone.org_id for gone in ended if gone.red}
             if sweep and before is not None:
@@ -79,8 +80,9 @@ class Passes:
                     told.TOLD.remind(one.repo_id, verdict.until, now)
                 if not store.news(one, verdict):
                     continue
-                with transaction(context.pool) as connection:
+                with notices.collecting() as written, transaction(context.pool) as connection:
                     org = store.step(connection, one.id, context.clock())
+                own |= written
             except Exception:
                 LOG.exception("pulls.red_branches branch=%s not judged", one.id)
                 continue
@@ -93,7 +95,7 @@ class Passes:
         if changed:
             frames.send(sorted(changed, key=str))
         if sweep or changed:
-            notices.deliver(context.pool, context.clock(), since=now)
+            notices.deliver(context.pool, context.clock, own)
         return len(found)
 
     def _report(self, announced: set[UUID], now: datetime) -> None:
