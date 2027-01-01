@@ -399,8 +399,8 @@ def test_a_repository_brought_back_without_a_wake_is_logged_as_a_lost_event(
     scene: Scene, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The same to-do (rule E-105 point 6): the request's wake begins the pass that brings the repository back. A timed
-    pass that does so with no wake since the pass before found what the event path lost, and says so by the
-    repository's ID; a pass a wake announced says nothing."""
+    pass that does so with no wake since the pass before found what the event path lost, and the pass after it says so
+    by the repository's ID when no wake came by then either; a pass a wake announced says nothing."""
     world = scene.world
 
     def lost() -> list[str]:
@@ -412,13 +412,57 @@ def test_a_repository_brought_back_without_a_wake_is_logged_as_a_lost_event(
     closed(scene, 21)
     caplog.clear()
     assert kept_by_a_request(world, 23)
-    [said] = lost()
+    assert lost() == []  # the timed pass brings it back: its wake may be on its way
+    assert world.states()[FREE] == "covered"
+    [said] = lost()  # no wake came: the event path lost it
     assert f"repos={world.repo(FREE).id}:" in said
     assert FREE not in said
     assert lost() == []
     world.writer.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE full_name = %s", (FREE,))
     created.wake()  # as `wake_kept` after the request's commit
-    assert lost() == []
+    assert (lost(), lost()) == ([], [])
+    assert world.states()[FREE] == "covered"
+
+
+def test_a_wake_on_its_way_while_a_timed_pass_brings_the_repository_back_is_no_lost_event(
+    scene: Scene, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 2 of #5013 (to-do 01a2d0af-836a-7d0b-83d3-567503daea0f): the request commits its registration and wakes
+    the job afterwards (`wake_kept`). A timed pass between the two saw the committed row, brought its repository back
+    and logged a lost event at once, although the wake came a moment later. The judgement waits for the next pass, and
+    a wake by then means that nothing was lost. Red before: the line of the timed pass."""
+    world = scene.world
+    closed(scene, 21)
+    caplog.clear()
+    assert kept_by_a_request(world, 23)  # committed; the request's thread has not woken the job yet
+    take(world)  # the timed pass in between
+    assert world.states()[FREE] == "covered"
+    created.wake_kept()  # the request's wake, after the revival
+    take(world)
+    take(world)
+    assert created.LOST_METRIC not in caplog.text
+
+
+def test_a_pull_request_asked_for_lately_brings_nothing_back_until_the_minute_job_covers_its_repository(
+    scene: Scene,
+) -> None:
+    """Review 1 of #5013 (to-do 01a2d01a-4bdd-7f4c-aadc-15855052feca): a row GitHub was asked for within
+    `AGAIN_SECONDS` before the request made it due looks like a read the reader put off itself, so the job
+    `pulls.covered_created` brings its repository back no more (`REVIVED`). The job `pulls.covered_repos` covers it
+    again with its next pass, as every retired repository an installation reaches with an open pull request the
+    platform created (`repos._state`)."""
+    world = scene.world
+    read_before_and_not_the_platforms(scene, 23)
+    world.writer.execute("UPDATE hub.covered_pull SET asked_at = %s WHERE number = 23", (world.clock(),))
+    world.clock.advance(created.AGAIN_SECONDS - 1)  # the request comes within the time of the reader's own next try
+    assert kept_by_a_request(world, 23)
+    assert (world.states()[FREE], world.pull(23, "platform, due_at")) == ("retired", (True, world.clock()))
+    for _pass in range(2):
+        take(world)
+        assert world.states()[FREE] == "retired"
+    world.clock.advance(60)
+    world.reach(NAME, QUIET, FREE)  # the installation's list, asked for after the repository was retired
+    world.pass_()
     assert world.states()[FREE] == "covered"
 
 
@@ -838,7 +882,7 @@ def test_a_timed_pass_logs_what_no_wake_announced(scene: Scene, caplog: pytest.L
     world = scene.world
 
     def lost() -> list[str]:
-        """The pull requests the last pass logged as lost."""
+        """One pass, and the pull requests it logged as lost: those the pass before found without a wake."""
         take(world)
         said = [record.getMessage() for record in caplog.records if created.LOST_METRIC in record.getMessage()]
         caplog.clear()
@@ -853,16 +897,24 @@ def test_a_timed_pass_logs_what_no_wake_announced(scene: Scene, caplog: pytest.L
     created.wake()
     assert lost() == []
     made(world, NONE, 33, "d")
-    [said] = lost()
+    assert lost() == []  # the timed pass takes it in, and its wake may be on its way
+    [said] = lost()  # none came by the next pass
     assert named(33) in said
     outcome(world, "b", "merged")
     created.wake()
     assert lost() == []
     outcome(world, "c", "closed")
+    assert lost() == []
     [said] = lost()
     assert named(32) in said
     assert lost() == []
     assert world.one("SELECT count(*) FROM hub.covered_pull WHERE state = 'open' AND platform") == (1,)
+    # the wake of a registration that follows its commit: the timed pass in between lost nothing
+    made(world, NONE, 34, "e")
+    assert lost() == []
+    created.wake()
+    assert (lost(), lost()) == ([], [])
+    assert world.pull(34, "platform") == (True,)
 
 
 def test_a_wake_while_a_pass_runs_counts_for_it_and_for_the_next(
