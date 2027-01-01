@@ -29,8 +29,9 @@ from tests.platform.hub.device.varied_state import Varied
 from tests.platform.hub.orgs.support import World
 
 Connection = psycopg.Connection[Any]
-MOST_WAITS = 1
-"""The most waits for the database a request of a device with work may take (`driver_waits.counted`)."""
+MOST_WAITS = 30
+"""The most waits for the database a request of a device with work may take (`driver_waits.counted`), with room for
+results that arrive in pieces: 22 to 25 were measured, 83 on develop d25a3a67."""
 
 
 @pytest.fixture
