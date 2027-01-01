@@ -25,7 +25,7 @@ from agent_hub.stream import presence, publish
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
 from tests.platform.hub.monitoring.test_stream import MEMORY
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import Actor
 
 ROUTE = "/v1/platform/alerts"
 USED = "agent_hub_data_volume_used_ratio"
@@ -398,9 +398,10 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     assert (found.set_aside, found.memory) == ({}, {})
 
 
-def test_a_label_that_is_no_device_of_the_hub_has_no_name(watch: Watch, tmp_path: Path) -> None:
+@pytest.mark.parametrize("gone", ["01930014-0000-7000-8000-00000000dead", "no-device", ""])
+def test_a_label_that_is_no_device_of_the_hub_has_no_name(watch: Watch, tmp_path: Path, gone: str) -> None:
+    """Neither an unknown device nor a value that is no UUID keeps the list from its reader."""
     reader = admin(watch)
-    gone = new_id()
     figures(
         watch,
         "# TYPE agent_hub_device_start_failures gauge",
