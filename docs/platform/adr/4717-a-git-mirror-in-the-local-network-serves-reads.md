@@ -57,7 +57,8 @@ The service has its own verifier and imports nothing of the hub; one test holds 
 - Covered are the coordinated repositories the hub knows, their aliases, and the setting `AGENT_HUB_GIT_MIRROR_REPOS`.
 - The ticket needs no database statement and no request of its own.
   The hub signs it after the commit of the registration, so no lock and no connection waits for it, and a repeated registration gets a fresh one.
-  One signature takes 0.014 ms in the median ([Measured cost](#measured-cost)).
+  One signature takes 0.014 ms in the median, 0.018 ms at the 99th percentile and 1.743 ms at most over 5,000 (test VM with 2 cores, 2026-12-31).
+  The run under [Measured cost](#measured-cost) confirmed the median.
 
 `limits.git_mirror` of the device state is true for a platform device while a mirror is configured.
 A runner names a repository only then, so nothing is named in plaintext where nothing follows from it.
