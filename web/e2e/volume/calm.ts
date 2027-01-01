@@ -65,11 +65,11 @@ export const CALM: Readonly<
  *  the page its decision names. A decision as text holds at both sizes; one that accepts a single size names it
  *  (`{ reason, only: 'desktop' }`), and C2 still holds at the other. */
 export type C2Acceptance = string | { readonly reason: string; readonly only: CalmSize };
-/** The overview of the pull requests: 1 157 px on the desktop and 2 047 px on the phone, and with the card of the four
- *  reasons of an unknown state up to 1 430 and 2 332 px, so the phone keeps C2 (measured on 2026-12-30). */
+/** The overview of the pull requests, with the bars per person and the course over time below them: 1 742 px on the
+ *  desktop and 2 526 px on the phone, so the phone keeps C2 (measured on 2027-01-01). */
 const PULLS_OVERVIEW: C2Acceptance = {
   reason:
-    'ADR-1516 section 15: the overview holds the chart, the figures of the repositories and those of the linked ones, up to 1 430 px on the desktop',
+    'ADR-1516 sections 15 to 17: the overview holds the bars, the course over time, the figures of the repositories and those of the linked ones, 1 742 px on the desktop',
   only: 'desktop',
 };
 export const C2_ACCEPTED: Readonly<Record<string, C2Acceptance>> = {

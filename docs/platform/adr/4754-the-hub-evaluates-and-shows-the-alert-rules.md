@@ -20,7 +20,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
 1. **The hub evaluates and shows; it sends nothing.**
    The delivery stays with Grafana, so the recipients stay as they are and `deploy/monitoring/` does not change.
 2. **The catalogue is code, and a test holds it to the files.**
-   `agent_hub.alerts.rules.RULES` names all 68 rules with severity, threshold and `for`.
+   `agent_hub.alerts.rules.RULES` names all 69 rules with severity, threshold and `for`.
    (One fewer than without [ADR-4525](4525-every-endpoint-has-its-own-maximum-response-time.md), which removed the rule of the open calls; the two rules of the requests and statements compare each duration with the maximum the hub writes beside it.)
    A test compares it with the two files, and another runs every case of the operator's rule tests for the evaluated rules through the hub's evaluation.
 3. **The hub's rules read the text the hub already measures.**

@@ -22,6 +22,7 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.errors import HubError
 from agent_hub.events import notify, store
 from agent_hub.http import timing
 from agent_hub.models import limits
@@ -375,6 +376,53 @@ def test_a_refused_event_waits_for_the_row_of_the_organization_without_the_audit
     push.join(30)
     assert free == (True,), "the push holds the audit lock while it waits for the organization's row"
     assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+
+
+def test_a_push_without_a_turn_that_gave_the_audit_lock_back_with_a_savepoint_never_waits_for_it(
+    outbox: Outbox, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The events are refused behind the lock the push took for the audit row of a refused one, and the end of the
+    savepoint gives the lock back. Another writer takes it before they are stored again: the push goes on in its
+    turn (rule 2d), it does not wait as if it had the lock."""
+    session = outbox.session()[1]
+    refused = outbox.output(1, session)
+    refused["body"]["more"] = 1  # no body of its kind: refused before the events are checked together
+    items = [refused, outbox.output(2, session)]
+    turns: list[bool] = []
+    held_at: list[bool] = []
+    original, stored, alone = vars(routes)["process"], store._store, store.check_alone
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        turns.append(kwargs["turn"])
+        return original(*args, **kwargs)
+
+    def once(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        held_at.append(connection.execute(AUDIT_HELD, (AUDIT_LOCK,)).fetchone()[0])
+        if len(held_at) == 1:
+            raise HubError("forbidden")  # as an event refused only under the locks
+        return stored(connection, *args, **kwargs)
+
+    answers: list[Any] = []
+    push = threading.Thread(target=lambda: answers.append(outbox.push(*items, extensions=NOT_CONTRACT)))
+    with outbox.hub.pool.connection() as writer, writer.transaction():
+
+        def taken(*args: Any, **kwargs: Any) -> None:
+            writer.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # free: the savepoint gave it back
+            alone(*args, **kwargs)
+
+        monkeypatch.setattr(routes, "process", run)
+        monkeypatch.setattr(store, "_store", once)
+        monkeypatch.setattr(process, "check_alone", taken)
+        push.start()
+        until = time.monotonic() + 10
+        while len(turns) < 2:
+            assert time.monotonic() < until, "the push waited for the audit lock without a turn"
+            time.sleep(0.005)
+        _waits_for_a_lock(outbox)
+    push.join(30)
+    assert [result["status"] for result in answers[0].json()["results"]] == ["rejected", "ok"], answers[0].text
+    assert turns == [False, True]
+    assert held_at == [True, False]  # the second run stores the events once it has its turn
 
 
 def test_a_part_that_has_the_audit_lock_from_an_earlier_item_runs_once(

@@ -183,6 +183,8 @@ def test_the_places_of_many_sessions_fill_the_spread() -> None:
 
 
 def test_a_shorter_schedule_leaves_a_recorded_continuation_due(store_dsn: str) -> None:
+    """It still waits for its access like any other, and is back at its own time once the order waits no more."""
+
     async def body(found: FKit) -> None:
         hub_sends(found, RETRY)
         sid = await started(found)
@@ -193,6 +195,9 @@ def test_a_shorter_schedule_leaves_a_recorded_continuation_due(store_dsn: str) -
         hub_sends(found, none)
         async with found.env.pool.connection() as conn:
             await retry.align(found.kit.session_env, conn, sid, T0 + 3600)
+        assert (await row(found, sid) or ())[2] == at(T0 + 3600)
+        async with found.env.pool.connection() as conn:
+            await retry.align(found.kit.session_env, conn, sid, None)
         assert await row(found, sid) == before
 
     run(store_dsn, body)

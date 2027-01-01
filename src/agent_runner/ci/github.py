@@ -125,6 +125,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import contextlib
 import os
 import re
 import time
@@ -522,6 +523,12 @@ def web_url(api_url: str) -> str:
     return "https://github.com" if api_url == DEFAULT_API else api_url
 
 
+def _discard(target: Path) -> None:
+    """Remove what a failed download left; a spool that refuses that too keeps it for the controller's sweep."""
+    with contextlib.suppress(OSError):
+        target.unlink(missing_ok=True)
+
+
 def _pull(item: object) -> Pull | None:
     if not isinstance(item, dict):
         return None
@@ -853,21 +860,27 @@ class AppGitHub:
         return found
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int:
-        """The tarball of `sha` into `target` (module docstring); the bytes written."""
+        """The tarball of `sha` into `target` (module docstring); the bytes written. A spool that cannot be written -
+        a full disk, a missing directory - is `GitHubUnavailable` `spool_unwritable` like an archive GitHub did not
+        give: the caller asks again on its next poll and goes on with every other head, and no partial file stays."""
 
         async def fetch(client: GitHubClient) -> int:
-            descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
-            with os.fdopen(descriptor, "wb") as handle:
+            path = f"/repos/{repository.repo}/tarball/{sha}"
+            try:  # the file alone raises `OSError` here: the client answers a failed transfer with its own error
+                descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o640)
+                with os.fdopen(descriptor, "wb") as handle:
 
-                def write(chunk: bytes) -> None:
-                    handle.write(chunk)
+                    def write(chunk: bytes) -> None:
+                        handle.write(chunk)
 
-                return await client.download(f"/repos/{repository.repo}/tarball/{sha}", write, max_bytes=ARCHIVE_MAX)
+                    return await client.download(path, write, max_bytes=ARCHIVE_MAX)
+            except OSError as error:
+                raise GitHubUnavailable("spool_unwritable") from error
 
         try:
             written: int = await self._call(repository, fetch)
         except GitHubUnavailable:
-            target.unlink(missing_ok=True)
+            _discard(target)
             raise
         return written
 
