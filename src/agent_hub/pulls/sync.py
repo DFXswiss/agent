@@ -235,7 +235,8 @@ PROVE = (
     " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
     " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
     " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
-    " counted_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END"
+    " counted_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END,"
+    " known_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END"
     " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
 )
 """Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and

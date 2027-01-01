@@ -338,7 +338,7 @@ def _write_checks(
     rows, so another read of the same moment decides alike, and an earlier one that is written last follows what the
     later one counted (`counted_at`, `_beside`), with two limits until the next read: of two runs of a name without a
     workflow only the newer has a row, so the earlier read shows its result alone; and a run without a workflow that no
-    read has marked, as one that stood apart, looks new where its row was written after GitHub was asked. A
+    read has known (`known_at`), as one that stood apart, looks new where its row was written after GitHub was asked. A
     row of an earlier read that the answer leaves out for no such reason counts no more. For the pull request `number`
     what a heavy check left does not count (`_heavy`)."""
     answered = [check for check in checks if check.kind == "check_run"]
@@ -356,7 +356,7 @@ def _write_checks(
     ends = ended_runs(connection, repo.id, head_sha, unfinished, now)
     rows = connection.execute(
         "SELECT id, kind, workflow, name, status, conclusion, github_id, updated_at, started_at, completed_at,"
-        " read_at, counted_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
+        " read_at, counted_at, known_at FROM hub.core_check WHERE repo_id = %s AND head_sha = %s",
         (repo.id, head_sha),
     ).fetchall()
     stored = {(row[1], row[2], row[3]): (row[4], row[5]) for row in rows}
@@ -436,11 +436,12 @@ def _write_checks(
         updated_at, read_at = times[ident] if run else (None, now)
         connection.execute(
             "INSERT INTO hub.core_check AS k (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-            " github_id, started_at, completed_at, updated_at, read_at, counted_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
-            " %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET"
+            " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+            " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET"
             " status = EXCLUDED.status, conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
             " started_at = EXCLUDED.started_at, completed_at = EXCLUDED.completed_at, read_at = EXCLUDED.read_at,"
-            " counted_at = EXCLUDED.counted_at,"
+            " counted_at = EXCLUDED.counted_at, known_at = EXCLUDED.known_at,"
             " updated_at = CASE WHEN k.kind = 'check_run' THEN EXCLUDED.updated_at ELSE k.updated_at END",
             (
                 new_id(now),
@@ -457,7 +458,11 @@ def _write_checks(
                 check.completed_at,
                 updated_at,
                 read_at,
-                _mark(held.get(ident), None if ident in outrun | apart else now) if run else None,
+                *_marks(
+                    held.get(ident),
+                    counted=now if run and ident not in outrun | apart else None,
+                    known=now if run and ident not in apart else None,
+                ),
             ),
         )
         changed = changed or stored.get((check.kind, check.workflow, check.name)) != (check.status, check.conclusion)
@@ -465,8 +470,8 @@ def _write_checks(
     runs = head_rows(connection, repo.id, head_sha) if beside or displaced else []
     # these runs count like checks of the answer, so they supersede none that is left of it
     standing = _standing([row for row in runs if row.kind == "check_run" and row.github_id in displaced], held, now)
-    known = [row.github_id for row in standing if held[row.github_id][10] <= now]
-    _mark_left_out(connection, repo.id, head_sha, known, now)
+    known = [row[6] for row, _ in unnamed if row[10] <= now]
+    _mark_left_out(connection, repo.id, head_sha, now, counted=[row.github_id for row in standing], known=known)
     if not beside and not displaced:
         return changed, *_ci(checks, heavy), False
     named = [
@@ -495,36 +500,49 @@ def _standing(rows: Sequence[derive.CheckRow], held: Mapping[int, Any], now: dat
 
 
 _MARK = (
-    "UPDATE hub.core_check SET counted_at = %(now)s WHERE repo_id = %(repo)s AND head_sha = %(sha)s"
-    " AND kind = 'check_run' AND github_id = ANY(%(runs)s::bigint[])"
-    " AND (counted_at IS NULL OR counted_at < %(now)s)"
+    "UPDATE hub.core_check SET"
+    " counted_at = CASE WHEN github_id = ANY(%(counted)s::bigint[]) THEN GREATEST(counted_at, %(now)s)"
+    " ELSE counted_at END,"
+    " known_at = CASE WHEN github_id = ANY(%(known)s::bigint[]) THEN LEAST(known_at, %(now)s) ELSE known_at END"
+    " WHERE repo_id = %(repo)s AND head_sha = %(sha)s AND kind = 'check_run'"
+    " AND ((github_id = ANY(%(counted)s::bigint[]) AND (counted_at IS NULL OR counted_at < %(now)s))"
+    " OR (github_id = ANY(%(known)s::bigint[]) AND (known_at IS NULL OR known_at > %(now)s)))"
 )
 
 
-def _mark_left_out(connection: Any, repo_id: UUID, head_sha: str, runs: Sequence[int], now: datetime) -> None:
-    """Mark the `runs` a read counted although its answer leaves them out; those of the answer take the mark with their
-    row. A run whose row came after the read asked is not among them, since nothing says that it was known then, nor is
-    one that stands apart: it counts beside every other, whatever its place is. The mark is a column of its own:
-    `read_at` says how new the state of a run is (`_newest`), and a read that counts the run does not make its state
-    newer."""
-    if runs:
-        connection.execute(_MARK, {"now": now, "repo": repo_id, "sha": head_sha, "runs": runs})
+def _mark_left_out(
+    connection: Any, repo_id: UUID, head_sha: str, now: datetime, *, counted: Sequence[int], known: Sequence[int]
+) -> None:
+    """Mark the runs the answer of a read that asked at `now` leaves out: those it `counted` all the same, and those it
+    had `known` when it asked (`_marks`); those of the answer take the marks with their row. A delivery may have brought
+    a counted one since, and then nothing says that it was known. A run that stands apart is in neither: it counts
+    beside every other, whatever its place is."""
+    if counted or known:
+        asked = {"now": now, "repo": repo_id, "sha": head_sha, "counted": list(counted), "known": list(known)}
+        connection.execute(_MARK, asked)
 
 
-def _mark(row: Any | None, now: datetime | None) -> datetime | None:
-    """The `counted_at` of a run with the stored `row` that a read which asked at `now` counted, None where it did not:
-    it never goes back."""
-    return max((at for at in (None if row is None else row[11], now) if at is not None), default=None)
+def _marks(
+    row: Any | None, *, counted: datetime | None, known: datetime | None
+) -> tuple[datetime | None, datetime | None]:
+    """The `counted_at` and `known_at` of a run with the stored `row`, for a read that asked at the times given, None
+    where it did not count or know the run: when the newest read asked that counted it, and when the first one asked
+    that knew it in a place of its own. They are columns of their own: `read_at` says how new the state of a run is
+    (`_newest`), and a read that counts the run does not make its state newer."""
+    before = (None, None) if row is None else (row[11], row[12])
+    return (
+        max((at for at in (before[0], counted) if at is not None), default=None),
+        min((at for at in (before[1], known) if at is not None), default=None),
+    )
 
 
 def _beside(older: Any | None, newer: Any | None, since: datetime) -> bool:
-    """Whether a read that asked at `since` or later counted the run with the stored row `older` although the `newer`
-    one of its name was known: both had a place then, so the newer one does not supersede it. The newer one was known to
-    that read where its row was written before the read asked, or where a read that asked no later marked it; a row that
-    came after the read says nothing of it. A run without a row is no news."""
+    """Whether a read that asked at `since` or later counted the run with the stored row `older` although it counted or
+    knew the `newer` one of its name too: both had a place then, so the newer one does not supersede it. The time of the
+    newer one's row does not say it, since that run may have stood apart then. A run without a row is no news."""
     if older is None or older[11] is None or older[11] < since:
         return False
-    return newer is None or newer[10] <= older[11] or (newer[11] is not None and newer[11] <= older[11])
+    return newer is None or any(at is not None and at <= older[11] for at in (newer[11], newer[12]))
 
 
 def _outrun(
@@ -545,11 +563,11 @@ def _replaces(row: Any, workflow: str, older: Any | None, now: datetime) -> bool
     """Whether the run with the stored `row` supersedes an older one of its name and of `workflow`, with the row `older`
     if it has one, that GitHub named when it was asked at `now`. A run of the same known workflow does. One whose
     workflow is not known does not where both have a place in GitHub's list: a read that asked before `now` knew it
-    already (`counted_at`), and GitHub still named the older one after that, or a read that asked at `now` or later
+    already (`known_at`), and GitHub still named the older one after that, or a read that asked at `now` or later
     counted the two beside each other (`_beside`)."""
     if row[2]:
         return bool(row[2] == workflow)
-    return (row[11] is None or row[11] >= now) and not _beside(older, row, now)
+    return (row[12] is None or row[12] >= now) and not _beside(older, row, now)
 
 
 def _take_out(connection: Any, gone: Sequence[tuple[UUID, int]]) -> None:
@@ -593,7 +611,7 @@ def _newest(
         at = again if at is None else max(at + TICK, again)
     seen = max([now, *(row[10] for row in rows)])
     for row in sorted(rows, key=itemgetter(10)):
-        _, _, _, name, status, conclusion, _, updated, started, completed, written, _ = row
+        _, _, _, name, status, conclusion, _, updated, started, completed, written, *_ = row
         kept = updated or completed or started
         if kept is None:
             continue
