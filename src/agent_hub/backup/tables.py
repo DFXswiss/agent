@@ -1225,6 +1225,11 @@ EXCLUDED: Mapping[str, str] = {
         " position of the hub's job: no org's data; no row starts the round at the first topic, so a restored hub"
         " goes round every topic again"
     ),
+    "step_wake_cursor": (
+        "up to which transition the job notifications.wake_steps looked for the ends of subagents nobody told"
+        " (migration 20270101012500_step_wake_ends), a position of the hub's job: no org's data; without a row the job"
+        " looks back an hour, so a restored hub does"
+    ),
     "access_pending": (
         "runtime state: the open model access decisions the hub makes right after the answers of the changes that left"
         " them (migration 20261218193348_access_pending); the decisions themselves are in session_access and the"

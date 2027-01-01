@@ -98,16 +98,25 @@ class Pinger:
         self.env.log(f"runner.pings {text}")
 
     async def store(
-        self, session_id: str, kind: str, level: str | None, ref: str, ping_id: str, *, wake: bool = True
+        self,
+        session_id: str,
+        kind: str,
+        level: str | None,
+        ref: str,
+        ping_id: str,
+        *,
+        wake: bool = True,
+        listed_end: bool = False,
     ) -> StoredPing | None:
         """Keep the ping (idempotent); None when its ID is taken by another ping. `wake` false: the ping never wakes an
-        idle session (`runner.ping.wake`, `wake.py`)."""
+        idle session (`runner.ping.wake`, `wake.py`). `listed_end`: the hub listed it for the end of a subagent's turn
+        this device has no ping for (`runner.ping.hub_id`, `same_end`)."""
         check(session_id, kind, level, ref, ping_id)
         async with self.env.transaction() as conn:
             await conn.execute(
-                "INSERT INTO runner.ping (id, session_id, kind, level, ref, wake) VALUES (%s, %s, %s, %s, %s, %s)"
-                " ON CONFLICT (id) DO NOTHING",
-                (ping_id, session_id, kind, level, ref, wake),
+                "INSERT INTO runner.ping (id, session_id, kind, level, ref, wake, hub_id)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+                (ping_id, session_id, kind, level, ref, wake, ping_id if listed_end else None),
             )
             cursor = await conn.execute(f"SELECT {_COLUMNS} FROM runner.ping p WHERE p.id = %s", (ping_id,))
             row = await cursor.fetchone()
