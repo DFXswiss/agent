@@ -325,7 +325,7 @@ def test_a_redirect_names_a_renamed_repository_only_where_nothing_else_moved(
         ("GET", 404, "/pulls", REPO),
         ("GET", 404, "/pulls/1", None),  # a missing part of the repository
         ("GET", 404, "/installation", None),
-        ("POST", 404, "/pulls", None),
+        ("PATCH", 404, "", None),  # a write: the token may lack the right to it
         ("GET", 403, "", None),
     ],
 )

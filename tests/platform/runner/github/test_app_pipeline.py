@@ -660,7 +660,7 @@ def unseen_repository(located: tuple[int, dict[str, Any]], minted_tokens: list[s
     ("located", "outcome"),
     [
         (INSTALLED, ("invalid_response", True, None)),
-        ((404, {"message": "Not Found"}), "not_installed"),
+        ((404, {"message": "Not Found"}), ("not_installed", REPO, SLUG)),
         ((502, {}), ("server_error", True, None)),
         ((301, {}), ("invalid_response", False, REPO)),
     ],
@@ -689,8 +689,7 @@ def test_a_repository_hidden_from_a_minted_token_is_not_installed_only_when_gith
             async with ops.app_client(context, found, app.Scope("github.get_pull_request", REPO)) as client:
                 await client.request("GET", f"/repos/{REPO}{path}")
         except app.NotInstalled as missing:
-            assert (missing.repo, missing.slug) == (REPO, SLUG)
-            return "not_installed"
+            return "not_installed", missing.repo, missing.slug
         except GitHubError as error:
             return error.kind, error.retryable, error.moved
         raise AssertionError  # never reached: the read is refused
@@ -730,8 +729,8 @@ def test_a_missing_part_or_another_repository_asks_for_no_installation() -> None
 def test_a_repository_github_hides_from_its_installed_app_waits_without_the_step_to_install(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, op_type: str
 ) -> None:
-    """Through the pipeline, for the general pre-check and those of a checkout and a merge of the base: held as GitHub that did not answer,
-    never with the step to install the App."""
+    """Through the pipeline, for the general pre-check and those of a checkout and a merge of the base: held as GitHub
+    that did not answer, never with the step to install the App."""
     github = start_github(world=app_world())
     asked = GitHubClient.request
 

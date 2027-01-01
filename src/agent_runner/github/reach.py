@@ -18,9 +18,9 @@ depends on what refused and on the kind of token (`client.token_kind`, from GitH
 - a repository a company account's GitHub App is not installed on (`app.NotInstalled`, mapped by the pipeline; ADR-681
   section 2): `install_app` with `<web>/apps/<company slug>/installations/new` (`install_step`), the next step "install
   the App on the repository";
-- `404` with an installation token of such an App (`client.company_app`): no step here, since GitHub minted the token for
-  the repository; the App's client asks GitHub for the installation and raises `app.NotInstalled` only when GitHub names
-  none (`ops.app_client`);
+- `404` with an installation token of such an App (`client.company_app`): no step here, since GitHub minted the token
+  for the repository; the App's client asks GitHub for the installation and raises `app.NotInstalled` only when GitHub
+  names none (`ops.app_client`);
 - `403` "Resource not accessible by integration" with such a token is no missing installation - the token was minted
   for the repository, so the installation reaches it - but a permission the token lacks: `permission_refusal` ends it
   `upstream_error` (never held: no connection step brings a permission) with its own sentence, which names what the
