@@ -515,7 +515,8 @@ def test_a_later_refusal_for_the_owner_hides_no_lost_check_of_a_repository_the_m
     gap(scene, "check_run")
     pool, now = scene.stored.desk.hub.pool, scene.clock()
     [[delivery, sent]] = scene.stored.desk.rows("SELECT delivery_id, delivered_at FROM hub.gh_delivery_gap")
-    again = listing.Attempt(2, delivery, sent + timedelta(minutes=1), True, 403, "check_run", None, None, checks.REPO_ID)
+    later = sent + timedelta(minutes=1)
+    again = listing.Attempt(2, delivery, later, True, 403, "check_run", None, None, checks.REPO_ID)
     with pool.connection() as connection:
         settled = ledger_store.settle_listed(connection, HOOK, [again], now)
         ledger_store.count_open(connection, HOOK, (), [was for was, _ in settled], now)

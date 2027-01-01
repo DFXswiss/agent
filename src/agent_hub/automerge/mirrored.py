@@ -642,6 +642,23 @@ def gapless(
     return None if row[0] else rows
 
 
+def _ahead(
+    connection: Any, row: Sequence[Any], hooks: Collection[str], now: datetime
+) -> tuple[int | None, list[ledger_store.Health] | None]:
+    """The number of the stored delivery a build of the pull request of `row` (`SCENE`) waits for, None without one,
+    and the webhooks' rows where the ledger shows no gap (`gapless`). `ARRIVING` is asked after `gapless`: a gap that
+    one saw closed has its delivery stored, so this read sees that delivery waiting or the projector beyond it. And it
+    is asked before any row of the mirror is read, so what `load` reads then is read after the projection."""
+    if row[13] is not None:
+        return int(row[13]), None
+    listed = gapless(connection, hooks, row[0], now)
+    if listed is None:
+        return None, None
+    values = {"hooks": sorted(hooks), "repository": row[0], "ahead": AHEAD}
+    arriving = connection.execute(ARRIVING, values).fetchone()[0]
+    return (None if arriving is None else int(arriving)), listed
+
+
 def _page(connection: Any, statement: str, pull: Mirrored | Sequence[Any], after: int) -> list[Any]:
     repository, number, owner = (
         (pull.repository, pull.number, pull.owner) if isinstance(pull, Mirrored) else tuple(pull)
@@ -673,22 +690,14 @@ def load(
     if row[12]:
         proof.nothing(buildhours.REBUILD)
         return None
-    if row[13] is not None:
+    ahead, listed = _ahead(connection, row, hooks, now)
+    if ahead is not None:
         proof.nothing(buildhours.PROJECTING)
-        return Projecting(int(row[13]))
+        return Projecting(ahead)
     github_id, repo, state, draft, sha, base, count, updated_at, checks_state, counts = row[:10]
     key = (github_id, number, repo.partition("/")[0])
     repository = Repository(github_id, row[14])
     names = {"repository": key[0], "number": number, "owner": key[2]}
-    listed = gapless(connection, hooks, github_id, now)
-    if listed is not None:
-        # After `gapless`: a gap it saw closed has its delivery stored, so this read sees that delivery waiting or the
-        # projector beyond it. Before every row of the mirror is read: what follows is then read after its projection.
-        waits = {"hooks": sorted(hooks), "repository": github_id, "ahead": AHEAD}
-        arriving = connection.execute(ARRIVING, waits).fetchone()[0]
-        if arriving is not None:
-            proof.nothing(buildhours.PROJECTING)
-            return Projecting(int(arriving))
     held = connection.execute(sessionread.HELD, {**names, "text": False}).fetchone()
     if held is None or listed is None:
         proof.nothing(buildhours.NO_ROW if held is None else buildhours.GAP)
