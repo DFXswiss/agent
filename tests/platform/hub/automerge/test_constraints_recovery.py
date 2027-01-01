@@ -536,7 +536,7 @@ def test_a_merge_taken_up_again_passes_every_gate_anew(checkpoints: Checkpoints)
     request = ordered(checkpoints, 76, scene.writer)
     executed(checkpoints, engine, writer)
     assert ends(checkpoints) == {request: REFUSED}
-    assert scene.admin.browser.post(f"{grants_path(checkpoints)}/{covers['id']}/revoke").status_code == 200
+    assert scene.admin.browser.post(f"{grants_path(checkpoints)}/{covers['id']}/revoke", json={}).status_code == 200
     assert publish(checkpoints, body(seq, event))[0] == 200
     sweep(checkpoints)
     assert ends(checkpoints) == {request: ("queued", None)}
