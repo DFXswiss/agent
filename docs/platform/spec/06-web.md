@@ -5029,6 +5029,7 @@ The page
 Create (code generated client-side, `POST /v1/platform/invites` with `invite_id` and the validity in hours; the hub sets the expiry by its own clock), show link/code once,
 list open/used/revoked/expired, newest first: the page shows the ten newest with the hub's total, "Show all {n}" leads to `/platform/invites/all`, which reads further pages while scrolling (§7.1); revoke.
 The list page has the orders newest and oldest first and a search by the ID, both the hub's (§12.3c C4).
+It renders at most 100 rows, since an invitation row is heavy (`INVITES_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 6 001 elements, over the page budget of 6 000 (KOR-35).
 
 ### 7.5 Org switcher
 
