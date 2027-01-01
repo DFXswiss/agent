@@ -250,6 +250,34 @@ def test_after_a_restart_of_the_executor_the_held_grants_serve_on(store_dsn: str
     asyncio.run(main())
 
 
+def test_no_token_is_judged_before_a_pass_has_loaded_the_book(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rig = make(store_dsn)
+
+    async def broken(*_args: Any) -> Any:
+        raise RuntimeError("store")
+
+    async def main() -> None:
+        assert rig.relay.book.find(bytes(32)) == books.NOT_LOADED
+        await rig.relay.run_pass({"central": {}})  # no list of the hub yet: the pass succeeds and loads nothing
+        assert rig.relay.book.find(bytes(32)) == books.NOT_LOADED
+        with monkeypatch.context() as patched:
+            patched.setattr(grants, "load", broken)
+            with pytest.raises(RuntimeError):
+                await rig.relay.run_pass(desired(entry()))
+        assert rig.relay.book.find(bytes(32)) == books.NOT_LOADED
+        await rig.relay.run_pass(desired(entry()))
+        assert rig.relay.book.find(bytes(32)) == books.GRANT_UNKNOWN
+        with monkeypatch.context() as patched:  # a later failure leaves what was loaded
+            patched.setattr(grants, "load", broken)
+            with pytest.raises(RuntimeError):
+                await rig.relay.run_pass(desired(entry()))
+        assert rig.relay.book.find(bytes(32)) == books.GRANT_UNKNOWN
+
+    asyncio.run(main())
+
+
 def test_a_session_briefly_out_of_the_list_gets_a_new_grant(store_dsn: str) -> None:
     rig = make(store_dsn)
 
