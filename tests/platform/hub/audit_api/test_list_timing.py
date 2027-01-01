@@ -82,6 +82,7 @@ MIGRATIONS = (
     "20261228123116_audit_org_reads",
     "20261228173254_audit_readable_ranges",
     "20261228204042_audit_target_ranges",
+    "20270101220502_audit_scope_ranges",
 )
 """The migrations that build the indexes of the list; a later one replaces what an earlier one built."""
 MERGE = "01930001-00ee-7000-8000-000000000000"
@@ -241,13 +242,17 @@ def _dropped(owner: psycopg.Connection[Any]) -> dict[str, str]:
 
 
 def _statements() -> dict[str, str]:
-    """The `CREATE INDEX` statements of the migrations by the name of their index, of each the newest."""
+    """The `CREATE INDEX` statements of the migrations by the name of their index: of each the newest, and none of an
+    index a later statement drops for good."""
     built: dict[str, str] = {}
     for migration in MIGRATIONS:
         file = Path(agent_hub.__file__).parent / f"db/migrations/{migration}.sql"
         text = "\n".join(line for line in file.read_text().splitlines() if not line.startswith("--"))
-        created = [part.strip() for part in text.split(";") if part.strip().startswith("CREATE INDEX")]
-        built.update({part.split()[3]: part for part in created})
+        for part in (part.strip() for part in text.split(";")):
+            if part.startswith("DROP INDEX"):
+                built.pop(part.rsplit(".", 1)[1], None)
+            elif part.startswith("CREATE INDEX"):
+                built[part.split()[3]] = part
     return built
 
 

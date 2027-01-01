@@ -255,6 +255,19 @@ def _fields_events(
     return found
 
 
+_LATER = (
+    "(SELECT a.seq, a.action, a.detail ->> 'status' AS status FROM hub.audit a WHERE a.org_id = %(org)s"
+    " AND a.target_id = %(task)s AND {row} AND (- a.seq) < - %(seq)s::bigint ORDER BY (- a.seq) DESC LIMIT 1)"
+)
+CLOSED_SQL = (
+    f"SELECT n.action, n.status FROM ({_LATER.format(row="a.action = 'task.close'")}"
+    f" UNION ALL {_LATER.format(row="a.action = 'task.fields' AND a.detail ? 'status'")}) AS n ORDER BY n.seq LIMIT 1"
+)
+"""`_closed_by_fields`: the task's next row after `seq` that sets its category. Every row of these two actions names its
+task as the target (`agent_hub.sessions.taskstate.audit_row`), so each arm reads the task's rows of one action after
+`seq` in the order of the index `audit_org_target_action_newest`, never the task's other rows."""
+
+
 def _closed_by_fields(connection: Connection, row: Mapping[str, Any]) -> bool:
     """Whether the request of a `task.close` row also wrote the task's `task.fields` row with its status - the fields
     route closes a task that way, so the change is one event, never two. That route appends its `task.close` and then
@@ -262,12 +275,9 @@ def _closed_by_fields(connection: Connection, row: Mapping[str, Any]) -> bool:
     `agent_hub.audit.chain.AUDIT_LOCK`): no other request's row of the task can stand between them. So the close is the
     fields route's exactly when the task's next row that sets its category is a `task.fields` row naming `completed` -
     a later close by another path writes a `task.close` of its own first, a reopen a `task.fields` row of another
-    category (one probe of the index `audit_task`)."""
-    found = connection.execute(
-        "SELECT action, detail ->> 'status' FROM hub.audit WHERE task_id = %s AND seq > %s"
-        " AND (action = 'task.close' OR (action = 'task.fields' AND detail ? 'status')) ORDER BY seq LIMIT 1",
-        (row["task_id"], row["seq"]),
-    ).fetchone()
+    category (`CLOSED_SQL`)."""
+    key = {"org": row["org_id"], "task": str(row["task_id"]), "seq": row["seq"]}
+    found = connection.execute(CLOSED_SQL, key).fetchone()
     return found is not None and (found[0], found[1]) == ("task.fields", fields.COMPLETED)
 
 
@@ -283,15 +293,15 @@ MOVES = "a.action = 'task.fields' AND a.detail ? 'parent_id'"
 SETTLED_SQL = (
     "SELECT c.parent_id FROM hub.task c WHERE c.id = %(child)s AND c.parent_id IS NOT NULL"
     " AND NOT EXISTS (SELECT 1 FROM hub.task s WHERE s.parent_id = c.parent_id AND s.status <> 'completed')"
-    " AND NOT EXISTS (SELECT 1 FROM hub.task s CROSS JOIN LATERAL (SELECT a.action, a.detail, a.result FROM hub.audit a"
-    "  WHERE a.task_id = s.id AND a.seq > %(seq)s ORDER BY a.task_id, a.seq DESC) a"
-    "  WHERE s.parent_id = c.parent_id AND a.action IN ('task.fields', 'task.close')"
-    f"  AND a.result = 'ok' AND ({COMPLETIONS} OR {MOVES}))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task s CROSS JOIN (VALUES ('task.fields'), ('task.close')) AS k (action)"
+    "  CROSS JOIN LATERAL (SELECT a.action, a.detail, a.result FROM hub.audit a WHERE a.org_id = s.org_id"
+    "  AND a.target_id = s.id::text AND a.action = k.action AND (- a.seq) < - %(seq)s::bigint ORDER BY (- a.seq)) a"
+    f"  WHERE s.parent_id = c.parent_id AND a.result = 'ok' AND ({COMPLETIONS} OR {MOVES}))"
 )
 """`_children`: the child's present parent when every child of it is completed and none of them has a completion or a
-move after `seq` - one probe of the index `audit_task` per child (at most `CHILDREN_MAX` of
-`agent_hub.workitems.task_fields`), in that index's own order, never the range of the primary key after `seq`, which
-holds the rows of every task."""
+move after `seq` - one probe of the index `audit_org_target_action_newest` per child (at most `CHILDREN_MAX` of
+`agent_hub.workitems.task_fields`) and action, in that index's own order, never the range of the primary key after
+`seq`, which holds the rows of every task. These rows name their task as the target (`CLOSED_SQL`)."""
 
 
 def _children(connection: Connection, row: Mapping[str, Any], base: Mapping[str, Any]) -> list[Event]:

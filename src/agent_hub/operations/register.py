@@ -386,7 +386,7 @@ its outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTE
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index
 `audit_org_target_newest` (`org_id`, `target_id`, `(- seq)`, migration `20261218203702_audit_target_action`), and
 `ORDER BY (- seq) DESC` is the order `seq` ascending of that index read backwards: the plan reads the few rows of one
-operation, never the audit history of its task, which `audit_task` would walk in the order `seq` (ADR-1191). The
+operation, never the audit history of its task (ADR-1191). The
 organization is the operation's own, the one `audit_step` wrote with its rows, so the result is the row the lookup by
 task, kind and operation read before."""
 FUTURE_SKEW = timedelta(seconds=120)

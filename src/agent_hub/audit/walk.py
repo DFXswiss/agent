@@ -151,8 +151,8 @@ class Kind:
     """A kind of index range: its index, whose key is the organization, the columns `key` and `seq`, newest first; the
     columns beside it by which its entries are filtered before a row is read from the table; the condition of a partial
     index the key does not state; and whether the key holds `(- seq)` in place of `seq DESC`. It does where another
-    index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_session`
-    and `audit_task` that of a member's own actions on them, each with the rows of everybody else to pass.
+    index yields the order otherwise: `audit_wg` that of the workgroup of a session, a task or a target, `audit_actor`
+    that of a member's own actions, each with every other row of them to pass.
     `audit_org_target_newest` yields that of own actions on a target, but holds `seq > 0`, which no search states.
     `weight`: a step reads that part of its entries, so that wide ones fill no more blocks than those of the others."""
 
@@ -172,8 +172,8 @@ WG = Kind("audit_wg", ("wg_id",), frozenset({"at"}))
 WG_ACTION = Kind("audit_wg_action", ("wg_id", "action"), frozenset({"at"}))
 ACTOR = Kind("audit_actor", ("actor_id",), _PLACED)
 PERSON = Kind("audit_on_behalf_of", ("on_behalf_of",), _TIMED)
-TASK = Kind("audit_org_task", ("task_id", "wg_id"), _TIMED, negated=True)
-SESSION = Kind("audit_org_session", ("session_id", "wg_id"), _TIMED, negated=True)
+TASK = Kind("audit_org_task_ranges", ("task_id", "wg_id"), _TIMED, negated=True)
+SESSION = Kind("audit_org_session_ranges", ("session_id", "wg_id"), _TIMED, negated=True)
 OWN_TASK = Kind("audit_own_task", ("actor_id", "task_id"), _PLACED, PERSONS, negated=True)
 OWN_SESSION = Kind("audit_own_session", ("actor_id", "session_id"), _PLACED, PERSONS, negated=True)
 TARGET = Kind("audit_org_target_wg", ("target_id", "wg_id"), _TIMED, negated=True, weight=2)
@@ -1218,8 +1218,8 @@ def every_entry(asked: Asked) -> Asked:
 
 def task_rows_statement(asked: Asked, run: Run, low: int, high: int, columns: str) -> tuple[str, list[Any]]:
     """The statement that reads `columns` of the rows from `low` to `high` in the ranges of `task_run`, each row once,
-    and its parameters: per workgroup a range of `audit_org_task`, and of a member's own actions those outside of these
-    workgroups from `audit_own_task`. The member is that of the run, never `Asked.own`: another filter of the page may
+    and its parameters: per workgroup a range of `audit_org_task_ranges`, and of a member's own actions those outside of
+    these workgroups from `audit_own_task`. The member is that of the run, never `Asked.own`: another filter of the page may
     keep none of these actions, but they count among the newest rows of the task. The places are bounds of `(- seq)`,
     which no other index of these columns holds: with `seq` a table without statistics was read by all rows of the
     workgroup between them (`audit_wg`)."""

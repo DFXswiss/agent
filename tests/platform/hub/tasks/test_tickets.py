@@ -457,13 +457,13 @@ def test_deleting_a_link(desk: Desk) -> None:
 
 
 def test_the_imported_check_reads_the_audit_rows_of_one_task_by_index(desk: Desk) -> None:
-    """`_was_imported` runs on every repetition of `POST /v1/tasks`: the index `audit_task` serves it, never a scan of
-    the whole audit (sequential scans off, so the plan shows whether the index can be used at all)."""
+    """`_was_imported` runs on every repetition of `POST /v1/tasks`: the index `audit_task_history` serves it, never
+    a scan of the whole audit (sequential scans off, so the plan shows whether the index can be used at all)."""
     task = _capture(desk)
     with desk.hub.pool.connection() as connection:
         connection.execute("SET LOCAL enable_seqscan = off")
         plan = "\n".join(row[0] for row in connection.execute("EXPLAIN " + service.IMPORTED_QUERY, (task,)))
-    assert "audit_task" in plan, plan
+    assert "audit_task_history" in plan, plan
 
 
 def test_imported_and_the_initial_fields_of_a_new_task(desk: Desk) -> None:
