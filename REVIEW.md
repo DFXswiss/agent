@@ -439,8 +439,10 @@ A deletion that a schedule, a limit, an age or a state sets off is one of the so
 
 Not a defect:
 
-- a deletion that a person expressly triggers and the software carries out, when it reaches only that person's own data or data within their rights as an administrator;
-- an exception that E-66 or [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) records.
+- a deletion that a person expressly triggers and the software carries out, when it reaches only that person's own data or data within their rights as an administrator or a moderator;
+- an exception that E-66 or [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) already records at the base of the pull request.
+
+Only the owner decides a new exception: a change that adds such a deletion together with its own record in part D stays a defect.
 
 ## The hub stores no copies of code (E-67)
 
