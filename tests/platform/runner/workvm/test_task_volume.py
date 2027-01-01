@@ -464,10 +464,11 @@ def test_a_deletion_during_the_first_read_of_the_store_leaves_nothing(
         await records.unheard_write(vms.deps.db, [], {(vm.id, kind): ("late", world.now)})
         fresh, kit = await restarted(vms), records.unheard_read
         fetched, release = asyncio.Event(), asyncio.Event()
+        seen: list[tuple[str, str]] = []
 
         async def held(db: Any, **times: Any) -> Any:
             rows = await kit(db, **times)
-            assert list(rows) == [(vm.id, kind)]
+            seen.extend(rows)
             fetched.set()
             await release.wait()
             return rows
@@ -475,6 +476,7 @@ def test_a_deletion_during_the_first_read_of_the_store_leaves_nothing(
         monkeypatch.setattr(records, "unheard_read", held)
         reading = asyncio.create_task(fresh.reports.save())
         await fetched.wait()
+        assert seen == [(vm.id, kind)]
         assert await fresh.delete(vm, reason="released")
         release.set()
         await reading
@@ -483,6 +485,41 @@ def test_a_deletion_during_the_first_read_of_the_store_leaves_nothing(
 
     world.run(body)
     assert not any("unheard_store_failed" in line for line in world.logs)
+
+
+def test_first_reads_that_fail_keep_no_deleted_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5113: while the store gave no answer, every deletion stayed in the memory. The next read that
+    answers finds the VM deleted."""
+    monkeypatch.setattr(manager_module, "DEVICE_SECONDS", 30.0)  # as above
+
+    async def body(vms: WorkVms) -> None:
+        vm, _said = await failed_late(world, vms)
+        fresh, kit = await restarted(vms), records.unheard_read
+        begun, release = asyncio.Event(), asyncio.Event()
+
+        async def broken(*_args: Any, **_times: Any) -> Any:
+            begun.set()
+            await release.wait()
+            raise ConnectionError("no store")
+
+        monkeypatch.setattr(records, "unheard_read", broken)
+        reading = asyncio.create_task(fresh.reports.save())
+        await begun.wait()
+        assert await fresh.delete(vm, reason="released")
+        assert fresh.reports.removed == {vm.id}
+        release.set()
+        await reading
+        assert len(await stored(fresh)) == 1
+        assert fresh.reports.removed == set()
+        fresh.reports.remove(vm.id)  # no read runs: the next one begins after the deletion
+        assert fresh.reports.removed == set()
+        await stored(fresh)
+        monkeypatch.setattr(records, "unheard_read", kit)
+        await fresh.reports.save()
+        assert (await stored(fresh), fresh.volumes.unheard) == ([], {})
+
+    world.run(body)
+    assert any("unheard_store_failed error=ConnectionError" in line for line in world.logs)
 
 
 @pytest.mark.parametrize("fails", ["once", "whole-call"])

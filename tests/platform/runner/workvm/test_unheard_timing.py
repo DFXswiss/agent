@@ -1,5 +1,5 @@
-"""The first read of the failures no session got (`records.unheard_read`) stays within the statement budget of 100 ms
-at a long history of deleted work VMs of this device (the bound of ADR-1191 for every statement; Review 2 of #4944).
+"""The first read of the failures no session got (`records.unheard_read`) stays within 100 ms per statement at a long
+history of deleted work VMs of this device (Review 2 of #4944).
 
 Volume: `DELETED` deleted VMs, and before each of the `ROUNDS` + 1 reads a current failure of both kinds of a living VM
 and of a deleted one. No plan reads `runner.workvm` by a `Seq Scan`: only the VMs with a failure are looked up, by the
@@ -35,8 +35,9 @@ SEEDED = (
     "INSERT INTO runner.workvm SELECT old.* FROM runner.workvm vm, generate_series(1, %s) AS i,"
     " LATERAL jsonb_populate_record(vm, jsonb_build_object('id', 'wvm-' || lpad(to_hex(i), 8, '0'),"
     " 'lima_name', 'old-' || i, 'state', 'deleted', 'deleted_at', vm.created_at)) AS old WHERE vm.id = %s"
+    " ON CONFLICT (id) DO NOTHING"
 )
-"""The deleted VMs, each like the living one."""
+"""The deleted VMs, each like the living one, whose random ID may be one of theirs."""
 ENDED = "wvm-00000001"
 """A deleted VM whose failures are still stored."""
 
@@ -100,7 +101,7 @@ def test_the_failures_of_deleted_vms_are_found_by_their_key(world: World) -> Non
 
 
 @pytest.mark.timing
-def test_the_first_read_of_the_failures_stays_within_the_statement_budget(world: World) -> None:
+def test_the_first_read_of_the_failures_stays_within_its_bound(world: World) -> None:
     took = _measured(world, DELETED)
     print(f"unheard_read: {len(took)} statements, first {took[0]:.1f} ms, slowest {max(took):.1f} ms")
     assert max(took) <= BOUND_MS, took

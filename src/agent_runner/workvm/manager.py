@@ -1438,7 +1438,8 @@ class UnheardStore:
         """What the process before left failed before this, whatever the wall clock did meanwhile, so every opening and
         start of this process is newer."""
         self.removed: set[str] = set()
-        """The VMs deleted before the first read ended: it may have fetched their failures already, and takes none."""
+        """The VMs deleted while a first read runs: it may have fetched their failures already, and takes none. Empty
+        once it ended or failed: a later one leaves out every VM deleted before it (`records.unheard_read`)."""
         self.lock = asyncio.Lock()
         self.saves: set[asyncio.Task[None]] = set()
 
@@ -1462,7 +1463,7 @@ class UnheardStore:
 
     def remove(self, workvm_id: str) -> None:
         """The VM was deleted and the memory forgot its failures: the store does too, also when a first read runs."""
-        if self.stored is None:
+        if self.stored is None and self.lock.locked():  # a first read runs
             self.removed.add(workvm_id)
         self.soon()
 
@@ -1478,8 +1479,10 @@ class UnheardStore:
     async def _follow(self) -> None:
         """Write to the store what differs from the memory; the caller holds the lock."""
         if self.stored is None:
-            self.stored = {**await self._recalled()}
-            self.removed.clear()
+            try:
+                self.stored = {**await self._recalled()}
+            finally:
+                self.removed.clear()
         stored, wanted = self.stored, self._wanted()
         gone = [key for key in stored if key not in wanted]
         new = {key: one for key, one in wanted.items() if stored.get(key) != one}
