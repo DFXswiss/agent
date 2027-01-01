@@ -613,8 +613,9 @@ def waits_sent(
     (`agent_hub.tasks.delivered`). With `early`, the time now, a turn that is no end keeps the task as well: one that
     stopped early and nothing settled since (`EARLY`), or a last one that left an operation or a subagent at work whose
     result its agent has not read while the wake for it may still come (`UNREAD`); the agent's own report needs neither,
-    since it names the end. With `saved` a task whose close may lose files or the text of an open terminal is kept as well, by the word of
-    `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it (ADR-4681 section 8).
+    since it names the end. With `saved` a task whose close may lose files or the text of an open terminal is kept as
+    well, by the word of `pending.unsaved_sql`: every close the hub makes later than the turn's own end asks for it
+    (ADR-4681 section 8).
     Four statements for one task and for many, sent now and read by the returned function (ADR-1191)."""
     ids = list(task_ids)
     sent = connection.execute(_WAITS, (ids, early))

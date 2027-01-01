@@ -217,7 +217,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
 | A silent device | every rule | the return of the device; a retired one never returns, so a person closes the task |
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
-| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests | a later turn that was checked as the end of work, or the check's decision that the end was legitimate, never the answer to a mere question (section 7); no limit |
+| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests | a later turn checked as the end of work, or the check's decision that the end was legitimate (section 7); no limit |
 | `end_unchecked`: nobody checked the end of the turn | the delivered result; the ended pull requests only with an earlier early stop that is not settled | the next checked turn, with such an early stop one that was checked as the end of work; no limit |
 | `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives the wake up after the times below the table |
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
