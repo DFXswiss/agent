@@ -1326,7 +1326,7 @@ def closes_sql() -> str:
     )
     facts = (
         f"(SELECT true FROM (SELECT l.wg_id, l.epoch, l.tag, l.session_id, l.outcome {own} AND l.outcome IS NOT NULL"
-        f" ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l WHERE {obligations.UNREAD} LIMIT 1)"
+        f" ORDER BY l.outcome_seen_at DESC LIMIT {CLOSES_LINKS}) l WHERE {obligations.FACTS_UNREAD} LIMIT 1)"
     )
     reopened = (
         "(SELECT true FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"

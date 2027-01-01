@@ -596,7 +596,7 @@ describe('the tab Details', () => {
     expect(other.t.store.getState().attention.rows).toEqual({});
     expect(screen.queryByTestId('task.details.agent.state')).toBeNull();
     cleanup();
-    const malformed = await detailsPage({ attention: { ...record(), category: 'nope' } });
+    const malformed = await detailsPage({ attention: { ...record(), category: 7 } });
     await waitFor(() => expect(malformed.t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(1));
     expect(malformed.t.store.getState().attention.rows).toEqual({});
   });
