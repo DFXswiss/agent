@@ -288,6 +288,8 @@ def test_the_registration_of_a_release_pull_request_waits_for_no_holder_of_its_r
     repository the hub has none of and locks no row that exists. Red before: the request waited for the reader's
     transaction, here until its lock timeout."""
     world = scene.world
+    made(world, FREE, 21, "b")
+    take(world)  # the hub has the row of the repository
     with world.writer.transaction():
         store.hold(world.writer, world.repo(FREE))  # a write transaction of the reader, still open
         assert kept_by_a_request(world, 23)
