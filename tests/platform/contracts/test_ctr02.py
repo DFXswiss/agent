@@ -314,7 +314,10 @@ def test_journal_failure_reasons_are_the_closed_list(contracts: Contracts) -> No
 # decisions CTR-02: the named array is given after "=").
 BROWSER_ANSWER = "browser_id seq ok error notice url title tab tabs snapshot result file"
 SPEC_TOOLS = {
-    "get_context": ("", "org workgroup task session rights limits agent children=session_id,handle,state api_version"),
+    "get_context": (
+        "",
+        "org workgroup task session rights limits agent children=session_id,handle,state,meaning api_version",
+    ),
     "list_workgroups": ("", "workgroups=id,name,is_default,my_access"),
     "list_members": ("scope workgroup_id", "members=id,kind,display_name,role,access"),
     "list_tasks": (
@@ -518,7 +521,8 @@ SPEC_NESTED = {
     ("mcp/objects.json", "/$defs/output_get_context/properties/agent/properties/main"): "handle name",
     ("mcp/objects.json", "/$defs/output_get_context/properties/limits"): "subagent_max_depth subagent_max_parallel"
     " subagent_max_total subagent_max_runtime_seconds subagent_max_task_live subagent_max_device_waiting",
-    ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id",
+    ("mcp/objects.json", "/$defs/output_get_task/properties/sessions/items"): "id state depth parent_session_id"
+    " meaning",
     ("mcp/objects.json", "/$defs/output_get_task/properties/operations/items"): "id type state",
     # HOT-52: why a pending operation waits for GitHub and until when
     ("mcp/objects.json", "/$defs/operation_waiting"): "reason until message",
@@ -528,7 +532,7 @@ SPEC_NESTED = {
     " failed_operations",
     ("mcp/objects.json", "/$defs/output_get_usage/properties/rows/items"): "task_id created_at sessions requests"
     " input_tokens output_tokens cache_read_tokens cache_write_tokens cost_micro_usd charged_micro_usd runtime_ms"
-    " operations failed_operations session_id parent_session_id depth state model_id ended_at",
+    " operations failed_operations session_id parent_session_id depth state model_id ended_at meaning",
     ("mcp/objects.json", "/$defs/output_list_audit/anyOf/0/properties/rows/items"): "seq at actor_kind actor_id action"
     " result task_id session_id target_kind target_id detail",
     ("mcp/objects.json", "/$defs/output_list_audit/anyOf/1/properties/groups/items"): "action result count",
@@ -830,7 +834,7 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     ),
     "github.push": (
         "repo branch commit_sha github_identity",
-        "branch sha url fork commits before boundaries base",
+        "branch sha url fork fork_of commits before boundaries base",
         "repo branch commit_sha",
         86400,
     ),

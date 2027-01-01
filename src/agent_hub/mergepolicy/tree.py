@@ -692,7 +692,7 @@ DRIVER_WAITS = (
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
     "review2_unread", "silent", "person_merge", "earlier_open", "heavy_queue", "base_red", "session_asked",
-    "review_waits_device", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
+    "review_waits_device", "review_refused", "rounds_pause", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
@@ -1623,14 +1623,16 @@ def held(
     *,
     base: str,
     now: datetime,
+    facts_at: datetime | None = None,
     details: Details | None = None,
     count: int | None = None,
 ) -> dict[str, Any] | None:
     """The condition that holds a head, kept with the decision under `HOLD` so that a page names it without judging
-    (`agent_hub.pulls.review_source.held_by`): the entry of the first of the decision's `blockers` in the tree of the
-    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. For the checks it is
-    what the hub holds the head for itself where there is such a reason (`Tree.ignores`), for the merge blockers their
-    `count` at the head. None without a blocker."""
+    (`agent_hub.evaluation.hold`): the entry of the first of the decision's `blockers` in the tree of the
+    same `rules` (`stored`), its `kind` and what was `found`, in the words the tree itself shows. `facts_at` is the time
+    of the facts the decision read, so a rule these did not answer is `unread` here as in the tree, and `never_read`
+    only without any. For the checks it is what the hub holds the head for itself where there is such a reason
+    (`Tree.ignores`), for the merge blockers their `count` at the head. None without a blocker."""
     if not blockers:
         return None
     code = blockers[0]
@@ -1649,6 +1651,7 @@ def held(
             decided_head=str(rules["head"]),
             decision_blockers=tuple(blockers),
             policy_current=True,
+            facts_at=facts_at,
             details=details,
             frozen="frozen" in blockers,
         )

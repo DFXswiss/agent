@@ -378,6 +378,7 @@
   "tree.found.driver_waits_rounds_pause": "Pause vor dem nächsten Review 1, nach vielen Runden",
   "tree.found.driver_waits_session_asked": "Wartet auf den Agenten, der einen anderen Ausweg sucht",
   "tree.found.driver_waits_review_waits_device": "Wartet: Das Review hat noch kein freies Gerät",
+  "tree.found.driver_waits_review_refused": "Wartet: Ein Limit hat das Review abgelehnt",
   "tree.found.driver_waits_change_unread": "Wartet, bis die Änderung gelesen ist",
   "tree.found.driver_waits_carry_pending": "Prüft, ob frühere Reviews weiter gelten",
   "tree.found.driver_waits_review2_unread": "Wartet, bis Review 2 gelesen ist",

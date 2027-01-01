@@ -859,7 +859,7 @@ def test_the_pages_of_a_wide_ring_are_measured_at_volume(
     `WORK finish.named_page` takes the slowest one (ADR-1191 section 6, `measured-work.csv`)."""
     size = FULL_PAGES * finish.RING_MAX
     _task, _session, repo = rows.finished(ops, after_pulls=rows.WIDE)
-    rows.wide_ring(ops, repo, size)
+    rows.wide_ring(ops, owner, repo, size)
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
         " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by)"

@@ -53,6 +53,7 @@ Below, `pending` reads `queued` while the checks wait and `in_progress` while th
    Amended on 2026-12-27 on the owner's decision (#3276): a head without a clean Review 1, or with a conflict, gets no entry while its own task works on it or the hub still reads or judges it.
    An entry comes only when it waits for something else, read from the state the coordinator keeps of exactly this head:
    - "Review 1 ordered at HH:MM UTC" and "Review 1 runs since HH:MM UTC", or "Review 1 runs" for a review the task started itself;
+     since [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) "Review 1 waits for a free device" and "Review 1 was refused by a limit and comes again" for one that does not run yet;
    - "not started: the reason is on agent.dfx.swiss" for a pull request that waits for a person, one no task leads (from five minutes after its opening on, since the link of its task is stored a little later) and one whose task has the coordinator off.
      Since the amendment of 2026-12-27 of [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md) (point 7) the hub starts the light checks of a pull request no task leads without a Review 1, so the entry names the state of that start instead, for example "the start is due".
      Without a start to come it says the words above: with a conflict, or when Review 1 found a merge blocker.

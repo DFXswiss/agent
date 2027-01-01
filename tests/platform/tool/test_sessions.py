@@ -312,7 +312,9 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
     counted = tool.run("task", "overview")[1]
     assert sorted(counted["organizations"]) == sorted([org, second])
     assert counted["counts"]["total"] == 1
-    assert counted["counts"]["by_overview"] == {"working": 0, "waiting": 0, "no_agent": 0}
+    # a hub that names none of them: zero
+    none = {"working": 0, "pending": 0, "unknown": 0, "waiting": 0, "no_agent": 0}
+    assert counted["counts"]["by_overview"] == none
     asked = [request for request in hub.requests if request.path.endswith("/tasks/counts")]
     assert (asked[-1].path, asked[-1].lists) == ("/v1/me/tasks/counts", {})
     # more than 100 organizations: still one request without a list of organizations
@@ -331,7 +333,7 @@ def test_task_overview_counts_over_organizations_are_the_hubs(tool: Tool, hub: H
         {**hub.r_me_task_counts(request, body)[1], "by_overview": {"working": 1}, "total": 7},
     )
     assert tool.run("task", "overview", "--status", "todo")[1]["counts"]["total"] == 7
-    assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {"working": 1, "waiting": 0, "no_agent": 0}
+    assert tool.run("task", "overview")[1]["counts"]["by_overview"] == {**none, "working": 1}
     hub.hooks[("GET", "/v1/me/tasks/counts")] = lambda body, request: (200, {"total": 1})
     assert tool.run("task", "overview")[1]["reason"] == "response_invalid"
     # KEPT-COUNTS: while the hub counts the tasks again it answers no figure, and the tool shows that, never a figure

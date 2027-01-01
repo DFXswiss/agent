@@ -26,9 +26,9 @@ The time a job waits for a runner counts toward none of them.
 | Event | Seconds |
 | --- | ---: |
 | Feature pull request update after Review 1 | 530 |
-| Push to `develop` | 536 |
-| Push to `staging` | 455 |
-| Push to `main` | 277 |
+| Push to `develop` | 527 |
+| Push to `staging` | 446 |
+| Push to `main` | 268 |
 
 The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them, and the estimate of the new job `earlier results`.
 Those runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum stays below the warning of `check` as well.
@@ -38,6 +38,7 @@ With the longest cold run of `web checks and release build` since that job uses 
 The figure of `web checks and release build` in it comes from a run before that job used the cached environment, and it stays because a shorter measurement lowers a figure only when the job itself changed in kind.
 The figure of `gate` comes from the second attempt of its run, which the gate's former time limit ended before a verdict, so a run that judges to the end can replace it.
 The sum of a push is partly estimated, because its jobs changed after their last measured push run ([ADR-2775](platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
+The part `web checks and release build` of a push is measured: the longest of the eight newest successful push runs of each branch.
 
 ## Seconds per job
 
@@ -57,7 +58,7 @@ A push to `develop` counts the release gate in full, though it runs only when th
 | Feature pull request update after Review 1 | `platform-static.yml` | `static` | 2 | [51930693701](https://github.com/DFXswiss/agent/actions/runs/51930693701) |
 | Push to `develop` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `platform-pr-check.yml` | `platform tests` | 400 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `develop` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `develop` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53137646266](https://github.com/DFXswiss/agent/actions/runs/53137646266) |
 | Push to `develop` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `develop` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
@@ -65,7 +66,7 @@ A push to `develop` counts the release gate in full, though it runs only when th
 | Push to `develop` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `staging` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `platform tests` | 348 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53133664333](https://github.com/DFXswiss/agent/actions/runs/53133664333) |
 | Push to `staging` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `staging` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
@@ -73,7 +74,7 @@ A push to `develop` counts the release gate in full, though it runs only when th
 | Push to `staging` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `main` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `platform tests` | 249 | estimate, [basis](#basis-of-the-estimates) |
-| Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
+| Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 6 | [53136916783](https://github.com/DFXswiss/agent/actions/runs/53136916783) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `main` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 
@@ -90,7 +91,6 @@ A push run that measures one of these jobs replaces its estimate.
 
 | Term of an estimate | Seconds | Basis |
 | --- | ---: | --- |
-| `web checks and release build` on a push | 15 | The job starts, decides that a push does not need its work and ends. |
 | `static` on a push | 5 | One head check and one shell step, without checkout or setup. |
 | `earlier results` on every event | 4 | Typical: the head check, one read of the statuses, at most two posts, no checkout. |
 | Setup the static checks no longer make | 31 | measured by run [51644832146](https://github.com/DFXswiss/agent/actions/runs/51644832146) |
