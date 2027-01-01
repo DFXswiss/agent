@@ -692,7 +692,9 @@ def test_a_running_child_is_never_ordered_onto_another_upstream(keys: Keys) -> N
     assert _current(keys, unstarted)[:5] == (2, None, None, None, wait)
     # the running child waits for the release of the subscription its gateway holds
     cause = {"trigger": "reading", "reason": access.QUOTA, "former": _former("exhausted", "operator", until)}
-    assert _current(keys, child)[:6] == (2, None, None, None, wait, cause)
+    waiting = _current(keys, child)
+    cause[access.SINCE] = format_time(waiting[7])  # the wait without an access began with this order (ADR-4686)
+    assert waiting[:6] == (2, None, None, None, wait, cause)
     # the wait keeps what its gateway holds: the next look does not order DFX access either
     _again(keys, child)
     assert _current(keys, child)[0] == 2
