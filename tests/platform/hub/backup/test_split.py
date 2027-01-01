@@ -1448,7 +1448,7 @@ def test_a_busy_table_ends_the_export_after_its_lock_timeout(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The export waits for a table another session holds exclusively at most `LOCK_TIMEOUT_MS` (here 50 ms, within the
-    statement budget of 100 ms that its LOCK TABLE counts against; the holder lets go after 30 s, so an export without
+    statement budget that its LOCK TABLE counts against; the holder lets go after 30 s, so an export without
     the timeout would complete instead): `failed lock` for both forms,
     nothing left behind. The export's transaction sets it, 60 s by default, and only the transaction: the connection
     has its former timeout afterwards."""
@@ -1498,7 +1498,7 @@ def test_a_deadlock_with_a_migration_ends_the_export_with_failed_lock(
     migration then asks for the first: the deadlock detector ends the export after `deadlock_timeout` (the migration's
     is set higher, so the export's check runs first) with `failed lock`, nothing left behind, and the migration goes
     on. The export's `deadlock_timeout` is 50 ms (a setting of the test's database, which only a superuser may set), so
-    its waiting LOCK TABLE ends within the statement budget of 100 ms instead of the server's default of 1 s."""
+    its waiting LOCK TABLE ends within the statement budget instead of the server's default of 1 s."""
     first, last = RULES[0].table, RULES[-1].table
     with migrated_db.admin() as admin:
         admin.execute(

@@ -700,6 +700,7 @@ core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clea
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
   duration:number cores:number result:code ignored_until:time ignored_unreadable:flag gone_at:time
+  maximum:number
 core_merge_rule: corepulls | org_id:uuid repo:code base:clear merge_after:code pulls:code set_by:uuid set_at:time
   repair_ignores:flag verified_rows:flag database_notice:flag
 core_pull: corepulls | id:uuid org_id:uuid repo_id:uuid number:number title:clear author:clear draft:flag labels:clear

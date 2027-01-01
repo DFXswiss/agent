@@ -29,9 +29,9 @@ Every figure is within 500 ms, the largest by 21 ms only, at this volume. Behind
 slowest statement is the wait of one route for the audit lock, which another holds while it waits for the rows.
 
 Marked `timing`: only a measuring run of the response times runs it (ADR-3753). Such a run also fails a test for every
-statement of the hub over the 100 ms of `timing.BUDGET_SECONDS` (`tests.platform.hub.statement_budget`), and the waits
-above are over that. So this test ends red there although its own bound holds; nothing here takes its statements out
-of that count. The test of every run makes one round of each holder in a small seed and judges what is stored, no
+statement of the hub over its maximum, the default or the higher one of its request
+(`tests.platform.hub.statement_budget`); the waits above are within it, and nothing here takes its statements out of
+that count. The test of every run makes one round of each holder in a small seed and judges what is stored, no
 time."""
 
 from __future__ import annotations

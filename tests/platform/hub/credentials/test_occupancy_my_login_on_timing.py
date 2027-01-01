@@ -2,7 +2,7 @@
 `account_ref` that starts the next attempt of a task that failed for want of model access, on the estate of V48's own
 measurement (the fixture `owner_estate`), with the switch `central_images` on (the figure after; one live image build
 per device and 200,000 ended ones, one `occupancy.IMAGE_BUILDS` per call of `occupancy.counts`), every single call
-within 100 ms (`tests/platform/hub/credentials/occupancy_logins.py`; the run with the switch off is
+within the maximum (`tests/platform/hub/credentials/occupancy_logins.py`; the run with the switch off is
 `test_occupancy_my_login_timing.py`)."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ from tests.platform.hub.scheduler.occupancy_calls import Estate
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 @ON
-def test_a_stored_login_that_continues_a_failed_task_answers_within_100_ms_with_image_builds(
+def test_a_stored_login_that_continues_a_failed_task_answers_within_the_maximum_with_image_builds(
     desk: Desk,
     *,
     owner_estate: Estate,

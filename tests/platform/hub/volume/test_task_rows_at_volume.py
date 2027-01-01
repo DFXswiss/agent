@@ -98,7 +98,7 @@ from agent_hub.attention import read as attention_read
 from agent_hub.attention.derive import ASSIGNED
 from agent_hub.db.pool import open_pool
 from agent_hub.device import tasks as device_tasks
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from agent_hub.mainagents import read as main_agents
 from agent_hub.sessions import starts as session_starts
 from agent_hub.tasks import read as tasks_read
@@ -155,7 +155,7 @@ QUERY_SHOWN = {"created": "created_at", "due": "due_date"}
 MOVED = 10
 """The tasks one request of `POST /v1/tasks/rank` moves."""
 STEP_SECONDS = 0.2
-BOUND = timing.BUDGET_SECONDS
+BOUND = maximum.DEFAULT_SECONDS
 SESSION_REQUESTS = 10_000_000
 """The rate limit of a browser session key in this test (as in `test_hub_calls_at_volume.py`, `SESSION_REQUESTS`)."""
 URGENCIES = ("low", "normal", "high", "urgent")

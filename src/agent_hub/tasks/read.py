@@ -657,7 +657,7 @@ def count_tasks(
     `joined` is the same condition with its derived sources as joins of the statement
     (`agent_hub.tasks.query.joined_condition`), taken instead of `where` when given: the attention record is then read
     with the statement's join of the tasks, not by a sub-select per task, so a tree over `situation` or `overview`
-    stays within 100 ms on a large workgroup (ADR-1191)."""
+    stays within its maximum on a large workgroup (ADR-1191)."""
     clauses_of, params_of, joins = (*where, []) if joined is None else joined
     clauses = ["t.wg_id = ANY(%s)", *clauses_of]
     params: list[Any] = [wgs, *params_of]
