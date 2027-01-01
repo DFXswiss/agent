@@ -1,4 +1,6 @@
 endpoint,duration_ms,measured_at
+POST /v1/community/join,526.9,2026-12-24T08:57:49.294Z
+
 GET /v1/device/core-repos,159.9,2026-12-27T04:27:03.826Z
 
 POST /v1/device/github-budgets,402.6,2026-12-27T04:27:04.610Z
@@ -14,3 +16,5 @@ POST /v1/device/pr-involvement,362.3,2026-12-27T04:27:02.311Z
 PUT /v1/device/telegram/{owner},177.1,2026-12-27T04:27:04.148Z
 
 GET /v1/device/workgroups/{wg}/operations,616.8,2026-12-24T08:57:47.378Z
+
+GET /v1/device/workgroups/{wg}/usage,583.8,2026-12-24T08:57:28.530Z
