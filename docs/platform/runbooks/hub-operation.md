@@ -778,6 +778,7 @@ constants of `agent_hub/http/limits.py` in v1 (no setting); onboarding a team in
 | reminders or monitoring values appear twice | more than one hub process | stop the extra process (§1) |
 | a route or statement over its maximum | slow statement, lock wait, a held request | §7 |
 | alert `agent-hub-start-undecided` | the start of a session is without a decision: the path that should have decided it lost it, or a lock was held | the log lines `first_start.*` and `reschedule.*` name the session and the path; the jobs try again every 5 and 15 s |
+| alert `agent-hub-start-unmeasured` | the job `sessions.first_start` has not measured for 2 minutes, so the alert above is blind | the log line `job sessions.first_start failed`; without it a pass hangs or the jobs stand still: restart the hub |
 | alert `agent-hub-access-queue-still` | access decisions are due and none is closed | the log line `access.pending_drained`, see below the table |
 | alert `agent-hub-coordinator-standstill` | a led pull request stands still by a hub defect (08-monitoring.md) | read the hub's log line of the cause, named below this table |
 

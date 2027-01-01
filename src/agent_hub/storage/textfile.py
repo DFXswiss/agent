@@ -82,6 +82,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_outbox_push_parts` | histogram | - (parts a push of the device outbox stored, `agent_hub.outbox.parts`) |
 | `agent_hub_outbox_pushes_limited_total` | counter | - (those that ended at the limit of parts with items left) |
 | `agent_hub_start_undecided_seconds` | gauge | `kind` (`order`, `placement`: longest start without a decision, 4 min) |
+| `agent_hub_start_measured_age_seconds` | gauge | - (the age of the newest measurement behind it) |
 | `agent_hub_access_pending_due` | gauge | - (access decisions a drain would take now) |
 | `agent_hub_access_pending_oldest_seconds` | gauge | - (time since the newest request of the oldest of them) |
 | `agent_hub_access_pending_still_seconds` | gauge | - (how long decisions were due while none was closed) |
@@ -172,9 +173,10 @@ process (`agent_hub.scheduler.delivery.STATE`, no statement) and name the worst 
 between two writes of this file still reaches the rule, which needs two minutes.
 
 The alert rule `agent-hub-start-undecided` (critical) fires when the start of a session was without a decision of the
-hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start`, the
-worst of the last 4 minutes, no statement here); `agent-hub-access-queue-still` while access decisions have been due for
-more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
+hub for more than 10 seconds (`agent_hub.sessions.start_figures.STATE`, measured by the job `sessions.first_start` and
+where a late start is decided, the worst of the last 4 minutes, no statement here); `agent-hub-start-unmeasured` once
+that job has not measured for more than 2 minutes; `agent-hub-access-queue-still` while access decisions have been due
+for more than 3 minutes and none was closed (`agent_hub.models.pending_figures`, one statement over the open rows).
 
 The alert rule `agent-hub-device-operations-waiting` fires while a device has operations the hub accepted more than two
 minutes ago whose start it has not reported, for five minutes (`agent_hub.operations.waiting`): its outbox fell behind,
