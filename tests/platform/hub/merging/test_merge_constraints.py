@@ -574,6 +574,55 @@ def test_the_existing_workgroups_get_their_state_with_the_migration(hub_db: HubD
     }
 
 
+def test_a_dispute_told_only_as_stale_is_to_be_told_after_the_migration(hub_db: HubDatabase, tmp_path: Path) -> None:
+    """MIG-01 for migration `20270101101200_merge_constraints_dispute_told`: on the schema before it, a dispute keeps
+    `told_seq` of the stale notice. Afterwards only the disputes nobody was told of are to be told, and a new dispute
+    clears `told_seq` itself."""
+    name = "20270101101200_merge_constraints_dispute_told"
+    source = Path(migrate.__file__).with_name("migrations")
+
+    def migrated(*, through: bool) -> int:
+        directory = tmp_path / str(through)
+        directory.mkdir()
+        for path in sorted(source.glob("*.sql")):
+            if path.stem < name or (through and path.stem == name):
+                shutil.copy(path, directory / path.name)
+        return run_migrate(hub_db.migrate_env(), directory=directory)[1]
+
+    def told(owner: psycopg.Connection[Any]) -> dict[str, tuple[str, int | None]]:
+        rows = {kind: owner.execute(STORED, (wg,)).fetchall() for kind, wg in wgs.items()}
+        return {kind: (row[0], row[3]) for kind, [row] in rows.items()}
+
+    assert migrated(through=False) == 0
+    wgs = {kind: UUID(str(uuid7())) for kind in ("stale", "stale_then_disputed", "disputed", "later")}
+    causes = {"stale": "stale", "stale_then_disputed": "stale", "disputed": "disputed", "later": "stale"}
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        for kind, wg in wgs.items():
+            took(owner.execute, wg, 1, 1)
+            owner.execute("UPDATE hub.wg_merge_constraints_state SET told_seq = 1 WHERE wg_id = %s", (wg,))
+            owner.execute(
+                "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, ref, created_at)"
+                " VALUES (%s, %s, 'workgroup.merge_constraints', %s, %s, %s, %s)",
+                (UUID(str(uuid7())), wg, wg, wg, f"{causes[kind]}:1", AT),
+            )
+            if kind.endswith("disputed"):
+                kept_for(owner.execute, wg, 1, 2, disputed=3)
+        assert told(owner)["stale_then_disputed"] == ("disputed", 1)  # the defect: nobody is to be told
+    assert migrated(through=True) == 0
+    with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
+        kept_for(owner.execute, wgs["later"], 1, 2)
+        kept_for(owner.execute, wgs["later"], 1, 2, disputed=3)
+        assert told(owner) == {
+            "stale": ("stale", 1),
+            "stale_then_disputed": ("disputed", None),
+            "disputed": ("disputed", 1),
+            "later": ("disputed", None),
+        }
+        owner.execute("UPDATE hub.wg_merge_constraints_state SET told_seq = 1 WHERE wg_id = %s", (wgs["later"],))
+        kept_for(owner.execute, wgs["later"], 1, 2, disputed=4)  # the same dispute again
+        assert told(owner)["later"] == ("disputed", 1)
+
+
 # ---------------------------------------------------------------------------------------------- the check
 
 

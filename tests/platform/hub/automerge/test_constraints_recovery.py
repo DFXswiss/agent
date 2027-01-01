@@ -9,8 +9,8 @@ Through the hub's own routes, its own pass (`hubdecide.sweep`, `hubdecide.decide
 - so it does with the merges people ordered that were refused for nothing else meanwhile (`agent_hub.merging.resume`),
   and with no other refused one;
 - disputed constraints hold the merges until the next settings event;
-- the organization's admins are told once per settings event, whether a merge waits or not, and never for a normal
-  save.
+- the organization's admins are told once per settings event and cause, whether a merge waits or not, and never for a
+  normal save.
 
 Red on the old state: the agent's publication was `not_settings_author`, nothing named the cause and nobody was told."""
 
@@ -293,10 +293,40 @@ def test_a_publication_of_somebody_else_tells_every_admin_at_once(checkpoints: C
     both = {(f"stale:{seq}", scene.admin.id), (f"stale:{seq}", scene.writer.id)}
     assert set(alarms(checkpoints)) == both
     assert publish(checkpoints, body(seq, event), scene.admin) == NOT_AUTHOR
-    assert len(alarms(checkpoints)) == 2  # once per admin and settings event
+    assert len(alarms(checkpoints)) == 2  # once per admin, settings event and cause
+    assert publish(checkpoints, body(seq, event))[0] == 200
+    assert set(alarms(checkpoints)) == both  # the repair tells nobody
+    other = body(seq, event, separate_duties=True)
+    assert publish(checkpoints, other) == MISMATCH
+    every = sorted(both | {(f"disputed:{seq}", scene.admin.id), (f"disputed:{seq}", scene.writer.id)})
+    assert alarms(checkpoints) == every  # another cause of the same event, which needs another repair
+    assert publish(checkpoints, other) == MISMATCH
+    assert publish(checkpoints, body(seq, event)) == MISMATCH
+    later(checkpoints)
+    sweep(checkpoints)
+    assert alarms(checkpoints) == every  # never twice for the same cause
+
+
+def test_the_pass_tells_of_a_dispute_after_a_stale_notice_when_the_first_telling_was_lost(
+    checkpoints: Checkpoints,
+) -> None:
+    """The hub stopped between the dispute's commit and its telling: its own pass tells of it, once."""
+    seq, event = saved(checkpoints, checkpoints.scene.writer)
+    later(checkpoints)
+    sweep(checkpoints)
+    stale = one_each(checkpoints, f"stale:{seq}", admins=1)
+    assert alarms(checkpoints) == stale
+    notification_signals.bind(None)  # what is queued from here on is lost
     assert publish(checkpoints, body(seq, event))[0] == 200
     assert publish(checkpoints, body(seq, event, separate_duties=True)) == MISMATCH
-    assert len(alarms(checkpoints)) == 2  # another cause of the same event
+    notification_signals.bind(checkpoints.outbox.hub.app.state.hub)
+    assert alarms(checkpoints) == stale
+    later(checkpoints)
+    sweep(checkpoints)
+    both = sorted([*stale, *one_each(checkpoints, f"disputed:{seq}", admins=1)])
+    assert alarms(checkpoints) == both
+    sweep(checkpoints)
+    assert alarms(checkpoints) == both
 
 
 def test_what_no_admin_is_told_of(checkpoints: Checkpoints) -> None:

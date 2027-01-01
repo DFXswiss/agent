@@ -294,13 +294,17 @@ The hub took such a publication for one of a stranger and refused it (`not_setti
   a waiting link in its `detail` (`code`, `message`) and its audit row (`code`), a pull request without a link in `pr.merge_held` (`cause`), a refused merge request in the code behind `merge_criteria` in its `blockers`, and the tree of the merge conditions in the value `state` of `criteria_kept`.
   The reasons themselves keep their names.
 - **Alarm.**
-  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup and settings event whatever its causes.
+  Every admin of the organization gets the notification `workgroup.merge_constraints`, at most once per workgroup, settings event and cause (`stale`, `disputed`).
+  A dispute after a stale notice of the same event is told as well, because it needs another repair: saving the settings again instead of publishing them again.
   A publication refused for its author and a dispute tell them at once.
   An event whose publication never came is told by the hub's own pass (`hubdecide.sweep`) once the state lasts longer than 60 seconds, whether a merge waits for it or not: every save is `stale` between its event and its publication.
   The pass asks one statement over the workgroups nobody was told of (partial index `wg_merge_constraints_state_untold`), at most 50 per pass, and queues the telling on the notification worker.
   The settings event the admins were told of is kept in the row (`told_seq`), written with the notifications under the lock of the row, so neither a second pass nor another process tells it again.
+  The trigger that stores a publication or a dispute clears `told_seq` in the same transaction (hub migration `20270101101200_merge_constraints_dispute_told`).
+  The state of one event moves only from `stale` to `current` to `disputed`, so no cause is told twice.
   A publication that makes the constraints current ends the telling; a notification already written stays, since notifications have no resolved state.
-  After the migration the admins of a workgroup that is stale by then are told once.
+  After the migration of the stored state the admins of a workgroup that is stale by then are told once.
+  After the later one, so are those of a workgroup disputed by then who were told only that its event is stale.
   `unpublished` and a publication for an event that is not the newest (`settings_stale`) alarm nobody.
 - **Live.**
   A settings event the hub took and a publication that sets or disputes the kept constraints send the readers of the workgroup the content-free frame `merge_constraints` (`org_id`, `wg_id`) on `GET /v1/stream` after their commit, and an open page reads the constraints again.
