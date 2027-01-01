@@ -164,6 +164,12 @@ def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Fact
     return replace(found, changes_requested=False) if kept.get(CHANGES_UNREAD) is True else found
 
 
+def unfit(kept: Mapping[str, Any]) -> bool:
+    """The migrations of the head do not fit the tip of its base (`machine.Facts.unfit`), as `_judged` reads them: one
+    the build could not read or nobody judged yet is no defect of the branch."""
+    return kept.get("migrations") == "failure" and kept.get(hubfacts.MIGRATIONS_UNREAD) is not True
+
+
 def requests_of(kept: Mapping[str, Any]) -> tuple[int, ...] | None:
     """The requests for changes that stand (`machine.Facts.requests`), None when the build could not read them."""
     if kept.get(CHANGES_UNREAD) is True:
