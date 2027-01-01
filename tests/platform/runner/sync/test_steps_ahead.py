@@ -130,9 +130,10 @@ def test_a_lost_answer_sends_the_steps_again(harness: Harness) -> None:
         async with harness.env() as env, following(env) as sid:
             env.sync.pusher.starts.again_s = 0.05
             env.hub.tamper = ["unsigned"]
-            await advance(env, sid, *ALL)
-            await until(lambda: len(sent_ahead(env)) >= 2 and "status=replayed" in env.log())
+            await advance(env, sid, *ALL[:3])
+            await until(lambda: f"start_ahead session_id={sid} items=3 status=replayed" in env.log())
             assert f"start_ahead_failed session_id={sid}" in env.log()
+            assert sent_ahead(env)[0] == sent_ahead(env)[1]
 
     run(body)
 
@@ -228,6 +229,37 @@ def test_the_order_within_a_session_is_kept() -> None:
     assert leading("idle", "failed") == []
     assert leading("agent_starting", "sandbox_ready", "working") == ["agent_starting"]  # never out of order
     assert leading("sandbox_ready", resync=True) == []
+
+
+def test_the_end_of_the_loop_ends_a_request_on_its_way() -> None:
+    async def body() -> None:
+        ended: list[str] = []
+
+        async def states(ids: Collection[str]) -> dict[str, str]:
+            return dict.fromkeys(ids, "working")
+
+        async def begun() -> list[str]:
+            return ["s"]
+
+        async def send(session: str) -> bool:
+            sending.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.append(session)
+            return True
+
+        sending = asyncio.Event()
+        starts = Starts(states=states, begun=begun, send=send, line=ended.append)
+        loop = asyncio.ensure_future(starts.run())
+        starts.take(True)
+        async with asyncio.timeout(8):
+            await sending.wait()
+        loop.cancel()
+        await asyncio.gather(loop, return_exceptions=True)
+        assert ended == ["s"]
+
+    run(body)
 
 
 def test_an_unreadable_store_is_asked_again_and_a_session_it_lacks_is_forgotten() -> None:

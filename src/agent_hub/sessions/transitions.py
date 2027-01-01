@@ -561,6 +561,28 @@ def _details(
     return {key: value for key, value in found.items() if value is not None or key in resets}
 
 
+def _came_before(
+    connection: Connection,
+    session: SessionRow,
+    state: str,
+    at: datetime,
+    reported_by: UUID | str | None,
+    *,
+    refused: bool,
+) -> bool:
+    """Whether a step the state machine refused, or one that comes ahead, is stored already (`taken`); a new one that
+    was refused raises, and so does the failure of a session that is past its start.
+
+    Ahead also a step the state machine allows is looked up: the `working` of a start whose push is repeated late may
+    meet a session whose queue has brought it and the end of its turn since, and would set it back to work. Only the
+    failure of a start comes ahead: the end of a session that worked follows its older items."""
+    if reported_by is not None and taken(connection, session, state, at, reported_by):
+        return True
+    if refused or (state == FAILED and session.state not in STARTUP):
+        raise TransitionRefused(session.state, state)
+    return False
+
+
 def apply(
     connection: Connection,
     session_id: UUID | str,
@@ -618,14 +640,10 @@ def apply(
         raise HubError("forbidden")
     details = _details(agent_version, model_access, model_id, resets)
     result = (resync_step if resync else step)(session.state, state)
-    if result == REFUSED or (ahead and result == ALLOWED):
-        # ahead also a step the state machine allows: the `working` of a start whose push is repeated late may meet a
-        # session whose queue has brought it and the end of its turn since, and would set it back to work
-        if reported_by is not None and taken(connection, session, state, at, reported_by):
-            return Applied(changed=False, state=session.state, taken=True)
-        # only the failure of a start comes ahead: the end of a session that worked follows its older items
-        if result == REFUSED or (state == FAILED and session.state not in STARTUP):
-            raise TransitionRefused(session.state, state)
+    if (result == REFUSED or (ahead and result == ALLOWED)) and _came_before(
+        connection, session, state, at, reported_by, refused=result == REFUSED
+    ):
+        return Applied(changed=False, state=session.state, taken=True)
     actor = Actor("device", UUID(str(reported_by))) if reported_by is not None else Actor("hub")
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)

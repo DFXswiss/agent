@@ -96,9 +96,7 @@ def test_the_end_of_a_session_that_worked_does_not_come_ahead(outbox: Outbox, st
 
 
 @pytest.mark.parametrize("behind", [("working", "failed"), ("idle",), ("working", "idle"), ("stopped",)])
-def test_nothing_behind_the_end_of_a_start_comes_ahead(
-    outbox: Outbox, start: Start, behind: tuple[str, ...]
-) -> None:
+def test_nothing_behind_the_end_of_a_start_comes_ahead(outbox: Outbox, start: Start, behind: tuple[str, ...]) -> None:
     for state in behind:
         add(start, state, "agent_exited" if state == "failed" else None)
     response = outbox.push(*start.items(), device=start.device, ahead=True)

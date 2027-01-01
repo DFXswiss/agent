@@ -37,8 +37,7 @@ def test_the_steps_of_a_start_hold_the_bound_ahead_and_with_the_queue(
         nonlocal position
         outbox.desk.execute("UPDATE hub.session SET state = 'requested' WHERE id = %s", start.session)
         steps = [
-            outbox.transition(position + place, start.session, state)
-            for place, state in enumerate(STATES, start=1)
+            outbox.transition(position + place, start.session, state) for place, state in enumerate(STATES, start=1)
         ]
         response = outbox.push(*steps, device=start.device, ahead=ahead)
         assert [result["status"] for result in response.json()["results"]] == ["ok"] * len(STATES)

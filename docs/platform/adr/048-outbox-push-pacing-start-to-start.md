@@ -196,7 +196,9 @@ Rejected:
 
 Context: with `vm_ready` on time and every later step behind the backlog, the hub read sessions as `vm_ready` for hours.
 In the hub's audit of 2027-01-01 one session has `vm_ready` at 17:42:43 and `sandbox_ready`, `agent_starting`, `prompt_delivering` and `working` all at 20:18:13, while its device's queue ran about two and a half hours behind.
-Eight sessions were stopped within that evening as hanging; in each of them event batches had arrived after `vm_ready`, and all of them ran on devices whose queue was late.
+Eight sessions were stopped that evening as hanging; for each of them event batches had arrived after `vm_ready`.
+Seven ran on devices whose later steps arrived 30 minutes to three hours late, and from the device of the eighth no later step arrived in the window read.
+So they very probably worked; the kinds of these events were not read, so that is not proven.
 People, a parent session and the watchdog do wait for these steps, and a start that failed kept its parent waiting as long.
 
 Decision:

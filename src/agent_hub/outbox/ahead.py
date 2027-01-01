@@ -58,7 +58,7 @@ POSITION = "SELECT last_origin_seq FROM hub.device_stream WHERE device_id = %s"
 
 
 def check(items: Sequence[RawItem]) -> None:
-    """`400 request_invalid` unless the items are steps of one session's start, each once and in an order of `ORDERS`."""
+    """`400 request_invalid` unless the items are steps of one session's start, each once, in an order of `ORDERS`."""
     sessions = {str(item.body.get("session_id")) for item in items}
     steps = [item.body.get("state") for item in items]
     numbers = [item.origin_seq for item in items]

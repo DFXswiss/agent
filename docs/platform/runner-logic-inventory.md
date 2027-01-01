@@ -6852,6 +6852,8 @@ covers that.
   - Items: CT-10
 - Module: `src/agent_runner/sync/shutdown.py`
   - Items: none - flush on stop
+- Module: `src/agent_runner/sync/starts.py`
+  - Items: none - sends the steps of a start before the older items, the hub decides what they change (ADR-048)
 - Module: `src/agent_runner/sync/tasks.py`
   - Items: CT-28
 - Module: `src/agent_runner/sync/ws.py`
