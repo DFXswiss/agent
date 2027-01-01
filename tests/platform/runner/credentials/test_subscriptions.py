@@ -129,10 +129,15 @@ def test_the_list_fetches_new_versions_and_purges_gone_records(store_dsn: str) -
     run(store_dsn, body)
 
 
-def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_too(store_dsn: str) -> None:
-    """The list names no signature: the login read as the owner's primary one tells that the other copy is outdated."""
+@pytest.mark.parametrize("signatures", [True, False], ids=["signed", "older-hub"])
+def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_too(
+    store_dsn: str, signatures: bool
+) -> None:
+    """The signature in the list tells that the copy by the ID is outdated. The list of an older hub names none: there
+    the login read as the owner's primary one tells it."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
+        hub.signatures = signatures
         await env.add_ck()
         record = hub.add(subscription_body(), owner=ALICE, primary=True)
         await cache.fetch(env.context, ALICE, KIND)
@@ -140,7 +145,7 @@ def test_a_primary_record_stored_again_at_the_same_version_is_fetched_by_its_id_
         hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
         hub.asked.clear()
         assert await subscriptions.sync_owner(env.context, ALICE) is True
-        assert hub.asked == []
+        assert hub.asked == ([record] if signatures else [])
         await cache.fetch(env.context, ALICE, KIND)
         for _ in range(2):
             assert await subscriptions.sync_owner(env.context, ALICE) is True
