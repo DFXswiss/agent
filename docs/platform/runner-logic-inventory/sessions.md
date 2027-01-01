@@ -996,6 +996,19 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - adr538: P1, P2 (the login kinds)
 - risk: low
 
+### SE-65  When a child that waits for the next try of a refused turn is suspended
+- where: `src/agent_runner/subagents/turns.py` `Turns.expires`, `rest_waiting`, `_waits`; `src/agent_runner/subagents/controller.py` `Subagents._full`
+- names: agent_runner.subagents.turns:RESTS_AHEAD_S, agent_runner.subagents.turns:RESTS_AT, agent_runner.subagents.turns:Turns.expires, agent_runner.subagents.turns:Turns.rest_waiting
+- kind: schedule, threshold
+- decides: that an idle child whose refused turn waits for its next try is suspended once its unit has used 7 of 8 parts of its runtime, and that it is not suspended when that try is due within 120 s.
+- inputs: the runtime limit of the child's unit (`rules.child_limits` of the hub's subagent limits), the time of the newest resume this daemon made or of the child's creation, the host clock, the due time of the try in `runner.turn_retry`, an attached terminal.
+- hub knows today: the try and its time, which it orders (`model.retry`), and the suspension once it is reported; not when the unit on the device started.
+- two devices differ: no outcome differs; a restarted daemon counts from the child's creation and suspends a waiting child at most once too early.
+- verdict: stays
+- why: the limit is the runtime of the device's own unit, which ends the child with every queued instruction whatever the hub ordered; the device keeps its own process from doing that and changes nothing the hub decided: the turn stays open, and the hub's try resumes the child.
+- adr538: none
+- risk: low
+
 ## Notes
 
 **Which items belong to the two running tasks**
