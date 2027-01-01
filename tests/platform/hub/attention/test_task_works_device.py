@@ -255,7 +255,6 @@ def _pushed(published: MemoryPublisher, task: str) -> list[tuple[str, str | None
 
 def test_a_resting_task_whose_accepted_test_waits_for_its_vm_is_never_working_when_its_device_returns(
     situation: Situation,
-    hub: HubHarness,
     bound: None,
     published: MemoryPublisher,
     monkeypatch: pytest.MonkeyPatch,
@@ -274,6 +273,7 @@ def test_a_resting_task_whose_accepted_test_waits_for_its_vm_is_never_working_wh
     assert situation.ops.state(operation) == "accepted"
     assert _state(situation, task) == WAITS_FOR_VM
     assert situation.kind(task) == WAITS_FOR_VM
+    hub: HubHarness = situation.hub
     context = hub.app.state.hub
     device = situation.scene.device
     seen = _batches(monkeypatch, session_signals)
