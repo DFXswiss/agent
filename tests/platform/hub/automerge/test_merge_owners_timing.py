@@ -8,9 +8,11 @@ requests of the hub's own pass on 1,000 heads:
 
 - the selections of `agent_hub.automerge.unlinked` (`hubdecide._unlinked`: `_UNLINKED_PULLS`, and with the switch
   `hub_self_merge` `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), while every pull request has an open link (none is
-  found), while none has (the owner's are found) and while the pass leaves 600 alone (`unlinked.LEFT_OUT`), each state
-  in a test of its own (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
-- `unlinked.ROW` of one pull request;
+  found), while none has (the owner's are found), while the pass leaves 600 alone (`unlinked.LEFT_OUT`) and after a week
+  without an answer of GitHub (`outage`, follow-up of #4697: `OUTAGE_REQUESTS` = 1,440 ended requests of each of the
+  `unlinked.PER_PASS` = 10 pull requests a pass decides, 14,400 in one window), each state in a test of its own
+  (`test_the_selections_of_the_merge_owners_are_measured`, Review 1 of #4440 at 362b5d17);
+- `unlinked.ROW` of one pull request, also of one whose head has those `OUTAGE_REQUESTS` ended requests;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
@@ -50,6 +52,7 @@ from agent_hub.automerge import heads, hubdecide, hubfacts, owners, reads, selfm
 from agent_hub.crypto.ids import uuid7
 from agent_hub.evaluation import decide, replay
 from agent_hub.mergepolicy import engine
+from agent_hub.merging import executor
 from agent_hub.merging import requests as merge_requests
 from agent_hub.outbox import bodies
 from agent_hub.prflow import facts as prflow_facts
@@ -74,6 +77,7 @@ INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)
 SELECT person_id, 7000 + row_number() OVER (ORDER BY person_id), %(now)s, %(now)s FROM hub.org_merge_owner
 WHERE org_id = %(org)s;
 UPDATE hub.core_repo SET github_id = 900000 + split_part(full_name, '-', 2)::int WHERE org_id = %(org)s;
+UPDATE hub.core_pull SET author = 'owner-' || number %% {owners.OWNERS_MAX} WHERE org_id = %(org)s AND number %% 4 = 0;
 INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,
   head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq, text_digest,
   fact_digest, seq, as_of, written_at, source)
@@ -91,7 +95,8 @@ FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id CROSS JOIN generat
 WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND p.number <= 80
 """
 """The merge owners, their accounts, the mirror's rows and the ended requests of the hub's own pass (module
-docstring)."""
+docstring); the reader's author of each such pull request names the mirror's login, which the account way compares
+(follow-up of #4731 and #4777)."""
 UNIQUE = """
 UPDATE hub.core_pull SET head_sha = md5(id::text) || repeat('0', 8),
   mergeable_head_sha = md5(id::text) || repeat('0', 8)
@@ -102,6 +107,23 @@ WHERE p.repo_id = f.repo_id AND p.number = f.number AND p.org_id = %(org)s AND p
 """A head of its own for every finished pull request, as GitHub gives each branch, beside the seed's one head of all
 (`test_pulls_read_timing.SEED`): the way back follows heads by `core_head_write_head`, which a head shared by a thousand
 pull requests would make a range instead of a probe."""
+OUTAGE_REQUESTS = 7 * 24 * 3600 // (executor.RECHECK_SECONDS * (2**executor.MAX_ATTEMPTS - 1))
+"""The requests one head can get in a week in which GitHub answers nothing (follow-up of #4697): each ends after the
+executor's growing waits (1, 2 and 4 minutes, `executor._LONGER`) for a reason that counts for no head
+(`unlinked.PASSING`), and the next one follows, so 1,440."""
+OUTAGE = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, reason, attempts, created_at, updated_at, ended_at)
+SELECT {V7}, p.org_id, %(wg)s, lower(r.full_name), p.number, 'develop', p.head_sha, 'hub', 'owner',
+  'owner-' || md5(p.id::text || '-outage-' || a), 'failed',
+  CASE WHEN a %% 2 = 0 THEN 'unclear' ELSE 'read_failed' END, {executor.MAX_ATTEMPTS},
+  %(now)s - make_interval(mins => 7 * a), %(now)s - make_interval(mins => 7 * a - 7),
+  %(now)s - make_interval(mins => 7 * a - 7)
+FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)
+JOIN hub.core_pull p ON p.repo_id = k.repo AND p.number = k.number JOIN hub.core_repo r ON r.id = p.repo_id
+CROSS JOIN generate_series(1, {OUTAGE_REQUESTS}) a
+"""
+"""`OUTAGE_REQUESTS` ended requests of the head of each given pull request, one every seven minutes back from now."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 GAPS = 20
@@ -230,6 +252,7 @@ WORKS = (
     ("the seed's links", "merge_owners.unlinked_pulls"),
     ("no pull request linked", "merge_owners.unlinked_pulls"),
     ("600 left alone", "merge_owners.unlinked_pulls"),
+    ("a week without GitHub", "merge_owners.unlinked_pulls"),
     ("unlinked.ROW", "merge_owners.unlinked_row"),
     ("hubfacts.kept_many", "merge_owners.kept_many"),
     ("reads.rows", "merge_owners.reads_rows"),
@@ -576,8 +599,43 @@ def closed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, org: str, n
     quiet(migrated_db, "hub.task")
 
 
+def outage(
+    owner: psycopg.Connection[Any],
+    migrated_db: HubDatabase,
+    scene_: Any,
+    pulls: list[tuple[UUID, int]],
+    now: Any,
+) -> None:
+    """A week without an answer of GitHub on the present head of each of `pulls` (`OUTAGE`), instead of the seed's three
+    requests refused `policy_changed`, which would end the head for this path (`unlinked.head_asked`)."""
+    values = {
+        "repos": [repo for repo, _number in pulls],
+        "numbers": [number for _repo, number in pulls],
+        "wg": str(scene_.wg),
+        "now": now,
+    }
+    owner.execute(
+        "DELETE FROM hub.merge_request m USING unnest(%(repos)s::uuid[], %(numbers)s::int[]) k(repo, number)"
+        " JOIN hub.core_repo r ON r.id = k.repo WHERE m.org_id = r.org_id AND m.repo = lower(r.full_name)"
+        " AND m.number = k.number",
+        values,
+    )
+    assert owner.execute(OUTAGE, values).rowcount == OUTAGE_REQUESTS * len(pulls)
+    quiet(migrated_db, "hub.merge_request")
+
+
+def swept(hub: Any, now: Any) -> tuple[list[tuple[UUID, int]], set[tuple[UUID, int]]]:
+    """The first window of the sweep over the finished pull requests: its keys, and those of this path."""
+    with hub.pool.connection() as connection:
+        (name, keys, ours), *_rest = hubdecide._unlinked(connection, now, None)[1]
+    assert name == "pulls"
+    return keys, ours
+
+
 @pytest.mark.timing
-@pytest.mark.parametrize("state", ["the seed's links", "no pull request linked", "600 left alone"])
+@pytest.mark.parametrize(
+    "state", ["the seed's links", "no pull request linked", "600 left alone", "a week without GitHub"]
+)
 def test_the_selections_of_the_merge_owners_are_measured(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
@@ -587,13 +645,21 @@ def test_the_selections_of_the_merge_owners_are_measured(
 ) -> None:
     """The selections of `agent_hub.automerge.unlinked` in one `state` of the seed each, so that every test stays well
     within pytest's limit of 180 seconds (Review 1 of #4440 at 362b5d17: the six selections of 200 calls each took most
-    of the 180 seconds of one test on a slower VM)."""
-    hub, _scene, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
+    of the 180 seconds of one test on a slower VM). After a week without GitHub (`outage`) the pull requests with the
+    long history are the first `unlinked.PER_PASS` of the sweep's window, and each still is one of this path."""
+    hub, scene_, org, now = seeded(checkpoints, owner, migrated_db, monkeypatch)
     measured: dict[str, list[float]] = {}
     if state == "the seed's links":
         selections(hub, now, state, measured, found=None)
     elif state == "no pull request linked":
         closed(owner, migrated_db, org, now)
+        selections(hub, now, state, measured, found=True)
+    elif state == "a week without GitHub":
+        closed(owner, migrated_db, org, now)
+        long = swept(hub, now)[0][: unlinked.PER_PASS]
+        assert len(long) == unlinked.PER_PASS
+        outage(owner, migrated_db, scene_, long, now)
+        assert set(long) <= swept(hub, now)[1], "a head without an answer of GitHub is no longer asked for"
         selections(hub, now, state, measured, found=True)
     else:
         closed(owner, migrated_db, org, now)
@@ -658,6 +724,17 @@ def test_the_statements_of_the_merge_owners_are_measured(
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
     sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
+    # last, so that no figure above is of another volume: the decision's row after a week without GitHub (`outage`)
+    long = next((repo, number) for repo, number, _built in left if number > 80 and (repo, number) != one[:2])
+    outage(owner, migrated_db, scene_, [long], now)
+    with hub.pool.connection() as connection:
+        params = {"repo": long[0], "number": long[1]}
+        found = connection.execute(unlinked.ROW, params).fetchone()
+        assert found is not None
+        assert (found[21], found[23]) == (False, OUTAGE_REQUESTS)  # asked for again, and its requests so far
+        measured["unlinked.ROW, a week without GitHub"] = every_call(
+            lambda c=connection, p=params: c.execute(unlinked.ROW, p)
+        )
     report(measured)
 
 
@@ -855,10 +932,13 @@ def test_the_walk_of_heads_with_four_boundaries_is_measured(
         owner.execute(statement, values)
     quiet(migrated_db, "hub.core_repo", "hub.core_pull", "hub.core_head_write")
     with hub.pool.connection() as connection:
+        # the first call is measured too, before anything else warms the path (follow-up of #4731 and #4777)
+        started = time.perf_counter()
         ask = heads.wanted(connection, UUID(str(repo)))
+        first = time.perf_counter() - started
         assert len(ask.found) <= heads.FOUND_MAX
         walk = "heads.wanted, 5 open pull requests with ways back of 200 heads of four boundaries each"
-        report({walk: every_call(lambda: heads.wanted(connection, UUID(str(repo))))})
+        report({walk: [first, *every_call(lambda: heads.wanted(connection, UUID(str(repo))))]})
     print("bases the walk of four boundaries named", len(ask.found))
 
 

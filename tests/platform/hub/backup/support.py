@@ -304,6 +304,7 @@ class Estate:
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
         repo_watch, repo_item, core_repo, core_pull = new_id(), new_id(), new_id(), new_id()
+        core_branch, core_red = new_id(), new_id()
         covered_repo = new_id()
         measuring_run, measuring_job = new_id(), new_id()
         pull_record, todo_item = new_id(), new_id()
@@ -597,7 +598,24 @@ class Estate:
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
                 " VALUES (%s, %s, %s, 'develop', %s, %s, 'success', '{\"success\": 2}')",
-                (new_id(), org, core_repo, now, "a" * 40),
+                (core_branch, org, core_repo, now, "a" * 40),
+            ),
+            (
+                # a head of that branch, a red phase that ended and its cause (ADR-4679)
+                "INSERT INTO hub.core_branch_head (branch_id, org_id, head_sha, before_sha, seen_at, kinds, unsure)"
+                " VALUES (%s, %s, %s, %s, %s, '{code}', '{rows}')",
+                (core_branch, org, "a" * 40, "b" * 40, now),
+            ),
+            (
+                "INSERT INTO hub.core_branch_red (id, org_id, branch_id, since, head_sha, checks, ended_at, green_sha)"
+                " VALUES (%s, %s, %s, %s, %s, '{lint}', %s, %s)",
+                (core_red, org, core_branch, now, "a" * 40, now, "c" * 40),
+            ),
+            (
+                "INSERT INTO hub.core_branch_red_cause (id, org_id, red_id, kind, reason, since, ended_at, entries,"
+                " entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_unnamed, checks)"
+                " VALUES (%s, %s, %s, 'code', 'failed_check', %s, %s, '[]', 0, %s, %s, 0, '{7}', 0, '{lint}')",
+                (new_id(), org, core_red, now, now, "a" * 40, "b" * 40),
             ),
             (
                 # its list of response times on that branch with one ignored row (ADR-2784)
@@ -712,16 +730,20 @@ class Estate:
                 # (docs/platform/pull-request-records.md, last step), with the hub's own read of it and a Ready it
                 # accepted and wrote, the start of its light checks and the build and ask of its merge, every column
                 # filled (migrations 20261224101011_pull_record_pull_hub, 20261224111500_pull_record_pull_light,
-                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read)
+                # 20261224121328_pull_record_pull_merge and 20261229161742_pull_record_pull_head_read); the hold its
+                # trigger derives from them needs a read of the head and the build's base
+                # (20261231183000_pull_record_pull_hold)
                 "INSERT INTO hub.pull_record_pull (id, org_id, wg_id, repo, number, head_sha, task_id, head_at,"
                 " open_blockers, todos_left, created_at, updated_at, state, facts, read_at, ready_head,"
                 " ready_operation, ready_actor, ready_at, ready_outcome, light_head, light_at, light_outcome,"
                 " read_due_at, merge_head, merge_base, merge_facts, merge_failure, merge_built_at, merge_asked,"
                 " head_read_at, head_seen_at, head_confirmed_at, head_moved_at, noted_by, head_observed,"
-                " head_observed_at, registered_at, left_read_at)"
+                " head_observed_at, registered_at, left_read_at, merge_by, refused_by)"
                 " VALUES (%s, %s, %s, 'example-org/other', 3, %s, %s, %s, 1, 0, %s, %s, 'open',"
-                " '{\"draft\": false}', %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
-                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+                " jsonb_build_object('draft', false, 'base_ref', 'develop', 'head_sha', repeat('d', 40)),"
+                " %s, %s, %s, 7, %s, 'done', %s, %s, 'done', %s, %s, 'develop',"
+                " '{\"open\": true}', 'held:review2', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
+                " 'hub', 'person')",
                 (
                     *(outside_pull, org, wg, "d" * 40, self.task, now, now, now, now, "d" * 40, outside_record, now),
                     *("d" * 40, now, now, "d" * 40, now, "d" * 40, now, now, now, now, outside_record),
@@ -1241,6 +1263,18 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
+                # a merge of the base into that pull request GitHub refused, every column filled (ADR-1660 section 4,
+                # migration 20261231040500_base_take)
+                "INSERT INTO hub.base_take (id, org_id, pull_id, request_id, repo, number, base, head_sha, base_tip,"
+                " merge_base, common, own, round, state, reason, taken_at, held_until, sent_at) VALUES (%s, %s, %s, %s,"
+                " 'dfxswiss/agent', 7, 'develop', %s, %s, %s, '{README.md}', '{README.md}', 1, 'refused',"
+                " 'base_refused', %s, %s, %s)",
+                (
+                    *(new_id(), org, core_pull, new_id(), "b" * 40, "c" * 40, "d" * 40),
+                    *(now, now + timedelta(minutes=30), now),
+                ),
+            ),
+            (
                 # a refused start of checks, every column filled (migrations 20261223180000_ci_start and
                 # 20261228231658_ci_start_rerun)
                 "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, reason,"
@@ -1477,6 +1511,14 @@ class Estate:
                 (new_id(), org, self.task, core_repo, now),
             ),
             (
+                # a release of a pull request that changes rules documents, passed on by an agent of a session, every
+                # column filled (20261231140500_rules_release, ADR-4767)
+                "INSERT INTO hub.rules_release (id, org_id, repo_id, number, head_sha, person_id, account_id,"
+                " role_read_at, agent_id, session_id, released_at) VALUES (%s, %s, %s, 7, repeat('b', 40), %s, 101,"
+                " %s, %s, %s, %s)",
+                (new_id(), org, core_repo, writer.id, now, new_id(), new_id(), now),
+            ),
+            (
                 # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of
                 # 2026-12-29), numbered by its sequence, which the restore continues after the highest ID
                 "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked,"
@@ -1506,6 +1548,13 @@ class Estate:
                 "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
                 " VALUES (%s, 'example-org/app', 'develop', 'review1', 'admins', %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # what the check names of that repository mean (ADR-4679)
+                "INSERT INTO hub.core_branch_rule (id, org_id, repo, tests_check, list_branches, carriers,"
+                " ignored_checks, set_at) VALUES (%s, %s, 'example-org/app', 'test rows', '{develop}', '{tests}',"
+                " '{release}', %s)",
+                (new_id(), org, now),
             ),
             (
                 # a complete snapshot of that list's open pull requests and its row of one person (ADR-1516 section 8)
@@ -1672,6 +1721,14 @@ class Estate:
                     now,
                     now,
                 ),
+            ),
+            (
+                # a check run creation of the device's CI controller without an answer, sent once more, every column
+                # filled (migration 20261231083000_ci_creation)
+                "INSERT INTO hub.ci_creation (id, org_id, device_id, repo, head_sha, name, sent_at, attempts,"
+                " attempted_at, sent, granted, reason, unproven) VALUES (%s, %s, %s, 'invented-org/core', %s,"
+                " 'agent/light', %s, 1, %s, 'queued', 2, 'unproven', ARRAY['queued'])",
+                (new_id(), org, device.id, "a" * 40, now, now),
             ),
             (
                 "INSERT INTO hub.metric_sample (entity_kind, entity_id, ts, device_id, cpu_ratio, mem_used_bytes,"

@@ -215,6 +215,73 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
     assert [row[2] for row in _orders(ops, repo)] == [HEAD, NEXT_HEAD]
 
 
+def _asked(ops: Ops, reason: str, state: str = "queued") -> None:
+    """The hub's own merge request of the head, waiting or ended with `reason`."""
+    now = _now(ops)
+    ops.desk.execute(
+        "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin,"
+        " idempotency_key, state, reason, created_at, updated_at, ended_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'develop', %s, 'hub', 'auto_merge', %s, %s, %s, %s, %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        ops.desk.wg,
+        REPO,
+        NUMBER,
+        HEAD,
+        f"auto-key-{reason}",
+        state,
+        reason,
+        now,
+        now,
+        None if state == "queued" else now,
+    )
+
+
+@pytest.mark.parametrize("reason", ["base_taking", "base_place", "base_session", "base_unread"])
+def test_a_pull_request_the_hub_takes_the_base_into_starts_no_session(
+    ops: Ops, published: MemoryPublisher, reason: str
+) -> None:
+    """Rule 6 (ADR-1660 section 4): the hub leads a pull request that is only behind, so no turn of a model is spent."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _asked(ops, reason)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"left": 1}
+    assert _orders(ops, repo) == []
+    assert _notices(ops) == []
+    assert _main_sessions(ops, task) == [(session, "idle", _main_sessions(ops, task)[0][2])]
+    assert [item for item in published.items() if item.frame == NOTICE_HINT] == []
+
+
+@pytest.mark.parametrize(
+    ("reason", "state"),
+    [
+        *(("base_unconfirmed", "queued"), ("base_rounds", "refused"), ("base_refused", "refused")),
+        *(("base_unknown", "refused"), ("base_occupied", "refused"), ("base_unsent", "refused")),
+        ("base_lost", "refused"),
+    ],
+)
+def test_a_pull_request_the_hub_does_nothing_more_for_is_told_as_before(ops: Ops, reason: str, state: str) -> None:
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _asked(ops, reason, state)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+
+
+def test_a_refused_row_is_told_also_while_the_hub_takes_the_base_in(ops: Ops) -> None:
+    """The base merge repairs no refused row of the test runs, so the session is told of it at once."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _asked(ops, "base_taking")
+    _refused(ops, repo, ("hub/pull request flow", ignores.OWN))
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now) == {"notice": 1}
+
+
 def _refused(ops: Ops, repo: str, *rows: tuple[str, str], head: str = HEAD) -> None:
     """The kept facts of the head with the rows of the test runs it ignores, each with the hub's word on it."""
     kept = {"check_details": {"ignores": [list(row) for row in rows]}}

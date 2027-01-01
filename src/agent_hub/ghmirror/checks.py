@@ -17,7 +17,9 @@ branch, its head repository and, when it names exactly one pull request, the hea
 (`agent_hub.ghmirror.runs`). Texts are no facts: a run's output, a status's description, every URL.
 
 **The rank** of a status (`RANK`): requested 0, pending and waiting 1, queued 2, in_progress 3, completed 4. A status
-GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`.
+GitHub adds later has no rank: the payload is refused as `field_missing` with the field `<object>.status`. So is a check
+run that names a check suite out of form (`check_run.check_suite.id`): kept as none it would pass for a run GitHub names
+no suite of, which the rules judge more mildly (`agent_hub.automerge.hubfacts.ODD_SUITE`).
 
 **The order key** (`Fact.order`, compared before the digest; `agent_hub.ghmirror.checkstore.decide`): a check run its
 rank, then `as_of` (`completed_at`, else `started_at`, else its suite's `updated_at`); a workflow run, one row per run
@@ -219,14 +221,16 @@ def _run(payload: Mapping[str, Any], repository_id: int) -> CheckRunFact:
         return _need(value, f"check_run.{field}", "check_run", run_id)
 
     status = _status(item, "check_run", run_id)
-    suite = _obj(item.get("check_suite"))
+    given = item.get("check_suite")
+    suite = _obj(given)
+    absent = given is None or (isinstance(given, Mapping) and suite.get("id") is None)
     completed = _time(item.get("completed_at")) if status == "completed" else None
     return CheckRunFact(
         run_id,
         repository_id,
         need(_sha(item.get("head_sha")), "head_sha"),
         need(_text(item.get("name"), NAME_BYTES), "name"),
-        _id(suite.get("id")),
+        None if absent else need(_id(suite.get("id")), "check_suite.id"),
         *_app(item),
         status,
         _conclusion(item, status),

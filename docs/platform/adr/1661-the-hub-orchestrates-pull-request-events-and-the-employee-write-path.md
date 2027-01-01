@@ -130,6 +130,9 @@ The workflow files of the other core repositories are not scanned here; part 5 c
     A renewal without a build moves it as far as the lists are compared by then, and facts without it prove nothing.
     The question `ci_lost` after the recovery needs the same proof about the recovery, so a run that exists leads to neither.
     A quiet head is built again before its facts are too old to decide on (`hubfacts.MAX_AGE_S`), so the proof comes without a change of the pull request.
+    Amended on 2026-12-31 (#4863): the build remembers which of the two gave the list of the head's workflow runs (`hubfacts.Used.runs_mirrored`).
+    A list the mirror proves but cannot give, because it lacks the time or the file of a run, comes from GitHub and so proves up to the time the build was taken.
+    While a long comparison of the lists goes on, several builds the mirror answered may prove too little; only one that proves until two minutes after the start ends the wait.
   - It starts only the workflows without a run (`live._ran`); a run that ended with `startup_failure` ran no job and counts as none (`checks.without_job`).
   - When it brings no run either, `ci_lost` follows, and where the hub leads, the coordinator orders its job on it at once ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md)).
 - `ci_rerun` re-runs a red light check once per head where ADR-1467 allows it; `fix_checks` follows only for a red attempt newer than that re-run, 15 minutes after it was carried out, or at once for a red run that may not be re-run.
@@ -675,6 +678,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     The coordinator and the planner count every red check of the head there but the rows of the heavy runs, and the comparison keeps only the runs of the light workflows.
     Since #4199 a Review 1 beside such a job is therefore not judged (`reason_not_kept`) where no light run of the head was red by then: the job was for another check, and no row keeps its end.
     While the checks are pending again beside that fix, a Review 2 waits for them.
+  - A review that runs already (`review_running`) holds the first job of a Review 2 only when it was created after the result of Review 1, since an older one is that Review 1 itself.
+    No row names which of them ran, so outside the step of Review 2 its missing order is not judged (`reason_not_kept`).
     Which of them it was is read from the kept reviews and light runs of the head.
   - The writes the hub ended as done after another one of the same Ready are the first one's case (`parity._again`): several sessions ask for one Ready within seconds.
   - Who merged is asked before every agreement: a merge a person did or ordered is `person_merge`, with an intent of the hand-over or without, and proves nothing of it; one whose origin no row names is not judged (`actor_not_kept`).

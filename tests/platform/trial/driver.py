@@ -16,13 +16,14 @@ after another. With one worker everything does, and one seed gives exactly one o
 from __future__ import annotations
 
 import contextvars
+import functools
 import heapq
 import itertools
 import threading
 import time
 import traceback
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
@@ -66,14 +67,15 @@ class _Loop:
 
 
 class _Event:
-    """The event a wake sets (`agent_hub.jobs.runner._LOOPS`)."""
+    """The event a wake sets (`agent_hub.jobs.runner._LOOPS`). It belongs to one loop, as in the hub: a delayed wake of
+    a hub that ended wakes nothing in the one after it."""
 
-    def __init__(self, driver: Driver, name: str) -> None:
+    def __init__(self, driver: Driver, loop: _Loop) -> None:
         self._driver = driver
-        self._name = name
+        self._loop = loop
 
     def set(self) -> None:
-        self._driver.woken(self._name)
+        self._driver.woken(self._loop)
 
 
 class _EventLoop:
@@ -98,10 +100,16 @@ class Driver:
         self.passes: dict[str, Passes] = {}
         self.errors: list[str] = []
         self.failures: Counter[str] = Counter()
+        self.failed_at: list[tuple[float, str]] = []
+        """The first failure of each label with its time."""
         self.events = 0
         self.most_at_once = 0
+        """The most passes that really ran at one moment."""
+        self._active = 0
         self.deaths = 0
         self.on_death: Callable[[], object] = lambda: None
+        self.on_events: Callable[[Collection[str]], object] = lambda _labels: None
+        """Told the labels of the events that just ran, before the clock moves on."""
         self._dead = False
         self._heap: list[tuple[float, int, str, Callable[[], object]]] = []
         self._order = itertools.count()
@@ -118,7 +126,8 @@ class Driver:
             heapq.heappush(self._heap, (max(elapsed, self.clock.elapsed()), next(self._order), label, work))
 
     def after(self, seconds: float, label: str, work: Callable[[], object]) -> None:
-        self.at(self.clock.elapsed() + seconds, label, work)
+        """Run `work` in `seconds`, never before the hub's own clock has reached that time (`VirtualClock.due`)."""
+        self.at(self.clock.due(seconds), label, work)
 
     def every(self, seconds: float, label: str, work: Callable[[], object], first: float = 0.0) -> None:
         """Run `work` every `seconds`, the first time after `first`."""
@@ -146,14 +155,22 @@ class Driver:
                     self._one(label, work)
             for one in waiting:
                 one.result()
-            self.most_at_once = max(self.most_at_once, len(waiting))
             if self._dead:
                 self._dead = False
                 self.deaths += 1
                 self._one("death", self.on_death)
+            self._one("look", functools.partial(self.on_events, {one[2] for one in found}))
             if done():
                 return True
         return done()
+
+    def observe(self, seconds: float, cut: Callable[[], bool]) -> float:
+        """Go on for `seconds` more; how many of them were not observed, because `cut` ended it before. Once nothing is
+        due in them any more, all were."""
+        until = self.clock.elapsed() + seconds
+        self.run(until, cut)
+        due = bool(self._heap) and self._heap[0][0] <= until
+        return max(0.0, until - self.clock.elapsed()) if due else 0.0
 
     def _next(self, until: float) -> list[tuple[float, int, str, Callable[[], object]]]:
         """The earliest event, and with it - when it is a pass and there are threads - those that run beside it."""
@@ -178,6 +195,8 @@ class Driver:
     def failed(self, label: str) -> None:
         """Keep the exception that is handled now under `label`."""
         with self._lock:
+            if label not in self.failures:
+                self.failed_at.append((self.clock.elapsed(), label))
             self.failures[label] += 1
             if len(self.errors) < KEPT_ERRORS:
                 self.errors.append(f"{self.clock.elapsed():.0f}s {label}: {traceback.format_exc(limit=-6)}")
@@ -205,7 +224,8 @@ class Driver:
             self._due(job.name, job.initial_delay_seconds + places.get(job.name, 0.0))
             if job.wakeable:
                 with job_runner._LOOPS_LOCK:
-                    job_runner._LOOPS[job.name] = (loop, _Event(self, job.name))  # type: ignore[assignment]
+                    event = _Event(self, self._loops[job.name])
+                    job_runner._LOOPS[job.name] = (loop, event)  # type: ignore[assignment]
 
     def stop_jobs(self) -> None:
         with job_runner._LOOPS_LOCK:
@@ -219,11 +239,12 @@ class Driver:
         if self._pool is not None:
             self._pool.shutdown()
 
-    def woken(self, name: str) -> None:
-        """A wake of the job `name`: its next pass begins now, or right after the one that runs."""
+    def woken(self, loop: _Loop) -> None:
+        """A wake of the job of `loop`: its next pass begins now, or right after the one that runs; nothing happens once
+        the loop ended (`stop_jobs`)."""
+        name = loop.job.name
         with self._lock:
-            loop = self._loops.get(name)
-            if loop is None:
+            if self._loops.get(name) is not loop:
                 return
             self.passes[name].woken += 1
             if loop.running:
@@ -245,6 +266,8 @@ class Driver:
             if loop.token != token or loop.running or self._loops.get(name) is not loop:
                 return
             loop.running, loop.again = True, False
+            self._active += 1
+            self.most_at_once = max(self.most_at_once, self._active)
         mark = IN_PASS.set(True)
         began = time.perf_counter()
         try:
@@ -258,6 +281,7 @@ class Driver:
             IN_PASS.reset(mark)
             self.passes[name].seconds.append(time.perf_counter() - began)
             with self._lock:
+                self._active -= 1
                 loop.running = False
                 if self._loops.get(name) is loop:  # a restart inside the pass ended this loop
                     self._due(name, WOKEN_AGAIN if loop.again else loop.job.interval_seconds)

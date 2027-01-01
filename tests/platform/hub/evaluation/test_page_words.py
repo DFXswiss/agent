@@ -23,7 +23,7 @@ from pathlib import Path
 from agent_hub import features
 from agent_hub.automerge import conditions
 from agent_hub.evaluation import decide
-from agent_hub.mergepolicy import assess, contract, engine
+from agent_hub.mergepolicy import assess, contract, engine, tree
 from agent_hub.records import outside_merge, outside_read
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -40,19 +40,23 @@ NO_BLOCKERS = frozenset(
         *SWITCHES,
         decide.ENDED,
         decide.SUPERSEDED,
+        decide.AGED,
         decide.ORIGIN,
+        tree.HOLD,
         "facts",
         "merge_method",
         "from_owner",
         "open",
         "shown",
         "branches",
+        "refreshing",
     )
 )
-"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the origin, the provenance keys
-`merge_method` and `from_owner` (the merge owner's exemption, ADR-695, addendum of 2026-12-29), the state of a pull
-request and the names `shown` and `branches` of the page's outcomes in the log (`decide._for_page`); `facts` is a rule
-of `assess.SOURCES`."""
+"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the count of aged views, the origin,
+the key of the condition that holds the pull request (`tree.HOLD`), the provenance keys `merge_method` and `from_owner`
+(the merge owner's exemption, ADR-695, addendum of 2026-12-29), the state of a pull request, the names `shown` and
+`branches` of the page's outcomes in the log (`decide._for_page`) and the flag `refreshing` of the view; `facts` is a
+rule of `assess.SOURCES`."""
 
 
 def _value(node: ast.AST) -> object:
@@ -69,9 +73,8 @@ def _value(node: ast.AST) -> object:
 def _decide_words() -> set[str]:
     """The words of `decide` (docstrings are no single word): the values of its module's constants and every word
     `BUILDERS` spell out or name."""
-    tree = ast.parse(Path(decide.__file__).read_text(encoding="utf-8"))
     nodes: list[ast.AST] = []
-    for node in tree.body:
+    for node in ast.parse(Path(decide.__file__).read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign):
             nodes.extend(node.targets)
         elif isinstance(node, ast.FunctionDef) and node.name in BUILDERS:

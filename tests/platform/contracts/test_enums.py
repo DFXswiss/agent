@@ -192,6 +192,8 @@ SPEC_OUTBOX_AUDIT = (
     " session.context_fact"  # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md)
     " session.target_moved"  # ADR-1316 P9b decision D-5 (contracts/changes/ADR-1316-P9b.md)
     " session.stopped_early"  # #2194, the early-stop check (contracts/changes/EARLY-STOP.md)
+    " session.turn_checked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-session-rest.md)
+    " session.rest"  # ADR-4681 section 8 (contracts/changes/ADR-4681-session-rest.md)
     " vault.ssh"  # ADR-904 stage S1d (contracts/changes/ADR-904.md)
     " vault.telegram"  # ADR-904 stage S2b (contracts/changes/ADR-904.md)
     " mail.write"  # ADR-904 stage S2a (contracts/changes/ADR-904.md)
@@ -261,6 +263,9 @@ DECIDED_AUDIT = (
 )
 # 12-billing.md sections 8 and 10 (contracts/changes/KOR-31.md): credit changes, USD/CHF rates and the export.
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
+
+# ADR-4755: a platform operator registers or ends an operations source
+ADR4755_AUDIT = "ops_source.create ops_source.retire"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
 # ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
@@ -380,6 +385,8 @@ HOT28_AUDIT = "session.continued"
 """ADR-070 addendum HOT-28 (contracts/changes/HOT-28.md): the runner continued an interrupted turn itself."""
 HOT51_AUDIT = "session.recovered session.recovery_exhausted"
 """ADR-371 (contracts/changes/HOT-51.md): the hub started a failed session again by itself, or gave up."""
+STEP_WAKE_AUDIT = "session.wake session.wake_undelivered"
+"""ADR-4685 (contracts/changes/STEP-WAKE.md): the hub told a main session the end of a step, or gave that up."""
 # rule E-40, ADR-102 (KOR-76): the renewal of a browser session
 KOR76_AUDIT = "auth.session_renew"
 # ADR-109 section 3 (contracts/changes/ATT-01.md): a member committed an attachment; the reads come from INDEX.json.
@@ -450,7 +457,11 @@ SPEC_ATTENTION = {
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
         " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
         " pulls_unfinished"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
-        " model_refused",  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " model_refused"  # ADR-4581 (contracts/changes/TASK-WORKS.md)
+        " wake_undelivered wake_pending wake_unknown"  # ADR-4685 (contracts/changes/STEP-WAKE.md)
+        " pulls_unheard"  # ADR-1517 section 10 (contracts/changes/ADR-1517.md)
+        " ended_early end_unchecked"  # ADR-4681 section 7 (contracts/changes/ADR-4681-delivered-tasks.md)
+        " result_unread pull_missing terminal_open files_unsaved files_unknown",  # ADR-4681 sections 2 and 8
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": (
@@ -459,6 +470,7 @@ SPEC_ATTENTION = {
         # an open pull request of an idle task (contracts/changes/PULL-LACKS.md)
         " pull_late_silent pull_late_change_unread pull_late_merge_unknown pull_late_carry_pending"
         " pull_late_light_missing pull_late_review2_unread"
+        " pull_many_rounds pull_job_again"  # ADR-4718
         " pull_draft pull_conflict pull_checks_red pull_review_defects pull_review_missing"
         " pull_checks_missing pull_checks_running pull_person pull_held pull_undecided pull_unread pull_hub_merge",
     ),
@@ -714,6 +726,9 @@ ADR1316_P9B_AUDIT = "session.moved_target session.target_moved"
 EARLY_STOP_AUDIT = "session.early_stop session.stopped_early"
 """The hub decided a case of the early-stop check, or a device reported its continuation delivered or an early stop
 (#2194, contracts/changes/EARLY-STOP.md)."""
+ADR4681_AUDIT = "session.turn_checked session.rest"
+"""A device reported what it proved about a main session at rest (ADR-4681, contracts/changes/ADR-4681-session-rest.md):
+its guest checked the end of the turn; whether git holds its files and whether a terminal is attached."""
 ADR1517_AUDIT = "pr.unattended"
 """The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
 delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
@@ -735,6 +750,8 @@ for the central builds' head read (ADR-1778 section 9)."""
 ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 """A member creates, re-staffs or retires a deploy target, the hub stores an entry of its sealed mailbox, and refuses a
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
+ADR4679_AUDIT = "branch.red"
+"""The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
 ADR1914_AUDIT = "github.quota_wait"
 """Something waited for a GitHub quota, a defect by the owner's rule of 2026-12-21 (ADR-1914,
 contracts/changes/ADR-1914.md)."""
@@ -768,15 +785,22 @@ CI_START_AUDIT = "pr.ci_start"
 WORKFLOW_RUN_AUDIT = "pr.workflow_run"
 """A step of a user's start or re-run of a permitted workflow (contracts/changes/WORKFLOW-RUNS.md); the reads come from
 INDEX.json."""
-ADR2852_AUDIT = "measuring_run.start measuring_run.stop measuring_setting.set"
-"""An admin of the organization started or stopped a measuring run of develop by hand or set its task (ADR-2852,
-contracts/changes/ADR-2852.md); the read comes from INDEX.json."""
+ADR2852_AUDIT = (
+    "measuring_run.start measuring_run.stop measuring_run.standstill measuring_run.standstill_over"
+    " measuring_setting.set"
+)
+"""An admin of the organization started or stopped a measuring run of develop by hand or set its task, or the hub
+noticed that a run stands still or no longer does (ADR-2852, contracts/changes/ADR-2852.md); the read comes from
+INDEX.json."""
 HUB_LEADS_AUDIT = "workgroup.hub_leads"
 """An admin of the organization set whether the hub leads the pull requests of a workgroup
 (contracts/changes/HUB-LEADS.md); the read comes from INDEX.json."""
 MERGE_OWNERS_AUDIT = "org.merge_owner"
 """ADR-695, addendum of 2026-12-28 (contracts/changes/ORG-MERGE-OWNERS.md): an admin changed whether the hub merges the
 finished pull requests of a person at once; the read comes from INDEX.json."""
+ADR4767_AUDIT = "pr.rules_release"
+"""An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
+contracts/changes/ADR-4767.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 
@@ -986,9 +1010,9 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path merge_method approvals named_checks quiet_time heavy_rows summary_missing"
-    " ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope constraints_unjudged"
-    " refused outdated stopped"
+    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time heavy_rows"
+    " summary_missing ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope"
+    " constraints_unjudged refused outdated stopped"
 )
 """contracts/changes/ADR-695.md "Reasons" and contracts/changes/ADR-1276.md (`not_eligible`): the conditions in the
 order the hub checks them, then what holds only the Ready of a draft, then the reasons a hand-over to the merge executor

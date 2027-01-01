@@ -94,6 +94,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   A guest before `TODO_TEXTS` knows neither `text` nor `text_state` of a to-do in the result of `task.todo_list`
   (#4476): `without_todo_texts(answer)` leaves both out, so its sessions get the list they always got.
+  A guest before `FORK_NOTICE` knows no `fork_notice` in the results of `github.create_branch` and
+  `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -298,8 +300,8 @@ async def answer_for(
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_question_codes` without
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
-    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`),
-    in the order of
+    without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
+    `without_fork_notice` before `FORK_NOTICE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -346,6 +348,7 @@ def older_forms(
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
         (TODO_TEXTS, without_todo_texts),
+        (FORK_NOTICE, without_fork_notice),
     )
 
 
@@ -694,6 +697,21 @@ def without_todo_texts(answer: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(result, dict) and isinstance(listed, list):
         kept = [{key: value for key, value in todo.items() if key not in TODO_TEXT_FIELDS} for todo in listed]
         out["result"] = {**result, "todos": kept}
+    return out
+
+
+FORK_NOTICE = Change("HOT-33-fork-notice")
+"""The guest change that knows `fork_notice` in the results of `github.create_branch` and `github.create_pull_request`
+(HOT-33 addendum of 2026-12-31)."""
+
+
+def without_fork_notice(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `FORK_NOTICE` accepts: a result without `fork_notice` (its `fork`
+    still names the fork); every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "fork_notice" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "fork_notice"}
     return out
 
 

@@ -56,6 +56,7 @@ from agent_platform import (
     modelcreds,
     modes,
     monitors,
+    opssources,
     optimize,
     orgskills,
     orguniquename,
@@ -65,6 +66,7 @@ from agent_platform import (
     prname,
     procprofile,
     profiles,
+    prrules,
     prsame,
     prwho,
     pulls,
@@ -115,6 +117,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     wgsettings.register,
     inbox.register,
     security.register,
+    opssources.register,  # after `security`: `platform source` joins the group `platform`
     deploy.register,  # after `security`: `release request` joins the group of `release keys`
     release_rollout.register,
     creds.register,
@@ -150,6 +153,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     coordinatorfigures.register,  # after `hubleads`: a search for the coordinator finds its setting first
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
+    prrules.register,
     workflowruns.register,
     cistart.register,  # after `pulls`: `pr ci-start` joins its group
     prassign.register,

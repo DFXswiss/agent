@@ -26,11 +26,56 @@ is the one place that condition is written; every reader that decides by the row
   of a pull request), never as its state. The switch comes as the statement's parameter `%(records)s` (`params`), so
   each statement stays one text with its one plan; a repository the hub reads only for the overview (`coordinated`
   false) has no records, and its comments count in both states.
+- `held_by`: what holds a pull request whose own row says `merge_ready`, read from the hub's stored merge decision
+  (`hub.core_pull_decision`, `agent_hub.evaluation.decide`) and never judged a second time (ADR-1869 section 7). The
+  stored `merge_ready` says only that the reviews, the checks and GitHub's merge state of the row are clean; the
+  decision knows every other condition of the hub's merge. So `SHOWN` answers `merge_ready` and its class only while
+  the decision of exactly this head and this state of the row lets it merge on facts at most `FACTS_MAX_AGE_S` old, and
+  `merge_hold` names the condition otherwise, with the words of the tree of the merge conditions. A pull request
+  without such a decision is held as well: the hub has not judged it. The hub decides and merges nothing in a
+  repository it reads only for the overview, so nothing of the hub holds a pull request there.
 """
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
+
+FACTS_MAX_AGE_S = 600
+"""The age at which the facts of a stored decision count no longer, as the decision itself judges it
+(`agent_hub.automerge.hubfacts.MAX_AGE_S`, which this module cannot import; a test keeps both equal)."""
+
+
+def _held_as(kind: str, code: str) -> str:
+    """A hold the stored decision does not name itself, as the statement writes it: the form of `tree.held`."""
+    found = f"jsonb_build_object('code', '{code}', 'values', '{{}}'::jsonb)"
+    return f"jsonb_build_object('kind', '{kind}', 'found', {found})"
+
+
+UNJUDGED = _held_as("same_commit", "new_commit")
+"""The hub has not judged this head yet."""
+UNREAD = _held_as("fresh_facts", "facts_waiting")
+"""The pull request changed after the decision, or the facts of the decision are too old: the hub reads it again."""
+FAILED = _held_as("assessor", "assessor_failed")
+"""The assessment of this head failed (`agent_hub.evaluation.decide.FAILED`), so no rule is kept."""
+
+
+def held_by(coordinated: str | None = "r.coordinated") -> str:
+    """What holds `p` although its own row says `merge_ready` (module docstring), as the entry `kind` with its `found`
+    of the tree of the merge conditions; NULL while nothing does, and for a row that is not `merge_ready`, whose own
+    columns say why. One lookup by the primary key of `hub.core_pull_decision`, only for a row that is `merge_ready`.
+    `coordinated` as in `counted`."""
+    asked = "p.merge_ready" if coordinated is None else f"p.merge_ready AND coalesce({coordinated}, false)"
+    return (
+        f"(CASE WHEN {asked} THEN (SELECT CASE WHEN d.head_sha IS DISTINCT FROM p.head_sha THEN {UNJUDGED}"
+        f" WHEN d.source_changed_at IS DISTINCT FROM p.changed_at THEN {UNREAD}"
+        " WHEN d.verdict IN ('merge', 'person') AND cardinality(d.blockers) = 0 AND d.assessed_sha = p.head_sha"
+        f" THEN CASE WHEN d.facts_built_at >= %(now)s::timestamptz - make_interval(secs => {FACTS_MAX_AGE_S})"
+        f" THEN NULL ELSE {UNREAD} END"
+        f" WHEN 'assessment_failed' = ANY(d.blockers) THEN {FAILED}"
+        f" ELSE coalesce(d.rules -> 'hold', {UNJUDGED}) END"
+        " FROM (SELECT 1) one LEFT JOIN hub.core_pull_decision d ON d.repo_id = p.repo_id AND d.number = p.number) END)"
+    )
 
 
 def row(records: bool, alias: str = "v") -> str:
@@ -98,17 +143,17 @@ def hidden(run: int, coordinated: str | None = "r.coordinated") -> str:
 
 
 def join(coordinated: str | None = "r.coordinated") -> str:
-    """The join of a page's statement that tests `hidden` once per row of `p`, as `h.review1_hidden` and
-    `h.review2_hidden` (`SHOWN` reads them); `OFFSET 0` keeps the planner from copying the tests into every column that
-    reads them."""
+    """The join of a page's statement that tests `hidden` and `held_by` once per row of `p`, as `h.review1_hidden`,
+    `h.review2_hidden` and `h.merge_hold` (`SHOWN` reads them); `OFFSET 0` keeps the planner from copying the tests into
+    every column that reads them."""
     return (
         f" CROSS JOIN LATERAL (SELECT {hidden(1, coordinated)} AS review1_hidden,"
-        f" {hidden(2, coordinated)} AS review2_hidden OFFSET 0) h"
+        f" {hidden(2, coordinated)} AS review2_hidden, {held_by(coordinated)} AS merge_hold OFFSET 0) h"
     )
 
 
 def join_once(coordinated: str | None = "r.coordinated") -> str:
-    """`join` with the same two tests from one lookup of the pull request's review rows by the index
+    """`join` with the same tests, those of the reviews from one lookup of the pull request's review rows by the index
     `core_review_number`, where `hidden` takes two to four: a run is hidden when it has rows of its column's head and
     result and none of them is of the counted source (`bool_or` is false; without such a row it is unknown, and the run
     is not hidden). For a statement that tests thousands of pull requests (`agent_hub.pulls.read`, ADR-1191)."""
@@ -118,14 +163,14 @@ def join_once(coordinated: str | None = "r.coordinated") -> str:
         for run in (1, 2)
     )
     return (
-        f" CROSS JOIN LATERAL (SELECT {tests} FROM hub.core_review v"
+        f" CROSS JOIN LATERAL (SELECT {tests}, {held_by(coordinated)} AS merge_hold FROM hub.core_review v"
         " WHERE v.repo_id = p.repo_id AND v.number = p.number OFFSET 0) h"
     )
 
 
-def ready(gone: tuple[str, str]) -> str:
-    """The stored `merge_ready` of `p` as a page answers it: only while neither run is hidden (`gone`, both tests)."""
-    return f"(p.merge_ready AND NOT {gone[0]} AND NOT {gone[1]})"
+READY = "(p.merge_ready AND NOT h.review1_hidden AND NOT h.review2_hidden AND h.merge_hold IS NULL)"
+"""The stored `merge_ready` of `p` as a page answers it, over the tests of `join` or `join_once`: only while neither run
+is hidden and nothing holds the merge (`held_by`)."""
 
 
 def _shown() -> dict[str, str]:
@@ -138,9 +183,9 @@ def _shown() -> dict[str, str]:
         found[f"review{run}_result"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_result END)"
         found[f"review{run}_head_sha"] = f"(CASE WHEN {gone} THEN NULL ELSE p.review{run}_head_sha END)"
         found[f"review{run}_on_head"] = f"(p.review{run}_on_head AND NOT {gone})"
-    shown_ready = ready(("h.review1_hidden", "h.review2_hidden"))
-    found["merge_ready"] = shown_ready
-    found["class"] = f"(CASE WHEN p.class = 'merge_ready' AND NOT {shown_ready} THEN 'waiting' ELSE p.class END)"
+    found["merge_ready"] = READY
+    found["merge_hold"] = "h.merge_hold"
+    found["class"] = f"(CASE WHEN p.class = 'merge_ready' AND NOT {READY} THEN 'waiting' ELSE p.class END)"
     return found
 
 
@@ -148,6 +193,7 @@ SHOWN = _shown()
 """The expressions of `_shown` by the columns' names; a statement that reads them joins `join` or `join_once`."""
 
 
-def params(records: bool) -> dict[str, Any]:
-    """The statement parameter of the switch that `counted` reads (`%(records)s`)."""
-    return {"records": records}
+def params(records: bool, now: datetime) -> dict[str, Any]:
+    """The statement parameters of `join` and `join_once`: the switch that `counted` reads (`%(records)s`) and the time
+    `held_by` measures the age of the decision's facts at (`%(now)s`)."""
+    return {"records": records, "now": now}

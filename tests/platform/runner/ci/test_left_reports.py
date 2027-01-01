@@ -14,8 +14,9 @@ from typing import Any
 
 import pytest
 
+from agent_hub.ghmirror import cireports
 from agent_runner.ci.controller import LEDGER, LEFTOVER_MAX, NEWER_HEAD, NO_HEAVY, NOT_CHECKED, Leftover
-from agent_runner.ci.github import GIVEN_UP_S, Pull
+from agent_runner.ci.github import Pull
 from agent_runner.ci.link import LinkDown
 
 from .kit import SHA
@@ -43,6 +44,8 @@ ALONE = json.dumps(
     {"checks": [check for check in json.loads(DEFINITION)["checks"] if check["name"] == "lint"]}
 ).encode()
 """`lint` alone: the ledger then holds nothing of the head once its decision is over."""
+GIVEN_UP_S = cireports.GIVEN_UP.total_seconds()
+"""The hub's bound after which a creation nothing proves may be sent once more: the controller holds none."""
 BEHIND_S = 60.0
 """How long a delivery of GitHub takes to the hub's record: a creation without an answer is awaited that long."""
 

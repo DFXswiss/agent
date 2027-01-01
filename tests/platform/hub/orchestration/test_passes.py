@@ -10,7 +10,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.attention.derive import CATEGORIES, PULL_LACKS
+from agent_hub.attention.derive import CATEGORIES, PULL_LACKS, UNPROVEN
 from agent_hub.audit.chain import AuditHeld
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -86,13 +86,19 @@ def test_the_event_of_every_reason_of_an_attention_record() -> None:
         for reason in reasons
     }
     assert {kind for (category, _reason), kind in found.items() if category == "working"} == {None}
-    assert {kind for (category, _reason), kind in found.items() if category == "blocked"} == {"failed", "stopped"}
+    blocked = {reason: kind for (category, reason), kind in found.items() if category == "blocked"}
+    # the turn of a task whose end nobody can prove ended like any other (ADR-4681)
+    assert {blocked.pop(reason) for reason in UNPROVEN} == {"idle"}
+    assert set(blocked.values()) == {"failed", "stopped", None}
     assert (found["needs_decision", "question"], found["needs_decision", "approval"]) == ("question", "question")
     assert (found["needs_decision", "merge"], found["done", "closed"]) == ("idle", "stopped")
     assert (found["blocked", "session_failed"], found["blocked", "quota_wait"]) == ("failed", "stopped")
     assert {found["done", reason] for reason in ("idle", *PULL_LACKS)} == {"idle"}
-    # every reason but the start of a task and the work itself wakes, also one that is added later
-    assert {key for key, kind in found.items() if kind is None and key[0] != "working"} == {("done", "unstarted")}
+    # every reason but the start of a task, the work itself, an unknown state and the wait for the wake of an agent
+    # (ADR-4685: it ends by itself) wakes, also one that is added later
+    silent = {key for key, kind in found.items() if kind is None and key[0] != "working"}
+    waits = {("blocked", "wake_pending"), ("blocked", "wake_unknown")}
+    assert silent == {("done", "unstarted"), ("blocked", "pulls_unheard"), *waits}
 
 
 # --- the schedule ---
@@ -195,6 +201,29 @@ def test_an_idle_task_with_an_open_pull_request_wakes_at_once(hosted: Hosted) ->
     hosted.refresh(task)
     assert desk.rows("SELECT reason FROM hub.task_attention WHERE task_id = %s", task) == [("idle",)]
     assert hosted.seen()["events"] == 0
+
+
+def test_an_end_nobody_proves_is_no_second_event_of_the_same_turn(hosted: Hosted) -> None:
+    """The record becomes `blocked/end_unchecked` by time alone and `done/idle` by a later proof (ADR-4681)."""
+    desk, task = hosted.desk, hosted.watched()
+    hosted.sweep()
+    hosted.passed()
+    desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
+        " SELECT s.id, 1000 + n, CASE n WHEN 1 THEN 'working' ELSE 'idle' END, %s, %s"
+        " FROM hub.session s CROSS JOIN generate_series(1, 2) n WHERE s.task_id = %s",
+        *(hosted.hub.clock(), hosted.hub.clock(), task),
+    )
+    hosted.turn(task, "idle")
+    assert hosted.sweep() == 1
+    assert f"- task {task}: idle" in hosted.passed()["text"]
+    hosted.hub.clock.advance(15 * 60)
+    stored = "SELECT category, reason FROM hub.task_attention WHERE task_id = %s"
+    for checked, record in ((None, ("blocked", "end_unchecked")), (1002, ("done", "idle"))):
+        desk.execute("UPDATE hub.session SET checked_turn_seq = %s WHERE task_id = %s", checked, task)
+        hosted.refresh(task)
+        assert desk.rows(stored, task) == [record]
+        assert hosted.seen()["events"] == 0
 
 
 def test_an_open_question_of_a_watched_task_wakes_at_once(hosted: Hosted) -> None:

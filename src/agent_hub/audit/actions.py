@@ -91,6 +91,8 @@ AUDIT_ACTIONS = frozenset(
         "read.org.measuring_runs",  # ADR-2852
         "measuring_run.start",
         "measuring_run.stop",
+        "measuring_run.standstill",
+        "measuring_run.standstill_over",
         "measuring_setting.set",
         "read.org.pull_open_counts",  # ADR-1516
         "read.org.pull_open_history",  # the history of the open pull requests (`agent_hub.pulls.history`)
@@ -115,9 +117,14 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.github_capacity_breakdown",  # ADR-1914 addendum
         "read.platform.github_quota",  # ADR-1914: the quota over time
         "read.platform.github_quota_identities",  # ADR-1914: its identities in order
+        "read.platform.alerts",  # ADR-4754: the platform's alert rules with their stored states
+        "branch.red",  # ADR-4679: a listed branch turned red, for another cause, or green again
         "github.quota_wait",  # ADR-1914: every wait for a GitHub quota is a defect
         "github_hook.create",
         "github_hook.retire",
+        "ops_source.create",  # ADR-4755
+        "ops_source.retire",
+        "read.platform.ops_sources",
         "read.github_identity",
         "read.me.github_identities",
         "read.me.subscriptions",
@@ -181,6 +188,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
         "pr.person_act",  # ADR-3726
+        "pr.rules_release",  # ADR-4767
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
@@ -311,6 +319,8 @@ AUDIT_ACTIONS = frozenset(
         "session.interruption_ended",
         "session.recovered",
         "session.recovery_exhausted",
+        "session.wake",
+        "session.wake_undelivered",
         "session.urgency_held",
         "session.urgency_released",
         "task.moved",
@@ -489,6 +499,7 @@ AUDIT_ACTIONS = frozenset(
         "read.device.early_stop_rule",  # #2194
         "read.org.pulls_auto_fix",  # ADR-1088 section 13
         "read.device.core_local_ci",  # pull request records, `agent_hub.records.device_local_ci`
+        "read.device.core_writer",  # HOT-33 addendum of 2026-12-31, `agent_hub.pulls.device_writer`
         "read.device.core_repos",
         "read.device.core_pull",  # ADR-1417 amendment of 2026-12-21
         "read.device.github_mirror_pull",  # ADR-2032 S9b and S9c, `agent_hub.ghmirror.sessionread`
@@ -670,6 +681,8 @@ AUDIT_ACTIONS = frozenset(
         "session.context_fact",
         "session.target_moved",
         "session.stopped_early",
+        "session.turn_checked",
+        "session.rest",
         "session.context_refused",
         "session.pr_linked",
         "session.pr_resealed",

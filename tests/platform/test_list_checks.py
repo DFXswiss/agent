@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 from collections.abc import Mapping
+from datetime import timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -374,6 +375,43 @@ def test_a_touched_run_without_its_row_is_open_and_never_red(
     assert with_rows(repository, 0)[1]["state"] == "failure"
     repository.rows[ONE] = f"2026-12-24T11:30:00Z,{RUN}"
     assert with_rows(repository, 0)[1]["state"] == "success"
+
+
+@pytest.mark.parametrize(("newer", "state"), [(None, "success"), ("pass", "success"), ("fail", "failure")])
+def test_a_merge_of_the_base_into_a_finished_branch_makes_no_row_due_again(
+    repository: Repository, newer: str | None, state: str
+) -> None:
+    """The hub takes the base into a finished pull request (ADR-1660 section 4): the rows the branch entered stay its
+    own, although the base changed the same file of the touched runs. Only a newer row of the base for the same run
+    changes the verdict, and only one that failed."""
+    values, file, shared = lists.heavy.results.Run, repository.root / RESULTS, "tests/test_a.py"
+    text = (repository.root / shared).read_text(encoding="utf-8") + "# a line between both changes\n" * 20
+
+    def entered(at: str, result: str, *names: str) -> None:
+        run, minutes = values(f"2026-12-24T{at}:00Z", "1.000", "4", result), 20 if at == "11:30" else 5
+        rows = lists.heavy.results.held(file) | dict.fromkeys(names, run)
+        lists.heavy.results.save(file, rows, NOW - timedelta(minutes=minutes))
+
+    repository.write(shared, text)
+    repository.write(f"{ENTRIES_OF_RUNS}/README.md", "What these files are.\n")
+    develop(repository)
+    repository.git("checkout", "--quiet", "-b", "topic")
+    repository.write(shared, text + "# of the branch\n")
+    entered("11:30", "pass", ONE, GROUP)
+    repository.commit()
+    assert with_rows(repository, 0)[1]["state"] == "success"
+    repository.git("checkout", "--quiet", "base")
+    repository.write(shared, "# of the base\n" + text)
+    if newer:
+        entered("11:45", newer, ONE)
+    repository.commit()
+    repository.git("checkout", "--quiet", "topic")
+    repository.git("merge", "--quiet", "--message", "take the base in", "base")
+    assert repository.git("rev-list", "--count", "--merges", "base..HEAD") == "1"
+    rows = with_rows(repository, 0)[1]
+    assert rows["state"] == state
+    if state == "failure":
+        assert rows["description"] == f"1 heavy runs failed and not ignored: {ONE}"
 
 
 def test_a_failed_run_is_no_result_while_another_one_is_open(repository: Repository) -> None:

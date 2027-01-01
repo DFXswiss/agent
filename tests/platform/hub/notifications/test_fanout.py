@@ -243,9 +243,11 @@ def test_notifications_and_pings_hold_no_content(board: Board) -> None:
         ]
         for table in ("notification", "session_ping")
     }
+    # of the end of a step (ADR-4685)
+    delivery = ["attempts", "next_at", "gave_up_at", "gave_up_reason", "step_ended_at"]
     assert columns == {
         "notification": ["id", "recipient_id", "kind", "org_id", "wg_id", "task_id", "ref", "created_at", "read_at"],
-        "session_ping": ["id", "session_id", "kind", "level", "ref", "created_at", "delivered_at"],
+        "session_ping": ["id", "session_id", "kind", "level", "ref", "created_at", "delivered_at", *delivery],
     }
     texts = board.rows("SELECT kind, ref FROM hub.notification UNION ALL SELECT kind, ref FROM hub.session_ping")
     assert texts

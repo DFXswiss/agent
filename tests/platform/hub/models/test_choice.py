@@ -29,6 +29,8 @@ from tests.platform.hub.usage.support import window
 CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 CLAUDE = CATALOG["access"]["subscription"]["allowed"]
 PLATFORM = CATALOG["access"]["platform"]["allowed"]
+FLASH_1214 = "deepseek/deepseek-v4.1-flash-1214"
+"""The further model of DFX access added on 2026-12-31."""
 KINDS = ["subscription", "operator", "api_key", "platform"]
 RELAYED = [item.model_id for items in programs.FAMILY_MODELS.values() for item in items if item.retires is None]
 """The models of the relayed families (ADR-1027) in the order of their table, without the ended ones."""
@@ -58,6 +60,13 @@ def _access(found: Json, model: str) -> dict[str, tuple[bool, str | None, str | 
 def _summary(found: Json, model: str) -> tuple[str, str | None, bool]:
     [entry] = [item for item in found["models"] if item["model_id"] == model]
     return entry["state"], entry["until"], entry["selectable"]
+
+
+def _unpinned(found: Json, model: str) -> tuple[str, str | None, bool] | None:
+    """The hub's result of `model` for a task without a pinned combination, None where it names none."""
+    [entry] = [item for item in found["models"] if item["model_id"] == model]
+    walks = entry.get("unpinned")
+    return None if walks is None else (walks["state"], walks["until"], walks["selectable"])
 
 
 def _record(keys: Keys, owner: str, kind: str) -> None:
@@ -623,8 +632,10 @@ def test_the_access_preference_decides_which_accesses_offer_a_model(keys: Keys) 
 
 def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: Keys) -> None:
     """The runner's crossing rules (ADR-081 section 1): while the caller has an own access the preference walks, the
-    pool and DFX access serve only with `fallback_own_to_dfx`; a model only they offer is `dfx_setting`, not
-    selectable."""
+    pool and DFX access serve a Claude model only with `fallback_own_to_dfx`. A model of DFX access only (family
+    `openrouter`) keeps its result for a picker while the hub pins tasks (`multi_agent`): choosing it pins a new task
+    to DFX access (`pinning.of_model`), so it stays selectable for a caller with an own access and without that
+    setting. Its entry `platform` still names the setting, which a task without a pin walks."""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
     operator = keys.bill.scene.reader.id
@@ -637,24 +648,68 @@ def test_an_own_access_bars_the_dfx_accesses_without_the_fallback_setting(keys: 
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
     _record(keys, writer.id, "anthropic_api_key")
     found = _models(keys)
-    assert _access(found, PLATFORM[0])["platform"] == (False, "dfx_setting", None)
-    assert _summary(found, PLATFORM[0]) == ("dfx_setting", None, False)
+    for model in PLATFORM:  # every model of DFX access only, the further one of 2026-12-31 included
+        assert _access(found, model)["platform"] == (False, "dfx_setting", None)
+        assert _summary(found, model) == ("available", None, True)
+        # a task without a pin walks the settings: the hub names its result apart
+        assert _unpinned(found, model) == ("dfx_setting", None, False)
+    assert FLASH_1214 in PLATFORM
+    assert _unpinned(found, "claude-opus-4-8") is None  # only a model of DFX access alone has two results
     assert _access(found, "claude-opus-4-8")["operator"] == (False, "dfx_setting", None)
     assert _summary(found, "claude-opus-4-8") == ("available", None, True)  # the own API key serves it
+    # a preference for the own accesses bars it no more than the crossing rules do
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'api_key', NULL, 'en', now())",
+        writer.id,
+    )
+    found = _models(keys)
+    assert _access(found, FLASH_1214)["platform"] == (False, "not_preferred", None)
+    assert _summary(found, FLASH_1214) == ("available", None, True)
+    assert _unpinned(found, FLASH_1214) == ("not_preferred", None, False)
+    keys.execute("DELETE FROM hub.user_settings WHERE user_id = %s", writer.id)
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
         " VALUES (%s, 'auto', NULL, 'en', now(), true)",
         writer.id,
     )
     found = _models(keys)
+    assert _access(found, PLATFORM[0])["platform"] == (True, None, None)
     assert _summary(found, PLATFORM[0]) == ("available", None, True)
+    assert _unpinned(found, PLATFORM[0]) == ("available", None, True)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
+
+
+def test_off_a_model_of_dfx_access_only_is_judged_by_the_settings_as_before(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the feature `multi_agent` is off no task is pinned, so a task with a model of DFX access only walks its
+    owner's preference and crossing rules: the list says `dfx_setting` and `not_preferred` for it as before ADR-1027."""
+    monkeypatch.setattr(model_routes, "MULTI_AGENT", "multi_agent_switched_off")
+    writer = keys.bill.scene.writer
+    keys.bill.platform(keys.issuer)
+    keys.online(keys.issuer)
+    assert _summary(_models(keys), FLASH_1214) == ("available", None, True)
+    _record(keys, writer.id, "anthropic_api_key")
+    found = _models(keys)
+    assert _access(found, FLASH_1214)["platform"] == (False, "dfx_setting", None)
+    assert _summary(found, FLASH_1214) == ("dfx_setting", None, False)
+    assert _unpinned(found, FLASH_1214) is None  # one result: nothing is pinned
+    keys.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at)"
+        " VALUES (%s, 'api_key', NULL, 'en', now())",
+        writer.id,
+    )
+    assert _summary(_models(keys), FLASH_1214) == ("not_preferred", None, False)
 
 
 def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(keys: Keys) -> None:
     """ADR-818 amendment 2026-12-16, as the decision: the own subscription refused by its provider offers nothing, the
     organization's free subscriptions serve without the fallback setting - and the paid DFX access stays
-    `dfx_setting` until the owner allows it."""
+    `dfx_setting` for a Claude model until the owner allows it. (No Claude model runs on DFX access in the test
+    catalog, so the rule shows in `_crossing` itself, `test_the_crossing_rules_of_the_list`; a model of DFX access only
+    is the person's explicit choice of that access for a new task and stays selectable, while its entry names the
+    setting.)"""
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
     operator = keys.bill.scene.reader.id
@@ -667,8 +722,8 @@ def test_a_refused_own_subscription_offers_the_free_pool_but_no_paid_dfx_access(
     assert _access(found, "claude-opus-4-8")["subscription"] == (False, "no_access", None)
     assert _access(found, "claude-opus-4-8")["operator"] == (True, None, None)
     assert _access(found, PLATFORM[0])["platform"] == (False, "dfx_setting", None)
-    assert _summary(found, PLATFORM[0]) == ("dfx_setting", None, False)
-    # the explicit opt-in of the owner allows the paid access, as before
+    assert _summary(found, PLATFORM[0]) == ("available", None, True)
+    # with the opt-in of the owner the entry serves as well
     keys.execute(
         "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx)"
         " VALUES (%s, 'auto', NULL, 'en', now(), true)",

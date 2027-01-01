@@ -12,7 +12,7 @@ Since [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.m
 Since 2026-12-27 that holds too when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 Amended on 2026-12-29: a head that changes no file against its base is judged `changed`, whatever its tree, because nothing of what was reviewed is left.
 No carry kept earlier counts for such a head either.
-Amended on 2026-12-31: while the switch `records_decide` is on, this carry judges nothing and counts for no open head; the only carry then is the review record of ADR-2930 ([amendment below](#amendment-2026-12-31-one-carry-while-the-records-decide)).
+Amended on 2026-12-31: while the switch `records_decide` is on, this carry judges nothing and counts for no open head; a review stays valid then by the review record of ADR-2930 or the visual baseline carry of ADR-1525 ([amendment below](#amendment-2026-12-31-one-carry-while-the-records-decide)).
 Where the lines of 2026-12-24 and of ADR-2930 above say otherwise, this one holds.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
@@ -144,11 +144,27 @@ A head only this one accepted got no light checks, because they start on a recor
 A Review 2 it carried counted for the coordinator and was missing for auto-merge and `github.merge`.
 
 - While `records_decide` is on, the reader's pass of this carry judges nothing (`carry.judge_due`), and the machine counts no judgement for an open head, also none kept before (`machine.Facts.carry_on` is false).
-- A review counts for a later head only by the record ADR-2930 writes, the same for the coordinator, the light checks, Ready, auto-merge and the merge.
-- A head that keeps the same own diff but does more than ADR-2930 allows, such as a rebase or a changed commit message, gets its reviews at once instead of after the 15 minutes.
+- A review counts for a later head by the record ADR-2930 writes, which the coordinator, the light checks, Ready, auto-merge and the merge all read as a review of that head.
+- The one other carry is that of [ADR-1525](1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md): a head that changes only approved screenshot baselines keeps the clean reviews of the reviewed head until a later rejection withdraws the approval.
+  Ready, auto-merge and the merge read it from the review columns, and the coordinator reads the same rule (`agent_hub.automerge.review_columns.CARRIED_REVIEWS`, `store.review_rows`).
+  The CI controller does not: it starts the light checks only on a review record of exactly the head.
+  So the coordinator counts such a Review 1 only once the light checks of the head have a run, and orders a Review 1 of the head before.
+- A build of the facts that could not read the workflow runs keeps `light_missing` false as well (`hubfacts.LIGHT_UNREAD`), and the carried Review 1 counts until the next build.
+  That time is harmless: such a build names the checks `failure` and never `success`, so the head only waits in the step `checks`: no job `closing` and no Review 2 comes from it, and Ready, auto-merge and the merge hold.
+  Only a check that is red gives its job then, as at every head.
+  The next build is due after 5 minutes (`hubfacts.REBUILD_S`); once it reads that no light check ran, the coordinator orders the Review 1 of the head.
+  Not counting it would order a full Review 1 for every failed read of GitHub.
+- A later build of the same head that fails hides no carried review from the coordinator: the facts of the head's last build that worked still stand in the row, and a newer visual record still withdraws them at once.
+  The review columns, and so every merge, count no carry beside a failed build.
+- A clean Review 2 of the head itself hides the carried one only when its model counts (`store.counted_reviews`), as in the review columns.
+  One with a merge blocker, or whose model the hub has not read yet, leaves the head without a Review 2.
+- For a head that keeps the same own diff but does more than ADR-2930 allows, such as a rebase or a changed commit message, the 15 minutes of `LIGHT_WAIT` are gone.
 - Two more cases lose the carry, because ADR-2930 compares neither: a pull request into another branch than the repository's working branch, and a run whose other run has an open merge blocker in its newest record.
-- No head counts as reviewed that did not before: the rule only removes a way to carry.
+- No head counts as reviewed for the merge that did not before.
 - The merge obligation of ADR-1153 needs no judgement for a record ADR-2930 wrote, because the hub's review state and the device's facts both read it as the review of the merged head.
 - A judgement kept before this amendment keeps counting for the merge obligation of the head it names (section 3), and the hub deletes none (E-66).
 - While `records_decide` is off, the comments decide and this carry works as sections 1 to 6 say.
+  A judgement that names a record takes no place then: the run is judged again by its comment, and both judgements are kept.
+- A judgement is kept only for the pull request it was made for: its repository, number and head must be those of the driver state, because two pull requests of a task can have the same head.
+  The same holds for the scope of a later Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md), `scope.keep`).
 - The switch `coordinator_review_carry` keeps its name and its value.

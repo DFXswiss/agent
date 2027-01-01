@@ -31,6 +31,7 @@
   "hub_time": "2026-11-21T12:00:00.000Z",
   "vm_class": "M6",
   "decisions": {
+    "vm_held_warn_s": 86400,
     "default_models": {
       "opus": "claude-opus-5-6",
       "sonnet": "claude-sonnet-5-5"

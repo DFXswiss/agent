@@ -771,17 +771,38 @@ What to expect and to look for:
 
 - **A head from before the change** keeps its statuses, which nobody can delete.
   The controller keeps them up to date beside the check runs, so the yellow dot stays there until the check ends or the next push.
-- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository, and the result went out as a status.
+- **`ci.check_run_forbidden context=<name> state=<state>`** in `agent-ci.log`: GitHub refuses the App's check runs on that repository.
+  The controller asks the hub, and the result goes out as a status on its word (`ci.check_run_as_status`).
   The installation needs Checks: Read and write (section 5, and ADR-871 section 10); the check runs come back by themselves after that.
 - **`ci.github_failed call=check_run`** and `agent_ci_github_errors_total{call="check_run"}`: a call for a check run failed; a later tick or poll repeats it.
 - **`ci.check_runs_unreadable`** or **`ci.check_runs_unwritable`**: the file `check-runs.json` in the spool, which names the controller's own runs, could not be read or written.
   Look at the space and the rights of the spool.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
-- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits until the hub's record of GitHub's deliveries names the run or proves it missing.
-  That takes up to about two minutes, and ten where the hub cannot tell; the check itself goes on.
-  After ten minutes it logs `ci.check_run_given_up` and creates the run once more; the first one is ended if it turns up within a day.
-- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release); it is asked again after 5 minutes.
-- **`runner.ci reports_failed`**: the hub did not answer it; the controller asks again.
+- **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
+  The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
+  - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good for this state of the check.
+    The first run is ended if it turns up within a day.
+  - The message goes on for longer than ten minutes: the answer to that creation got lost as well, and the hub grants no other one without a proof.
+    The next state of the check may get one more by the hub's grant, again after ten minutes.
+    What the hub granted is in `hub.ci_creation`: `attempts`, `granted`, `reason` (`absent` or `unproven`) and `unproven`, the states granted without a proof.
+    Look at why the mirror proves nothing: the projector's backlog, a delivery known as lost, or the comparison of the ledger.
+- **`cicontrol.statuses head=<id> not_written=unclear:no_delivery`** in the hub's log, every minute: a creation of the hub's own controller got no answer, and the mirror neither names its check run nor proves that there is none.
+  The hub makes no second one; the causes to look at are the same as in the point before.
+  It holds back that check and `agent/ci`; the other checks of the head are reported.
+  When GitHub cannot deliver the lost delivery again, a new commit gets check runs of its own.
+- **`ci.check_run_as_status context=<name> state=<state>`** in `agent-ci.log`: the hub answered `status`, so the result went out as a commit status in place of a check run.
+  A check run of the name that was unfinished gets the same report and ends with it.
+  - After `ci.check_run_forbidden`: the point above.
+  - Without it: the device is assigned to no workgroup of the organization that lists the repository, or the hub does not coordinate the repository.
+    Assign the device or list the repository.
+  - Or the spool names a creation the hub knows from another organization or commit, as after a spool was copied.
+  - The check runs come back by themselves once the hub decides again.
+- **`ci.github_failed … error=hub_awaited`** right after `ci.check_run_forbidden`: the hub did not answer what becomes of the report, so GitHub shows nothing new, and the controller asks again.
+  Look at the two points below.
+- **`runner.ci reports_off`** in the runner's log: the hub does not know the question yet (an older release).
+  It is asked again after 5 minutes, and until then a check run whose creation got no answer is not created again.
+  Release the hub first.
+- **`runner.ci reports_failed`**: the hub did not answer it, or refused it (`code=<code>`); the controller asks again and creates nothing meanwhile.
 - **A check run that ended as `neutral`**, "no check of this head any more": the definition on the base branch no longer names the check, or the hub closed a migration check a stopped controller left.
   It holds no merge.
 - **Back to statuses:** set `"reports": "statuses"` and restart.

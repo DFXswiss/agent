@@ -44,6 +44,15 @@ A running task with a session, the main one or a subagent, that is `resuming` si
 newest transition into it) is `session_resume_stuck` instead of `task_running`, also when no prompt waits: a session its
 device resumes for a notice of the platform has no prompt in the queue, so `prompt_undelivered` never names it
 (2026-12-26: three such sessions, and diagnose said `task_running`).
+
+A resting task with an open pull request that nobody moves on is not healthy either (ADR-1517 section 10): the hub's
+attention record names it, and its reason is the finding instead of `task_running` (`STANDING`) - `pulls_unheard` while
+the computer of its agent takes no notice of the hub, so nobody knows whether the agent still works, and
+`pulls_unfinished` once the platform's wakes changed nothing.
+
+A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
+attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
+beginning as `since`.
 """
 
 from __future__ import annotations
@@ -204,6 +213,19 @@ REASONS |= {
     "task_closed": "The task is closed; start a new task.",
     "task_waiting": "The task waits for the hub to schedule it; check again in a minute.",
     "task_running": "The task runs; nothing to do.",
+    "task_waking": (
+        "A step the task waited for has ended, and the platform is waking its agent, which goes on by itself; nothing"
+        " to do."
+    ),
+    "task_wake_unknown": (
+        "A step the task waited for has ended, but the device of its agent is not reachable: whether the agent works is"
+        " unknown. The platform wakes it when the device is back. After an hour without the device the task counts as"
+        " stuck; a prompt then continues it."
+    ),
+    "task_wake_undelivered": (
+        "The task is stuck: a step it waited for has ended, but the platform could not wake its agent for it and has"
+        " given up. Write to the task: a prompt continues it."
+    ),
     "session_start_stuck": (
         "The task's session has waited on its device for more than ten minutes without its prompt reaching the agent"
         " (the device may still be catching up on the workgroup's events). The hub ends a start that does not finish"
@@ -214,8 +236,9 @@ REASONS |= {
         "A prompt of the task was recorded but has not reached its session although the session runs no turn (it is"
         " idle or paused) and its device is online: `agent-platform task queue --task <task_id>` shows it and, after"
         " five minutes, why (`not_taken`: the idle session did not take it; `session_paused`: the session is paused or"
-        " resuming). The platform hands it to a next attempt by itself after five minutes; check again then. Do not"
-        " send it again: it would run twice."
+        " resuming). The platform hands it to a next attempt by itself, after five minutes at the earliest and later"
+        " while the reports of the session's device are late; check again then. Do not send it again: it would run"
+        " twice."
     ),
     "session_resume_stuck": (
         "A paused session of the task has been resuming for more than ten minutes and has not come back. The hub ends"
@@ -226,7 +249,19 @@ REASONS |= {
         " `agent-platform task queue --task <task_id>`: a prompt listed there still waits; sent again, it would run"
         " twice."
     ),
+    "pulls_unheard": (
+        "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
+        " pull request. Check that the computer is on and online (`agent-platform device list`); it gets the reminder"
+        " by itself once it answers again."
+    ),
+    "pulls_unfinished": (
+        "The task rests with an open pull request, and the platform's wakes did not move it on; it sends no further one"
+        " for this state. `agent-platform task show --task <task_id>` shows the pull request and what it lacks; write"
+        ' to the task what to do next (`agent-platform task prompt --task <task_id> --text "…"`).'
+    ),
 }
+STANDING = frozenset({"pulls_unheard", "pulls_unfinished"})
+"""The reasons of the task's attention record that are a finding of the same name (module docstring)."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
@@ -244,10 +279,20 @@ HOLDING_RECORDS = frozenset({"quota_wait", "quota_choice", "urgency_hold", "cred
 """The reasons of the task's attention record (`agent_hub.attention.derive`, rules 2a and 6) that name a wait or hold
 of the session in its `ref_id`: the hub's sign of a session that holds its prompts on purpose (its `wait_until`, which
 the task's session rows do not carry, an open urgency hold, a used-up credit)."""
+WAKE_RECORDS = {
+    "wake_pending": "task_waking",
+    "wake_unknown": "task_wake_unknown",
+    "wake_undelivered": "task_wake_undelivered",
+}
+"""The finding of a task whose agent the hub is waking for the end of a step, or could not wake for it, by the reason of
+its attention record (ADR-4685): such a task neither runs nor is it finished (KONZEPT E-106)."""
+GOES_ON = frozenset({"task_running", "task_waking"})
+"""The findings of a healthy task."""
 PROMPT_WAIT_SECONDS = 120
 """How long a prompt may wait in the queue of a running task while its device is online before diagnose names it: a
-delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes
-(`agent_hub.failover.watchdog.PROMPT_SECONDS`), which this package may not import."""
+delivery takes seconds (hint, pull, hand-over, typing), and the hub's watchdog acts after five minutes at the earliest
+(`agent_hub.failover.watchdog.PROMPT_SECONDS`, which this package may not import; later while the reports of the
+session's device are late, ADR-371)."""
 _RUNNING = {"starting", "working", "idle", "running"}
 STARTING = frozenset({"agent_starting", "prompt_delivering"})
 """Session states before the agent has its prompt (`contracts/enums/session-states.json`)."""
@@ -494,7 +539,8 @@ def prompt_undelivered(queue: dict[str, Any], states: dict[str, tuple[str, bool]
 
 def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, str]:
     """The finding of a running task: a start that does not finish, a prompt that does not arrive, a resume that does
-    not finish, else running."""
+    not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking or could not wake
+    (`WAKE_RECORDS`), both with the record's `since`, else running."""
     now = datetime.now(UTC)
     if start_stuck(answer, now):
         return finding("task", "session_start_stuck")
@@ -503,7 +549,13 @@ def _running(account: Account, task: str, answer: dict[str, Any]) -> dict[str, s
         return finding("task", "prompt_undelivered")
     if resume_stuck(answer, now):
         return finding("task", "session_resume_stuck")
-    return finding("task", "task_running")
+    record = answer.get("attention")
+    reason = str(record.get("reason")) if isinstance(record, dict) else ""
+    named = reason if reason in STANDING else WAKE_RECORDS.get(reason)
+    if named is None:
+        return finding("task", "task_running")
+    since = cast(dict[str, Any], record).get("since")
+    return {**finding("task", named), **({} if _time(since) is None else {"since": str(since)})}
 
 
 def _task(account: Account, task: str) -> dict[str, str]:
@@ -548,5 +600,5 @@ def diagnose(account: Account, task: str | None) -> dict[str, Any]:
             if error.fields.get("hub_error") != "not_found":
                 raise
             raise PlatformError("invalid_argument", hub_error="not_found") from None
-    ok = all(item["reason"] == "task_running" for item in findings)
+    ok = all(item["reason"] in GOES_ON for item in findings)
     return {"healthy": ok, "model_access": access, "findings": findings}

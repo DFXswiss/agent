@@ -39,9 +39,20 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import pulls, store
-from agent_hub.attention.derive import GITHUB_WAIT, IDLE, MERGE, MODEL_RETRY, PULL_LACKS
+from agent_hub.attention.derive import (
+    GITHUB_WAIT,
+    IDLE,
+    MERGE,
+    MODEL_RETRY,
+    NO_AGENT_STEP,
+    PULL_LACKS,
+    PULLS_UNFINISHED,
+    PULLS_UNHEARD,
+    RESTS,
+)
 from agent_hub.jobs import Job
 from agent_hub.jobs.turns import Turns, bound
+from agent_hub.openpulls.wakes import limited, silent
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 
@@ -85,8 +96,17 @@ _RECHECK = (
     " WHERE a.task_id = t.id AND a.category = 'done' AND a.reason = 'idle')"
     " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id)"
     " UNION SELECT task_id FROM hub.task_attention WHERE reason = ANY(%(timed)s) AND wait_until <= %(now)s"
+    f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
+    " AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
+    f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
+    f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
+    f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
     " ORDER BY 1"
 )
+"""Among them the records that say the wakes of a pull request are used up after that pull request ended or somebody
+moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull request is closed. A
+record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And the records of a
+silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
 
 
 _PULLED = (
@@ -95,20 +115,30 @@ _PULLED = (
     " ORDER BY a.task_id"
 )
 """The records of rule 6 that name a pull request or could: those of an idle task with an open link."""
+_HOLDING = (PULLS_UNFINISHED[1], PULLS_UNHEARD[1])
+"""The reasons of rule 6 that come before what a pull request lacks."""
 
 
 def _moved(connection: Any, now: datetime) -> dict[UUID, str]:
     """The idle tasks whose open pull requests lack something else than their record names, and what (module
     docstring)."""
     with connection.transaction():
-        stored = connection.execute(_PULLED, ([MERGE[1], IDLE, *PULL_LACKS],)).fetchall()
+        stored = connection.execute(_PULLED, ([MERGE[1], *RESTS, *_HOLDING, *PULL_LACKS],)).fetchall()
     found: dict[UUID, str] = {}
     for start in range(0, len(stored), PULLED):
         part = stored[start : start + PULLED]
         with connection.transaction():
             lacks = pulls.lacks_sent(connection, [task_id for task_id, _reason in part], now, every=True)()
-        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if lacks.get(task_id, IDLE) != reason}
+        found |= {task_id: lacks.get(task_id, IDLE) for task_id, reason in part if _differs(reason, lacks.get(task_id))}
     return found
+
+
+def _differs(reason: str, lack: str | None) -> bool:
+    """The record's reason no longer says what the pull requests of its task lack; one of `_HOLDING` holds until no
+    agent has the next step any more (`NO_AGENT_STEP`), and one of `RESTS` names no pull request, as `IDLE`."""
+    if reason in _HOLDING:
+        return lack in NO_AGENT_STEP
+    return (lack or IDLE) != (IDLE if reason in RESTS else reason)
 
 
 def recheck(context: Any) -> int:

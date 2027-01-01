@@ -50,7 +50,7 @@ every hub process) ends a session that stays longer:
   follows, `agent_runner.prompts.resume`, so an agent that never gets ready is left here): ended the same way, and the
   attempt goes to another device while one is eligible (`agent_hub.scheduler.health.avoided`). When its turn ended
   to wait for a subagent or an operation at work below it, the attempt takes its last instruction again
-  (`recovery._repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
+  (`recovery.repeats_open`); when nothing of it is open, the task rests like an idle task and its next prompt or
   notice starts a session from the newest checkpoint (`recovery.resume_stalled`) - it never stands `failed` for it,
   except after a credit, budget, model-quota or model-switch pause, whose continuation only the device holds.
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
@@ -118,8 +118,9 @@ every hub process) ends a session that stays longer:
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
   holds until a later frame names it again or a complete heartbeat left it out, because a heartbeat may be split into
-  several frames and break off with its connection: only a later heartbeat over the same connection proves it complete
-  (`agent_hub.stream.presence.WHOLE`). A session no frame names is judged as of the newest complete heartbeat, so its
+  several frames and break off with its connection: only the next one with a load measurement over the same connection
+  proves it complete (`agent_hub.stream.presence.WHOLE`), and one of a device that could not read its sessions never
+  is. A session no frame names is judged as of the newest complete heartbeat, so its
   limits stand still until the next one (`Heard.late`), and what that heartbeat said counts however the device connects
   meanwhile. Without any for `HELD_SECONDS` (`agent_hub.stream.presence.UNSTEADY`) the newest frame counts instead, so
   a device whose connections end too soon hides no lost session for good. One last named over an earlier connection is
@@ -307,15 +308,25 @@ def proved_at(state: str, since: datetime, newest: datetime | None, now: datetim
     return min(newest, max(now, since))
 
 
-LAG_SQL = (
-    "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
-    " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
-    " ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = %s AND s.state NOT IN ('stopped', 'failed')"
-    " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
-)
+def _lag_sql(device: str) -> str:
+    """The statement of `LAG_SQL` for a device, named by an SQL expression."""
+    return (
+        "SELECT t.received_at - t.at FROM hub.session s CROSS JOIN LATERAL (SELECT r.at, r.received_at"
+        " FROM hub.session_transition r WHERE r.session_id = s.id AND r.reported_by = s.device_id"
+        f" ORDER BY r.seq DESC LIMIT 1) t WHERE s.device_id = {device} AND s.state NOT IN ('stopped', 'failed')"
+        " AND t.received_at > %s ORDER BY t.received_at DESC LIMIT 1"
+    )
+
+
+LAG_SQL = _lag_sql("%s")
 """How late the newest transition the device reported for one of its open sessions reached the hub, when it came after
 a moment: its hub time less its device time. The open sessions of the device by the index `session_device_open`, the
 newest report of each by the primary key of its transitions."""
+CONNECTED_LAGS_SQL = (
+    f"SELECT p.device_id, ({_lag_sql('p.device_id')}) FROM hub.device_presence p"
+    " WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY p.device_id"
+)
+"""`LAG_SQL` for every device with a heartbeat after a moment whose connection has not ended, in one statement."""
 
 
 ON_TIME_SECONDS = 10
@@ -350,8 +361,22 @@ def report_lag(connection: Connection, device_id: UUID, now: datetime) -> timede
     newest transition it reported, `LAG_CAP_SECONDS` at most; none without a report of an open session within
     `LAG_FRESH_SECONDS`, and none for a device whose clock runs ahead."""
     found = connection.execute(LAG_SQL, (device_id, now - timedelta(seconds=LAG_FRESH_SECONDS))).fetchone()
-    lag = timedelta(0) if found is None else cast(timedelta, found[0])
-    return min(lag, timedelta(seconds=LAG_CAP_SECONDS)) if lag > timedelta(seconds=ON_TIME_SECONDS) else timedelta(0)
+    return _bounded(None if found is None else cast(timedelta, found[0]))
+
+
+def report_lags(connection: Connection, now: datetime, online_after: datetime) -> dict[str, timedelta]:
+    """`report_lag` of every device with a heartbeat after `online_after` whose connection has not ended, read with one
+    statement however many devices are connected."""
+    fresh = now - timedelta(seconds=LAG_FRESH_SECONDS)
+    rows = connection.execute(CONNECTED_LAGS_SQL, (fresh, online_after)).fetchall()
+    return {str(device): _bounded(cast("timedelta | None", lag)) for device, lag in rows}
+
+
+def _bounded(lag: timedelta | None) -> timedelta:
+    """The delay a device's newest report shows, within the bounds of `report_lag`; None: it reported nothing."""
+    if lag is None or lag <= timedelta(seconds=ON_TIME_SECONDS):
+        return timedelta(0)
+    return min(lag, timedelta(seconds=LAG_CAP_SECONDS))
 
 
 def judged_since(state: str, since: datetime, worked: datetime, lag: timedelta) -> datetime:

@@ -350,7 +350,11 @@
       "type": "boolean"
     },
     "merge_ready": {
-      "type": "boolean"
+      "type": "boolean",
+      "description": "the stored merge_ready while the hub's merge decision of this head holds nothing (contracts/changes/PULL-MERGE-HOLD.md)"
+    },
+    "merge_hold": {
+      "$ref": "../common.json#/$defs/merge_hold"
     },
     "release": {
       "type": "boolean"
@@ -626,7 +630,7 @@
       "type": "boolean"
     },
     "migrations": {
-      "description": "the hub's judgement of the migrations of the head, as the merge takes it (ADR-855, ADR-4550): passed for a head that changes a migration and fits its base, failed, pending while a check of them runs or a head with a migration has no judgement yet; null for a head without a migration, a base without a declared series and a head the hub has built no facts of. A client shows this and judges no entry of checks itself: anybody who may write to the repository can post a check of the name agent/migrations. Absent from an older hub",
+      "description": "the hub's judgement of the migrations of the head, as the merge takes it (ADR-855, ADR-4550): passed for a head that changes a migration and fits its base, failed, pending while a check of them runs or a head with a migration has no judgement yet; null, which is not judged and never passed, for a head without a migration, a base without a declared series, a judgement that did not read and a head whose facts the hub has not built yet or built before it stored this state (PR-4670). A client shows this and judges no entry of checks itself: anybody who may write to the repository can post a check of the name agent/migrations. Absent from an older hub",
       "anyOf": [
         {
           "type": "string",

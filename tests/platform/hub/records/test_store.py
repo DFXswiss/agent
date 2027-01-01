@@ -1085,6 +1085,8 @@ def test_every_statement_reads_by_key_or_one_index_range(
         cursor = (page.rows[0].at, page.rows[0].id)
         store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, head=HEAD)
         store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, before=cursor, head=HEAD)
+        for place, head in ((None, None), (cursor, None), (None, HEAD), (cursor, HEAD)):
+            store.records_of_pull(explaining, scene.org, scene.repo, NUMBER, before=place, head=head, oldest=True)
         store.head_records(explaining, scene.org, scene.repo, NUMBER, HEAD)
         store.findings(explaining, scene.org, stored.record.id)
         listed = store.todos_of_task(explaining, scene.org, scene.task, after=1)
@@ -1098,7 +1100,10 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.open_todos(explaining, scene.org, scene.task)
         store.order_todos(explaining, scene.task)
     statements = {query for query, _ in explaining.plans}
+    turned = {statement for earlier in (False, True) for statement in store._OLDEST_PAGES[False, earlier][:2]}
+    assert len(turned) == 4
     assert statements == {
+        *turned,
         store.ORDER_TODOS,
         store.COUNT_OPEN,
         store.NEXT_POSITION,
@@ -1131,6 +1136,7 @@ def test_every_statement_reads_by_key_or_one_index_range(
         store.OPEN_TODOS,
     }
     expected = {
+        **dict.fromkeys(turned, "pull_record_by_pull"),
         store.TODO: "task_todo_item_pkey",
         store.OPEN_TODOS: "task_pkey",
         store.NEXT_POSITION: "task_todo_item_position",

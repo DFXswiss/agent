@@ -36,7 +36,12 @@ on and never the fork:
 
 `repo_read_only` is never held (`operations.pipeline` holds only `github_not_connected` and `repo_not_accessible`):
 nothing the platform waits for would change it, so the session and the person get the exact sentence at once. Every
-result of a write through a fork names it (`fork`), so the session knows where its branch is.
+result of a write through a fork names it (`fork`), so the session knows where its branch is. The results of
+`github.create_branch` and `github.create_pull_request` also say what will not run for it and what helps
+(`fork_notice`, `notice`).
+
+The way through a fork is the last one (HOT-33 addendum of 2026-12-31): `branch_home.writes_here` runs before `route`
+and `pull_route`, and the repository itself is taken while the hub names an account of the task that writes it.
 """
 
 from __future__ import annotations
@@ -90,6 +95,15 @@ MESSAGES = {
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), and the merge commit {commit}"
         " was made in {repo} itself: its push would go to a fork of {login} and never reach the pull request."
     ),
+    "branch_here": (
+        "The GitHub account that acts here may only read {repo} (its rights there: {rights}): the branch would go to"
+        " its fork, and the platform starts no light checks for a pull request from a fork, so it could never be"
+        " finished."
+    ),
+    "author_here": (
+        "The GitHub account that acts here may only read {repo} (its rights there: {rights}), and {author} opened pull"
+        " request #{number}: GitHub lets only its author or an account that may write {repo} change it."
+    ),
     "lookup_failed": (
         "The GitHub account {login} may only read {repo} (its rights there: {rights}), so the platform writes through"
         " its fork, and the search for that fork failed (GitHub's answer to {request}: {status}). Next step: request"
@@ -98,6 +112,21 @@ MESSAGES = {
     ),
 }
 NOT_READY = "GitHub has not finished creating the fork yet."
+NOTICE = (
+    "This branch is in the fork {fork}, not in {repo}. The platform starts no light checks for a pull request from a"
+    " fork, so its heavy runs stay refused and the hub does not merge it. What helps: an admin of the organization"
+    " enables a company GitHub account (a GitHub App) that may write the repository for this workgroup, or an owner of"
+    " the repository gives the acting GitHub account write access; then make the branch again with"
+    " github.create_branch, take the change over and open the pull request from it. Say this in your answer now; do"
+    " not wait for the checks."
+)
+"""At most 1024 characters with the longest names of a repository (`ops/objects.json#/$defs/fork_notice`)."""
+
+
+def notice(repo: str, fork: str) -> dict[str, str]:
+    """The fields of a result whose branch is in a fork: the fork and, in words, what will not run for it and what
+    helps (HOT-33 addendum of 2026-12-31), so the session never waits for checks that nothing starts."""
+    return {"fork": fork, "fork_notice": NOTICE.format(repo=repo, fork=fork)}
 
 
 def rights(answer: Mapping[str, Any]) -> str:

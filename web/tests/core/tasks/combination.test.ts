@@ -37,13 +37,17 @@ import {
   setAgentDefault,
   taskCombination,
   tripleOf,
+  unpinnedModels,
 } from '../../../src/core/tasks/combination';
 import { type OrgModels, parseOrgModels, setTaskModel } from '../../../src/core/tasks/models';
 import { prepareTask } from '../../../src/core/tasks/send';
 import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
 import FAMILIES from '../../../../contracts/fixtures/api/org-models.response/valid/families.json';
-import { MODELS } from './models-fixtures';
+import { access, model as modelRow, MODELS, summary, UNTIL } from './models-fixtures';
 import { taskRow, taskWorld } from './world';
+
+/** The further model of DFX access the catalog gained on 2026-12-31. */
+const FLASH_1214 = 'deepseek/deepseek-v4.1-flash-1214';
 
 const CLAUDE = { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription' };
 const DFX = { agent_program: 'claude-code', provider_family: 'openrouter', access_kind: 'platform' };
@@ -415,6 +419,106 @@ describe('the models of a family', () => {
     expect(ids('claude')).toEqual(rest.map((item) => item.model_id));
     expect(ids('openrouter')).toEqual(ids('claude'));
     expect(ids('openai')).toEqual([first!.model_id]);
+  });
+
+  it('offers a known access kind only the models it runs: DFX access the DeepSeek models, a Claude access the Claude ones', () => {
+    // a model of DFX access only, as the hub lists it: no Claude access offers it, DFX access does or would
+    const dfx = (id: string, label: string, platform: null | 'no_access') => ({
+      ...modelRow(
+        id,
+        label,
+        [
+          access('subscription', 'not_offered'),
+          access('operator', 'not_offered'),
+          access('api_key', 'not_offered'),
+          access('platform', platform),
+        ],
+        summary(platform === null ? 'available' : 'no_access'),
+      ),
+      provider_family: 'openrouter',
+    });
+    const list = parseOrgModels({
+      ...MODELS,
+      models: [
+        ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
+        dfx('deepseek/deepseek-v4.1-flash-1017', 'DeepSeek V4.1 Flash', null),
+        dfx(FLASH_1214, 'DeepSeek V4.1 Flash 1214', null),
+        dfx('deepseek/deepseek-v4-pro', 'DeepSeek V4 Pro', 'no_access'),
+      ],
+    });
+    const ids = (found: OrgModels) => found.models.map((item) => item.modelId);
+    const claude = MODELS.models.map((item) => item.model_id);
+    const deepseek = ['deepseek/deepseek-v4.1-flash-1017', FLASH_1214, 'deepseek/deepseek-v4-pro'];
+    // the agent "Claude Code - DeepSeek (OpenRouter), DFX access", a workgroup default of it and a task pinned to it
+    const platform = familyModels(list, 'openrouter', 'platform');
+    expect(ids(platform)).toEqual(deepseek);
+    expect(platform.withheld).toEqual([]);
+    expect(platform.models.map((item) => [item.label, item.selectable])).toEqual([
+      ['DeepSeek V4.1 Flash', true],
+      ['DeepSeek V4.1 Flash 1214', true],
+      ['DeepSeek V4 Pro', false],
+    ]);
+    // a Claude access never offers a model the hub would answer `combination_fixed` for
+    for (const kind of ['subscription', 'api_key']) {
+      expect(ids(familyModels(list, 'claude', kind))).toEqual(claude);
+      expect(familyModels(list, 'claude', kind).withheld).toEqual(list.withheld);
+    }
+    // without a known access kind (a task without a pin, no agent chosen) both families, as before
+    expect(ids(familyModels(list, 'claude'))).toEqual([...claude, ...deepseek]);
+    // "your current access": the hub chooses the combination, and a DeepSeek model pins the task to DFX access
+    expect(ids(automaticModels(list))).toEqual([...claude, ...deepseek]);
+    // a Claude model the catalog also allows on DFX access belongs to the list of DFX access too
+    const [first, ...rest] = list.models;
+    const shared = { ...first!, access: first!.access.map((entry) => ({ ...entry, reason: null, available: true })) };
+    expect(ids(familyModels({ ...list, models: [shared, ...rest] }, 'openrouter', 'platform'))).toEqual([
+      first!.modelId,
+      ...deepseek,
+    ]);
+  });
+
+  it('shows a task without a pin the result the hub names for it', () => {
+    // the hub's result of a model of DFX access only is the one of a new task, which the model pins to DFX access;
+    // `unpinned` is its result for a task without a pin, which walks its owner's settings
+    const dfx = (id: string, unpinned?: object) => ({
+      ...modelRow(id, id, [access('api_key', 'not_offered'), access('platform', null)]),
+      provider_family: 'openrouter',
+      ...(unpinned !== undefined && { unpinned }),
+    });
+    const list = parseOrgModels({
+      ...MODELS,
+      models: [
+        ...MODELS.models.map((item) => ({ ...item, provider_family: 'claude' })),
+        { ...modelRow('gpt-6.2-sol', 'Sol', [access('subscription', null)]), provider_family: 'openai' },
+        dfx('served', summary('available')),
+        dfx('barred', summary('dfx_setting')),
+        dfx('waiting', summary('quota_used_up', UNTIL)),
+        dfx('unnamed'),
+      ],
+    });
+    const found = unpinnedModels(list);
+    expect(found.withheld).toEqual(list.withheld);
+    const claude = MODELS.models.length;
+    // the Claude models stay as the hub judged them, and no model of another program is offered
+    expect(found.models.slice(0, claude)).toEqual(list.models.slice(0, claude));
+    const shown = found.models.slice(claude);
+    expect(shown.map((item) => [item.modelId, item.state, item.selectable, item.available, item.until])).toEqual([
+      ['served', 'available', true, true, null],
+      ['barred', 'dfx_setting', false, false, null],
+      ['waiting', 'quota_used_up', true, false, Date.parse(UNTIL)],
+      // a model the hub names no such result for keeps its own
+      ['unnamed', 'available', true, true, null],
+    ]);
+    // a malformed result leaves the model out, as every malformed row
+    for (const unpinned of [
+      null,
+      { ...summary('available'), state: 'unknown' },
+      { state: 'available', until: null },
+      { state: 'available', selectable: true },
+      { ...summary('available'), until: 'soon' },
+    ]) {
+      const parsed = parseOrgModels({ ...MODELS, models: [dfx('broken', unpinned as object)] });
+      expect(parsed.models).toEqual([]);
+    }
   });
 });
 

@@ -7,11 +7,12 @@ from collections import Counter
 from collections.abc import Iterable, Sequence
 from typing import Any
 
+from agent_hub.coordinator.machine import ASK
 from agent_hub.http import timing
 from tests.platform.trial.actors import SIMPLIFIED, Crew, Work
 from tests.platform.trial.driver import Driver
-from tests.platform.trial.github import GitHub
-from tests.platform.trial.invariants import outside, unexplained
+from tests.platform.trial.github import GitHub, Write
+from tests.platform.trial.invariants import SHOWN, left, maximum, outside, unexplained
 from tests.platform.trial.process import HubProcess
 
 
@@ -56,20 +57,22 @@ def times(works: Sequence[Work]) -> dict[str, Any]:
 
 def waits(works: Sequence[Work]) -> dict[str, float]:
     """The minutes all pull requests together spent per named reason, the longest first."""
-    total: Counter[str] = Counter()
+    total: dict[str, float] = {}
     for work in works:
-        total.update(work.waits)
-    return {reason: round(seconds / 60, 1) for reason, seconds in total.most_common()}
+        for reason, seconds in work.waits.items():
+            total[reason] = total.get(reason, 0) + seconds
+    return {reason: round(total[reason] / 60, 1) for reason in sorted(total, key=lambda one: -total[one])}
 
 
 def repeated(works: Sequence[Work]) -> list[str]:
     """The jobs sessions got more than once for one head, with why the earlier deliveries came to nothing; one without a
-    cause is a doubled step (`actors.Work.give`)."""
+    cause is a doubled step, and so is a question nobody worked on that came again too soon (`actors.Work.give`)."""
     found = []
     for work in works:
         jobs: dict[tuple[str, str | None, str], list[str | None]] = {}
         for one in work.given:
-            jobs.setdefault((one.kind, one.reason, one.head), []).append(one.lost)
+            left = "nobody worked on it" if one.kind == ASK and not one.worked else None
+            jobs.setdefault((one.kind, one.reason, one.head), []).append(one.lost or left)
         for (kind, reason, head), lost in jobs.items():
             if len(lost) > 1:
                 why = "; ".join(sorted({one or "no cause" for one in lost[:-1]}))
@@ -78,9 +81,19 @@ def repeated(works: Sequence[Work]) -> list[str]:
     return found
 
 
+def _again(github: GitHub) -> list[Write]:
+    """The writes that changed nothing since what they ask for was there already, or was refused before."""
+    return [write for write in github.writes if not write.effect and write.refused is None]
+
+
 def doubled(github: GitHub) -> list[str]:
-    """The writes GitHub took that changed nothing: each says what is there already."""
-    return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in github.writes if not w.effect]
+    """The doubled writes, each with its time."""
+    return [f"{w.at:.0f}s {w.kind} {w.target} {w.detail[:90]}" for w in _again(github)]
+
+
+def refused(github: GitHub) -> list[str]:
+    """The writes GitHub refused for a reason of its own, each once: they did nothing twice."""
+    return [f"{w.at:.0f}s {w.kind} {w.target}: {w.refused}" for w in github.writes if w.refused is not None]
 
 
 def untimed(process: HubProcess, timed: Iterable[str]) -> list[str]:
@@ -94,12 +107,14 @@ def untimed(process: HubProcess, timed: Iterable[str]) -> list[str]:
 
 
 def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
-    """What the hub's work cost in real time; the calls by the hub's own measurement, each one from the first on."""
+    """What the hub's work cost in real time; the calls by the hub's own measurement, each one from the first on. The
+    figures are rounded to be read; `largest` is the maximum as it was measured, by which `invariants.slow` judges."""
     jobs: dict[str, dict[str, float]] = {}
     for name, one in driver.passes.items():
         taken = spread(s * 1000 for s in one.seconds)
         if taken is not None:
             jobs[name] = {**taken, "interval": one.interval * 1000, "failed": one.failed, "woken": one.woken}
+            jobs[name]["largest"] = max(one.seconds) * 1000
     order = sorted(jobs, key=lambda name: -jobs[name]["max"])
     published = max(1, len(crew.works))
     requests = crew.github.requests
@@ -110,6 +125,7 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
             "count": one.count,
             "mean": round(one.seconds * 1000 / max(1, one.count), 1),
             "max": round(one.largest * 1000, 1),
+            "largest": one.largest * 1000,
             "over": one.over,
         }
         for one in measured.routes
@@ -120,6 +136,12 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
     for name in order:
         jobs[name]["statements_per_pass"] = round(counted[f"job {name}"] / jobs[name]["count"], 1)
     longest = sorted(statements, key=lambda one: -one.largest)[:8]
+    names = {f"{one.owner} {one.shape.digest}": one for one in statements}
+    asked = {
+        name: {"largest": one.largest * 1000, "over": one.over, "count": one.count, "text": one.shape.text}
+        for name, one in names.items()
+        if one in longest or one.largest * 1000 > maximum(name)
+    }
     held = process.audit_lock.seconds
     return {
         "job_pass_ms": {name: jobs[name] for name in order},
@@ -131,13 +153,27 @@ def load(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         ),
         "routes_ms": routes,
         "routes_not_timed": untimed(process, routes),
-        "statements_over_100_ms": len(process.notes.slow),
+        "statements_ms": asked,
         "slowest_statements": process.notes.slow[:10],
         "github_requests": sum(requests.values()),
         "github_unchanged": crew.github.unchanged,
+        "github_over_budget": crew.github.over_budget,
         "github_requests_per_pull": round(sum(requests.values()) / published, 1),
         "github_requests_by_route": dict(requests.most_common(25)),
     }
+
+
+def first_breaches(driver: Driver, process: HubProcess, crew: Crew) -> list[tuple[float, str]]:
+    """The earliest breach of each kind that has a time of its own, for `invariants.first_cause`."""
+    kinds = {
+        "refused": left(crew.refusals, crew.explained),
+        "logged error": left(process.notes.errors, crew.explained),
+        "decision fails": [(at, f"{name}: {error}") for name, (at, error) in crew.failing.items()],
+        "doubled write": [(w.at, f"{w.kind} {w.target}") for w in _again(crew.github)],
+        "wrong job": crew.wrong_jobs,
+        "failed": driver.failed_at,
+    }
+    return [(at, f"{kind}: {text[:SHOWN]}") for kind, found in kinds.items() if found for at, text in [min(found)]]
 
 
 def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
@@ -157,6 +193,7 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "waits_minutes": waits(works),
         "longest_unnamed_minutes": round(max((work.longest_unnamed for work in works), default=0) / 60, 1),
         "longest_named_but_idle_minutes": round(max((work.longest_idle for work in works), default=0) / 60, 1),
+        "longest_ended_checks_minutes": round(max((work.longest_missed for work in works), default=0) / 60, 1),
         "in_parallel": {
             "pull_requests_worked_on": max(crew.samples, default=0),
             "of_one_task": max((task.most_active for task in tasks), default=0),
@@ -170,6 +207,8 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
             *unexplained("refused", crew.refusals, crew.explained),
             *unexplained("logged error", process.notes.errors, crew.explained),
         ],
+        "step_failed": [f"{name}: {error} (at {at / 60:.0f}m)" for name, (at, error) in crew.failing.items()],
+        "first_breaches": first_breaches(driver, process, crew),
         "expected": dict(crew.expected),
         "effects": dict(crew.effects),
         "mixed_up": sorted(crew.mixed),
@@ -182,6 +221,8 @@ def result(driver: Driver, process: HubProcess, crew: Crew) -> dict[str, Any]:
         "writes_outside": [f"{w.kind} {w.target}" for w in crew.github.writes if outside(w.target)],
         "writes": dict(Counter(write.kind for write in crew.github.writes)),
         "doubled_writes": doubled(crew.github),
+        "refused_writes": refused(crew.github),
+        "wrong_jobs": [f"{text} (at {at / 60:.0f}m)" for at, text in crew.wrong_jobs],
         "unknown_routes": dict(Counter(crew.github.unknown)),
         "failures": dict(driver.failures),
         "errors": driver.errors,

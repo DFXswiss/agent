@@ -58,7 +58,7 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.device.tasks import decode_cursor, encode_cursor
+from agent_hub.device.tasks import encode_cursor
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.notifications import work
@@ -408,25 +408,36 @@ def void(
     return {"worklog": stored.json(), "time": time_of(connection, task.id)}
 
 
-def list_logs(connection: Connection, task: TaskRow, *, before: str | None, limit: int) -> dict[str, Any]:
+def list_logs(
+    connection: Connection,
+    task: TaskRow,
+    *,
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+    oldest: bool = False,
+    mark: str = "",
+) -> dict[str, Any]:
     """`GET /v1/tasks/{task}/worklogs`: every log of the task, live and voided, newest first (`created_at`, then the
-    log's ID, both descending), at most `limit`, with the cursor of the next page, the number of logs over all pages
-    (`total`, bounded: `LOGS_TOTAL_MAX`) and the task's `time`."""
+    log's ID, both descending) or with `oldest` the other way round (`work_log_list`, read forwards or backwards), at
+    most `limit` after the log `after`, with the cursor of the next page - its ID behind the `mark` of the order
+    (`agent_hub.events.views.View.mark`) -, the number of logs over all pages (`total`, bounded: `LOGS_TOTAL_MAX`) and
+    the task's `time`."""
     values: dict[str, Any] = {"task": task.id, "limit": limit + 1}
+    side, way = (">", "ASC") if oldest else ("<", "DESC")
     page = ""
-    if before is not None:
-        values["at"], values["last"] = decode_cursor(before)
-        page = " AND (created_at, id) < (%(at)s, %(last)s)"
+    if after is not None:
+        values["at"], values["last"] = after
+        page = f" AND (created_at, id) {side} (%(at)s, %(last)s)"
     found = connection.execute(
         f"SELECT {_LOG} FROM hub.work_log WHERE task_id = %(task)s{page}"
-        " ORDER BY created_at DESC, id DESC LIMIT %(limit)s",
+        f" ORDER BY created_at {way}, id {way} LIMIT %(limit)s",
         values,
     ).fetchall()
     shown = [_log(row) for row in found[:limit]]
     counted = cast(tuple[int], connection.execute(LOGS_TOTAL, (task.id, LOGS_TOTAL_MAX + 1)).fetchone())
     return {
         "worklogs": [log.json() for log in shown],
-        "next_before": encode_cursor(shown[-1].created_at, shown[-1].id) if len(found) > limit else None,
+        "next_before": encode_cursor(shown[-1].created_at, f"{mark}{shown[-1].id}") if len(found) > limit else None,
         "total": counted[0],
         "time": time_of(connection, task.id),
     }

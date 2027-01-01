@@ -88,10 +88,10 @@ def test_the_device_sockets_heartbeat_is_handled_within_100_ms_at_production_vol
     real = ws.DeviceSocket.receive_loop
 
     async def timed_loop(self: ws.DeviceSocket, window: float, on_heartbeat: Any, *rest: Any) -> None:
-        async def timed(capacity: dict[str, Any]) -> bool:
+        async def timed(*beat: Any) -> bool:
             started = time.perf_counter()
             try:
-                return bool(await on_heartbeat(capacity))
+                return bool(await on_heartbeat(*beat))
             finally:
                 found.append(time.perf_counter() - started)
 

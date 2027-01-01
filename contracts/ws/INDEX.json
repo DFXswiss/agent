@@ -79,12 +79,28 @@
           "data": "ws/sse/pr_watch.json"
         },
         {
+          "type": "pr_links",
+          "data": "ws/sse/pr_links.json"
+        },
+        {
           "type": "direct_message",
           "data": "ws/sse/direct_message.json"
         },
         {
+          "type": "ci_waits",
+          "data": "ws/sse/ci_waits.json"
+        },
+        {
           "type": "org",
           "data": "ws/sse/org.json"
+        },
+        {
+          "type": "platform_alerts",
+          "data": "ws/sse/platform_alerts.json"
+        },
+        {
+          "type": "platform_ops_sources",
+          "data": "ws/sse/platform_ops_sources.json"
         }
       ],
       "from_client": []

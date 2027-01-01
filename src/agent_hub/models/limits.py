@@ -18,14 +18,21 @@ step (`agent_hub.models.access.own_step`).
 of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
-- within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
-  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
-  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+- within `GRACE` after the order that put the session on the access was made: nothing (`grace`) - the request may still
+  have carried the access before. A later order that only begins, moves or ends a wait on the same access starts no new
+  `GRACE` (`_ORDERED`): since every `429` is decided at once, each refusal of a session that waits for its only
+  subscription and resumes there would else fall within the grace of its own newest order, and no streak would ever
+  come together. The exception is a `401`/`403` of a session that ran on no other access before (`Observed.before`:
+  every earlier order of it named this access and was carried out - a first placement above all).
+  Such a refusal is judged at once: a token
   that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
   new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
   none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17); the same
   holds for a `model_not_in_plan` of such a session (`FIRST_PLACEMENT_FACTS`, amendment of 2026-12-28): a model the
-  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs;
+  provider refuses at the session's start makes its `refused_model` limit at once, for both agent programs. A `429`
+  within `GRACE` is graced for every session, a first placement too. A graced `429` keeps the access from the refused
+  session alone ("The refused session" below); one whose wait ends when the session's former access is free again is
+  `late`: it answers a request that still carried that one;
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
@@ -46,9 +53,12 @@ of it as `effect`):
   ADR-818 amendment of 2026-12-16);
 - a subscription of the organization (a further subscription) follows the limit of the untrusted
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
-  away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
+  away). A `429` defers it for new placements until the provider's time, at least `SHORTEST_WAIT` and at most `DEFER`,
+  which it is without a time (`deferred`), and counts towards its streak; further
   `429` of the session that deferred it count as well (`counted`), any other observation of a session that acted
-  within `ONE_ACT` is ignored (`limited`). A `401`/`403` blocks it (`blocked`) until its version changes (a new login)
+  within `ONE_ACT` is ignored (`limited`). A `429` of a subscription marked used up already is `counted` and no act:
+  it tells nobody anything new, and in a wave each session must stay able to mark the subscription it moves to. A
+  `401`/`403` blocks it (`blocked`) until its version changes (a new login)
   or until its current version is shown to work after the block ("A record that works again" below). A `401`/`403` of a
   record is judged by the record version it names (`record_version`, the version the session's gateway was provisioned
   from, `_replaced`): one that names another version than the record's current one is nothing (`none`) - an older one is
@@ -69,10 +79,19 @@ of it as `effect`):
   (8 days, the longest limit of a subscription: the runner's `model.retry.LIMIT_WAIT_S`) - unless it is marked
   already; the mark carries the reason `retry_after`. The continuations of the runner follow that wait, so no streak
   would come together within the window, and the session would leave the access only after the next quota reading.
-  A shorter wait counts towards the streak as before. The wait is the untrusted guest's word: besides the cap, a
-  later reading that shows the access free ends such a mark (`read`), so a forged wait cannot keep a subscription
-  away beyond its next reading. A success is an answered request of a session on the
-  access (`success`, from its `usage` item; kept as a row only while a streak is open).
+  A shorter wait counts towards the streak as before. The long wait of a graced or ignored `429` marks nothing for
+  anybody, whoever else was told the same: neither is an act, so `ONE_ACT` would not bound what sessions that agree
+  could mark, and only the refused session leaves the subscription. The wait is the
+  untrusted guest's word: besides the cap, a reading that shows the access free ends such a mark (`read`), so a forged
+  wait does not keep a subscription away beyond that reading. It must be taken `SETTLED` after the refusal, since the
+  figures lag, and show no full window but the week of one model that resets when the wait ends (`frees`). A success is
+  an answered request of a session on the access (`success`, from its `usage` item; kept as a row only while a streak
+  is open).
+
+**The refused session** (`rate_limited`, ADR-818 amendments of 2026-12-22 and 2026-12-31). Whatever a `429` means for
+everybody, the access is none for the session that got it until the provider's time (`Turned`), and the hub decides it
+again right after the push. A deferral moves nobody else: it says that a subscription is crowded now, not that it is
+used up, so it only keeps new placements away for minutes.
 
 `at` is the device's time, never later than the hub's (`agent_hub.models.outbox` bounds it).
 
@@ -196,9 +215,12 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.agents.combinations import PROGRAM_FAMILIES
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.ids import uuid7
 
 Connection = psycopg.Connection[Any]
+FULL = 100.0
+"""The use in percent at which a window is used up."""
 
 OWN, OPERATOR, DFX_KEY = "own:", "operator:", "dfxkey:"
 API_KEY, PLATFORM = "apikey:", "platform:"
@@ -209,8 +231,9 @@ STATE_KINDS = (BLOCKED, EXHAUSTED, DEFERRED)
 """The kinds that make the state of a subscription for everybody, the strongest first."""
 REFUSES_MODEL = "refuses_model"
 """The reason a candidate is excluded for while a `refused_model` limit holds for the session's model."""
-COUNTED, GRACED, IGNORED, NONE, SUCCESS = "counted", "grace", "limited", "none", "success"
-"""What the hub made of an observation besides a limit's kind (`effect`)."""
+COUNTED, GRACED, LATE, IGNORED, NONE, SUCCESS = "counted", "grace", "late", "limited", "none", "success"
+"""What the hub made of an observation besides a limit's kind (`effect`). `late`: a `429` within `GRACE` whose wait ends
+when the access the session ran on before is free again (`_late`)."""
 MODEL_NOT_IN_PLAN = "model_not_in_plan"
 STREAK = 3
 STREAK_WINDOW = timedelta(seconds=300)
@@ -221,13 +244,28 @@ LONGEST_WAIT = timedelta(days=8)
 (the same time as the runner's `agent_runner.model.retry.LIMIT_WAIT_S`)."""
 RETRY_AFTER = "retry_after"
 """The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
+SHORTEST_WAIT = timedelta(seconds=60)
+"""The least time a `429` keeps an access from new placements and from the refused session, however short the wait its
+provider names: a wait of a few seconds would let the decision right after the push put the session back on it."""
+SETTLED = DEFER
+"""How long after a refusal with a long wait a reading must be taken to end what the refusal made (`read`, `holds`):
+the usage figures lag behind the refusals, so one taken right after a `429` still shows quota and would send every
+session back into it. No longer than the deferral everybody accepts for a `429` anyway; it also bounds what a forged
+wait costs."""
+SAME_RESET = timedelta(seconds=120)
+"""Two ends this close are one reset: a wait in whole seconds from the time of a request and the reset time of a
+reading differ by the request's way and by two clocks."""
 GRACE = timedelta(seconds=60)
 REFUSALS = frozenset({"401", "403"})
 """The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
 access before (`Observed.before`)."""
+RATE_LIMIT = "429"
 FIRST_PLACEMENT_FACTS = REFUSALS | {MODEL_NOT_IN_PLAN}
 """The observations that count within `GRACE` for a session that ran on no other access before: the refusals of the
-credential, and the refusal of the session's model (`model_not_in_plan`). No request of such a session can have carried
+credential and the refusal of the session's model (`model_not_in_plan`). A `429` is none of them: within `GRACE` it
+marks nothing for anybody, also on a first placement - the time of an observation is the device's word, so a session
+could date its first refusal where it costs it no act - and only the refused session leaves (`rate_limited`). No
+request of such a session can have carried
 another access, so a model refused at the session's start is a fact about this access and its model, for both agent
 programs alike (amendment of 2026-12-28: before it, every such refusal was graced, no `refused_model` limit was made,
 and the next session started on the same model again)."""
@@ -350,8 +388,8 @@ _ACTIVE = (
     " AND (l.identity IS NULL OR c.id IS NULL OR l.identity = c.version::text) ORDER BY l.access_key, l.at, l.id"
 )
 """The limits that hold for some keys. The keys go in psycopg's binary format (`%b`), here and in the other statements
-the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `access.PLACED`,
-`access.PLACED_SINCE`, `access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
+the access decision sends every candidate's key with (`_RATE_LIMITED`, `_PROBATION`, `assigned.COUNT`,
+`access.NEEDS_LOGIN`): its text format quotes every element with a regular expression in Python
 (ADR-1191, as `agent_hub.audit.chain` found for its insert)."""
 
 
@@ -470,20 +508,60 @@ def refusals_in(held: dict[str, list[Limit]], *, model: str | None) -> dict[str,
 
 RATE_LIMITED = "rate_limited"
 """The reason a candidate is excluded for one session only after the session's own `429` on it (`rate_limited`)."""
-COUNTS_FOR_SESSION = (DEFERRED, COUNTED, IGNORED)
-"""The effects of a `429` that exclude its access for the session that got it (`rate_limited`): every judged one - a
-deferral, a counted one and one the limit of the untrusted guest ignored for everybody else -, never one within
-`GRACE` (the request may have carried the access before) or one that is no fact about the record of now (`none`)."""
+COUNTS_FOR_SESSION = (DEFERRED, COUNTED, IGNORED, GRACED, LATE)
+"""The effects of a `429` that exclude its access for the session that got it (`rate_limited`): every one that is a
+fact about the record of now - a deferral, a counted one, one the limit of the untrusted guest ignored for everybody
+else, and since 2026-12-31 also one within `GRACE`: whether it came from this access or from the one before, the session
+cannot go on where it is told to wait, and the exclusion costs nobody else anything."""
+
+
+@dataclass(frozen=True)
+class Turned:
+    """A session was refused on an access with a `429` (`rate_limited`): when last, and until when the provider asked it
+    to stay away."""
+
+    at: datetime
+    until: datetime
+
+    def holds(self, windows: Iterable[Mapping[str, Any]] | None, read_at: datetime | None, now: datetime) -> bool:
+        """The access is still none for the session at `now`, given its newest reading: a long wait ends early at a
+        reading taken `SETTLED` after the refusal that shows the access free (`frees`), as the mark for everybody does
+        (`read`). A reading of a device whose clock runs ahead of the hub's does not say when it was taken: it ends
+        nothing before the hub's time has reached it."""
+        if windows is None or read_at is None or not self.at + SETTLED <= read_at <= now:
+            return True
+        return not frees(full_until(windows, read_at), self.until)
+
+
+def full_until(windows: Iterable[Mapping[str, Any]], at: datetime) -> list[datetime | None]:
+    """The resets of the windows of a reading taken at `at` that are full (`FULL`), of the whole subscription and of one
+    model alike; None for one without a known reset. A window whose reset has passed is free again."""
+    full = [window["resets_at"] for window in windows if window["used_percent"] >= FULL]
+    ends = [None if resets is None else parse_time(resets) for resets in full]
+    return [resets for resets in ends if resets is None or resets > at]
+
+
+def frees(full: Sequence[datetime | None], until: datetime) -> bool:
+    """A reading that does not show the whole subscription used up, and whose full windows reset at `full`, shows that a
+    wait until `until` holds no more: no window is full, or only the week of one model that resets when the wait ends -
+    then the refusal was about that model, whose sessions the reading itself keeps away, and every other model runs."""
+    return all(resets is not None and abs(until - resets) <= SAME_RESET for resets in full)
+
+
 _RATE_LIMITED = (
-    "SELECT access_key, max(at) FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
+    "SELECT access_key, max(at), max(at + CASE WHEN retry_after IS NULL OR effect = 'late' THEN %(defer)s"
+    " ELSE LEAST(GREATEST(retry_after * interval '1 second', %(shortest)s), %(longest)s) END)"
+    " FROM hub.access_observation WHERE session_id = %(session)s AND at > %(since)s"
     " AND access_key = ANY(%(keys)b) AND status = '429' AND effect = ANY(%(effects)s) GROUP BY access_key"
 )
-"""The session's own judged `429` of `keys` within `DEFER` (index `access_observation_session`)."""
+"""The session's own `429` of `keys` that may still hold (index `access_observation_session`): a late one is a fact
+about the former access, so its long wait says nothing of this one."""
 
 
-def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now: datetime) -> dict[str, datetime]:
-    """Until when each of `keys` refused a request of `session` with a `429` lately: `DEFER` after the newest such
-    refusal (P1 of 2026-12-22, `agent_hub.models.access.candidates`). A subscription of the organization takes the
+def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now: datetime) -> dict[str, Turned]:
+    """Those of `keys` that refused a request of `session` with a `429`, while the provider's wait holds
+    (`agent_hub.models.access.candidates`): at least `SHORTEST_WAIT`, at most `LONGEST_WAIT`, and `DEFER` when the
+    provider named none. A subscription of the organization takes the
     `429` of one session as a deferral for new placements only and keeps every session on it (the limit of the
     untrusted guest, `access.KEPT`), and an answered request of any other session on it ends a streak; so under a
     burst refusal of a crowded subscription nothing moved the refused session, and the runner's continuation of its
@@ -495,16 +573,24 @@ def rate_limited(connection: Connection, session: UUID, keys: Iterable[str], now
 
 def rate_limited_sent(
     connection: Connection, session: UUID, keys: Iterable[str], now: datetime
-) -> Callable[[], dict[str, datetime]]:
+) -> Callable[[], dict[str, Turned]]:
     """`rate_limited` in two steps: its statement is sent now, the call of the result reads the answer. Within a
     pipeline (`agent_hub.operations.register`) independent reads sent first and read afterwards wait for the database
     once together instead of once each (ADR-1191); outside of one the statement is answered when it is sent."""
     wanted = sorted(set(keys))
     if not wanted:
         return dict
-    values = {"session": session, "since": now - DEFER, "keys": wanted, "effects": list(COUNTS_FOR_SESSION)}
+    values = {
+        "session": session,
+        "since": now - LONGEST_WAIT,
+        "keys": wanted,
+        "effects": list(COUNTS_FOR_SESSION),
+        "defer": DEFER,
+        "shortest": SHORTEST_WAIT,
+        "longest": LONGEST_WAIT,
+    }
     answer = connection.execute(_RATE_LIMITED, values)
-    return lambda: {str(key): at + DEFER for key, at in answer.fetchall()}
+    return lambda: {str(key): Turned(at, until) for key, at, until in answer.fetchall() if until > now}
 
 
 _RENEWED_MARKS = (
@@ -611,7 +697,8 @@ def renewed(
 @dataclass(frozen=True)
 class Observed:
     """One observation of a session's gateway (module docstring): the access key of the order it was made under
-    (None: none, or the order was never carried out) and the time that order was made."""
+    (None: none, or the order was never carried out) and the time the session was put on that access
+    (`provisioned`, `_ORDERED`): an order that only changes its wait there begins no new `GRACE`."""
 
     session: UUID
     seq: int
@@ -637,23 +724,28 @@ class Observed:
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    + " END, (SELECT min(r.decided_at) FROM hub.access_decision r WHERE r.session_id = o.session_id"
+    " AND r.seq <= o.seq AND r.seq > COALESCE(e.seq, 0)), e.seq IS NOT NULL"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    " JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " CROSS JOIN LATERAL (SELECT max(p.seq) AS seq FROM hub.access_decision p WHERE p.session_id = o.session_id"
     " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
     + ACCESS_KEY.format(key="p.chosen", order="p")
     + " IS DISTINCT FROM "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + ")))"
-    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
-    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
+    + "))) e WHERE o.session_id = %s AND o.seq = %s"
 )
-"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
-may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
-a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
+"""The order `seq` of a session: its access key, the time the session was put on that access and whether an earlier
+order of the session may have provisioned another access (`Observed.before`) - one that named another access with a
+kind (an order without a kind provisions nothing), or one no runner carried out (that runner chose its access itself).
+The time is that of the first order after the newest such earlier one (`e`): an order that only begins, moves or ends a
+wait on the same access provisions no other one, as `placed_at` of `agent_hub.models.access.RECORD`."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
-    key) and the time it was made; None for an order the hub never made."""
+    key) and the time the session was put on it (`_ORDERED`); None for an order the hub never made."""
     found = ordered_before(connection, session, seq)
     return None if found is None else found[:2]
 
@@ -697,8 +789,14 @@ def _pool(connection: Connection, seen: Observed, key: str) -> tuple[str, dateti
             return NONE, None
     acted = connection.execute(_ACTED, (seen.session, seen.at - ONE_ACT)).fetchone()
     if seen.status == "429":
+        if acted is None and _marked(connection, key, seen.at):
+            # everybody knows already: no new limit and no act, so the session can still mark the one it moves to
+            return COUNTED, None
         if acted is None:
-            return DEFERRED, seen.at + DEFER
+            # until the provider's own time; a wait longer than that is the mark for everybody (`_long_wait`), and a
+            # deferral that outlived it would hold on after a reading ended the mark
+            wait = _wait(seen)
+            return DEFERRED, seen.at + (DEFER if wait is None else min(max(wait, SHORTEST_WAIT), DEFER))
         return (COUNTED if acted[0] == seen.key else IGNORED), None
     return (BLOCKED if acted is None else IGNORED), None
 
@@ -709,7 +807,7 @@ def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None
     if key is None or key.startswith(OPERATOR):
         return NONE, None  # no access, or a token file, which is none any more (module docstring): never `grace`
     if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in FIRST_PLACEMENT_FACTS):
-        return GRACED, None
+        return (LATE if _late(connection, seen) else GRACED), None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
     return _subscription(connection, seen, key)
@@ -851,15 +949,55 @@ def _streak(connection: Connection, seen: Observed) -> bool:
     return int(row[0]) >= STREAK and not _marked(connection, key, seen.at)
 
 
+def _wait(seen: Observed) -> timedelta | None:
+    """The wait the provider asked for, at most `LONGEST_WAIT`; None when it named none."""
+    return None if seen.retry_after is None else min(timedelta(seconds=seen.retry_after), LONGEST_WAIT)
+
+
+def _long(seen: Observed) -> bool:
+    """The provider asked for a wait longer than the streak window: the access is used up, not only crowded."""
+    wait = _wait(seen)
+    return wait is not None and wait > STREAK_WINDOW
+
+
 def _long_wait(connection: Connection, seen: Observed) -> datetime | None:
-    """The end of the provider's wait of a counted `429` when it is longer than the streak window and the access is
-    not marked used up already (module docstring), else None."""
-    key = seen.key
+    """The end of the provider's wait when it is longer than the streak window and the access is not marked used up
+    already (module docstring), else None."""
+    key, wait = seen.key, _wait(seen)
     assert key is not None  # only an access with a key counts
-    wait = None if seen.retry_after is None else timedelta(seconds=seen.retry_after)
-    if wait is None or wait <= STREAK_WINDOW or _marked(connection, key, seen.at):
+    if wait is None or not _long(seen) or _marked(connection, key, seen.at):
         return None
-    return seen.at + min(wait, LONGEST_WAIT)
+    return seen.at + wait
+
+
+_FORMER_ENDS = (
+    "SELECT 1 FROM hub.access_limit l WHERE l.kind = 'exhausted' AND l.at > %(since)s"
+    " AND l.until BETWEEN %(from)s AND %(to)s AND l.access_key <> %(key)s AND l.access_key IN ("
+    "SELECT "
+    + ACCESS_KEY.format(key="p.chosen", order="p")
+    + " FROM hub.access_decision p JOIN hub.session s ON s.id = p.session_id JOIN hub.device d ON d.id = s.device_id"
+    + PROGRAM_JOIN
+    + " WHERE p.session_id = %(session)s AND p.seq < %(seq)s AND p.applied) LIMIT 1"
+)
+"""An access the session ran on before is marked used up until about the end of a wait."""
+
+
+def _late(connection: Connection, seen: Observed) -> bool:
+    """A `429` within `GRACE` of an order that moved the session asks it to wait until the time its former access is
+    marked used up to: the answer to a request that still carried that access, no fact about the new one."""
+    wait = _wait(seen)
+    if seen.status != RATE_LIMIT or wait is None or not _long(seen):
+        return False
+    until = seen.at + wait
+    values = {
+        "since": seen.at - LONGEST_WAIT,
+        "from": until - SAME_RESET,
+        "to": until + SAME_RESET,
+        "key": seen.key,
+        "session": seen.session,
+        "seq": seen.seq,
+    }
+    return connection.execute(_FORMER_ENDS, values).fetchone() is not None
 
 
 def observe(connection: Connection, seen: Observed, now: datetime) -> list[str]:
@@ -964,12 +1102,25 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
     return connection.execute(query, values).rowcount
 
 
-def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
+_FREED = (
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s WHERE l.access_key = %(key)s"
+    " AND l.kind = 'exhausted' AND l.reason = 'retry_after' AND l.ended_at IS NULL AND l.at <= %(settled)s"
+    " AND NOT %(unknown)s AND NOT EXISTS (SELECT 1 FROM unnest(%(full)s::timestamptz[]) AS f(resets)"
+    " WHERE l.until IS NULL OR l.until NOT BETWEEN f.resets - %(same)s AND f.resets + %(same)s)"
+)
+"""End the marks of a provider's `retry_after` that a reading shows wrong (`frees`, in the database)."""
+
+
+def read(
+    connection: Connection, key: str, fetched: datetime, *, full: bool, windows: Sequence[datetime | None] = ()
+) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a record that
     is not confirmed and was made before it of the record's version written before it, the block of the owner's own
     subscription that is not confirmed and was made before it while the primary record's current version was written
     before it (`_OWN_WORKS`), when it shows the access used up (`full`) a streak mark made before it, and when it shows
-    the access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
+    the access free a mark from a provider's `retry_after` made at least `SETTLED` before it: `windows` are the resets
+    of its full windows (`full_until`), which without `full` are weeks of one model (`frees`). The number of limits it
+    ended."""
     ended = 0
     if full:
         ended += connection.execute(
@@ -978,11 +1129,16 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
             (fetched, ENDED_BY_READING, key, EXHAUSTED, fetched),
         ).rowcount
     else:
-        ended += connection.execute(
-            "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
-            " AND reason = %s AND ended_at IS NULL AND at < %s",
-            (fetched, ENDED_BY_READING, key, EXHAUSTED, RETRY_AFTER, fetched),
-        ).rowcount
+        freed = {
+            "at": fetched,
+            "cause": ENDED_BY_READING,
+            "key": key,
+            "settled": fetched - SETTLED,
+            "unknown": None in windows,
+            "full": [resets for resets in windows if resets is not None],
+            "same": SAME_RESET,
+        }
+        ended += connection.execute(_FREED, freed).rowcount
     if RECORD_RE.fullmatch(key):
         ended += _works(connection, key, fetched, ENDED_BY_READING)
     elif key.startswith(OWN):

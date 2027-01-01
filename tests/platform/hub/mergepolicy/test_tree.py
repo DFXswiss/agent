@@ -28,7 +28,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.mergepolicy.contract import Rule
 from agent_hub.merging.policy import REVIEW_PENDING
-from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.merging.requests import BASE_ENDS, BASE_WAITS, REASON_TEXTS
 from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
@@ -519,6 +519,24 @@ def test_a_pull_request_moved_to_another_base_shows_nothing_of_the_decision_for_
         assert path_of(found, tree.PLACES[code])[-1]["state"] == tree.MET, "the hub's own rows say it"
 
 
+@pytest.mark.parametrize(("stage", "base"), [(tree.FEATURE, "main"), (tree.MAIN, "develop")])
+def test_a_new_decision_on_the_facts_of_the_old_base_shows_nothing_of_them(stage: str, base: str) -> None:
+    """Review 2 of #4664. Red before: the decision after the move names the new base while the facts it used were built
+    for the old one, so its rules, its stage and their time showed as those of the new base. The background says so with
+    a view that has no time (`evaluation.decide.view_of`)."""
+    rules = {**rules_of(stage), "base": base}
+    nothing = tree.view(tree.of_branches((), HEAD), base)
+    found = answer(source(stage, base=base, rules=rules, shown_rules=nothing, shown_at=None))
+    assert_shape(found)
+    assert (found["stage"], found["facts_built_at"]) == (tree.guessed(base), None)
+    hidden = set(tree.STAGE_RULES[tree.guessed(base)]) - {*OF_THE_ROW, *OF_THE_LINK, "merge_blockers", "merge_criteria"}
+    for code in hidden:
+        entry = path_of(found, tree.PLACES[code])[-1]
+        assert (entry["state"], entry["found"]["code"], entry["read_at"]) == (tree.UNKNOWN, "never_read", None), code
+    assert path_of(found, "path")[-1]["state"] == tree.UNKNOWN
+    assert path_of(found, "fresh_facts")[-1]["state"] == tree.RUNNING, "the facts of the new base are still to come"
+
+
 def test_a_decision_from_before_the_base_was_kept_counts_by_the_base_of_its_view() -> None:
     bare = {key: value for key, value in rules_of(tree.FEATURE).items() if key != "base"}
     given = source(rules=bare, shown_rules=tree.view(bare, "develop"), shown_at=AGED)
@@ -661,6 +679,28 @@ def test_a_release_that_waits_for_its_facts_shows_the_wait_and_another_request_l
     assert other[-1]["state"] == tree.MET
 
 
+@pytest.mark.parametrize("reason", sorted(BASE_WAITS | BASE_ENDS))
+def test_what_the_base_holds_back_shows_its_one_reason(reason: str) -> None:
+    """ADR-1660 section 4, "The base is taken in": a wait runs, an end is open, each with its reason at the entry."""
+    waits = reason in BASE_WAITS
+    attempt = tree.Attempt(HEAD, "auto_merge", "queued" if waits else "refused", reason, NOW)
+    found = answer(source(attempt=attempt))
+    assert_shape(found)
+    entry = path_of(found, tree.PLACES[reason])[-1]
+    code = "attempt_waits" if waits else "attempt_failed"
+    assert (entry["state"], entry["found"]) == (
+        tree.RUNNING if waits else tree.OPEN,
+        {"code": code, "values": {"reason": reason}},
+    )
+
+
+@pytest.mark.parametrize("reason", ["superseded", "cancelled", None])
+def test_a_cancelled_request_names_the_merge_that_took_its_place(reason: str | None) -> None:
+    attempt = tree.Attempt(HEAD, "auto_merge", "cancelled", reason, NOW)
+    entry = path_of(answer(source(attempt=attempt)), "last_attempt")[-1]
+    assert entry["found"] == {"code": "attempt_failed", "values": {"reason": reason or "cancelled"}}
+
+
 @pytest.mark.parametrize("code", constraints.REASONS)
 def test_a_constraint_of_the_workgroup_that_does_not_hold_opens_its_entry(code: str) -> None:
     clean = source()
@@ -685,11 +725,15 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (None, tree.NOT_NEEDED, "driver_none"),
         (tree.Driver("review_1"), tree.RUNNING, "driver_job_review_1"),
         (tree.Driver("review_1", "review_running"), tree.RUNNING, "driver_waits_review_running"),
-        (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
+        (tree.Driver("ask"), tree.RUNNING, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
+        (tree.Driver("ask", "session_asked"), tree.RUNNING, "driver_waits_session_asked"),
+        (tree.Driver("review_1", "review_waits_device"), tree.RUNNING, "driver_waits_review_waits_device"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
         (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
         (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
+        (tree.Driver(None, "heavy_queue"), tree.RUNNING, "driver_waits_heavy_queue"),
+        (tree.Driver(None, "base_red"), tree.RUNNING, "driver_waits_base_red"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),
@@ -731,6 +775,17 @@ def test_whose_pull_request_it_is_is_an_entry_an_admins_merge_order_lifts() -> N
     assert (held["state"], held["found"]["code"]) == (tree.OPEN, "from_member")
     lifted = path_of(answer(source(rules=rules, ordered=True)), "by_admin")[-1]
     assert (lifted["state"], lifted["found"]["code"]) == (tree.MET, "ordered_by_admin")
+
+
+def test_the_release_of_rules_documents_shows_at_the_author() -> None:
+    """ADR-4767: a member's released rules pull request keeps the word `by_release` with `not_admin`, and the entry says
+    that the release stands in for an admin's pull request, not that it comes from one."""
+    rules = rules_of(tree.FEATURE, not_admin=("pass", tree.BY_RELEASE), not_eligible=("not_applicable", "no_class"))
+    found = answer(source(rules=rules))
+    assert_shape(found)
+    author = path_of(found, "by_admin")[-1]
+    assert (author["state"], author["found"]["code"]) == (tree.MET, "rules_released")
+    assert path_of(found, "change_class")[-1]["state"] == tree.NOT_NEEDED
 
 
 def test_an_owners_pull_request_shows_whose_it_is_at_its_author_and_its_protected_paths() -> None:
@@ -1035,6 +1090,74 @@ def test_what_the_hub_judged_itself_is_an_open_check_with_its_reason_beside_the_
     assert set(tree.HELD_LINKS) == check_details.HUB_REASONS
 
 
+def held(blockers: tuple[str, ...], rules: dict[str, Any] | None = None, **changes: Any) -> dict[str, Any] | None:
+    return tree.held(rules or rules_of(tree.FEATURE), blockers, base="develop", now=NOW, **changes)
+
+
+def test_a_decision_without_a_blocker_holds_nothing() -> None:
+    assert held(()) is None
+
+
+@pytest.mark.parametrize(
+    ("stage", "code"),
+    [(stage, code) for stage, codes in tree.STAGE_RULES.items() for code in codes if code not in OF_THE_LINK],
+)
+def test_the_hold_of_a_failing_rule_is_what_its_entry_of_the_tree_says(stage: str, code: str) -> None:
+    """The stored hold (`tree.HOLD`) and the page of the merge conditions never name different things."""
+    rules = rules_of(stage, **{code: ("fail", None)})
+    base = {tree.FEATURE: "develop", tree.STAGING: "staging"}.get(stage, "main")
+    found = tree.held(rules, (code,), base=base, now=NOW, count=2)
+    if code == "merge_blockers":
+        assert found == {"kind": "review1_blockers", "found": {"code": "blockers", "values": {"count": 2}}}
+        return
+    # the pull request's row, from which the tree reads these two
+    rows: dict[str, dict[str, Any]] = {"closed": {"state": "closed"}, "draft": {"draft": True}}
+    row = rows.get(code, {})
+    shown = answer(source(stage, rules=rules, decision_blockers=(code,), mergeable=None, **row))
+    entry = path_of(shown, tree.PLACES[code])[-1]
+    assert found == {"kind": tree.PLACES[code], "found": entry["found"]}
+    assert found["found"]["code"] in tree.FOUND
+    assert entry["state"] not in tree.DONE
+
+
+@pytest.mark.parametrize(("code", "word"), [("closed", "closed"), ("not_open", "closed"), ("draft", "draft")])
+def test_the_hold_of_a_closed_or_draft_pull_request_names_it(code: str, word: str) -> None:
+    """The tree answers these from the pull request's row; the stored hold said `unread` for them."""
+    assert held((code,)) == {"kind": tree.PLACES[code], "found": {"code": word, "values": {}}}
+
+
+@pytest.mark.parametrize("reason", sorted(check_details.HUB_REASONS))
+def test_what_the_hub_holds_the_checks_for_itself_is_the_hold_and_not_the_word_of_the_rule(reason: str) -> None:
+    """A head whose aggregate judged an earlier definition of the checks: every check is green on GitHub, and the
+    stored hold says why the hub does not merge."""
+    details = tree.Details(ignores=((f"held {reason}", reason),))
+    rules = rules_of(tree.FEATURE, checks=("fail", "pending"))
+    assert held(("checks",), rules, details=details) == {"kind": "all_checks", "found": {"code": reason, "values": {}}}
+    pending = {"kind": "all_checks", "found": {"code": "checks_pending", "values": {}}}
+    assert held(("checks",), rules) == pending
+
+
+@pytest.mark.parametrize(
+    ("blockers", "kind", "code"),
+    [
+        (("frozen", "checks"), "no_freeze", "frozen"),
+        (("assessment_unavailable", "merge_criteria"), "assessor", "assessor_unavailable"),
+        (("merge_criteria",), "criteria_kept", "criteria_missing"),
+        (("decision_contradictory",), "assessor", "assessor_failed"),
+        (("approvals",), "extra_approvals", "unread"),
+        (("a code of a newer hub",), "assessor", "unread"),
+    ],
+)
+def test_the_first_blocker_beside_the_rules_is_the_hold(blockers: tuple[str, ...], kind: str, code: str) -> None:
+    """The gates of the hub come first; a code without an open entry of its own is never shown as met."""
+    assert held(blockers) == {"kind": kind, "found": {"code": code, "values": {}}}
+
+
+def test_missing_facts_are_the_hold_of_a_head_the_hub_reads_again() -> None:
+    rules = {"head": HEAD, "stage": None, "authorization": None, "rules": [["facts", "unknown", "not_read_yet"]]}
+    assert held(("facts",), rules) == {"kind": "fresh_facts", "found": {"code": "facts_waiting", "values": {}}}
+
+
 def test_a_matrix_job_that_never_started_is_named_without_the_placeholder_of_its_value() -> None:
     names = ("tests (${{ matrix.shard }})", "tests (${{ matrix.system }})")
     found = answer(
@@ -1068,7 +1191,8 @@ def test_nothing_the_pull_request_does_not_touch_is_needed_and_still_counts_as_m
     found = answer(source(rules=rules_of(tree.FEATURE, migrations=("pass", "untouched"))))
     entry = path_of(found, "migrations")[-1]
     assert (entry["state"], entry["found"]["code"]) == (tree.NOT_NEEDED, "migrations_untouched")
-    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 3, "total": 3}
+    # the migrations, the protected paths, the two entries on rules documents (ADR-4767) and the class
+    assert path_of(found, "files")[-1]["found"]["values"] == {"done": 5, "total": 5}
 
 
 @pytest.mark.parametrize("stage", [tree.MAIN, tree.DIRECT])

@@ -6,8 +6,10 @@ waiting task waits on, the main session's model, and the pull requests of the co
 responsible for with their stages and reverts - a few statements over indexes, no call to GitHub.
 
 **The state word** (`state_word`): `done` for a closed task, `failed` for a failed one or one whose attention record
-says `failed`, `working` while the attention record's category is `working` (or, without a record, while the task is
-scheduled, starting or working), `waiting` for every other open task.
+says `failed`, `unknown` for one whose record says `unknown` (the computer of its agent is silent, or the hub cannot
+prove its end, ADR-4681), `working` while the attention record's category is `working` (or, without a record, while the
+task is scheduled, starting or working),
+`waiting` for every other open task.
 
 **The task's pull requests** (ADR-1137 section 6): a pull request of a core repository belongs to the task when its
 responsible task (`agent_hub.pulls.tasks.responsible_join`, the rule the pull request reads answer) is this task: the
@@ -65,6 +67,8 @@ def state_word(task: Mapping[str, Any], attention: Mapping[str, Any] | None) -> 
     if task["state"] == "failed" or (attention is not None and attention.get("agent_state") == "failed"):
         return "failed"
     if attention is not None:
+        if attention.get("agent_state") == "unknown":
+            return "unknown"
         return "working" if attention["category"] == "working" else "waiting"
     return "working" if task["state"] in WORKING_STATES else "waiting"
 
@@ -128,10 +132,12 @@ _PULL_COLUMNS = (
     + ", ".join(_SHOWN[f"review{run}_{name}"] for run in (1, 2) for name in ("count", "result", "head_sha", "on_head"))
     + ", p.ci, p.mergeable, p.mergeable_current, "
     + _SHOWN["merge_ready"]
+    + ", "
+    + _SHOWN["merge_hold"]
     + ", p.read_at, COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END)"
 )
-"""The columns of a pull request of the task; the review columns and `merge_ready` as a page shows them
-(`review_source.SHOWN`, joined by `review_source.join`, the parameter `%(records)s`)."""
+"""The columns of a pull request of the task; the review columns, `merge_ready` and what holds the merge as a page shows
+them (`review_source.SHOWN`, joined by `review_source.join`, the parameters of `review_source.params`)."""
 _PULLS = (
     "WITH candidate AS (SELECT x.repo_id, x.number FROM hub.core_pull_task x"
     " WHERE x.task_id = %(task)s AND x.org_id = %(org)s"
@@ -327,6 +333,7 @@ def _pull(row: tuple[Any, ...]) -> dict[str, Any]:
         mergeable,
         mergeable_current,
         merge_ready,
+        merge_hold,
         read_at,
         via,
     ) = row
@@ -353,6 +360,7 @@ def _pull(row: tuple[Any, ...]) -> dict[str, Any]:
         "ci": ci,
         "mergeable": mergeable if mergeable is not None and mergeable_current else "unknown",
         "merge_ready": merge_ready,
+        "merge_hold": merge_hold,
         "read_at": format_time(read_at),
     }
 
@@ -362,12 +370,12 @@ INTERNAL = ("repo_id", "read_error", "reader")
 
 
 def pulls_of(
-    connection: Connection, task_id: UUID, org_id: UUID, *, records: bool = False
+    connection: Connection, task_id: UUID, org_id: UUID, *, now: datetime, records: bool = False
 ) -> tuple[list[dict[str, Any]], int]:
-    """The task's pull requests with their stages and reverts (module docstring), and how many there are; `records` is
-    the switch `records_decide` (`review_source.params`)."""
+    """The task's pull requests with their stages and reverts (module docstring) as they stand at `now`, and how many
+    there are; `records` is the switch `records_decide` (`review_source.params`)."""
     prefix = title_prefix(connection, task_id, org_id)
-    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records)}
+    params = {"task": task_id, "org": org_id, "prefix": prefix, "limit": LIMIT, **review_source.params(records, now)}
     found = connection.execute(_PULLS, params).fetchall()
     total = int(found[0][-1]) if found else 0
     pulls = [_pull(row[:-1]) for row in found]
@@ -387,13 +395,13 @@ def pulls_of(
     return answer, total
 
 
-def glance(connection: Connection, task_id: UUID, *, records: bool = False) -> dict[str, Any]:
-    """The glance of a task the caller reads (module docstring); `records` is the switch `records_decide`."""
+def glance(connection: Connection, task_id: UUID, *, now: datetime, records: bool = False) -> dict[str, Any]:
+    """The glance of a task the caller reads at `now` (module docstring); `records` is the switch `records_decide`."""
     task = rows.task_json(connection, task_id)
     assert task is not None
     attention = attention_row_json(connection, task_id)
     word = state_word(task, attention)
-    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), records=records)
+    pulls, total = pulls_of(connection, task_id, UUID(str(task["org_id"])), now=now, records=records)
     return {
         "task": task,
         "attention": attention,

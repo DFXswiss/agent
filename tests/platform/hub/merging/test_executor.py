@@ -17,12 +17,14 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
-from agent_hub.merging.github_writer import AppWriter, WriterError
+from agent_hub.merging.github_writer import SCOPE_UNKNOWN, AppWriter, WriterError
+from agent_hub.merging.policy import Pinned
 from tests.platform.hub import installation
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -36,6 +38,7 @@ from tests.platform.hub.merging.support import (
     merged_in_facts,
     open_order,
     pull,
+    repo_id,
     requests_path,
     set_pull,
     switch_on,
@@ -113,6 +116,44 @@ def test_a_valid_request_is_merged_once_at_its_pinned_head(checkpoints: Checkpoi
     assert run(checkpoints, engine, writer) == 0  # nothing left: no second write
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
     assert events == ["queued", "claimed", "merged"]
+
+
+def test_only_the_end_of_a_request_is_noted_for_the_coordinators_step(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also without a link, and once a person's cancel ended it (`requests.note_ended`). Red before: nothing noted
+    it, so the step of the pull request waited for a sweep."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    engine = Engine()
+    repo = UUID(repo_id(checkpoints))
+    queued(checkpoints, 61, engine)
+    run(checkpoints, engine, Writer(answer="unclear"))
+    assert notes.take()[0] == []  # it waits for its next attempt
+    queued(checkpoints, 62, engine)
+    run(checkpoints, engine, Writer())
+    assert notes.take()[0] == [(repo, 62)]
+    refused = queued(checkpoints, 63, engine)
+    run(checkpoints, Engine(refuse=("checks_not_green",)), Writer())
+    assert state(checkpoints, refused)[0] == "refused"
+    assert notes.take()[0] == [(repo, 63)]
+    browser = checkpoints.scene.writer.browser
+    marked = queued(checkpoints, 64, engine)
+    running(checkpoints, marked, timedelta(minutes=1))
+    assert error(browser.post(f"{requests_path(checkpoints)}/{marked}/cancel", json={}))[1]["state"] == "running"
+    assert notes.take()[0] == []  # only marked: the executor ends it
+    ended = queued(checkpoints, 65, engine)
+    assert error(browser.post(f"{requests_path(checkpoints)}/{ended}/cancel", json={}))[1]["state"] == "cancelled"
+    assert notes.take()[0] == [(repo, 65)]
+
+
+def test_an_end_that_cannot_be_noted_breaks_nothing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The end is committed already: a failed read is logged, and the sweep takes the step."""
+    engine = Engine()
+    ident = queued(checkpoints, 66, engine)
+    monkeypatch.setattr(requests, "_ENDED_PULL", "SELECT 1 / 0 WHERE %s IS NOT NULL")
+    assert run(checkpoints, engine, Writer()) == 1
+    assert state(checkpoints, ident)[0] == "merged"
 
 
 def test_without_a_writer_nothing_is_claimed(checkpoints: Checkpoints) -> None:
@@ -1009,7 +1050,7 @@ def built(checkpoints: Checkpoints, ident: str, began: Any = None) -> None:
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) SELECT r.id, m.number, r.org_id, m.head_sha, m.base,"
-        " jsonb_build_object('heavy_rows_v2', 'success'), true, %s,"
+        " jsonb_build_object('heavy_rows_v2', 'success', 'rules_files', 'none'), true, %s,"
         " GREATEST(%s, p.read_at) FROM hub.merge_request m"
         " JOIN hub.core_repo r ON r.org_id = m.org_id AND r.full_name = m.repo"
         " LEFT JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = m.number WHERE m.id = %s"
@@ -1093,10 +1134,13 @@ def test_a_merge_makes_the_older_facts_of_the_other_migrations_of_its_base_old(
     old += " WHERE p.changed_at > f.source_read_at ORDER BY 1"
     assert desk.rows(old) == []
     checkpoints.outbox.hub.clock.advance(1)
+    seen: list[list[tuple[int]]] = []  # what a reader of the committed rows finds when the views' job is woken
+    monkeypatch.setattr("agent_hub.pulls.told.outdated", lambda: seen.append(desk.rows(old)))
     run(checkpoints, engine, writer)
     assert state(checkpoints, first)[0] == "merged"
     assert [state(checkpoints, ident)[0] for ident in others.values()] == ["queued"] * 3
     assert desk.rows(old) == outdated
+    assert seen == [outdated], "their pages are told once, after the commit (KONZEPT E-105)"
 
 
 @dataclass
@@ -1321,6 +1365,92 @@ def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(c
     run(checkpoints, engine, writer)
     assert state(checkpoints, other)[:2] == ("cancelled", "cancelled")
     assert len(writer.calls) == 2  # each request written once
+
+
+def _fails(writer: Writer, code: str) -> None:
+    """From now on the read of GitHub whether a request merged fails with `code`."""
+
+    def merged_at(request: Pinned) -> str | None:
+        raise WriterError(code)
+
+    writer.merged_at = merged_at  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize("reason", sorted(requests.PASSING_ENDS))
+def test_a_restart_during_an_outage_keeps_the_reason_a_request_ends_with(checkpoints: Checkpoints, reason: str) -> None:
+    """Review 1 of #4825: a request at its third attempt waits `unclear` or `read_failed`, the hub restarts and does not
+    know the repository scope yet, and only then GitHub answers that it did not merge. The end keeps the reason, which
+    auto-merge counts nowhere; red before: `writer_unavailable` took its place, and it ended `attempts_exhausted`."""
+    clock = checkpoints.outbox.hub.clock
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 98, engine)
+    run(checkpoints, engine, writer)
+    if reason == executor.READ_FAILED:
+        _fails(writer, "http_502")
+    for attempts in range(2, executor.MAX_ATTEMPTS + 1):
+        clock.advance(4 * executor.RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+        assert state(checkpoints, ident)[:3] == ("queued", reason, attempts)
+    _fails(writer, SCOPE_UNKNOWN)
+    for _ in range(2):  # the scope stays unknown for a while: no attempt, the same reason, the longer wait
+        clock.advance(4 * executor.RECHECK_SECONDS + 1)
+        run(checkpoints, engine, writer)
+        assert state(checkpoints, ident)[:3] == ("queued", reason, executor.MAX_ATTEMPTS)
+        clock.advance(4 * executor.RECHECK_SECONDS - 1)
+        assert run(checkpoints, engine, writer) == 0
+    writer.merged_at = lambda request: None  # type: ignore[method-assign]
+    clock.advance(2)
+    written = len(writer.calls)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("failed", reason, executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == written
+
+
+def test_an_unknown_scope_names_the_writer_where_no_missing_answer_came_before(checkpoints: Checkpoints) -> None:
+    """Only a reason of `PASSING_ENDS` stays: a request a stopped worker left goes back `writer_unavailable`, and at its
+    third attempt it still ends `attempts_exhausted`, which counts against the head as before."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 99, engine)
+    desk.execute(
+        "UPDATE hub.merge_request SET attempts = %s, reason = 'lease_expired' WHERE id = %s",
+        executor.MAX_ATTEMPTS,
+        ident,
+    )
+    _fails(writer, SCOPE_UNKNOWN)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", executor.UNWRITTEN, executor.MAX_ATTEMPTS)
+    writer.merged_at = lambda request: None  # type: ignore[method-assign]
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("failed", "attempts_exhausted", executor.MAX_ATTEMPTS)
+
+
+def test_two_drops_of_the_queue_and_one_failed_read_end_as_read_failed(checkpoints: Checkpoints) -> None:
+    """The last counted attempt names the end (`executor._exhausted`): GitHub's merge queue dropped the request twice,
+    then one read fails, and the next one finds no merge."""
+    clock = checkpoints.outbox.hub.clock
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 100, engine, writer)
+    writer.in_queue = False
+    run(checkpoints, engine, writer)  # the first drop: enqueued again
+    assert state(checkpoints, ident)[:3] == ("queued", "enqueued", 1)
+    answers: list[str | None] = [None]  # the look finds it dropped again, then the read of the retry fails
+
+    def merged_at(request: Pinned) -> str | None:
+        if not answers:
+            raise WriterError("http_502")
+        return answers.pop()
+
+    writer.merged_at = merged_at  # type: ignore[method-assign]
+    clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, executor.MAX_ATTEMPTS)
+    answers.append(None)
+    clock.advance(4 * executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("failed", executor.READ_FAILED, executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == 2  # each enqueue once
 
 
 def test_a_failed_read_whose_claim_was_taken_over_writes_nothing(checkpoints: Checkpoints) -> None:

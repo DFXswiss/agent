@@ -6,13 +6,16 @@ import { CI_CHECK_KIND } from '../../../src/core/ci/checks';
 import {
   keepCiEvents,
   NEWER_PAGES,
+  NEWER_RUNS,
   readCiRun,
   readCiRuns,
+  readLaterRuns,
   RUN_EVENTS,
   RUN_PAGES,
   RUNS_COUNTED,
   RUNS_PAGE,
 } from '../../../src/core/ci/runs';
+import { HubError } from '../../../src/core/net/signedFetch';
 import type { StoredEvent } from '../../../src/core/net/sse';
 import { shownKeys } from '../../../src/core/store/focus';
 import { type EventEntry, MAX_EVENTS, putEvents } from '../../../src/core/store/slices/events';
@@ -106,10 +109,65 @@ describe('readCiRuns', () => {
       page([{ ...good, events: [{ scope_seq: 'x' }] }]),
       page([{ ...good, events_next_before: 'x' }]),
       { ...page([good]), next_before: 'x' },
+      { ...page([good]), next_before: `${'A'.repeat(60)}=` },
+      { ...page([good]), next_before: 'A'.repeat(257) },
     ]) {
       t.client.on(ROUTE, () => bad);
       expect(await rejects(readCiRuns(t.context, t.org, t.wg, TASK, null))).toBe('unavailable');
     }
+  });
+
+  it('goes on behind the cursor of the hub with the oldest run first', async () => {
+    const t = await world();
+    const next = 'A'.repeat(60);
+    t.client.on(ROUTE, (_body, target) =>
+      query(target).get('before') === null
+        ? page([listed(runId(7), [stored(runId(7), 10)]), listed(runId(8), [stored(runId(8), 20)])], next, 3)
+        : page([listed(runId(9), [stored(runId(9), 30)])], null, 3),
+    );
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    const answer = await readCiRuns(t.context, t.org, t.wg, TASK, null, view);
+    // the page says where the runs behind it begin, and none of them is a row of it
+    expect([answer.nextBefore, answer.meta, answer.viewed]).toEqual([next, next, true]);
+    expect(answer.rows.map((row) => row.run)).toEqual([runId(7), runId(8)]);
+    const later = await readLaterRuns(t.context, t.org, t.wg, TASK, answer.meta!, view);
+    expect(later.map(({ run, entries }) => [run, entries.map((entry) => entry.scopeSeq)])).toEqual([[runId(9), [30]]]);
+    const path = `/v1/tasks/${TASK}/ci-runs`;
+    expect(t.client.of(ROUTE).map((call) => call.target)).toEqual([
+      `${path}?limit=${RUNS_PAGE}&events=${RUN_EVENTS}&sort=oldest`,
+      `${path}?limit=${NEWER_RUNS}&events=1&sort=oldest&before=${next}`,
+    ]);
+  });
+
+  it('names no runs behind a page at the end of the list, nor on a hub that takes no order', async () => {
+    const t = await world();
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    t.client.on(ROUTE, () => page([listed(runId(9), [])]));
+    expect((await readCiRuns(t.context, t.org, t.wg, TASK, null, view)).meta).toBeUndefined();
+    t.client.on(ROUTE, (_body, target) => {
+      if (query(target).has('sort')) throw new HubError('request_invalid', 400);
+      return page([listed(runId(9), [])], runId(9), 2);
+    });
+    const { nextBefore, meta, viewed } = await readCiRuns(t.context, t.org, t.wg, TASK, null, view);
+    expect([nextBefore, meta, viewed]).toEqual([runId(9), undefined, false]);
+  });
+
+  it('reads no more pages behind one with the oldest run first than its bound, and names none newest first', async () => {
+    const t = await world();
+    let at = 8;
+    t.client.on(ROUTE, (_body, target) => {
+      at += 1;
+      const next = query(target).get('sort') === 'oldest' ? 'A'.repeat(60) : runId(at);
+      return page([listed(runId(at), [stored(runId(at), at)])], next, 1000);
+    });
+    const view = { sort: 'oldest', text: '', filters: {} } as const;
+    const { meta } = await readCiRuns(t.context, t.org, t.wg, TASK, null, view);
+    expect(t.client.of(ROUTE)).toHaveLength(1);
+    expect(await readLaterRuns(t.context, t.org, t.wg, TASK, meta!, view)).toHaveLength(NEWER_PAGES);
+    expect(t.client.of(ROUTE)).toHaveLength(1 + NEWER_PAGES);
+    expect(NEWER_PAGES * NEWER_RUNS).toBe(80);
+    const newest = await readCiRuns(t.context, t.org, t.wg, TASK, null, { ...view, sort: 'newest' });
+    expect(newest.meta).toBeUndefined();
   });
 
   it('says of a run with more events than it reads that it is not whole', async () => {

@@ -382,6 +382,18 @@
       "group": "github_hook"
     },
     {
+      "action": "ops_source.create",
+      "group": "ops_source"
+    },
+    {
+      "action": "ops_source.retire",
+      "group": "ops_source"
+    },
+    {
+      "action": "read.platform.ops_sources",
+      "group": "read"
+    },
+    {
       "action": "github_owner.request",
       "group": "github_owner"
     },
@@ -424,6 +436,14 @@
     {
       "action": "read.platform.github_quota_identities",
       "group": "read"
+    },
+    {
+      "action": "read.platform.alerts",
+      "group": "read"
+    },
+    {
+      "action": "branch.red",
+      "group": "pr"
     },
     {
       "action": "github.quota_wait",
@@ -515,6 +535,14 @@
     },
     {
       "action": "session.stopped_early",
+      "group": "runner"
+    },
+    {
+      "action": "session.turn_checked",
+      "group": "runner"
+    },
+    {
+      "action": "session.rest",
       "group": "runner"
     },
     {
@@ -1266,6 +1294,10 @@
       "group": "read"
     },
     {
+      "action": "read.device.core_writer",
+      "group": "read"
+    },
+    {
       "action": "read.device.core_repos",
       "group": "read"
     },
@@ -1590,6 +1622,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.rules_release",
+      "group": "pr"
+    },
+    {
       "action": "pr.release_approval",
       "group": "pr"
     },
@@ -1803,6 +1839,14 @@
     },
     {
       "action": "session.recovery_exhausted",
+      "group": "session"
+    },
+    {
+      "action": "session.wake",
+      "group": "session"
+    },
+    {
+      "action": "session.wake_undelivered",
       "group": "session"
     },
     {
@@ -2251,6 +2295,14 @@
     },
     {
       "action": "measuring_run.stop",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill",
+      "group": "measuring_run"
+    },
+    {
+      "action": "measuring_run.standstill_over",
       "group": "measuring_run"
     },
     {

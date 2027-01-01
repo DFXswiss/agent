@@ -151,11 +151,11 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   The organization's record of the second program is released to a session whose device holds the organization's credential key (`access.released_owners`), and a `runner_refused` limit holds on the refusing device only, for both programs.
 - A session of the first and of the second agent program goes through the same walk (`agent_hub.models.access.walk`, `pooled`, `candidates`, `choose`), with the order and the crossing rules of this section.
 - Its owner's own subscription comes first.
-  The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the selection figure (section 3).
+  The organization's subscriptions serve it where `fallback_own_to_dfx`, the task's consent or an own access that is missing, refused or needs a login allows it, and the own one competes with them by the rule of [KONZEPT E-73](../KONZEPT.md#e-73) (section 3).
   An own record no device opens serves no session and still counts as the owner's own access, so the crossing needs the setting or the consent.
   A runner therefore judges the need of a login only of the stored version of a record, never of the one before (`agent_runner.quota.program_renewal`).
 - All records of the organization, and for an admin's private organization those of every organization it is served for, stand in one ranking (`access.order_key`).
-- Staying on the running subscription, probation, deferral, the `429` marks, starts in flight, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
+- Staying on the running subscription, probation, deferral, the `429` marks, the counted sessions, waits, the hold of the owner's own refused record and the decision log with its reasons are the same for both.
 - The second program supplies only its records and limit keys (`access._program_reads`, `limits.own_key` and `limits.own_api_key` with the family).
 - Every record is served only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), for both programs; for the organization's records of the second program the decision asks for it itself ([ADR-1963](1963-the-access-decision-reads-a-prepared-candidate-list.md) section 1b).
 - A pinned session walks only the steps of its pinned kind, for both programs.
@@ -216,7 +216,9 @@ The owner's own subscription competes by the same rule.
   - When: the provider refused its credential (`401`/`403`), until a new login or a new file content
   - Amendment 2026-12-14: for a record of the organization also until its current version is shown to work after the block (a readable reading or an answered request, section 6), unless the block is confirmed.
 - Reason: `deferred`
-  - When: the provider answered `429`, for 300 s, for new placements only: a session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
+  - When: the provider answered `429`, until the time it named, at least 60 s and at most 300 s (300 s without one), for new placements only: every other session that runs on it keeps it (section 6), and a start whose candidates are all deferred waits until the first deferral ends, as on a used-up one
+- Reason: `rate_limited`
+  - When: the provider answered a request of this very session with `429`, until the time it named (amendments of 2026-12-22 and 2026-12-31); it holds for this session alone
 - Reason: `refuses_model`
   - When: the provider refused the session's model on it ("not in the plan")
 - Reason: `token`
@@ -229,12 +231,11 @@ The owner's own subscription competes by the same rule.
   - When: the runner's own check refused the order for it (section 5)
 
 **Among the rest the rule of [KONZEPT E-73](../KONZEPT.md#e-73) decides.**
-The free quota it starts from, the selection figure, is computed by `agent_hub.models.access.product`.
-A window whose reset has passed is whole again; for a record that reports both windows the figure equals the figure "net free" of "My subscriptions".
-A window a readable reading does not report is a window nobody opened, so it is whole (amendment of 2026-12-21 below): the figure of a partial reading equals the figure "net free" of "My subscriptions" as well.
+The free quota it starts from, the selection figure, is computed by `agent_hub.models.access.product`; it equals the figure "net free" of "My subscriptions" for every readable reading, also for a partial one (amendment of 2026-12-21 below).
+A window whose reset has passed is whole again.
 For a session whose model is a Fable model (`quotas.model_family` answers `fable`) the week is the tighter of the week and the week of Fable.
 For such a session a reading whose only week is the week of Fable is measured as well, its 5-hour window and week whole and capped by the week of Fable, as the Fable variant of "My subscriptions" counts it (amendment of 2026-12-21); for any other session a week of Fable is no window of the figure.
-A subscription without a reading, or whose reading reports neither the 5-hour window nor the week (nor, for a Fable session, the week of Fable), has no figure and ranks after every one with a figure; it stays eligible, so it serves when no subscription is measured.
+A subscription without a reading, or whose reading reports neither the 5-hour window nor the week (nor, for a Fable session, the week of Fable), has no figure; it stays eligible, so it serves when no subscription is measured.
 
 **Amendment of 2026-12-21: a missing window of a readable reading is whole.**
 Before it, a window the reading did not report counted as unknown, and a partial reading had no figure.
@@ -250,50 +251,50 @@ A `429` of a subscription of the organization defers it for new placements only 
 Now a subscription that refused a request of the session itself with a `429` within `limits.DEFER` is excluded for that session alone (reason `rate_limited`, `limits.rate_limited`); the periodic review (`occasions.review`, every 60 s) decides again for it, so the push of the `429` does no more work than before (ADR-1191).
 The session takes the next eligible candidate by the same figure; with none it waits until the mark ends, staggered by its own offset (`spread`), and is placed again by the periodic job without a person.
 The mark costs only the refused session, so it needs no limit of the untrusted guest; the ranking itself is unchanged.
+*Changed on 2026-12-31 (section 6, "a refused session leaves at once"): the mark holds until the time the provider named, and the hub decides again for the session right after the push.*
 
 Why this figure:
 
 - it is measured and computed centrally, once ([E-58](../KONZEPT.md#e-58), ADR-091 §3e);
 - people already see it, so everybody can check a decision against the page;
-- it is one formula for every subscription: the product of the shares left of its 5-hour window and its week;
+- it is one formula for every subscription;
 - a used-up, refused or login-required subscription never competes: it is excluded before the figures are compared.
 
 The figure "net free" of "My subscriptions" is not changed by this decision.
 A formula of its own for the choice would be a second figure.
 
-### 4. Starts in flight, simultaneous starts, no figure, ties
+### 4. The counted sessions, simultaneous starts, no figure, ties
 
-- **Starts in flight.**
+- **The counted sessions.**
   A reading is taken from time to time, starts come in bursts (ADR-081 §3 measured it: eleven
   starts filled one window in 90 minutes).
-  The hub counts, for each candidate, the sessions it placed on it after the `fetched_at` of the reading its figure comes from - on any device - and logs the count next to the figure.
-  How sessions count in the choice is defined only in [KONZEPT E-73](../KONZEPT.md#e-73); the former penalties `START_SHARE` and `LIVE_SHARE` of ADR-081 §3 are gone.
-  A session counts from the time it was placed on the subscription (`hub.session_access.placed_at`): a
-  later order for the same subscription - a wait that ended, a runner that starts to obey - keeps that time, so
-  no session counts twice as a start in flight.
+  Which sessions count in the choice and how is defined only in [KONZEPT E-73](../KONZEPT.md#e-73); the former penalties `START_SHARE` and `LIVE_SHARE` of ADR-081 §3 are gone.
+  `agent_hub.models.assigned` is its one implementation for every place that chooses a subscription: the access decision, the program of a new task or subagent (`agent_hub.agents.choice`) and of a hosted orchestrator (`agent_hub.agents.hosted_choice`).
+  It recognizes such a session by what the hub stores: its current order (`hub.session_access`: carried out by its runner, without a wait) and its state (`hub.session.state`).
+  A turn the hub moved to another subscription and that goes on there by itself is recognized by the continuation its runner reports (`hub.session.retry_wait_until`) or by the pause for its access that cut it, for at most 15 minutes after the order.
+  A task whose program was chosen for a subscription is recognized by `hub.task_combination.access_key` until its first session has an order.
+  A session has one current order, so it never counts twice, and the count is logged next to the figure.
+  The measured `fetched_at` of a reading and the time of a placement have no part in it.
 - **Simultaneous starts.**
   The hub takes one transaction-scoped advisory lock (`pg_advisory_xact_lock`, the pattern of
   `agent_hub.agents.store`) around reading the candidates, choosing and recording the placement.
   A second start waits
   for the first and then counts it.
+  An order for a subscription that needed no comparison is recorded under the same lock, and the creation of a task that chooses a program holds a lock of its own until the task is stored (`choice.CHOICE_LOCK`).
   No network call and no file work happens under the lock.
   It is always taken
   after the lock of the audit chain (`agent_hub.audit.chain.AUDIT_LOCK`): the transactions that place a session
   write audit rows before and after the decision, so without one order two placements could wait for each other.
 - **No figure.**
-  A candidate without a figure (no reading yet, an unreadable reading) is eligible, but ranks after
-  every candidate with a figure.
-  Among candidates without a figure the one with the fewest live sessions the hub
-  placed on it comes first, so a burst does not go to one of them alone.
+  A candidate without a figure (no reading yet, an unreadable reading) is eligible.
+  Among candidates without a figure the one with the fewest counted sessions comes first, so a burst does not go to one of them alone.
 - **Ties.**
   Only at an exactly equal value of the rule of [KONZEPT E-73](../KONZEPT.md#e-73): the fewest sessions, then the key ascending, the record ID of a further subscription.
   Between the owner's own subscription and an organization's one of an equal value the own one stays, by the order of the walk.
   The result
   follows from the inputs alone; there is no randomness and no device-local state.
 - **One subscription, several devices.**
-  A record is one subscription for the figure and the count, whichever devices its sessions run on.
-- `fetched_at` is the measuring device's time, the placement time is the hub's. A clock difference shifts only
-  whether a start just around a reading counts once more or once less; it never excludes a candidate.
+  A record is one subscription for the figure and the count, whichever devices its sessions run on and whichever organization they belong to, also while the orders of its owner's sessions name no record.
 
 ### 5. Protocol: the access order
 
@@ -354,6 +355,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
   *Amended 2026-12-31 by #4719: this first decision waits for no decision made again for a live session.
   The open rows of `hub.access_pending` are decided in two lanes, each with a thread and a job of its own: the first decisions of subagents, and all others.
   Within a lane the rows keep the order in which they were opened, and the lock order of a decision is unchanged.
+  An own login stored until the first decision counts for it, also one stored after the child was requested.
+  Since #4915 a first look at such a login that fails holds the child for one further try after 30 seconds: a login that try can look at counts, otherwise the child is decided without it.
   A decision made again first looks without a lock whether the session's order would change, as the periodic review does, and only then takes the locks.
   A session looked at for one row is not looked at again for a later row of the same read whose fact that look already saw.
   While a child's first decision is open the hub names it: in `access_decisions` of `GET /v1/me`, and as the reason `access_pending` of the child for its parent's device.*
@@ -416,12 +419,13 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   provider's figures; a streak mark a reading does not confirm keeps its probe time, because the figures may lag
   (`limits.apply` of the runner, unchanged).
   Three things follow from what the hub knows: the grace of 60 s is
-  measured from the time the order was made; a refused model is kept for 6 hours and, for a record, only while its
+  measured from the time the order that put the session on the access was made; a refused model is kept for 6 hours and, for a record, only while its
   version is the refused one (the runner kept it in memory with the same time); and a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
   A token file had no identity of its content at the hub, so until 2026-12-27 its block ended with a reading of the file taken after the block.
   Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-28: so does a `model_not_in_plan` of such a session (amendment entry below).
+  Amended 2026-12-31: a `429` within these 60 s still marks nothing for anybody, on a first placement too, but the refused session leaves; a deferral ends at the time the provider named, and a reading ends a provider's wait only when it is settled and shows no full window (amendment entry "a refused session leaves at once" below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -512,14 +516,41 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The order between the kinds, the pinned combination, the bound family, the catalog of a required model, the rule of production logs and authorization are unchanged.
   A session that runs on a subscription keeps it while it stays eligible (section 6): a better one elsewhere moves no running work.
   Every other selection - a start, a child, the end of a wait, a move after a refusal or a used-up access - follows the rule; a session whose wait ends no longer keeps the subscription it waited on when the rule names another one.
-  The decision log and `GET /v1/sessions/{session}` show the selection figure as `free_percent` and `rank` of each eligible candidate, the owner's own subscription as the candidate of source `own`, and `in_flight` is false for every new decision.
-  REVIEW.md names "a choice that ignores starts in flight" a defect.
+  The decision log and `GET /v1/sessions/{session}` show for each eligible candidate its free quota (`free_percent`), the counted sessions (`placements`) and the compared value (`rank`), and the owner's own subscription as the candidate of source `own`.
+  `most_free` and `in_flight` say what put the chosen one first, its free quota or the counted sessions, never both (since 2026-12-31).
+- **Amendment 2026-12-31: a refused session leaves at once, and a deferral only keeps new placements away.**
+  In the waves of refusals of 2026-12-31 sessions waited for hours for the subscription that had refused them, or were placed on it again, while others were free.
+  Four rules caused it: a `429` within the grace counted for nobody, not even for its session; one of a session that had acted on another subscription within 600 s was dropped with its long wait; after a deferral nobody was decided again before the periodic review; and any reading that did not show the whole subscription used up ended the provider's wait, also one taken right after the refusal.
+  **What a deferral is for.**
+  A deferral says that a subscription is crowded now, not that it is used up: it keeps new placements away for minutes and moves nobody but the refused session.
+  It is written when a subscription of the organization answers `429` to a session that acted against no subscription within 600 s before and that is past the grace of its order.
+  The grace begins with the order that put the session on the subscription; an order that only begins, moves or ends a wait there starts no new one (since 2027-01-01, `limits._ORDERED`).
+  Otherwise each refusal of a session that waits for its only subscription and resumes there would fall within the grace of its own newest order, and no streak would ever mark that subscription.
+  Within the grace a `429` marks nothing for anybody, also on a first placement: the time of an observation is the device's word, so a session could date its first refusal where it costs it no act and mark a second subscription with its next one.
+  A used-up subscription that no reading shows yet therefore refuses each new start once, and each of them leaves it at once; counting a first placement's `429` on the time the hub received it is left to a later change.
+  A `429` of a subscription that is marked used up already writes none and is no act of its session: in a wave each session stays able to mark the next subscription it is refused on.
+  It ends at the time the provider named, at least 60 s after the refusal (`limits.SHORTEST_WAIT`) and at most 300 s, which it lasts without a named time.
+  A wait longer than 300 s marks the subscription used up until its end besides, and then every session leaves it.
+  **The refused session.**
+  Whatever its `429` means for everybody, the subscription is none for that session until the time the provider named, at least 60 s and at most 8 days, or for 300 s without one (`limits.rate_limited`).
+  The hub decides again for it right after the push, through its row in `hub.access_pending`, also after a short `429`.
+  With no other free subscription it waits for this one: its first order bound it to the provider family (section 11), so a refusal never moves it to paid access.
+  **An ambiguous long wait.**
+  A long wait within the grace of a session that moved, or of a session that acted elsewhere within 600 s, marks nothing for anybody, so one session cannot take many subscriptions away.
+  Other sessions that were told the same do not change that: such a wait is no act of its session, so the limit of one act would not bound what sessions that agree could mark.
+  Only the refused session leaves the subscription; whether an agreement of several sessions may mark it for everybody, and within which bound per session and per task, is left to a later change.
+  When the wait of a `429` within the grace ends with the used-up mark of an access the session ran on before, it answers a request to that access: it is `late`, marks nothing, and keeps only this session away from the new subscription, for 300 s.
+  **The end of a provider's wait.**
+  A reading ends such a mark only when it was taken at least 300 s after the refusal (`limits.SETTLED`: the figures lag behind the refusals) and shows no full window.
+  For the refused session itself a reading dated after the hub's own time ends nothing yet: the clock of its device runs ahead, so the reading may be older than the refusal (`limits.Turned.holds`).
+  The full week of one model does not count when it resets at the end of the wait, because then the refusal was about that model alone.
+  So a forged wait still ends at the next settled reading that shows quota.
 - **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**
   On 2026-12-16 eight review children of one task started between 16:41 and 16:58 UTC on the owner's own subscription, which had expired at 16:31; the ones the report names exited about 20 s after their start with 0 tokens.
   All of them started after the measuring device reported the expired token at 16:39, and the last two after a session's `401` blocked the record at 16:55:49, so the amendment of 2026-12-16 above (a refused or login-required own subscription is no access for any session) stops each of these placements.
   One gap is left: a token that dies before any measuring device reports it and before a session older than the grace is refused.
   Then only new sessions hit it, each fails within seconds, and every refusal fell within the grace of 60 s after the session's first order, which exists because a request may still carry the access a session ran on before - but a first placement ran on none, so no refusal blocked the record and the next session was placed on it again.
-  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429`.
+  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429` (until 2026-12-31, amendment entry above).
   The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
@@ -562,7 +593,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   keeps the access it runs on while the owner's preference names it, the crossing rules allow it and it is free -
   it is never moved back because an access before it in the order is free again (ADR-081 §4: no flapping); a
   session that waits takes any free access.
-  A deferral holds for new placements only and moves nobody: whatever
+  A deferral holds for new placements only and moves nobody but the session that was refused: whatever
   decides again for a session on a deferred subscription - also the periodic job, which looks at it every 60 s -
   keeps it there, with or without another candidate.
   A live session whose order names no access and no wait is
@@ -613,6 +644,9 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
 - **Not part of this decision:** the continuation of a turn a rate limit ended (`model.retry`).
   It continues on the
   same access and ranks nothing.
+  Amended 2026-12-31: a newer order releases the time the provider named on the former access, also for a suspended session (`agent_runner.model.fallback`, `agent_runner.model.retry.align`), so the turn goes on at once on the new access.
+  A subagent whose newer order itself waits goes on at the end of that order's wait.
+  A refusal whose order the runner did not know is bound to the first order it sees afterwards, and the next newer one releases it.
 
 ### 7. Roll-out: the hub first, never more than released
 
@@ -759,7 +793,7 @@ them and what stays as execution.)
 - Decision: [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md)
   - Part: §2 to §5
   - Before: exhaustion, order, estimate, moves, pauses and waits are decided on the runner
-  - Now: decided in the hub with the same rules and values; the estimate is replaced by the free figure less placements in flight (sections 3, 4, 6)
+  - Now: decided in the hub with the same rules and values; the estimate is replaced by the rule of [KONZEPT E-73](../KONZEPT.md#e-73) (sections 3, 4, 6)
 - Decision: [ADR-090](090-every-subscription-logged-in-centrally.md)
   - Part: §3
   - Before: the runner opens every listed record and chooses within the pool
@@ -816,7 +850,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
   - Applied: The Fable variant of the figure.
 - c
   - Question: How are starts in flight counted?
-  - Applied: counted per placement since the reading; since the amendment of 2026-12-16 only a tie breaker, never a penalty.
+  - Applied: by the rule of [KONZEPT E-73](../KONZEPT.md#e-73), which replaced the earlier answers on 2026-12-31.
 - d
   - Question: A subscription without a reading?
   - Applied: Ranks last; it is not excluded.
@@ -1037,7 +1071,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    Never an
    owner or a sealed name.
    **Web client** (`SessionAccess.tsx`): one line on the session's page below the
-   subscriptions that served it - "Runs on <name> – 72.5% free, the most of the subscriptions it may use.", the
+   subscriptions that served it - "Runs on <name> – 72.5% free, other sessions counted: 2.", what decided, the
    sentences of a kept subscription, an own access, DFX access, a wait and no access, the count of the other
    candidates and a link to "My subscriptions"; no second list (section 8, `one-place.test.tsx`).
    **Agent tool**:

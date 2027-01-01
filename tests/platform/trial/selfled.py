@@ -59,12 +59,16 @@ class SelfLed(Crew):
         session = self.main_of(task)
         if not waiting or task.id in self._at_work or session is None:  # without a session a later look finds one
             return
+        if session.device.id in self.lost:  # as without a session
+            return
         work = waiting.popleft()
         self._at_work.add(task.id)
         self.work_begins(session)
         session.open += 1
 
         def over() -> None:
+            if session.state == "working" and self.offline(session, "turn", over):
+                return
             self._at_work.discard(task.id)
             if session.state == "working":
                 if work.open:

@@ -12,6 +12,7 @@ for a link no device reports (a `github.merge_base` row), so the pull request st
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -32,6 +33,7 @@ from tests.platform.hub.contexts.test_pr_outcomes import item as outcome
 from tests.platform.hub.contexts.test_pr_outcomes import report as outcomes
 from tests.platform.hub.contexts.test_pr_watch import checkpoints_wg, item, report, watched
 from tests.platform.hub.contexts.test_pr_watch_outcomes import context_of
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 pytestmark = without_auto_fix
@@ -59,7 +61,7 @@ def working(checkpoints: Checkpoints, task: str, session: str) -> None:
 
 def candidates(checkpoints: Checkpoints) -> list[UUID]:
     with transaction(checkpoints.outbox.hub.pool) as connection:
-        return completion.pulls_ended(connection)
+        return completion.pulls_ended(connection, checkpoints.outbox.hub.clock())
 
 
 def closed_by_system(checkpoints: Checkpoints, task: str) -> bool:
@@ -218,6 +220,34 @@ def test_what_keeps_a_task_out_of_the_reconciliation(checkpoints: Checkpoints) -
     assert found["state"] == "idle"
 
 
+def test_a_task_whose_agent_is_being_woken_is_not_closed(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-106: a step of the task ended and the hub is waking its agent for it. The task rests, but it is not
+    finished: the rule waits until the agent worked for that step, and closes it then."""
+    context = context_of(checkpoints)
+    desk = checkpoints.outbox.desk
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session)[0] == 200
+    assert outcomes(checkpoints, outcome(session)) == (200, {"items": [answer(TAG, task, "open", "agent")]})
+    now = desk.hub.clock()
+    desk.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, level, ref, created_at, attempts, next_at)"
+        " VALUES (%s, %s, 'operation.finished', NULL, %s, %s, 1, %s)",
+        new_id(),
+        session,
+        new_id(),
+        now + timedelta(seconds=1),  # after the session's last turn began
+        now + timedelta(minutes=2),
+    )
+    settle(checkpoints, task, session)
+    assert desk.rows("SELECT reason FROM hub.task_attention WHERE task_id = %s", task) == [("wake_pending",)]
+    assert candidates(checkpoints) == []
+    assert jobs.pulls_done(context) == 0
+    desk.execute("UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE session_id = %s", now, session)
+    settle(checkpoints, task, session)
+    assert jobs.pulls_done(context) == 1
+    assert closed_by_system(checkpoints, task)
+
+
 DONE_TASKS = """
 CREATE TEMP TABLE done_task AS SELECT gen_random_uuid() AS id FROM generate_series(1, 500);
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
@@ -246,12 +276,7 @@ def test_the_reconciliation_reads_the_transitions_of_its_candidates_alone(
     scene = checkpoints.scene
     for step in DONE_TASKS.split(";\n"):
         owner.execute(step, {"org": scene.org, "wg": scene.wg, "person": scene.writer.id})
-    parameters = {
-        "final": list(completion.FINAL_OUTCOMES),
-        "running": list(completion.RUNNING),
-        "calm": list(completion.NO_AGENT),
-        "limit": completion.RECONCILE_MAX,
-    }
+    parameters = completion.ended_params(checkpoints.outbox.hub.clock())
     for statement in (completion._ENDED_TODOS, completion._ENDED):
         row = owner.execute("EXPLAIN (FORMAT JSON) " + statement, parameters).fetchone()
         assert row is not None

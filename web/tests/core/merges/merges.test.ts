@@ -35,7 +35,7 @@ import {
   reasonValues,
   RULES,
 } from '../../../src/core/merges/model';
-import { changedPlaces, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
+import { changedPlaces, holdOf, statesOf, treeOf, withParents } from '../../../src/core/merges/tree';
 import de from '../../../src/core/i18n/lazy/merge.de.json';
 import en from '../../../src/core/i18n/lazy/merge.en.json';
 import { HubError } from '../../../src/core/net/signedFetch';
@@ -299,6 +299,25 @@ describe('the tree of the merge conditions', () => {
       withFirst({ children: 'x' }),
     ])
       expect(treeOf(bad, 'dfxswiss/agent', 42), JSON.stringify(bad)?.slice(0, 200)).toBeNull();
+  });
+
+  it('reads the one condition a list names, null without one, and refuses one out of form', () => {
+    const found = { code: 'blockers', values: { count: 2 } };
+    expect(holdOf({ kind: 'review1_blockers', found })).toEqual({
+      kind: 'review1_blockers',
+      found: { code: 'blockers', values: { count: '2' } },
+    });
+    expect([holdOf(null), holdOf(undefined)]).toEqual([null, null]);
+    for (const bad of [
+      'all_checks',
+      { kind: 'all_checks' },
+      { kind: 7, found },
+      { kind: 'All checks', found },
+      { kind: 'all_checks', found: { code: 7, values: {} } },
+      { kind: 'all_checks', found: { code: 'A code', values: {} } },
+      { kind: 'all_checks', found: { code: 'blockers', values: null } },
+    ])
+      expect(holdOf(bad), JSON.stringify(bad)).toBeUndefined();
   });
 
   it('takes over whether the hub ever read the head, the time of the facts shown and the flag that it reads them again', () => {

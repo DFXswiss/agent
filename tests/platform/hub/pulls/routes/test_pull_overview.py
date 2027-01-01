@@ -63,14 +63,15 @@ def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted
 
 
 def formed(params: dict[str, Any]) -> dict[str, Any]:
-    """The query as the present client sends it: with `form` where it names a person (`routes._person_form`)."""
-    return {**params, "form": every.FORM} if "person" in params else params
+    """The query with a person of one workgroup: with the `form` that means it (`every.FORM_WG`, `routes._person_form`).
+    A person over every workgroup the caller reads is checked in `test_covered_pulls`."""
+    return {**params, "form": every.FORM_WG} if "person" in params else params
 
 
 def plain(answer: Json) -> Json:
-    """An answer of `open-counts` without the split of its total, the time of the check and the repositories no total
-    names (`test_covered_pulls`)."""
-    left = ("figures", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
+    """An answer of `open-counts` without the split of its total, its bars, the time of the check and the
+    repositories no total names (all in `test_covered_pulls`)."""
+    left = ("figures", "people", "counted_at", "unreadable_total", "unreadable", "pending_total", "pending")
     return {key: value for key, value in answer.items() if key not in left}
 
 
@@ -103,7 +104,7 @@ def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: 
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None, "list_pending": None}
     # no repository: no total (a dash, never a false zero) and none uncounted
     nothing: Json = {"repos": [], "total": None, "uncounted": 0, "figures": None, "counted_at": None}
-    nothing |= {"unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
+    nothing |= {"people": None, "unreadable_total": 0, "unreadable": None, "pending_total": 0, "pending": None}
     assert get(desk, counts_path(desk)) == nothing
     assert count(desk) == 0
     assert get(desk, counts_path(desk)) == nothing
@@ -264,7 +265,8 @@ def test_the_counts_are_githubs_open_pull_requests_in_the_settings_order_and_a_d
         "release": (1, 1),
     }
     whole = found["figures"]["all"]
-    assert {state: value for state, value in whole["states"].items() if value} == {"draft": 1, "review_missing": 5}
+    states = {state: value for state, value in whole["states"].items() if value}
+    assert states == {"draft": 1, "review_missing": 4, "waiting": 1}  # no review is due for the release
     assert {actor: value for actor, value in whole["next"].items() if value} == {"author": 5, "release": 1}
     # the reconciliation completes: the count of exactly its written pull requests, no longer a dash
     seed.pull(recovering, 2)
@@ -385,7 +387,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     )
     assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
-        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)), now=seed.now)
         # the title match itself, also where a read reaches the row of such a repository directly
         title_task = connection.execute(
             "SELECT t.id FROM hub.core_pull p"
@@ -770,13 +772,13 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
             for more in ({}, {"person": writer}):
                 refused = desk.scene.reader.browser.get(
                     f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-                    params={"wg": unknown, **more, **extra, "form": every.FORM},
+                    params={"wg": unknown, **more, **extra, "form": every.FORM_WG},
                     extensions=NOT_CONTRACT,
                 )
                 assert (refused.status_code, refused.json()["error"]) == (404, "not_found"), route
         malformed = desk.scene.reader.browser.get(
             f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-            params={"wg": "x", **extra, "form": every.FORM},
+            params={"wg": "x", **extra, "form": every.FORM_WG},
             extensions=NOT_CONTRACT,
         )
         assert malformed.json() == {"error": "request_invalid", "detail": {"pointers": ["/wg"]}}, route
@@ -824,7 +826,10 @@ def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: 
         for person in (w["writer"], *(["mine"] if route == "open-history" else [])):
             for scope in ({}, {"wg": str(desk.scene.wg)}):
                 assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
-                assert asked(route, person=person, form=every.FORM, **scope) == (200, None), (route, person)
+                assert asked(route, person=person, form=every.FORM_WG, **scope) == (200, None), (route, person)
+                # the history is stored per workgroup, so it takes no person of the form that means every workgroup
+                present = (400, "request_invalid") if route == "open-history" else (200, None)
+                assert asked(route, person=person, form=every.FORM, **scope) == present, (route, person)
         assert asked(route) == (200, None), route
         # what is no value of a query is refused as before
         assert asked(route, person="nobody") == (400, "request_invalid"), route

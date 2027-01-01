@@ -11,6 +11,7 @@ machine is asserted: each statement ran, and none of them read all pull requests
 from __future__ import annotations
 
 import json
+import time
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -24,6 +25,7 @@ from agent_hub.http import timing
 from agent_hub.pulls import shown, states
 from agent_hub.pulls.covered import created, delivery, repos, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World
 from tests.platform.hub.quiet import quiet
 
@@ -112,6 +114,16 @@ def full(world: World, owner: psycopg.Connection[Any], migrated_db: HubDatabase)
     return world
 
 
+def told_twice(connection: Any, org: UUID, now: Any) -> None:
+    """GitHub archives a repository and takes it out of the archive again, twice: the delivery's own statement, with
+    the stored row of the repositories outside the figures in the same transaction."""
+    # 70: GitHub's ID of it as the hub's row keeps it once it is listed (`store.write_listed` below)
+    archived = gh.repository(Repo("Second-Org", "app-1", 70, 70, "Organization", True, "main", None, 0))
+    for action in ("archived", "unarchived", "archived", "unarchived"):
+        with connection.transaction():
+            assert delivery.repository_told(connection, action, archived, now, now) == [org]
+
+
 def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytest.MonkeyPatch) -> None:
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
@@ -139,9 +151,8 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
         for repo_id, number in waiting:
             repo = by_id[repo_id]
             assert number in store.open_pulls(connection, repo)
-            github = Repo("Second-Org", repo.full_name.partition("/")[2], 7, 70, "Organization", True, "main", None, 0)
-            head = f"{number:040x}"
-            github.refs["refs/heads/feature"] = head
+            github = Repo("Second-Org", repo.full_name.partition("/")[2], 70, 70, "Organization", True, "main", None, 0)
+            head = github.refs["refs/heads/feature"] = f"{number:040x}"
             changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
             at = int(now.timestamp()) + 60
             with connection.transaction():
@@ -149,13 +160,14 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             with connection.transaction():
                 run = CheckRun(1, "test", head, "completed", "failure")
                 delivery.from_delivery(connection, "check_run", gh.check_run(github, run, "completed", at), now)
-            again = store.claim(connection, repo, number, now)
+            claim = store.claim(connection, repo, number, now)
             store.write_listed(connection, repo, github_id=70, private=True, default_branch="main", now=now)
             store.write_incomplete(connection, repo, now)
             store.write_reconciled(connection, repo, now, 300)
-            store.write_gone(connection, repo, number, again=again, now=now)
+            store.write_gone(connection, repo, number, claim=claim, now=now)
         # the repositories of the first page of the states, with the reconciled ones among them
         assert len(states._repos(connection, org, True)) == core + len({repo_id for repo_id, _number in waiting})
+        told_twice(connection, org, now)
     # the job: 40 batches of deliveries, the tasks and records of every open pull request, and a set that all changed
     full.pass_(60)
     assert full.one("SELECT seq FROM hub.covered_cursor") == (DELIVERIES,)
@@ -186,6 +198,86 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, given).fetchall())
     assert "covered_pull_" in plan, plan
     assert "Seq Scan on covered_pull " not in plan, plan
+
+
+WRITTEN = (
+    "SELECT c.full_name, p.number FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
+    " WHERE p.state = 'open' AND NOT p.platform ORDER BY p.number LIMIT 20"
+)
+"""Open pull requests a delivery or a read wrote, which the platform did not create so far."""
+
+
+def writer_holds(full: World) -> dict[str, list[float]]:
+    """How long a write transaction of the other writers lasts at this size, from its first statement to its commit:
+    the reader's, which holds the row of the repository and that of the pull request (`store.write_gone`), and the
+    relay's with a `pull_request` delivery, which holds the row of the pull request. The registration of a pull
+    request whose row exists sets `platform` in that row and waits for such a transaction of the same pull request at
+    most; no writer asks GitHub inside one."""
+    now, org, holds = full.clock(), UUID(ORG), dict[str, list[float]]()
+    with full.pool.connection() as connection:
+        connection.autocommit = True
+        by_id = {repo.id: repo for repo in store.readable(connection, org)}
+        for repo_id, number in store.due(connection, org, list(by_id), now, 20):
+            repo = by_id[repo_id]
+            github = Repo("Second-Org", repo.full_name.partition("/")[2], 70, 70, "Organization", True, "main", None, 0)
+            changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
+            told = gh.pull_request(github, changed, "edited", int(now.timestamp()) + 60)
+            started = time.perf_counter()
+            with connection.transaction():
+                delivery.from_delivery(connection, "pull_request", told, now)
+            holds.setdefault("the relay", []).append(time.perf_counter() - started)
+            claim = store.claim(connection, repo, number, now)
+            started = time.perf_counter()
+            with connection.transaction():
+                assert store.write_gone(connection, repo, number, claim=claim, now=now)
+            holds.setdefault("the reader", []).append(time.perf_counter() - started)
+    return holds
+
+
+def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
+    full: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What `POST /v1/device/pr-involvement` runs for a release pull request (`created.keep`, ADR-4675) at the same
+    size, each call a transaction of a connection of its own as the request has it: in a repository the hub covers, in
+    one it has no row of, as a replay, and while a write transaction of the reader holds the row of the repository
+    (`store.hold`) - the request takes no lock of that row, so it does not wait for it. Every call and the slowest run
+    of each statement go to the row `WORK covered.release_kept`; the statement of the job that brings a retired
+    repository back (`created.REVIVED`) is among them. A call that waited for the held row ends at its lock timeout.
+    A pull request whose row a delivery wrote already gets `platform` in that row, the one lock of a row that exists;
+    how long another writer's transaction holds such a row is measured with it (`writer_holds`)."""
+    figures = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    now, org, head = full.clock(), UUID(ORG), "c" * 40
+    calls: dict[str, list[float]] = {}
+
+    def kept(kind: str, name: str, number: int, new: bool = True) -> None:
+        started = time.perf_counter()
+        with full.pool.connection() as request, request.transaction():
+            request.execute("SET LOCAL lock_timeout = '2s'")
+            assert created.keep(request, org, (name, number), head, now=now, home=ORG) is new
+        calls.setdefault(kind, []).append(time.perf_counter() - started)
+
+    for number in range(20):
+        kept("a covered repository", f"second-org/app-{number}", 900_000 + number)
+        kept("a repository without a row", f"third-org/new-{number}", 1)
+        kept("a replay", f"second-org/app-{number}", 900_000 + number, new=False)
+    for name, number in full.writer.execute(WRITTEN).fetchall():
+        kept("a pull request a delivery wrote already", name, number)
+    with full.writer.transaction():
+        store.hold(full.writer, full.repo("second-org/app-1"))
+        for number in range(20):
+            kept("beside the reader's hold", "second-org/app-1", 910_000 + number)
+    assert full.one("SELECT count(*) FROM hub.covered_pull WHERE platform AND read_at IS NULL") == (60,)
+    given = {"now": now, "home": ORG, "since": now - created.KEPT_WINDOW}
+    with full.pool.connection() as connection:
+        for _call in range(3):
+            assert connection.execute(created.REVIVED, given).fetchall() == []
+    for kind, found in calls.items():
+        measured("covered.release_kept", max(found), f"the slowest of {len(found)} registrations in {kind}")
+    for kind, found in writer_holds(full).items():
+        measured("covered.release_kept", max(found), f"the longest of {len(found)} write transactions of {kind}")
+    for item in figures.snapshot().statements:
+        measured("covered.release_kept", item.largest, "statement " + " ".join(item.shape.text.split())[:90])
 
 
 REGISTRATIONS = f"""

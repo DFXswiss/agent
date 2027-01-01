@@ -155,7 +155,11 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         "done_pull_id",
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
+        # Also the numbers of the pull requests merged before a listed branch of a core repository turned red, in the
+        # clear like `core_pull` (`hub.core_branch_red_cause`, ADR-4679, migration 20261231070500_core_branch_red)
         "pulls",
+        # the count of the heads there whose pull request the hub does not know, beside those numbers: it names none
+        "pulls_unnamed",
         # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
         # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
         # person named themselves (`person_pull` above)
@@ -401,6 +405,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("pull_record_pull_observed",),
             # a registration of the hub before it is compared with the true time of the newest one (the same migration)
             ("pull_record_pull_registered",),
+            # the hold the page shows, in the write that changes it (migration 20261231183000_pull_record_pull_hold)
+            ("pull_record_pull_shown",),
             ("refuse_audit_change",),
             ("refuse_change",),
             ("session_active_at",),  # V57, migration 20261222182519_session_active_order: the order key of a session
@@ -842,6 +848,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "pull_record_pull_left",  # migration 20261229161742_pull_record_pull_head_read
         "pull_record_pull_observed",
         "pull_record_pull_registered",
+        "pull_record_pull_shown",  # migration 20261231183000_pull_record_pull_hold
         "renewal_handover_settled",  # migration 20261229170000_renewal_settled
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
