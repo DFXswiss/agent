@@ -166,11 +166,11 @@ def worked_out(hub: Any) -> None:
     offers.run_job(context)
 
 
-def renew(hub: Any, person: Actor, agent_id: str) -> None:
-    """The person's client renews the full access of their agent (ADR-4880)."""
+def renewal(hub: Any, person: Actor, agent_id: str) -> dict[str, str]:
+    """The renewal of the full access of an agent as its person's client signs it (ADR-4880)."""
     with hub.pool.connection() as connection:
         found = connection.execute("SELECT gen, sig_pub FROM hub.agent WHERE id = %s", (agent_id,)).fetchone()
-    renewal = agent_format.sign_fresh(
+    return agent_format.sign_fresh(
         person.identity.sig,
         agent_id=agent_id,
         agent_sig=bytes(found[1]),
@@ -178,7 +178,11 @@ def renew(hub: Any, person: Actor, agent_id: str) -> None:
         issued_at=hub.clock(),
         user_id=person.id,
     )
-    sent = person.browser.put(f"/v1/me/agents/{agent_id}/renewal", json=renewal)
+
+
+def renew(hub: Any, person: Actor, agent_id: str) -> None:
+    """The person's client renews the full access of their agent (ADR-4880)."""
+    sent = person.browser.put(f"/v1/me/agents/{agent_id}/renewal", json=renewal(hub, person, agent_id))
     assert sent.status_code == 200, sent.text
 
 

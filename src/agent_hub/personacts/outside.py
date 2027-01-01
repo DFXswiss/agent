@@ -54,6 +54,7 @@ from agent_hub.automerge.rules.methods import METHODS, QUEUE_RULE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
+from agent_hub.operations.releases import RELEASE_HEADS
 from agent_hub.personacts import rights
 from agent_hub.pulls.github_app import GitHubAppError
 
@@ -85,9 +86,9 @@ LOOK = 100
 RETRY = frozenset({"throttled", "rate_limited"})
 """A refusal of GitHub that ends the pass: the rows stay due."""
 GONE = frozenset({"not_found", "forbidden"})
-PATH_BRANCHES = ("develop", "staging")
-"""The branches of a release path before its last one: a repository that has one of them works there, and its `main` or
-`master` is a release base (`working_base`)."""
+PATH_BRANCHES = RELEASE_HEADS[:-1]
+"""The branches of the release path before its last one (`operations.releases`): a repository that has one of them works
+there, and its `main` or `master` is a release base (`working_base`)."""
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _NODE = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
 _WORD = re.compile(r"[a-z_]{1,40}")

@@ -383,7 +383,7 @@ def _signed(account: Account, order: dict[str, Any]) -> dict[str, Any] | None:
         if error.code == "no_device":
             return None
         raise
-    act ={name: value for name, value in order.items() if name != "account_id"}
+    act = {name: value for name, value in order.items() if name != "account_id"}
     body = {**dict.fromkeys(SEALED), **act, "renewal": renewal}
     return devicereq.sealed(account, (device, keys), KIND, body)[1]
 

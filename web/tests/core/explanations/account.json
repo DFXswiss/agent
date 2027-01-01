@@ -144,6 +144,7 @@
     "followups.admit-name": "error",
     "followups.ask": "error",
     "followups.device-key": "error",
+    "followups.first": "state",
     "followups.invite-name": "error",
     "github.code.hint": "action",
     "github.composer.hint": "action",

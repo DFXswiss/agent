@@ -2869,6 +2869,9 @@
       "tests/platform/tool/test_ci_start.py",
       "tests/platform/tool/test_pr_merge.py"
     ],
+    "src/agent_platform/refusals.py": [
+      "tests/platform/tool/test_person_acts.py"
+    ],
     "src/agent_platform/reports.py": [
       "tests/platform/tool/test_reports.py",
       "tests/platform/hub/reports/test_tool_pages.py"

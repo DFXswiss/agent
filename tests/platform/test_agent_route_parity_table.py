@@ -73,10 +73,17 @@ def test_a_route_compared_on_the_refusal_alone_is_named_once_and_only_in_the_bas
 
 def test_every_route_the_gate_keeps_is_a_kept_step() -> None:
     """A route the gate of the hub refuses to an agent is a defect with its row in `KEPT`, for every person and both
-    agents; one added in the code alone fails. The agent of an ordinary session keeps being refused there."""
+    agents; one added in the code alone fails. A step the agent signs itself (`scope.SELF_SIGNED`) is open: it has no
+    such row, but a parity case. The agent of an ordinary session keeps being refused at every one of them."""
     gate = {f"{method} {path}" for method, path in (*scope.EXCEPTIONS, *scope.ORCHESTRATOR_EXCEPTIONS)}
-    whole = [row for row in table.KEPT if (row.agents, row.whole) == (table.AGENTS, table.ROLES)]
-    assert sorted(gate - {route for row in whole for route in row.routes}) == []
+    signed = {f"{method} {path}" for method, path in scope.SELF_SIGNED}
+    whole = {
+        route for row in table.KEPT if (row.agents, row.whole) == (table.AGENTS, table.ROLES) for route in row.routes
+    }
+    assert sorted(gate - signed - whole) == []
+    assert sorted(signed - gate) == []
+    assert sorted(signed & whole) == []
+    assert sorted(signed - table.DEEP) == []
     assert sorted(gate - table.NOT_FOR_SESSIONS) == []
 
 

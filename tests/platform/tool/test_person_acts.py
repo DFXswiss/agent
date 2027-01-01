@@ -424,7 +424,7 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
     """`--own-account` asks no merge request of the hub. On a release base the hub's page decides, as in the browser.
-    Red on the old state: the tool refused it with `release_pull` although the same person could do it in the browser."""
+    Red on the old state: the tool refused it with `release_pull`, although the person could do it in the browser."""
     connected(hub, account)
     scene = Scene(hub, account)
     scene.keep(row())

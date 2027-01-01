@@ -27,8 +27,7 @@ from agent_hub.notifications.rules import publish_rows
 from agent_hub.stream.publish import close_keys
 
 _ACTIVE = (
-    "SELECT id FROM hub.agent WHERE user_id = %s AND state IN ('confirmed', 'active')"
-    " AND (%s::uuid IS NULL OR id = %s)"
+    "SELECT id FROM hub.agent WHERE user_id = %s AND state IN ('confirmed', 'active') AND (%s::uuid IS NULL OR id = %s)"
 )
 
 

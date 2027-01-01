@@ -570,7 +570,7 @@ def test_a_request_stored_at_the_moment_of_the_revocation_reaches_no_device(desk
     assert _requests(client) == []
     assert client.get(f"/v1/device/requests/{request_id}").json() == {"error": "not_found"}
     assert not _may_write(desk, request_id)
-    answer =desk.response(device, writer, request_id, seq=1, final=True)
+    answer = desk.response(device, writer, request_id, seq=1, final=True)
     assert _respond(client, request_id, answer).status_code in (403, 404)
     assert _expire(desk) == 1
     assert desk.state(request_id) == "failed"
