@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.features import PLACED_TEST_RUNS, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.jobs.runner import Job
 from agent_hub.runplace import jobs
@@ -116,7 +117,7 @@ def test_the_job_names_the_task_of_each_attempt_it_ended_after_the_commit(
         sent.append((name, str(ids["task_id"])))
         return 0
 
-    monkeypatch.setattr(jobs.signals, "emit", noted)
+    monkeypatch.setattr(signals, "emit", noted)
     assert jobs.switched_off(_context(scene, ON)) == 0
     assert sent == []
     jobs.switched_off(_context(scene, OFF))
