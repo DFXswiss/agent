@@ -1893,6 +1893,8 @@ WORK pr_outcomes.statement_at_volume,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
 
+WORK pulls.red_notices,0,0,,500,
+
 WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
