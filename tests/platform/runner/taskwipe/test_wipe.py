@@ -193,7 +193,7 @@ def wiper(rig: Rig) -> Wiper:
 AT = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 COVERED = [
     *("branch_keeper", "browser_session", "context_blob_use", "context_object", "context_pr_involvement"),
-    *("context_pr_link", "github_archive_use"),
+    *("context_pr_link", "creation_post", "github_archive_use"),
     *("context_session", "credit_pause", "git_tree", "github_selection", "golden_switch_hold", "mac", "mac_erase"),
     *("mac_mirror", "merge_prep", "model_pause", "mode_driver", "moved_target", "operation", "operation_result"),
     *("operator_binding", "operator_origin", "orchestrator", "orchestrator_state", "ping", "platform_prompt"),
@@ -386,6 +386,11 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
         ),
         ("INSERT INTO runner.context_pr_link (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
         ("INSERT INTO runner.context_pr_involvement (operation_id, state) VALUES (%s, 'done')", (ids.op_pull,)),
+        (
+            "INSERT INTO runner.creation_post (id, operation_id, session_id, repo, head, base, sent_at)"
+            " VALUES (%s, %s, %s, 'o/r', 'o:h', 'main', %s)",
+            (uuid7(), ids.op_pull, ids.main, AT),
+        ),
         ("INSERT INTO runner.pr_outcome (operation_id, outcome) VALUES (%s, 'open')", (ids.op_pull,)),
         (
             "INSERT INTO runner.workvm (id, lima_name, slot, scope, task_id, session_id, requested_by, org_id, wg_id,"

@@ -591,11 +591,13 @@ def lock_pulls(connection: Any, repo: Repo, branches: Sequence[Branch]) -> None:
 
 class BranchWritten(NamedTuple):
     """What `write_branch` did: whether its head, CI or a check changed, the open pull requests into it to read again,
-    and whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`)."""
+    whether the branch moved while GitHub was asked, so the answer wrote nothing (`older`), and whether the lists belong
+    to another head than before (`listed`)."""
 
     changed: bool
     outdated: frozenset[int]
     older: bool = False
+    listed: bool = False
 
 
 def write_branch(
@@ -632,7 +634,7 @@ def write_branch(
     `known` nothing is compared."""
     outdated: frozenset[int] = frozenset()
     row = connection.execute(
-        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes FROM hub.core_branch"
+        "SELECT head_sha, ci, ci_counts, pushed_sha, linear_since, delivered_pushes, lists_sha FROM hub.core_branch"
         " WHERE repo_id = %s AND name = %s FOR UPDATE",
         (repo.id, branch.name),
     ).fetchone()
@@ -653,7 +655,8 @@ def write_branch(
         " read_at = GREATEST(read_at, %s) WHERE repo_id = %s AND name = %s",
         (branch.head_sha, branch.head_sha, ci, Jsonb(counts), now, repo.id, branch.name),
     )
-    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated)
+    listed = row is not None and row[6] != branch.head_sha
+    return BranchWritten((before or ()) != (branch.head_sha, ci, counts) or checks, outdated, listed=listed)
 
 
 def pushed_sha(connection: Any, repo_id: UUID, branch: str) -> str | None:

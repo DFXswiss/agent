@@ -723,8 +723,10 @@ CORE_BRANCHES = {
     "core_branch_head": "core_branch",
     "core_branch_red": "core_branch",
     "core_branch_red_cause": "core_branch_red",
+    "core_branch_notice": "core_branch_red",
 }
-"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`) with the one table
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`; their notices:
+ADR-4979, `20270101040000_core_branch_notice`) with the one table
 each references: no pull request table. A cause names the numbers of the pull requests merged between two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration

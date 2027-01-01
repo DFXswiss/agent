@@ -30,8 +30,8 @@ pass at a time. A pass:
    before were lost with a restart or failed), whose current head has a valid Review 2 row whose model was never read
    (`store.Stored.unmodelled`, once per pull request after migration `20261221172108_core_review_model`), whose runs
    were counted under another Review 2 model than the policy names for its base now (`store.Stored.review2_model`),
-   whose red CI rests on runs superseded by one that GitHub's last answer did not list, or whose last answer is ten
-   minutes old (`Reader._judged`),
+   whose red or pending CI rests on runs that newer ones supersede, until one answer of GitHub lists all of these as
+   stored, after three answers without that only once the last one is ten minutes old (`Reader._judged`),
    and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
    `reconcile`);
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
@@ -194,9 +194,9 @@ class Reconciling:
 @dataclass(frozen=True)
 class Answer:
     """GitHub's last answer on a pull request that this reader wrote: the head, its checks and the CI its check runs
-    give (none and None before the first one). `awaited` are the stored runs a read was ordered for that no answer
-    listed yet (`_awaiting`), `missed` the answers since the last of them came that left one out or gave another CI than
-    the stored one, `at` when the read of the answer began."""
+    give (none and None before the first one). `awaited` are the stored runs a read was ordered for, until one answer
+    settles all of them (`_awaiting`, `_left`), `missed` the answers since the last of them came that left one out or
+    gave another CI than the stored one, `at` when the read of the answer began."""
 
     head: str
     checks: frozenset[derive.CheckState] = frozenset()
@@ -220,11 +220,26 @@ def _settles(check: Check, run: derive.CheckRow) -> bool:
 
 def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
     """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
-    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it. The same rows
+    newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it, but with the
+    awaited result where `news` has none: a run that ended is unfinished in an outdated listing alone. The same rows
     again change nothing."""
+    results = {row.github_id: row.conclusion for row in awaited}
+    told = [row._replace(conclusion=row.conclusion or results.get(row.github_id)) for row in news]
     stored = {row.github_id for row in news}
-    both = [*(row for row in awaited if row.github_id not in stored), *news]
+    both = [*(row for row in awaited if row.github_id not in stored), *told]
     return frozenset({row[:3]: row for row in sorted(both, key=lambda row: row.github_id)}.values())
+
+
+def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
+    """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
+    one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
+    takes back what the earlier one settled. A run the answer lists is awaited under the workflow it names there, so a
+    later run of that workflow settles it."""
+    if all(any(_settles(check, run) for check in checks) for run in awaited):
+        return frozenset()
+    workflows = {check.github_id: check.workflow for check in checks if check.kind == "check_run"}
+    named = [run._replace(workflow=workflows.get(run.github_id, run.workflow)) for run in awaited]
+    return _awaiting(frozenset(), named)
 
 
 @dataclass(frozen=True)
@@ -772,7 +787,7 @@ class Reader:
         """The stored pull request as `_differs` judges it at `now`: `miscounted` says whether a red CI beside the
         status of a heavy check orders a read. Where no row gives the CI (`Stored.miscounted`) it always does: an answer
         may have named a failed run beside the one that replaced it, and the next one names the newer one alone. For
-        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and answers listed each of
+        the superseding runs (`Stored.superseded_by`) it does until an answer gave this CI and one answer listed all of
         them as stored; an awaited run orders reads also when its row is gone. After `TRIES` answers without one, and
         after the one that settled the last, a read is ordered once the newest answer is `AGAIN_SECONDS` old, so no
         answer keeps a wrong CI for good."""
@@ -798,7 +813,7 @@ class Reader:
         elif ci is not None:
             last = self._last(key, pull.head_sha)
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
-            awaited = frozenset(run for run in last.awaited if not any(_settles(check, run) for check in pull.checks))
+            awaited = _left(last.awaited, pull.checks)
             missed = last.missed + (bool(awaited) or given != ci)
             checks = frozenset(map(_said, pull.checks))
             self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began)
@@ -1081,12 +1096,13 @@ class Reader:
             )
             outdated: frozenset[int] = frozenset()
             refused: set[str] = set()
+            relisted = False
             store.lock_pulls(connection, repo, page.branches)
             for branch in page.branches:
-                wrote, moved, older = store.write_branch(
+                wrote, moved, older, listed = store.write_branch(
                     connection, repo, branch, now, written=context.clock(), known=tips
                 )
-                changed, outdated = wrote or changed, outdated | moved
+                changed, outdated, relisted = wrote or changed, outdated | moved, relisted or listed
                 if older:  # it moved while GitHub was asked: read the branch again (`store.BranchWritten`)
                     refused.add(branch.name)
                     self.queue.enqueue(Key.branch_of(repo.id, branch.name), "push")
@@ -1120,7 +1136,7 @@ class Reader:
         for file in (each for each in files if each not in named):
             LOG.warning("pulls.read lists repo=%s %s of %s: GitHub failed", repo.id, file.list, file.branch)
         self.wanted_lists[repo.id] = wanted
-        if changed or seen:
+        if changed or seen or relisted:  # also where a pushed head has the lists of the one before
             red_told.announce([repo.id])
         return changed or seen, outdated, default_branch, bool(refused)
 

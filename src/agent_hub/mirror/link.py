@@ -5,6 +5,8 @@ The channel is PostgreSQL's `NOTIFY` on `duty.CHANNEL`, one JSON object per mess
 
 - `told`: the pull requests the reconciliation changed (`p`, pairs of repository and number); the hub announces them,
   which begins `pulls.ready` at once (`agent_hub.pulls.told.announce`).
+- `branches`: the repositories of which a listed branch changed (`r`, their IDs); the hub announces them, which begins
+  `pulls.red_branches` at once (`agent_hub.pulls.redbranch.told.announce`, ADR-4679).
 - `again`: a repository whose waiting pull requests are to be decided again (`agent_hub.automerge.heads.decide_again`).
 - `asked`: whose stored level of the merge an event of the mirror process may have changed (`a`, the keys, and `t`, the
   organizations told in any case); the hub stores the answers anew at once (`agent_hub.automerge.asked.ask`).
@@ -46,6 +48,7 @@ from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import DfxAppProvider
 from agent_hub.mirror import duty, quota
 from agent_hub.pulls import queue, told
+from agent_hub.pulls.redbranch import told as red_told
 from agent_hub.stream import bus
 from agent_hub.stream.publish import LIVE, Published
 from agent_hub.stream.service import EVENT_FRAMES
@@ -126,6 +129,12 @@ class Link:
         found = [[str(repo), number] for repo, number in keys]
         for start in range(0, max(len(found), 1), KEYS_PER_MESSAGE):
             self.send("told", p=found[start : start + KEYS_PER_MESSAGE])
+
+    def branches(self, repos: Iterable[UUID]) -> None:
+        """The place of `redbranch.told.announce` in the mirror process: the hub announces."""
+        found = [str(repo) for repo in repos]
+        for start in range(0, len(found), KEYS_PER_MESSAGE):
+            self.send("branches", r=found[start : start + KEYS_PER_MESSAGE])
 
     def again(self, repo: UUID) -> None:
         """The place of `heads.decide_again` in the mirror process: the hub decides."""
@@ -231,6 +240,7 @@ class Link:
             return
         found: Callable[[dict[str, Any]], None] | None = {
             "told": self._take_told,
+            "branches": self._take_branches,
             "again": self._take_again,
             "asked": self._take_asked,
             "read": self._take_read,
@@ -243,6 +253,10 @@ class Link:
     def _take_told(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
             told.announce([(UUID(repo), int(number)) for repo, number in body["p"]])
+
+    def _take_branches(self, body: dict[str, Any]) -> None:
+        if self.role == duty.HUB:
+            red_told.announce([UUID(repo) for repo in body["r"]])
 
     def _take_again(self, body: dict[str, Any]) -> None:
         if self.role == duty.HUB:
@@ -276,6 +290,7 @@ class Link:
         hub."""
         self.listen()
         told.relay(self.announce)
+        red_told.relay(self.branches)
         heads.relay(self.again)
         asked.relay(self.ask)
         queue.relay(self.read)
@@ -286,5 +301,6 @@ class Link:
         asked.relay(None)
         queue.relay(None)
         heads.relay(None)
+        red_told.relay(None)
         told.relay(None)
         self.unlisten()
