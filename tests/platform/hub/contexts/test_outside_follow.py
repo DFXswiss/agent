@@ -12,6 +12,8 @@ and its job in `agent_hub.records.outside_merge`) on a real PostgreSQL, the find
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -21,6 +23,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import github_access
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.automerge import hubfacts
 from agent_hub.jobs import wakes
 from agent_hub.operations import limits
@@ -364,6 +367,40 @@ def test_a_finished_head_another_transaction_holds_is_held_right_after_it(ops: O
     assert shown(ops) == ("no_checks", "hub")
     job()
     assert job.lost() == []
+
+
+@pytest.mark.parametrize("checks", ["pending", "none"], ids=["ended", "still true"])
+def test_the_end_of_a_hold_waits_for_a_row_another_transaction_holds(
+    ops: Ops, job: Follower, frames_sent: list[str], checks: str
+) -> None:
+    """Review 1 of #5294 (KONZEPT E-105): the read passed over such a row and left the end to the job, which looks for
+    a missing hold alone, so the page named `no_checks` until the next read. It waits for the row without the audit
+    lock, and judges the row as the other transaction left it."""
+    kept(ops)
+    read(ops, UNCHECKED)
+    job()
+    assert shown(ops) == ("no_checks", "hub")
+    read(ops, {**UNCHECKED, "checks": "pending"})
+    frames_sent.clear()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    end = threading.Thread(target=outside_merge.unchecked, args=(context(ops, ON), row), daemon=True)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(
+            "UPDATE hub.pull_record_pull SET facts = jsonb_set(facts, '{checks}', to_jsonb(%s::text))", (checks,)
+        )
+        end.start()
+        until = time.monotonic() + 10
+        while not ops.desk.rows("SELECT 1 FROM pg_locks WHERE locktype = 'transactionid' AND NOT granted"):
+            assert end.is_alive(), "the end did not wait for the row"
+            assert time.monotonic() < until
+            time.sleep(0.01)
+        assert ops.desk.rows("SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objid = %s", AUDIT_LOCK) == []
+        assert shown(ops) == ("no_checks", "hub")
+    end.join(10)
+    assert not end.is_alive()
+    ended = checks == "pending"
+    assert shown(ops) == (None if ended else ("no_checks", "hub"))
+    assert frames_sent == ([str(ops.desk.org)] if ended else [])
 
 
 @pytest.mark.parametrize("finished_by", ["record", "read"])

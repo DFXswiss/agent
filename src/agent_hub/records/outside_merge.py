@@ -82,11 +82,12 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
 direct call once #2550 is merged.
 
-Statements (none while GitHub is called; ADR-1191): `UNCHECKED` per read of a row, with `HELD`, `BARE` or `CHECKED`,
-`ROW` and `HOLD` only where it changes the hold; `FINISHED_LATER` per pass of the job `records.outside_follow`, with the
-same per row it finds; `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per
-row and, for a build, `HELD`, `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`,
-`outside.LISTED`, `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
+Statements (none while GitHub is called; ADR-1191): `UNCHECKED` per read of a row, with `HELD`, `BARE`, `ROW`
+and `HOLD` only where it holds the row, and with `PREVIOUS` and `CHECKED` only where it ends that hold;
+`FINISHED_LATER` per pass of the job `records.outside_follow`, with those of a new hold per row it finds;
+`BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
+`REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
+`ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
 `AGAIN` with `ROW` and `JUDGED` per row it finds, `requests.RELEASE`, `outside_follow.ADMIT`, `outside_follow.FOLLOW`
 and `outside_follow.LEFT` per pass of the job `records.outside_follow`; and `ROW` with the workgroup's criteria per
 assessment of the executor.
@@ -732,19 +733,34 @@ def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | N
 def unchecked(context: Any, row_id: Any) -> None:
     """After a read of the row `row_id` (`outside_read.read_due`): hold a head that lacks nothing but a check, or take
     that hold back (`UNCHECKED`), without a call of GitHub and without a build. Nothing under the switches of `sweep`; a
-    failure is logged and left to the next read. A row another transaction holds is left to the job
-    `records.outside_follow` (`finished_later`)."""
+    failure is logged and left to the next read. While another transaction holds the row, a new hold is left to the job
+    `records.outside_follow` (`finished_later`), and the end of one waits for the row (`_checked`): no job looks for
+    it."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return
     try:
         with transaction(context.pool) as connection:  # most reads change nothing, so they take no audit lock
-            if connection.execute(UNCHECKED, (row_id,)).fetchone() in (None, (None,)):
-                return
+            found = connection.execute(UNCHECKED, (row_id,)).fetchone()
+        if found == ("end",):
+            found = (_checked(context, row_id),)
     except Exception:  # one row's failure never stops the reads
         LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
         return
-    if _unchecked(context, row_id) == "locked":
+    if found == ("hold",) and _unchecked(context, row_id) == "locked":
         outside_hold.wake()
+
+
+def _checked(context: Any, row_id: Any) -> Any:
+    """End the hold `no_checks` of the row and announce it, unless `UNCHECKED` says something else once the row is
+    free, which it answers. It waits for the row (`PREVIOUS`) without the audit lock, since the end is not audited: so
+    it holds nobody up, and the page loses the hold right after the other transaction (KONZEPT E-105)."""
+    with outside_hold.announced(context.pool) as connection:
+        connection.execute(PREVIOUS, (row_id,))
+        row = connection.execute(UNCHECKED, (row_id,)).fetchone()  # as the other transaction left the row
+        found = None if row is None else row[0]
+        if found == "end":
+            connection.execute(CHECKED, (row_id,))
+    return found
 
 
 def _unchecked(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
