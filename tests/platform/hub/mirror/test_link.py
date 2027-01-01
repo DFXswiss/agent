@@ -29,6 +29,7 @@ from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
 from agent_hub.pulls import queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
+from agent_hub.pulls.underway import UnderWay
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.stream.service import EVENT_FRAMES
@@ -54,6 +55,11 @@ def clean() -> Iterator[None]:
     shared.before_use(None)
     shared.configure(None)
     reconciler.reset()
+
+
+def reading_under(guard: RateGuard) -> SimpleNamespace:
+    """A reconciler with a client under `guard`, as far as the quota and the end of a test look at it."""
+    return SimpleNamespace(app=SimpleNamespace(guard=guard), under_way=UnderWay())
 
 
 @pytest.fixture
@@ -316,7 +322,7 @@ def test_a_new_provider_knows_what_the_others_said_before_it_is_used(
     rows = [[dfx_app.INSTALLATION, now + 60, {}], [installed, now + 60, {}]]
     mirror.take(json.dumps({"i": "hub", "k": "guard", "w": {"g": rows, "l": now + 90}}))
     guard = RateGuard()
-    monkeypatch.setitem(reconciler._STATE, "reconciler", SimpleNamespace(app=SimpleNamespace(guard=guard)))
+    monkeypatch.setitem(reconciler._STATE, "reconciler", reading_under(guard))
     assert guard.admits(now)
     mirror.tick(writer)
     assert not guard.admits(now)
@@ -445,11 +451,11 @@ def test_the_guard_of_the_reader_app_is_told_as_well(monkeypatch: pytest.MonkeyP
     reading(theirs, 10, NOW)
     theirs.hold(NOW + 30)
     with monkeypatch.context() as patched:
-        patched.setitem(reconciler._STATE, "reconciler", SimpleNamespace(app=SimpleNamespace(guard=theirs)))
+        patched.setitem(reconciler._STATE, "reconciler", reading_under(theirs))
         said = quota.word(config)
     assert [row[0] for row in said["g"]] == [installed]
     quota.take(config, said, NOW)  # no client yet
-    monkeypatch.setitem(reconciler._STATE, "reconciler", SimpleNamespace(app=SimpleNamespace(guard=ours)))
+    monkeypatch.setitem(reconciler._STATE, "reconciler", reading_under(ours))
     quota.take(config, {"g": [[installed + 1, NOW + 500, {}]], "l": 0.0}, NOW)
     assert ours.admits(NOW)
     quota.take(config, said, NOW)
