@@ -1356,6 +1356,32 @@ describe('the verdict of the hub on the branches (ADR-4679)', () => {
     }
   });
 
+  it('says that a branch is red without evidence although another red one has some', async () => {
+    const t = await taskWorld();
+    const red = { ...develop!.light!.red, checks: [], checks_total: 0, causes: [] };
+    const bare = { ...develop, light: { ...develop!.light, red } };
+    const [full] = branches([{ ...rows, entries_total: 300 }, code]);
+    const unjudged = { ...develop, ci: 'failure', light: null };
+    let shown: readonly unknown[] = [];
+    serveSummary(t, () => summary([summaryRepo({ branches: shown })]));
+    for (const first of [bare, unjudged]) {
+      shown = [first, { ...staging, light: full!.light }, main];
+      const page = mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?branch=develop`);
+      expect(await screen.findByTestId('repos.evidence.empty')).toHaveTextContent(
+        'The branch is red, but the hub names no check',
+      );
+      for (const other of ['repos.evidence.all.none', 'repos.evidence.capped', 'repos.evidence']) {
+        expect(screen.queryByTestId(other)).toBeNull();
+      }
+      page.unmount();
+    }
+    // the branch with evidence still lists it and says what the hub leaves out
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/branches?branch=staging`);
+    expect((await screen.findAllByTestId('repos.evidence')).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('repos.evidence.capped')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.evidence.empty')).toBeNull();
+  });
+
   it('names a branch without a verdict whose checks failed, also from an older hub', async () => {
     const t = await taskWorld();
     const { light: _light, ...older } = develop!;

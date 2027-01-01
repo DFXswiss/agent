@@ -18,8 +18,9 @@ that fails is logged and the pass goes on; the next sweep judges it again.
 
 At its end the pass stores which of these repositories are blocked (`store.block`), so a request only reads it: one
 statement without a lock finds those whose stored value differs, and each is written in a transaction of its own. One
-that fails is left to the next pass. A value the sweep corrects although none of its branches changed with it is a
-missed event as well, and it logs that in the same way.
+that fails is left to the next pass, and so is every announced one where a read of the pass fails; a sweep that failed
+so is done again by that pass. A value the sweep corrects although none of its branches changed with it is a missed
+event as well, and it logs that in the same way.
 
 What a pass committed goes to the pages in any case, also where a later part of it fails. Behind that a pass that
 changed something sends the notices of the phases that began or ended (`notices.deliver`, ADR-4979), and a sweep those
@@ -61,28 +62,36 @@ class Passes:
         self.swept_at: datetime | None = None
         self.finds: dict[UUID, Find] = {}
         self.owed: set[UUID] = set()
-        """The repositories of which a pass could not store whether they are blocked."""
+        """The repositories announced to a pass, or found by it, of which it could not store whether they are blocked:
+        the next pass takes them as announced."""
 
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
         changed: set[UUID] = set()
-        before = self.swept_at
+        if told.TOLD.lost():  # as after a start: a sweep now, which names nothing, nor does what was found before
+            self.swept_at = None
+            self.finds.clear()
+        before, swept = self.swept_at, False
         try:
-            return self._pass(context, changed)
+            found = self._pass(context, changed)
+            swept = self.swept_at != before
+            return found
+        except Exception:
+            swept, self.swept_at = self.swept_at != before, before  # the next pass does the sweep again
+            raise
         finally:
             if changed:
                 frames.send(sorted(changed, key=str))
-            if changed or self.swept_at != before:
+            if changed or swept:
                 notices.deliver(context.pool, context.clock())
 
     def _pass(self, context: Any, changed: set[UUID]) -> int:
         """`run`, which adds the organizations whose page shows something differently to `changed` as it commits."""
         now = context.clock()
-        if told.TOLD.lost():
-            self.swept_at = None  # as after a start: a sweep now, which names nothing
         announced = told.TOLD.take() | told.TOLD.due(now)
         self._report(announced, now)
         announced |= self.owed
+        self.owed |= announced  # until `_block` read them: a read that fails before forgets none
         before = self.swept_at
         sweep = before is None or now - before >= timedelta(seconds=SWEEP_SECONDS)
         moved: set[UUID] = set()
@@ -129,7 +138,6 @@ class Passes:
         stored: set[UUID] = set()
         if repos is not None and not repos:
             return stored
-        self.owed.update(repos or ())
         with transaction(context.pool) as connection:
             differ = store.unsettled(connection, repos)
         self.owed = set(differ)

@@ -88,6 +88,12 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
   const { values } = useUrlFilters(RED_KEYS);
   const red = row === undefined ? { judged: [], unjudged: [] } : redOf(row, values);
   const isRed = red.judged.length + red.unjudged.length > 0;
+  // nothing is behind the red branches the filters leave, whatever is behind another one: the page says so in the words
+  // for it and not that no entry matches (`FullListPage` says that of a list that holds items)
+  const bare =
+    isRed &&
+    evidenceOf(red.judged).length === 0 &&
+    red.judged.every((light) => light.causes.every((cause) => cause.entriesTotal === 0));
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -124,7 +130,7 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       title={t('repos.evidence.title', { repo })}
       back={{ to: repoPath(org, repo), label: repo }}
       listId="repos.branches"
-      items={items}
+      items={bare ? [] : items}
       getKey={keyOf}
       Row={EvidenceLine}
       text={textOf}
@@ -132,13 +138,13 @@ function Every({ org, repo }: { readonly org: string; readonly repo: string }) {
       sorts={sorts}
       filters={filters}
       matches={matches}
-      incomplete={capped}
+      incomplete={capped && !bare}
       ready={ready}
       {...((isRed || capped) && {
         intro: (
           <>
             <Verdicts red={red} />
-            <Capped lights={lights} />
+            <Capped lights={bare ? [] : lights} />
           </>
         ),
       })}

@@ -693,6 +693,68 @@ def test_a_lost_connection_to_the_mirror_process_brings_a_sweep_at_once(
     assert missed(caplog) == []
 
 
+def test_a_lost_connection_names_nothing_the_sweep_before_found(
+    world: World, context: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: a find of the last seconds of the connection was logged as a missed event."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.check("a", types="failure")  # its announcement is lost with the connection
+    world.clock.advance(60)
+    passes.run(context)
+    assert set(passes.finds) == {world.id()}
+    told.again()
+    world.clock.advance(11)  # longer than an announcement may take
+    passes.run(context)
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert (state(world), missed(caplog)) == ("red", [])
+
+
+@pytest.mark.parametrize("read", ["close_unlisted", "standings", "unsettled"])
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_sweep_that_fails_forgets_no_announced_repository(
+    world: World,
+    context: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    read: str,
+    lost: bool,
+) -> None:
+    """Red on the old state: `blocked` waited for the next sweep, which logged it as a missed event. The same holds for
+    a sweep after a lost connection, to which nothing was announced."""
+
+    def fails(*_args: Any) -> Any:
+        raise RuntimeError("invented")
+
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet: only the figure changes
+    world.check("a", types="failure")
+    told.TOLD.take()
+    if lost:
+        told.again()
+    else:
+        told.announce([world.repo])
+    world.clock.advance(60)
+    with monkeypatch.context() as failing:
+        failing.setattr(store, read, fails)
+        with pytest.raises(RuntimeError, match="invented"):
+            passes.run(context)
+    assert blocked(world) is False
+    world.clock.advance(1)
+    passes.run(context)  # the next pass, whatever woke it
+    assert (blocked(world), passes.owed) == (True, set())
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
 def test_a_pass_without_a_change_waits_for_no_repository_either(
     world: World, context: Any, owner: psycopg.Connection[Any]
 ) -> None:
