@@ -537,7 +537,9 @@ class Pusher:
     async def _divide_stored(self, hub_last: int, only: int | None = None) -> int:
         async with self.pool.connection() as conn:
             try:
-                return await outbox.divide(conn, self.storage_key, resync.RUNTIME, hub_last, resync.per_tick, only)
+                return await outbox.divide(
+                    conn, self.storage_key, resync.RUNTIME, hub_last, resync.per_tick, only=only
+                )
             except CryptoError:
                 await conn.rollback()
         raise await self._fail(CORRUPT)

@@ -690,6 +690,7 @@ async def divide(
     item_kind: str,
     hub_last: int,
     parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    *,
     only: int | None = None,
 ) -> int:
     """Give each item of `item_kind` the hub does not have (above `hub_last` and `pushed_origin_seq`) that `parts_of`
