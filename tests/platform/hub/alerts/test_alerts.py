@@ -741,6 +741,7 @@ def around_the_read(
     watch: Watch,
     patch: pytest.MonkeyPatch,
     device: Actor,
+    *,
     before: Steps = (),
     after: Steps = (),
     named: dict[Any, str] | None = None,
@@ -757,11 +758,28 @@ def around_the_read(
     patch.setattr(inputs, "presences", presences)
 
 
+STARTS: dict[str, tuple[str | float, ...]] = {
+    "connected": (1, "pass", 1),
+    "nearly silent": (29.9995,),
+    "silent": (30,),
+    "long silent": (60,),
+    "waiting": (1, "end", "pass", 1),
+    "firing": (1, "end", 600, "pass", 1),
+    "replaced": (1, "end", 600, "pass", 1, "late", 600),
+    "firing and silent": (630, "pass", 1),
+    "due": (1, "end", 598, "pass", 2),
+    "due, never connected": (599, "pass", 1),
+    "gone": (1, "end", "leave", "pass", 1),
+    "unseen": (1, "end", 661),
+}
+"""How a connected device comes into the state a row of `ORDERS` begins with: seconds that go by, a pass, and what
+happens to it. `late`: it connected and was lost before its firing period began, and both are committed only now."""
+
+
 def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> tuple[Actor, dict[Any, str]]:
-    """A device in the state `start`, as a pass stored it that ran then: the shared one, or one that never connected.
-    With it the names of the times it begins with."""
-    online, due = watch.hub.config.device_online_seconds, rules.DISCONNECTED.for_seconds
-    clock, device = watch.hub.clock, watch.shared
+    """A device in the state `start`, the shared one or one that never connected, and the names of the times it has."""
+    assert (watch.hub.config.device_online_seconds, rules.DISCONNECTED.for_seconds) == (30, 600)
+    device = watch.shared
     watch.desk.execute("UPDATE hub.device SET state = 'active' WHERE id = %s", device.id)
     if start == "due, never connected":
         device, _ = watch.fleet.platform_device()
@@ -769,39 +787,23 @@ def begin_as(watch: Watch, tmp_path: Path, judged: Any, start: str) -> tuple[Act
         reconnect(watch)
     figures(watch, f"{USED} 0.4")
     judged(watch, tmp_path)
-    silent = watch.now() + timedelta(seconds=online)
-    clock.advance(1)
-    if start in ("firing", "due", "waiting", "gone", "unseen", "replaced"):
-        watch.desk.offline(device)
-    if start == "gone":
-        leave(watch, device.id)
-    waits = {
-        "nearly silent": online - 1.0005,
-        "silent": online - 1,
-        "long silent": 2 * online - 1,
-        "unseen": due + 60,
-    }
-    clock.advance(waits.get(start, 0))
-    if start.startswith("due"):
-        clock.advance(due - 2)
-    if start in ("firing", "replaced"):
-        clock.advance(due)
-    if start == "firing and silent":
-        clock.advance(online + due)
-    if start not in waits:
-        judged(watch, tmp_path)
-        clock.advance(1)
-    names: dict[Any, str] = {silent: "silent"}
+    names: dict[Any, str] = {watch.now() + timedelta(seconds=30): "silent"}
+    ended = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s"
+    for step in STARTS[start]:
+        if isinstance(step, int | float):
+            watch.hub.clock.advance(step)
+        elif step == "pass":
+            judged(watch, tmp_path)
+        elif step == "end":
+            watch.desk.offline(device)
+        elif step == "leave":
+            leave(watch, device.id)
+        else:
+            reconnect(watch, ago=1.7)
+            watch.desk.execute(ended, watch.now() - timedelta(seconds=1.4), device.id)
     stored = own_rows(watch).get(device.id)
-    if stored is not None and stored[0] != "ok":
+    if stored is not None and stored[1]:
         names[stored[2]] = "before"
-    if start.startswith("due"):
-        clock.advance(1)
-    if start == "replaced":  # both stamped before the period that runs began, committed after it
-        reconnect(watch, ago=1.7)
-        ended = "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s"
-        watch.desk.execute(ended, watch.now() - timedelta(seconds=1.4), device.id)
-        clock.advance(due)
     return device, names
 
 
@@ -819,11 +821,11 @@ def test_every_order_of_a_change_and_a_pass(
         for moment in ("pass", "next"):
             named.setdefault(watch.now(), moment)
             with monkeypatch.context() as patch:
-                steps = (before, after) if moment == "pass" else ()
-                around_the_read(watch, patch, device, *steps, named=named)
+                steps = (before, after) if moment == "pass" else ((), ())
+                around_the_read(watch, patch, device, before=steps[0], after=steps[1], named=named)
                 judged(watch, tmp_path)
-            state, _, since = own_rows(watch).get(device.id, ("ok", False, None))
-            rows.append(OK if state == "ok" else (state, named.get(since, str(since))))
+            state, listed, since = own_rows(watch).get(device.id, ("ok", False, None))
+            rows.append(OK if not listed else (state, named.get(since, str(since))))
             watch.hub.clock.advance(1)
         found[name] = (*rows, [named.get(since, str(since)) for since in periods(watch, device)[kept:]])
     assert found == {name: tuple(order[3:]) for name, order in ORDERS.items()}
@@ -935,30 +937,45 @@ def told_as_missed(caplog: pytest.LogCaptureFixture) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("step", [LATE_END, LATE_BEGIN])
 def test_a_change_committed_after_a_pass_it_is_older_than_is_a_missed_event(
-    watch: Watch,
-    tmp_path: Path,
-    woken: list[float],
-    caplog: pytest.LogCaptureFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    step: tuple[str, float],
+    watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """What counts is its age at the pass that finds it, not whether it is older than the pass before."""
-    reconnect(watch)
-    if step is LATE_BEGIN:
-        watch.desk.offline(watch.shared)
-    watch.hub.clock.advance(1)
-    figures(watch, f"{USED} 0.4")
-    with monkeypatch.context() as patch:
-        around_the_read(watch, patch, watch.shared, after=(step,))
+    for step, state in ((LATE_END, "pending"), (LATE_BEGIN, "ok")):
+        reconnect(watch)
+        if step is LATE_BEGIN:
+            watch.desk.offline(watch.shared)
+        watch.hub.clock.advance(1)
+        figures(watch, f"{USED} 0.4")
+        with monkeypatch.context() as patch:
+            around_the_read(watch, patch, watch.shared, after=(step,))
+            evaluate(watch, tmp_path)
+        caplog.clear()
+        watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+        figures(watch, f"{USED} 0.4")
         evaluate(watch, tmp_path)
-    caplog.clear()
-    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+        assert own_rows(watch)[None][0] == state
+        assert told_as_missed(caplog) == {watch.shared.id}
+
+
+def test_changes_that_cancel_each_other_are_not_logged_and_an_event_that_is_late_is(
+    watch: Watch, tmp_path: Path, woken: list[float], caplog: pytest.LogCaptureFixture
+) -> None:
+    reconnect(watch)
     figures(watch, f"{USED} 0.4")
     evaluate(watch, tmp_path)
-    assert own_rows(watch)[None][0] == ("pending" if step is LATE_END else "ok")
+    watch.hub.clock.advance(1)
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(1)
+    reconnect(watch)
+    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+    evaluate(watch, tmp_path)
+    assert told_as_missed(caplog) == set()  # lost and back between two passes
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(jobs.SETTLES.total_seconds())
+    evaluate(watch, tmp_path)
     assert told_as_missed(caplog) == {watch.shared.id}
+    assert connections(watch, tmp_path) is False  # its event comes only now and finds all stored
 
 
 def test_a_silent_device_is_no_missed_event(

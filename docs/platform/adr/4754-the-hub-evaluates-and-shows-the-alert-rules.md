@@ -130,7 +130,7 @@ Three limits belong to it:
 - With more than 20 lost devices one outside the list has no row, so it is not shown as firing and keeps no period until it moves up; its violation then counts since it was lost.
 - A silent device that is heard again before its connection is ended is told by no event; the pass once a minute finds it connected.
 
-**What the safety net logs.** `agent_alert_connection_missed_total` names a device that is lost, back or gone in this pass of `alerts.evaluate` and was not so in the stored rows, 15 s or more after the event of that change.
+What the safety net logs: `agent_alert_connection_missed_total` names a device that is lost, back or gone in this pass of `alerts.evaluate` and was not so in the stored rows, 15 s or more after the event of that change.
 The event path needs about a second for it: the commit after the stamp, 0.2 s between two passes and a pass it has to wait for; 15 s leave room for a slow one and prove nothing.
 The count is a lower bound:
 

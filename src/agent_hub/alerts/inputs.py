@@ -204,9 +204,7 @@ def past(connection: Any) -> Mapping[str, Mapping[Labels, Samples]]:
     return found
 
 
-def read(
-    connection: Any, now: datetime, config: Any, connected: Mapping[str, datetime | None]
-) -> rules.Inputs:
+def read(connection: Any, now: datetime, config: Any, connected: Mapping[str, datetime | None]) -> rules.Inputs:
     """All a pass judges the rules with, the connections of the devices as it read them before; keeps the values of a
     fresh measurement."""
     figures = fresh(now, config.textfile_dir)
