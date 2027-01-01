@@ -42,7 +42,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditHeld, try_audit_lock
+from agent_hub.audit.chain import AuditHeld, try_audit_lock, wait_audit_lock
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device import row as device_rows
@@ -154,6 +154,9 @@ class PushContext:
     (`before_refusal`)."""
     shared: bool = False
     """Whether the part may hold a row that pushes of other devices write as well (`took_shared_row`)."""
+    reports: bool = False
+    """Whether the part holds events and items that take locks behind the audit lock (`agent_hub.outbox.process`,
+    `REPORTS`, rule 2a): it takes that lock before the first item that may need it (`before_report`)."""
     bare: bool = False
     """Whether the part runs its items without a savepoint each (`agent_hub.outbox.process`, rule 3): a savepoint costs
     two statements per item while the part holds the audit lock the pushes of all devices wait for, and it is needed
@@ -171,6 +174,16 @@ class PushContext:
     """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
+
+    def before_report(self) -> None:
+        """What comes next may need the audit lock in a part with events that takes it for its `REPORTS` (`reports`):
+        the part takes it here, waiting, unless it has it. So the measurements ahead of the first such item - `metrics`,
+        `job_memory`, `usage`, the `runtime` of a VM - run before the lock, which the whole hub waits for: they hold
+        nothing but rows of the pushing device, which no holder of the audit lock waits for (`_free`), so the order of
+        the locks stays organization rows, audit lock, rows of the reports, scope heads."""
+        if self.reports and not self.audited:
+            wait_audit_lock(self.connection)
+            self.audited = True
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that

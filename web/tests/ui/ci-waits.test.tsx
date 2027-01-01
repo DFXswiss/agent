@@ -72,7 +72,9 @@ describe('the checks that wait for a device', () => {
     );
     const [first, second] = screen.getAllByTestId('ci.wait');
     expect(within(first!).getByTestId('ci.wait.head')).toHaveTextContent('example-org/example-repo #7 at aaaaaaaaaaaa');
-    expect(within(first!).getByTestId('ci.wait.why')).toHaveTextContent('No device can take it, judged at');
+    expect(within(first!).getByTestId('ci.wait.why')).toHaveTextContent(
+      'Last stored judgement: no device could take it, at',
+    );
     expect(within(first!).getByTestId('ci.wait.why').querySelector('time')).toHaveAttribute('datetime', lint!.since);
     expect(
       within(first!)
@@ -96,6 +98,13 @@ describe('the checks that wait for a device', () => {
     waits = () => list([{ ...lint, why: 'queue', devices: [] }]);
     frame(t);
     await waitFor(() => expect(entries()).toEqual([[lint!.run, 'queue', 'lint (2 CPU)']]));
+    // the device refused the VM of this check or any other VM, or was lost before it took this one: words true for each
+    const refused = lint!.devices.map(({ device_id }) => ({ device_id, reason: 'refused' }));
+    waits = () => list([{ ...lint, devices: refused }]);
+    frame(t);
+    await waitFor(() =>
+      expect(screen.getByTestId('ci.wait.devices')).toHaveTextContent(/^Had not taken a VM shortly before: /),
+    );
     waits = () => {
       throw new HubError('unavailable', 503);
     };
@@ -141,9 +150,10 @@ describe('the checks that wait for a device', () => {
 
   it('say at the address of a run that their read failed, and read them again with the run', async () => {
     let fail = true;
-    await show(() => {
+    let waits = [{ ...lint, run: OTHER }];
+    const t = await show(() => {
       if (fail) throw new HubError('unavailable', 503);
-      return list([{ ...lint, run: OTHER }]);
+      return list(waits);
     }, `?tab=ci&run=${OTHER}`);
     expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
     // the run may be one whose checks all wait, so it is not called unknown
@@ -152,16 +162,31 @@ describe('the checks that wait for a device', () => {
     fail = false;
     fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(entries()).toEqual([[OTHER, 'room', 'lint (2 CPU)']]));
+    // the same holds for a list that was read as empty before
+    waits = [];
+    frame(t);
+    expect(await screen.findByTestId('ci.empty')).toBeInTheDocument();
+    fail = true;
+    frame(t);
+    expect(await screen.findByTestId('ci.waits.failed')).toBeInTheDocument();
+    expect(screen.queryByTestId('ci.empty')).toBeNull();
   });
 });
 
 describe('the list page of the checks that wait', () => {
   it('has a row for every check, page by page, those of the run of its address alone', async () => {
+    const cursors: (string | null)[] = [];
+    // an address may still name the order by name this page does not have
     const t = await show((asked) => {
       if (asked.get('waiting_run') !== OTHER) return list([]);
+      cursors.push(asked.get('waiting_before'));
       return asked.get('waiting_before') === NEXT ? list([lint, unit]) : list(TEN, NEXT);
-    }, `/ci/waiting?run=${OTHER}`);
+    }, `/ci/waiting?run=${OTHER}&sort=name`);
     await waitFor(() => expect(entries()).toHaveLength(10));
+    // the order is the hub's alone: nothing reads the whole list to sort it here (E-101)
+    expect(screen.queryByTestId('ci.waiting.all.sort')).toBeNull();
+    expect(screen.queryByTestId('ci.waiting.all.reading')).toBeNull();
+    expect(cursors).not.toContain(NEXT);
     expect(screen.getByTestId('ci.waiting.all.title')).toHaveTextContent('that wait for a device');
     const back = `/o/${t.org}/t/${TASK}?tab=ci&run=${OTHER}`;
     expect(screen.getByTestId('ci.waiting.all.back')).toHaveAttribute('href', back);

@@ -7,6 +7,7 @@ import multiprocessing
 import os
 import signal
 import time
+from multiprocessing.context import SpawnProcess
 from pathlib import Path
 
 import pytest
@@ -150,6 +151,58 @@ def test_a_check_whose_process_dies_is_no_verdict(tmp_path: Path, monkeypatch: p
     with pytest.raises(gitwhole.CheckDied):
         gitwhole.check_apart(tmp_path, [])
     assert time.monotonic() - begun < 60
+
+
+def test_the_bound_of_a_check_counts_the_start_of_its_process(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5173: the bound runs from the call, so a start that takes 3 s of a bound of 4 s leaves the check
+    1 s, not 4 s more."""
+    stuck = tmp_path / "pack"
+    os.mkfifo(stuck)
+    start = SpawnProcess.start
+
+    def slow(worker: SpawnProcess) -> None:
+        time.sleep(3.0)
+        start(worker)
+
+    monkeypatch.setattr(SpawnProcess, "start", slow)
+    begun = time.monotonic()
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(stuck, ["a" * 40], seconds=4.0)
+    assert 4.0 <= time.monotonic() - begun < 6.5
+    assert multiprocessing.active_children() == []
+
+
+def test_a_verdict_that_is_there_after_the_bound_is_not_taken(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #5232: the start took longer than the bound, and the process has answered and ended by then (its
+    verdict is the error of a file that is not there). The answer waits in the pipe and is no verdict any more."""
+    start = SpawnProcess.start
+
+    def slow(worker: SpawnProcess) -> None:
+        start(worker)
+        worker.join(120)
+        assert worker.exitcode == 0
+        time.sleep(1.1)  # however fast the process was: the bound of 1 s is over now
+
+    monkeypatch.setattr(SpawnProcess, "start", slow)
+    with pytest.raises(TimeoutError):
+        gitwhole.check_apart(tmp_path / "none", ["a" * 40], seconds=1.0)
+    assert multiprocessing.active_children() == []
+
+
+def test_a_check_whose_process_cannot_be_started_frees_its_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #5173: the error of the start reaches the caller, no process is left and the place is free again,
+    more often than there are places."""
+
+    def refused(_worker: SpawnProcess) -> None:
+        raise OSError("no process")
+
+    monkeypatch.setattr(SpawnProcess, "start", refused)
+    for _ in range(gitwhole.CHECKS + 1):
+        with pytest.raises(OSError, match="no process"):
+            gitwhole.check_apart(tmp_path, [])
+    assert multiprocessing.active_children() == []
 
 
 def test_no_more_checks_run_at_once_than_the_bound_and_each_end_frees_its_place(

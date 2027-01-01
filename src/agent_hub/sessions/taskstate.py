@@ -495,7 +495,9 @@ _KEEP_ALL = (
 )
 """What `refresh_task` keeps of a derivation, one statement: the waits of the task, and with them the meaning of the
 sessions where it changed, by their primary key. A session another transaction holds is left out instead of waited for,
-so the lock order stays as it is; the comparison of the operations' job finds it (`outdated`)."""
+so the lock order stays as it is. Its row then still holds the outdated meaning, or the wait nobody derived, which keeps
+its task in the comparison of the operations' job, whatever the state of the task, until the meaning is written
+(`agent_hub.sessions.work.UNSETTLED_SQL`, `outdated`)."""
 _DERIVE = f"SELECT {derivation_sql('%(task)s')}, {live_sql('%(task)s')}"
 """What the state of a task and the meaning of its sessions are derived from
 (`agent_hub.sessions.derive.derivation_sql`, `agent_hub.sessions.work.live_sql`), in one statement however many

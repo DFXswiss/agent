@@ -27,6 +27,12 @@ user may no longer read the task, or the access is no longer the one granted (a 
 support release that ended), or the check itself fails, it closes the client end with a policy violation, which ends
 the tunnel. The window then asks again and gets what the user may do now.
 
+The device names in `ATTACH_HEADER` the main session it joins for and the number of this terminal (ADR-4681 section 8).
+The hub stores it (the session's `terminal_attaches`) under the lock of the session's task and commits it before the
+join reaches the relay, so before anybody is paired: from then on it closes the task by itself only after a report of
+the session at rest that covers this number (`agent_hub.tasks.pending.unsaved_sql`). A task that was closed first
+refuses the join. A runner that sends no header sends no such report either, so the hub closes none of its tasks on one.
+
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
 seconds, bytes}`.
 """
@@ -36,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -51,7 +58,8 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.release import review_runs
 from agent_hub.requests import store
-from agent_hub.sessions.derive import FINAL
+from agent_hub.sessions import taskstate
+from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.vnc import relay
 from agent_hub.vnc.routes import addressed, auditor, hub_context, open_root
 
@@ -60,6 +68,10 @@ KIND = "terminal.attach"
 PREFIX = "terminal"
 RECHECK_SECONDS = 60.0
 """How often the hub checks the person's right again while a tunnel is open (module docstring)."""
+ATTACH_HEADER = "Agent-Terminal-Attach"
+"""`<session>:<number>` of the terminal the device joins for (`agent_runner.terminal.requests.ATTACH_HEADER`)."""
+NUMBER = re.compile(r"[1-9][0-9]{0,8}", re.ASCII)
+"""The form of that number: always within the column's `integer`."""
 
 
 def client_side(
@@ -89,6 +101,28 @@ def client_side(
 def device_side(connection: Any, device: UUID, request_id: UUID | None, now: datetime) -> store.RequestRow:
     """The request of the device end (module docstring)."""
     return addressed(connection, device, open_root(connection, request_id, now, KIND))
+
+
+def hold(connection: Any, device: UUID, named: str | None) -> None:
+    """Keep the task of the main session open for the terminal its device joins for (`ATTACH_HEADER`, module
+    docstring). Without the header (an older runner, a subagent's pane) nothing is kept."""
+    if named is None:
+        return
+    session, _, text = named.partition(":")
+    session_id = parse_id(session)
+    if session_id is None or NUMBER.fullmatch(text) is None:
+        raise HubError("not_found")
+    found = connection.execute(
+        "SELECT task_id FROM hub.session WHERE id = %s AND device_id = %s AND depth = 0", (session_id, device)
+    ).fetchone()
+    # the lock every close takes: it is over and its task closed, or it reads the number written here
+    task = None if found is None else taskstate.lock_task(connection, found[0])
+    if task is None or task.state == CLOSED:
+        raise HubError("not_found")
+    connection.execute(
+        "UPDATE hub.session SET terminal_attaches = GREATEST(terminal_attaches, %s) WHERE id = %s",
+        (int(text), session_id),
+    )
 
 
 def paired(session: str, access: str) -> str:
@@ -159,10 +193,13 @@ async def device_tunnel(websocket: WebSocket, principal: ActiveDevice, request: 
     """The device's end of a terminal tunnel."""
     context, device = hub_context(websocket), device_id(principal)
     now = context.clock()
+    named = websocket.headers.get(ATTACH_HEADER)
 
     def load() -> store.RequestRow:
         with transaction(context.pool) as connection:
-            return device_side(connection, device, parse_id(request), now)
+            row = device_side(connection, device, parse_id(request), now)
+            hold(connection, device, named)
+            return row
 
     try:
         row = await asyncio.to_thread(load)

@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.coordinator import machine, nextstep, store
 from agent_hub.coordinator.machine import State
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.coordinator import test_nextstep as shown
 from tests.platform.hub.coordinator.test_coordinator import (
@@ -128,12 +129,13 @@ def _work(
     main: tuple[UUID, str, int] = (NEW, "idle", 8),
     worked: int | None = 5,
     touches: tuple[store.Touch, ...] = (),
+    now: int = 60,
 ) -> store.Work:
-    """The work on `PULL`, whose job `OLD` got at minute 0, at minute 60: `main` the newest main session, its state and
-    its newest change, `worked` when it first worked."""
+    """The work on `PULL`, whose job `OLD` got at minute 0, at minute `now`: `main` the newest main session, its state
+    and its newest change, `worked` when it first worked."""
     subagents = {item.session: item.subagent for item in items if item.session and item.subagent}
     job = store.Touch(OLD, PULL, _at(0), job=True, asks=asks)
-    working = store.Working(list(items), store.Touches([job, *touches], subagents), _at(60))
+    working = store.Working(list(items), store.Touches([job, *touches], subagents), _at(now))
     newest = (main[0], main[1], None, _at(main[2]))
     return store.work_on(working, PULL, newest, None if worked is None else _at(worked))
 
@@ -180,6 +182,58 @@ def test_when_a_job_that_writes_the_head_counts_as_lost() -> None:
     beside = (store.Touch(OLD, OTHER, _at(0), job=True),)  # one prompt with two jobs
     assert _work(asks=False, main=(NEW, "working", 6), touches=beside).lost_at is None
     assert _work(asks=False, main=(NEW, "working", 30), touches=beside).lost_at == _at(20)  # a later turn
+
+
+def test_a_subagent_that_may_be_for_the_lost_job_holds_it_for_a_bounded_time() -> None:
+    """Red on the old state: of two jobs of one prompt neither had a fix, so both came again beside it."""
+    beside = (store.Touch(OLD, OTHER, _at(1), job=True, asks=False),)
+    fix = _sub(store.ELSEWHERE, 2, reviews=False)
+    assert _work(fix, asks=False, touches=beside).lost_at is None
+    late = _sub(store.ELSEWHERE, 21, reviews=False)  # the time of the next session to go on with it was over
+    assert _work(late, asks=False, touches=beside).lost_at == _at(20)
+    assert _work(fix, asks=False, touches=beside, now=121).lost_at == _at(20)
+
+
+@pytest.mark.parametrize(
+    ("step_", "kind", "holds"),
+    [("review_1", "rerun", True), ("review_1", "fix_checks", True), ("fixing", "fix_checks", False)],
+)
+def test_the_step_says_whether_a_review_answers_the_lost_job(step_: str, kind: str, holds: bool) -> None:
+    """Red on the old state: the job of a red check that left the review running was judged by its own kind, so the
+    review that still ran answered nothing and a second one was ordered beside it."""
+    order = {"kind": kind, "delivered_at": format_time(_at(0)), "session_id": str(OLD)}
+    touches = store._given({"repo": "o/r", "number": 1, "step": step_, "order": order})
+    item = _sub(None, 10)
+    assert item.subagent is not None
+    working = store.Working([item], store.Touches(touches, {HELPER: item.subagent}), _at(60))
+    lost_at = store.work_on(working, PULL, (NEW, "idle", None, _at(8)), _at(5)).lost_at
+    assert lost_at == (None if holds else _at(20))
+
+
+def test_a_lost_job_that_writes_the_head_waits_for_a_check_run() -> None:
+    """Red on the old state: the job came again although the result of its checks was on its way."""
+    conflict = led(mergeable="conflict", helpers_read=True, lost=True, checking=True)
+    given = delivered(step(replace(conflict, lost=False), State()))
+    assert order_of(step(conflict, given, 20 * MINUTE)).id == order_of(given).id
+    assert order_of(step(replace(conflict, checking=False), given, 20 * MINUTE)).reoffered == 1
+    assert order_of(step(conflict, given, machine.CHECKS_WAIT + MINUTE)).reoffered == 1  # not without an end
+    # without any main session left nobody else reads the result, and a review needs none
+    assert order_of(step(replace(conflict, lost=False, gone=True), given, 20 * MINUTE)).reoffered == 1
+    review = led(helpers_read=True, lost=True, checking=True)
+    assert order_of(step(review, delivered(step(led(), State())), 20 * MINUTE)).reoffered == 1
+
+
+def test_the_list_shows_the_check_run_a_lost_job_waits_for() -> None:
+    delivered_at = shown.ago(minutes=50)
+    around = nextstep.Around(checking=True, lost=shown.ago(minutes=25))
+    found = nextstep.derive(
+        nextstep.Pull(shown.HEAD), shown.job("fix_review", delivered_at), None, shown.NOW, around=around
+    )
+    assert (found.kind, found.step, found.until) == (
+        "waiting",
+        machine.CHECKS_PENDING,
+        delivered_at + machine.CHECKS_WAIT,
+    )
 
 
 def test_the_machine_offers_a_lost_job_again_whatever_else_runs() -> None:

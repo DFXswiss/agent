@@ -71,6 +71,17 @@ def test_every_reason_has_its_sentence() -> None:
     assert "stays a comment" not in record.message("not_kept")
 
 
+def test_an_unreported_read_keeps_the_reason_and_asks_for_no_further_read() -> None:
+    """The reason stays the hub's `not_reviewer`; the step is the same verdict later, never another read."""
+    said = record.unreported()
+    assert said.startswith("review_record=not_reviewer: ")
+    assert failures.message_text(said) == said  # printable ASCII, at most 1024 characters
+    assert "Do not read the pull request again" in said
+    assert "give the same verdict again in a few minutes" in said
+    assert "Read it once" not in said
+    assert "Read it once with github.get_pull_request" in record.message(record.NOT_REVIEWER)
+
+
 def test_a_reason_names_what_the_hub_named_beside_it() -> None:
     """ADR-4405: `other_task` names the task the pull request belongs to and `stale_head` the head the hub keeps, each
     with the next step; an older hub names neither, and a field out of form is no decision."""

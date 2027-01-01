@@ -9,7 +9,7 @@
   "free": {
     "limit": 16750,
     "remaining": 8210,
-    "percent": 49,
+    "percent": 0,
     "usable": 2,
     "live": 3,
     "reset_at": "2026-12-27T10:12:00.000Z"
