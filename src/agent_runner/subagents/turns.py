@@ -103,10 +103,10 @@ def released_ping_id(child_session_id: str, ref: str) -> str:
 
 
 async def kept_parents(conn: Any) -> set[str]:
-    """The sessions whose children are not ended for a VM move (addendum PR-540): those a prompt waits to resume
-    (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn the
-    platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model pause
-    (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
+    """The sessions that are not ended for a VM move, nor their children (addendum PR-540): those a prompt waits to
+    resume (`queue.sessions_with_open_rows`, the exception of the idle suspend, `Deliverer.pause`) and those whose turn
+    the platform interrupted and continues by itself - an open, `interrupted` credit pause (`billing.pause`) or model
+    pause (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
     `model.retry`)."""
     return {*await queue.sessions_with_open_rows(conn), *await continued(conn)}
 
@@ -373,33 +373,46 @@ class Turns:
 
     async def _rests(
         self, conn: Any, vm_id: str, child_id: str, kept: set[str]
-    ) -> tuple[LocalSession, LocalSession, Instruction | None] | None:
+    ) -> tuple[LocalSession, LocalSession | None, Instruction | None] | None:
         """The child, its parent and its newest instruction when it is `suspended` on `vm_id` - its last turn ended,
-        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), its
-        parent is known and not kept (`kept_parents`; the parent's own state is the caller's judgement) and every
-        ancestor above the parent rests as well: known, not kept, and `suspended`, ending or ended (a working
+        was handled and pinged before it was suspended -, that turn is its newest instruction's (none waits), neither
+        it nor its parent is kept (`kept_parents`: a continuation of its own turn, also of one a person typed, would
+        be lost with it; the parent's own state is the caller's judgement) and every
+        ancestor above the parent rests as well: not kept, and `suspended`, ending or ended (a working
         grandparent may instruct the parent, which may instruct the child; above an ancestor that ends, everything
         ends); None otherwise, also while a person's terminal is connecting to the child (`terminal.attached`: it is
-        being woken for that person, KONZEPT E-56)."""
-        child = await records.get(conn, child_id)
-        connecting = child_id in attached.sessions()
-        if connecting or child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
+        being woken for that person, KONZEPT E-56). A parent or an ancestor without a row here - it runs on another
+        device, or its row is gone - rests only by the hub's word (`_hub_rests`); the parent is None then."""
+        child = None if child_id in kept or child_id in attached.sessions() else await records.get(conn, child_id)
+        if child is None or child.parent_id is None or child.vm_id != vm_id or child.state != "suspended":
             return None
         parent = await records.get(conn, child.parent_id)
-        if parent is None or parent.id in kept:
-            return None
         ancestor = parent
-        while ancestor.parent_id is not None and ancestor.state not in ENDING:
-            above = await records.get(conn, ancestor.parent_id)
-            if above is None or above.id in kept:
+        while ancestor is not None:
+            if ancestor.id in kept:
                 return None
-            if above.state != "suspended" and above.state not in ENDING:
+            if ancestor is not parent and ancestor.state != "suspended" and ancestor.state not in ENDING:
                 return None
-            ancestor = above
+            if ancestor.parent_id is None or ancestor.state in ENDING:
+                break
+            ancestor = await records.get(conn, ancestor.parent_id)
+        if ancestor is None and not self._hub_rests(child_id):
+            return None
         newest = (await instructions.newest(conn, [child_id])).get(child_id)
         if newest is not None and newest.ended_at is None:
             return None
         return child, parent, newest
+
+    def _hub_rests(self, child_id: str) -> bool:
+        """The hub's newest device state says that the parent of the child and every ancestor rest (`parent_rests`,
+        ADR-093 addendum PR-4761), and nothing routed to the child is on its way: neither an instruction the hub lists
+        nor a start or hand-over under way (`remote.Remote.placing`). Without the field - an older hub, no device state
+        yet - nothing rests."""
+        desired = self.env.desired
+        if child_id not in remote.parents_rest(desired) or remote.placed(desired).get(child_id):
+            return False
+        under_way = self.c.remote.placing.get(child_id)
+        return under_way is None or under_way.done()
 
     async def release(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
         """End the children of `child_ids` that rest with their parent on the VM `vm_id`, which moves (the retire hook
@@ -424,16 +437,18 @@ class Turns:
         is `suspended`, or ending or ended (its end ends the child anyway; a grandchild whose parent this release ended
         just before). The parent gets a `subagent.finished` ping of its own for this end (`released_ping_id`): its
         last turn's ping, which the end's ping repeats, told it of that turn, not of the end. This ping never wakes the
-        suspended parent (`FinishedPing.wake`): the child's turn had ended before."""
+        suspended parent (`FinishedPing.wake`): the child's turn had ended before. A parent without a row here rests by
+        the hub's word (`_rests`); its own device learns the end from the hub and pings it the same way
+        (`remote.Remote.released`)."""
         async with store_session(self.env.db) as conn:
             found = await self._rests(conn, vm_id, child_id, kept)
         if found is None:
             return False
         child, parent, newest = found
-        if parent.state != "suspended" and parent.state not in ENDING:
+        if parent is not None and parent.state != "suspended" and parent.state not in ENDING:
             return False
         stopped = await stop_session(self.env, child_id)
-        self.c.line(f"released child_session_id={child_id} parent_session_id={parent.id} vm_id={vm_id}"
+        self.c.line(f"released child_session_id={child_id} parent_session_id={child.parent_id} vm_id={vm_id}"
                     f" stopped={int(stopped)}")  # fmt: skip
         if stopped:
             ref = child_id if newest is None else newest.operation_id
