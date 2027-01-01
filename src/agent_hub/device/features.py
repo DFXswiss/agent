@@ -609,9 +609,9 @@ Since `rerun.heavy` (contracts/changes/RERUN-HEAVY.md) every runner announces on
 announcement is 75 tokens and 80 leaves room for five. A hub of 72 or less cuts one more token for it, only of a fully
 configured central executor.
 
-Since `log.agent_access` (ADR-4880) every runner announces one more, so the largest valid announcement is 76 tokens and
-80 leaves room for four. The token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a
-fully configured central executor."""
+Since `run.relay` (ADR-4674) and `log.agent_access` (ADR-4880) every runner announces one more for each, so the largest
+valid announcement is 77 tokens and 80 leaves room for three. `log.agent_access` sorts early and stays; a hub of 72 or
+less cuts one more token for each, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
