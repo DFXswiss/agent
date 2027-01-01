@@ -321,7 +321,7 @@ One row per distinct call site: one endpoint in one function.
 | H-126 | src/agent_hub/automerge/hubfacts.py | `_left_out`, `_tip`, `_jobs_of` | REST | `GET …/contents/{path}?ref={sha}`, `GET …/compare/{sha}...{head}`, `GET …/git/ref/heads/{branch}`, a run's jobs | Facts build of a skipped run (note 27) | Once per commit or run, ref ≤ 4 per build | Reader, core bucket; ref 304 free (note 1) | Whether the base deleted the workflow | Now: a push may change it |
 | H-127 | src/agent_hub/automerge/basestate.py | `state` | REST, GraphQL | H-124; two `GET …/compare/{a}...{b}`, `GET …/git/commits/{head}`; for 300 files the directories | Facts build of a pull of the hub's own accounts (#4680) | Per build: ≤ 3, 1 more per 20 directories | Reader, core and graphql bucket (note 1) | What the base changed (`base_state`) | Until the next merge |
 | H-128 | src/agent_hub/merging/base_writer.py | `sender` | REST | `PUT …/pulls/{n}/update-branch` with `expected_head_sha` | `merging.execute` 10 s, a finished pull that is behind in a file of its own (#4680) | Once per head and base tip, ≤ 3 in a row until a push | WRITE; DFX Agent App `pull.base` | The base merge; its new head comes by the delivery | Not replaceable |
-| H-129 | src/agent_hub/cicontrol/mergebase.py | `MergeBases.of` | REST | `GET …/compare/{base}...{head}?per_page=1&page=2` | `cicontrol.links` 3 s, a placed check without fresh links (#5140) | Once per head and pass, again after `LINK_FRESH` 2 min while its device has not claimed it | DFX Agent App `measuring.source` | The merge base the check runs beside | Seconds: the base may move |
+| H-129 | src/agent_hub/cicontrol/mergebase.py | `MergeBases.of` | REST | `GET …/compare/{base}...{head}?per_page=1` | `cicontrol.links` 3 s, a placed check without fresh links (#5140) | Once per head and pass, again after `LINK_FRESH` 2 min while its device has not claimed it | DFX Agent App `measuring.source` | The merge base the check runs beside | Seconds: the base may move |
 
 Notes:
 
@@ -677,7 +677,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
 | H-127 | ≤ 3 × the builds of B of pulls of the hub's own accounts, 1 more per 20 directories only from 300 files on |
 | H-128 | One per base merge, each with one exchange of H-07 (`workflows` is never kept); for a merge owner H-105 to H-108 too |
-| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device |
+| H-129 | Mostly one per head of `light.PLATFORM` the hub checks, one more per 2 min a check waits for the claim of its device; one per pass of 3 s while GitHub names no merge base, until the check leaves its device (`sources.GIVE_UP`) |
 
 Notes to the formulas:
 

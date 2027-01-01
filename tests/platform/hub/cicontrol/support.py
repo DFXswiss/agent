@@ -34,7 +34,7 @@ BASE = "e" * 40
 APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
 MERGE_BASE = "d" * 40
-BASE_LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/y"
+BASE_LINK = LINK.removesuffix("x") + "y"
 ORIGIN = "https://hub.invented.example"
 """The hub's address in the links of the controller. A check run links only to a page under `https`
 (`display.form_holds`), and the address of the test hub is `http`."""

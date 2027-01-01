@@ -12,9 +12,9 @@ from agent_hub.measuring.writer import Access, NotWritten
 PLAIN = re.compile(r"[A-Za-z0-9._/-]+")
 """A branch name that goes into the address of a request as it is; the provider takes no escaped one."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
-NO_FILES = {"per_page": 1, "page": 2}
-"""GitHub lists the changed files with their patches on the first page of a comparison only, and the merge base on
-every page."""
+ONE_COMMIT = {"per_page": 1}
+"""The first page of the comparison with one commit, as every other reader of a merge base asks for it: GitHub's
+documentation promises the merge base on no later page."""
 
 
 class MergeBases(Access):
@@ -25,7 +25,7 @@ class MergeBases(Access):
         if branch is None:
             raise NotWritten("merge_base_branch_unknown")
         client = self.client(org, repo, ROLE, OPERATION)
-        answer = client.request("GET", f"/repos/{repo}/compare/{branch}...{head}", params=NO_FILES)
+        answer = client.request("GET", f"/repos/{repo}/compare/{branch}...{head}", params=ONE_COMMIT)
         commit = answer.data.get("merge_base_commit") if isinstance(answer.data, dict) else None
         sha = commit.get("sha") if isinstance(commit, dict) else None
         if answer.status != 200 or not isinstance(sha, str) or SHA.fullmatch(sha) is None:

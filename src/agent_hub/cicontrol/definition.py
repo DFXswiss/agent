@@ -20,7 +20,8 @@ from agent_hub.dfx_app import ci_checks
 from agent_hub.measuring.writer import Access, NotWritten
 
 ROLE, OPERATION = "reader", "measuring.source"
-"""The provider's operation that reads one file or the download link of a commit, and nothing else."""
+"""The provider's operation that reads one file, the download link of a commit or the merge base of a head
+(`mergebase`), and nothing else."""
 KEPT = 200
 """The most definitions this process keeps, one per commit of a base branch."""
 
