@@ -5,6 +5,8 @@ POST /v1/device/github-budgets,402.6,2026-12-27T04:27:04.610Z
 
 GET /v1/device/github-events,188.1,2026-12-24T08:58:01.462Z
 
+GET /v1/device/github-mirror/{owner}/{name}/actions/runs,580.8,2026-12-27T04:26:13.983Z
+
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z
 
 POST /v1/device/pr-involvement,362.3,2026-12-27T04:27:02.311Z
