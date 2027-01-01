@@ -1039,7 +1039,7 @@ SPEC_AUTO_MERGE_REASONS = (
     "workgroup_off no_merge_account read_throttled read_failed not_tied not_core not_read_yet unread not_admin"
     " not_eligible closed waits_for earlier_open no_change_yet draft fork release_base base_not_allowed draft_hold"
     " guard review1 review2 checks migrations not_mergeable changes_requested pr_text merge_criteria"
-    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time heavy_rows"
+    " protected_path rules_mixed rules_release merge_method approvals named_checks quiet_time files_unread heavy_rows"
     " summary_missing ready_writer_unavailable ready_stopped ready_unread executor_unavailable out_of_scope"
     " constraints_unjudged refused outdated stopped"
 )

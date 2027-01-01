@@ -496,7 +496,8 @@ The page `/o/:org/pulls` is an overview:
 - It shows no pull request, only figures, and every figure is the link to the list it counts, with the same person, age and workgroup.
 - Every figure is one value the hub stored; the page adds, subtracts and compares none, also not the gaps and the age of the chart, and a figure the hub does not hold is "–".
   "–" is a link as well: the list exists without the number and says there what is missing, a repository without a current read or a failed read.
-  The number of the repositories without a current read is no link, because the hub has no list of exactly these.
+  The number of the repositories without a current read is the link to exactly these: the job stores with each repository whether it is one of that number, and `open-counts` names them with `show=uncounted` (contracts/changes/PULLS-UNCOUNTED-REPOS.md).
+  Until the follow-up of #4408 it was no link, because the hub had no list of exactly these.
 - "Open" is what the hub knows as open.
   A linked pull request whose state the hub does not know has a figure of its own, with one figure per reason, and is in no figure of open pull requests.
 - From top to bottom: the heading with the time of the count, the filters "Responsible person" and "Age", the chart, the figures, the pull requests linked to tasks, and the closed lookup "Who worked on a pull request?".

@@ -218,7 +218,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "wait.self_pull,mac.refusal,loki.pending,"
                 "subscriptions.addresses,program.sessions,start.confirmed,"
                 "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
-                "subscriptions.own_words,child.refusal,idle.live,rerun.heavy,"
+                "subscriptions.own_words,child.refusal,idle.live,rerun.heavy,hold.files,"
                 "ci.central_build,ci.placed_check,ci.measuring,ci.hub_check,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
                 "central.revocation"
