@@ -33,6 +33,7 @@ No body, code or field of an existing answer changes.
 - Two gaps stay, each no worse than before (ADR-695, addendum of 2026-12-31).
   - A creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived.
   - When the old repository and its replacement opened the number in the same second by the same account, the old mirror's row passes the comparison of the times and of the login until the next read of the repository, so the old ID proves the old creation; a pull request of another account is no longer part of it, so the old author never counts for somebody else.
+    That read ends only the proof by the old ID: until a delivery of the new pull request is projected, no mirror's row of the number is found, the times decide and still count the old creation of the same account.
     The reader keeps no immutable ID the mirror's row could be compared with, so closing the rest needs a new column and a change of the reader.
 - A read of GitHub that began earlier never writes over what a newer read or a delivery wrote (`agent_hub.pulls.store`: the repository and its read error, a listed branch's head and the blob IDs of its lists, a pull request); one gap stays (to-do 221).
   Reads that began at the same time, or in processes whose clocks differ, are not ordered: of two such reads the later write stands.

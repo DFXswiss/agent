@@ -1566,12 +1566,12 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `repo merge-owner list --org`, `repo merge-owner set --org --person --merges`
   - State: done
 - Action: measuring-runs
-  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with their state, counts and pull request, since when and why one stands still, the start for one repository or all, the stop and the task and free share of the VMs, all three for org admins; the nights without a run with their reason and their list page `/nights/all`; ADR-2852)
-  - Command: `measure list --org --before --nights-before --nights-sort`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
+  - Screen: screens/repos (`/o/:org/repos/measuring` and its list page `/runs/all`: the runs of develop per repository with state, counts and pull request, since when and why one stands still; start, stop and the task and free share of the VMs for org admins; the nights without a run with their reason, list page `/nights/all`; the rows that need a person, list page `/given/all`; ADR-2852)
+  - Command: `measure list --org --before --nights-before --nights-sort --given-from`, `measure start --org --repo`, `measure stop --org`, `measure setting --org --task --free`
   - State: done
 - Action: measuring-bounds
-  - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, for org admins; ADR-2852)
-  - Command: `measure setting --org --task --device-vms --device-cores --total-vms --total-cores`
+  - Screen: screens/repos (the dialog of the setting on `/o/:org/repos/measuring`: how many measuring VMs with how many cores run at the same time, on one device and in all, and how many hours before a row is too old the hub renews it, for org admins; ADR-2852)
+  - Command: `measure setting --org --task --device-vms --device-cores --total-vms --total-cores --renew-hours`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
