@@ -729,7 +729,11 @@ def _pull(connection: Connection, row: tuple[Any, ...]) -> requests.Pull | None:
 def _head_moved(connection: Connection, row: tuple[Any, ...]) -> bool:
     """Whether the hub reader's row names another head than the pinned one, so the pinned head was not merged and never
     will be: a request is created only for the head that row names, GitHub keeps the head of a merged pull request as it
-    was, and a push takes the pull request out of the merge queue."""
+    was, GitHub refuses a write pinned to another head, and a push takes the pull request out of the merge queue. Never
+    for a request of origin `requests.OUTSIDE`, and then no statement: the head of its row may be a push a session
+    registered (`records.outside.NOTE`), not one the hub read at GitHub (follow-up of #5209)."""
+    if row[ORIGIN] == requests.OUTSIDE:
+        return False
     found = _pull(connection, row)
     return found is not None and found.head_sha != row[HEAD]
 
@@ -968,15 +972,16 @@ def _merge_known(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | N
 
 def _unconfirmed_waits(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """A request that waits after a refusal that may hide a merge (`UNCONFIRMED`) is not claimed while the hub's facts
-    settle nothing yet: no merge commit known and less than `CONFIRM_SECONDS` since its wait began (`_waited_out`) -
-    also after a cancel, which only marks it, since the facts of a merge GitHub made may arrive late (Review 1 of
-    #4445). Anything else claims it, and `_confirmed` settles it."""
+    settle nothing yet: no merge commit known, the head still the pinned one (`_head_moved`) and less than
+    `CONFIRM_SECONDS` since its wait began (`_waited_out`) - also after a cancel, which only marks it, since the facts
+    of a merge GitHub made may arrive late (Review 1 of #4445). Anything else claims it, and `_confirmed` settles
+    it."""
     if row[REASON] not in UNCONFIRMED_WAITING:
         return False
     if _waited_out(connection, row, now):
         return False
     merged, sha = _merge_known(connection, row)
-    return not (merged and sha is not None)
+    return not (merged and sha is not None) and not _head_moved(connection, row)
 
 
 def _waited_out(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
@@ -1565,9 +1570,8 @@ def _out_of_queue(
     written again once they are kept. Where GitHub no longer held it and this call did not take it out (`policy.GONE`),
     the queue dropped it or merged it, and GitHub's read of the pull request may not show that merge yet. So nothing is
     read there any more (KONZEPT E-93): whichever check stopped it, also a freeze or one that would only put it back, it
-    waits for the hub's facts (`_unsettled_end`), written before anything else can fail. Only where the hub's row
-    names another head by then is that doubt over (`_head_moved`): it is settled as one the writer took out, so the new
-    head is not held back by it (follow-up of #5144)."""
+    waits for the hub's facts (`_unsettled_end`), written before anything else can fail, unless the hub's row names
+    another head by then (`_head_moved`), which ends it there at once."""
     request = pinned(row)
     try:
         left = writer.dequeue(request)
@@ -1586,7 +1590,7 @@ def _out_of_queue(
             return "lost"
         out = cast(tuple[Any, ...], _update(connection, fresh, "enqueued_at = NULL", ()))
         now = clock()
-        if left == policy.GONE and not _head_moved(connection, out):
+        if left == policy.GONE:
             reason = _unsettled_end(connection, out, now, MERGE_UNCONFIRMED, begins=True)
         elif (
             reason == release_gate.FACTS_MISSING
@@ -1997,8 +2001,11 @@ def _unsettled_end(
     `PROVEN`, which the caller ends `merged` outside its transaction (`_proven`) - never cancelled or put back, where a
     cancel would end it at once (Review 2 of #4418 at fb803c50, finding 1). Facts gone before that and a lease that runs
     out meanwhile (`_EXPIRED` keeps a waiting reason) leave it waiting, never read or written at GitHub again (Review 1
-    of #4428). Else, once `CONFIRM_SECONDS` passed since its wait began (`_waited_out`), whatever the facts show:
-    `cancelled` on a cancel, else `failed` with `MERGE_UNCONFIRMED`, never `refused` (Review 1 of #4332 at c75779de);
+    of #4428). Else, where the hub's row names another head, the doubt is over (`_head_moved`): it ends at once,
+    `cancelled` on a cancel, else `refused` with `stale_head`, so it holds no request of the new head back (`duplicate`;
+    follow-up of #5209). Else, once `CONFIRM_SECONDS` passed since its wait began (`_waited_out`), whatever the facts
+    show: `cancelled` on a cancel, else `failed` with `MERGE_UNCONFIRMED`, never `refused` (Review 1 of #4332 at
+    c75779de);
     else it waits `queued` with `waiting` (`_wait_unconfirmed`, audited `requeued` when the wait `begins` now or its
     reason changes), also on a cancel, which never ends it before the limit, since the facts of a merge GitHub made may
     arrive late (Review 1 of #4445). Its audit row keeps what GitHub said, when it refused just now (`told`)."""
@@ -2007,10 +2014,14 @@ def _unsettled_end(
         if merged and sha is not None:
             _update(connection, fresh, PROVEN_SETS, (waiting, now))
             return PROVEN
-    if _waited_out(connection, fresh, now):
+    moved = _head_moved(connection, fresh)
+    if moved or _waited_out(connection, fresh, now):
         if fresh[CANCEL]:
             _end(connection, fresh, "cancelled", "cancelled", now, told=told)
             return "cancelled"
+        if moved:
+            _end(connection, fresh, "refused", "stale_head", now, told=told)
+            return "stale_head"
         _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now, told=told)
         return MERGE_UNCONFIRMED
     return _wait_unconfirmed(connection, fresh, waiting, now, told=told, begins=begins)
