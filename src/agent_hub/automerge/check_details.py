@@ -12,11 +12,12 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
 - `runner`: GitHub's IDs of the check runs a proven failure of their runner or of GitHub ended (the same function, only
   there when there is one). The flow starts such a head once more (`agent_hub.prflow.facts.time_limited`).
 - `passed`: the workflows that passed on the head, by their path, only there beside a run of `time_limit` or `runner`:
-  the newest run of the head that was not skipped succeeded, and none of its check runs is such an ended one. That
-  start leaves them out (`agent_hub.prflow.live._kept_going`).
-- `running`: the workflows that still run on the head, by their path, under the same condition: that newest run has not
-  completed, and none of its check runs is such an ended one. That start leaves them out as well; a run that lost a job
-  cannot pass any more, so its workflow is started again at once.
+  the newest run of the head that was not skipped succeeded, and none of its check runs is such an ended one. Where no
+  order tells which run is the newest, each that may be it has to (`checks.latest`), here and below. That start leaves
+  them out (`agent_hub.prflow.live._kept_going`).
+- `running`: the workflows that still run on the head, by their path, under the same condition: that newest run, or
+  one that may be it, has not completed, and none of its check runs is such an ended one. That start leaves them out
+  as well; a run that lost a job cannot pass any more, so its workflow is started again at once.
 - `first_loss`: true, and only there, when each workflow whose newest run lost a check run that way has no other run of
   the head that was not skipped: none of them was started once more yet (`agent_hub.prflow.plan._restarted`).
 - `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
@@ -113,14 +114,12 @@ def with_workflows(
     lost: list[int] = []  # of each workflow an end stopped, how many runs it has
     for path in sorted({str(run["path"]) for run in worked}):
         own = [run for run in worked if run["path"] == path]
-        last = checks.newest(own)
-        if last is None:
-            continue
-        if last["suite"] in stopped:
+        last = checks.latest(own)  # each one that may be the newest, as `checks.workflows_state` judges them
+        if any(run["suite"] in stopped for run in last):
             lost.append(len(own))
-        elif last["status"] != "completed":
+        elif any(run["status"] != "completed" for run in last):
             running.append(path)
-        elif last["conclusion"] == "success":
+        elif all(run["conclusion"] == "success" for run in last):
             passed.append(path)
     found: dict[str, Any] = {PASSED: passed, RUNNING: running, FIRST_LOSS: bool(lost) and set(lost) == {1}}
     return {**details, **{key: value for key, value in found.items() if value}}

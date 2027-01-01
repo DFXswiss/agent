@@ -916,6 +916,8 @@ def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_
             _ended("again.yml", "success", 7),
             _ended("again.yml", None, 8, hour=11, status="in_progress"),
             _ended("lenient.yml", "success", 9),  # it succeeded although a job of it was ended
+            _ended("unsure.yml", "success", 10),
+            {**_ended("unsure.yml", "failure", 11), "created_at": None},  # it may be the newest one
         ]
     }
     read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
