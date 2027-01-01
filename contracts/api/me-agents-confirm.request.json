@@ -18,6 +18,10 @@
     "claim_hash": {
       "$ref": "../common.json#/$defs/b64u_32"
     },
+    "claim": {
+      "$ref": "../common.json#/$defs/b64u_32",
+      "description": "only of an agent with full access that confirms with its own key, without handover_ct (400 request_invalid otherwise): the claim of the standby agent whose keys it derived from a recovery code it drew, which is active at once (ADR-5003 section 8; 401 claim_invalid when it does not match claim_hash)"
+    },
     "handover_ct": {
       "$ref": "../common.json#/$defs/bundle_ct",
       "description": "the handover sealed to the agent (11-agent-access.md section 3): required for a remote pairing (400 handover_required), refused for a loopback pairing (400 handover_unexpected)"

@@ -55,6 +55,11 @@ ANSWER_ONLY: Mapping[str, str] = {
     "POST /v1/me/orchestration/claim": "the claim is for one of the person's orchestrators, and a browser holds none."
     " The scene refuses it to every side, each with its own reason, which its audit row repeats",
     "POST /v1/session/renew": "it moves the end of a browser session; the key of an agent has no end to move",
+    **dict.fromkeys(
+        table.OWN_ANSWER,
+        "the plain request refuses each side with a reason of its own (`route_parity_table.OWN_ANSWER`), which its"
+        " audit row repeats; the case of the route compares the rows of the step that succeeds",
+    ),
 }
 """The routes of which the generic comparison compares the answers alone, and why: what they keep is about the caller's
 own key or name. They come after the last look at the rows (`_steps`), so they hide nothing of another route."""
@@ -278,7 +283,8 @@ def test_the_hub_keeps_nothing_uncompared_but_the_kept_steps() -> None:
     last = list(_steps())[-1]
     later = _routes()[_routes().index(last) + 1 :]
     own = ["DELETE /v1/me/registration", "POST /v1/session/end"]
-    assert sorted(set(later) - table.DEEP) == sorted([*own, *ANSWER_ONLY])
+    assert sorted(set(later) - table.DEEP) == sorted([*own, *(set(ANSWER_ONLY) - set(table.OWN_ANSWER))])
+    assert set(table.OWN_ANSWER) <= set(later) & table.DEEP
 
 
 def test_the_generic_comparison_reaches_the_handlers() -> None:

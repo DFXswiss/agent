@@ -300,7 +300,7 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 **(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `vault-sig\0` **(new, ADR-904 S1a, §4.4a)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
-`agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
+`agent-recover\0` **(new, ADR-071)** and `agent-standby\0` (HKDF `info` of the ID, keys and secret of a standby agent from its recovery code, ADR-5003): the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,

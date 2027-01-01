@@ -178,7 +178,7 @@ def test_recover_beside_a_passkey_keeps_the_code(home: Home, monkeypatch: pytest
 
     script(monkeypatch, hub)
     monkeypatch.setattr(account_module.Account, "call", call)
-    monkeypatch.setattr(alone, "recovery_new", lambda account, environ: {"recovery_code": "new"})
+    monkeypatch.setattr(alone, "recovery_new", lambda account: {"recovery_code": "new"})
     found = recover(home, begun.code)
     assert home.load()["agent_id"] == found["agent_id"]
     assert {key: found[key] for key in found if key.startswith("recovery")} == (

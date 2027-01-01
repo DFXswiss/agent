@@ -15,7 +15,15 @@ import pytest
 
 from agent_hub.crypto.keys import Identity
 from agent_hub.device.features import LOG_AGENT_CHAIN
-from tests.platform.hub.agents.own import OwnAgent, add_batch, confirming, own_agent, submitted, user_uuid
+from tests.platform.hub.agents.own import (
+    OwnAgent,
+    add_batch,
+    confirm_body,
+    confirming,
+    own_agent,
+    submitted,
+    user_uuid,
+)
 from tests.platform.hub.agents.support import (
     Handover,
     TestAgent,
@@ -141,6 +149,28 @@ def test_nobody_else_makes_a_session_an_orchestrator(made: Made) -> None:
     agent.user_id = scene.user_id
     agent.client(hub).post("/v1/agent/claim", json=confirmed.claim_body)
     assert code(scene.request(agent.client(hub))) == FORBIDDEN
+
+
+def test_the_agent_of_an_account_without_a_passkey_makes_a_session_an_orchestrator(made: Made) -> None:
+    """It holds the account's identity and signs with it as the page does. The session's agent gets an identity of its
+    own with the limits of a session, and a revoked agent of such an account asks for nothing."""
+    hub, scene = made.hub, made.scene
+    execute(hub, "DELETE FROM hub.passkey WHERE user_id = %s", scene.user.id)
+    alone = stored_agent(hub, scene.user_id).client(hub)
+    assert scene.request(alone).status_code == 200
+    agent = new_agent(hub)
+    answer = scene.device_client().post("/v1/device/orchestrator-pairings", json=registration(scene, agent))
+    assert answer.status_code == 200, answer.text
+    confirmed = confirm_body(hub, agent, scene.user, [scene.draft], gen=2, access="session")
+    answer = alone.post("/v1/me/agents", json=confirmed.body)
+    assert answer.status_code == 200, answer.text
+    submitted(scene.draft)
+    assert made.hand_over(agent, confirmed, scene.user.identity, alone).status_code == 200
+    agent.user_id = scene.user_id
+    claimed = agent.client(hub).post("/v1/agent/claim", json=confirmed.claim_body)
+    assert (claimed.status_code, claimed.json()["identity"]) == (200, "own")
+    assert code(scene.request(agent.client(hub))) == FORBIDDEN
+    assert code(scene.request(stored_agent(hub, scene.user_id, state="revoked").client(hub))) == REVOKED
 
 
 def test_an_agent_revoked_after_the_gate_asks_for_nothing(made: Made, monkeypatch: pytest.MonkeyPatch) -> None:

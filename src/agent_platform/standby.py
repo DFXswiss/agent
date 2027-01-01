@@ -7,9 +7,9 @@ an agent lets in an agent instead, and nobody has to be there for it, no browser
   the secret of its handover (`derive`). It registers these keys as a pairing, confirms them with its own key like every
   agent it connects (`delegate.delegation`), and claims for it in the same request, as nobody runs that agent yet. The
   code is printed once and kept nowhere.
-- `take` (`recover --hub`, when the hub knows no code of a person under it): the code gives the same keys again. The tool
-  signs as that agent, checks the sealed anchor and the chain up to the user's signature as after every pairing, and
-  stores it as the agent of this computer.
+- `take` (`recover --hub`, when the hub knows no code of a person under it): the code gives the same keys again. The
+  tool signs as that agent, checks the sealed anchor and the chain up to the user's signature as after every pairing,
+  and stores it as the agent of this computer.
 
 The standby agent is an agent like every other: the user sees it in the list of their agents and is told when it comes,
 and revokes it there. It ends with the agent that drew the code, so a stolen key leaves no code behind.
@@ -42,7 +42,8 @@ ID_MS = 1_798_761_600_000
 ID_BYTES = 10
 NAME = "Recovery code"
 UNKNOWN = ("not_paired", "agent_revoked")
-"""How the client names an agent the hub does not know, or not any more."""
+"""How the client names an agent the hub does not know, or not any more. The hub signs no answer for a key it never
+knew: that one is `hub_refused` with `claimed` (`hub.HubClient`), and believing it here only ends the command."""
 
 
 @dataclass(frozen=True)
@@ -119,7 +120,7 @@ def take(  # noqa: PLR0917 - where the agent goes, whose hub it is, the code and
             raise unverified("response_invalid")
         return pairing.complete(client, Handover(found.secret, root, str(user)))
     except PlatformError as error:
-        if error.code in UNKNOWN:
+        if error.code in UNKNOWN or error.fields.get("claimed") == "key_unknown":
             raise PlatformError("invalid_argument", reason="recovery_code_unknown") from None
         raise
     finally:

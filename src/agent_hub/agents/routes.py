@@ -9,7 +9,8 @@
   is revoked (ADR-432, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
   KOR-62) confirms another agent, with no gesture; so does an own-identity agent with full access, with its own key
   (ADR-5003: the new agent ends with it). An agent that still holds the identity of a person with a passkey gets
-  `403 forbidden`. The new form
+  `403 forbidden`. With `claim` an own-identity agent also activates the agent it confirms: the standby agent behind a
+  recovery code it drew (ADR-5003 section 8). The new form
   (ADR-082 section 2) carries `gen`, `cert`, `user_ct`, `batches` and `cred_wraps` instead of `bundle_ct`; the
   confirmation and every batch are stored in one transaction (`agents.identity.apply_batches`) and
   the log frames are published after the commit. The old form (`bundle_ct`) is `409 client_outdated` for a browser.
@@ -132,6 +133,9 @@ class AgentConfirm(Strict):
     user_ct: BundleCt | None = None
     batches: list[LogBatch] | None = Field(default=None, max_length=1000)
     cred_wraps: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
+    claim: B64u32 | None = None
+    """The claim of an agent whose keys the confirming agent derived from a recovery code it drew (ADR-5003 section 8,
+    `agent_platform.standby`): the new agent is active at once, as nobody runs it until the code is used."""
 
     def own_form(self) -> OwnForm | None:
         """The new form, None for the old one; `400 request_invalid` unless exactly one form is complete."""
@@ -271,6 +275,9 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
     confirming = _agent_id(principal) if principal.attributes.get("own_identity") is True else None
     user = principal.principal_id
     form = body.own_form()
+    if body.claim is not None and (confirming is None or body.handover_ct is not None):
+        # only an agent claims for the standby agent it confirms with its own key, never for a pairing of elsewhere
+        raise HubError("request_invalid", detail={"pointers": ["/claim"]})
     confirmation = store.Confirmation(
         pairing_id=UUID(body.pairing_id),
         bundle_ct=None if body.bundle_ct is None else _sealed(body.bundle_ct, "/bundle_ct"),
@@ -283,7 +290,9 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
     appended: list[AppendResult] = []
     notices: list[Notification] = []
     with transaction(context.pool) as connection:
-        if confirming is not None:
+        if principal.kind == "agent":
+            # also the agent of an account without a passkey, which confirms with the identity it holds: revoked
+            # meanwhile, it confirms nobody.
             # the rows of the organizations, then the audit lock and the agent's row (`agents.fullaccess`, Locks)
             store.lock_user(connection, user)
             for batch in sorted(form.batches if form else [], key=lambda item: item.org):
@@ -311,8 +320,14 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
                 root_key=context.config.platform_root_key,
                 confirming=confirming,
             )
+        if (
+            confirmed.changed
+            and body.claim is not None
+            and store.claim(connection, confirmation.pairing_id, decode(body.claim), now) is None
+        ):
+            raise HubError("claim_invalid")
         changed_remote = confirmed.changed and confirmed.remote
-        if confirming is not None and confirmed.changed:
+        if confirmed.changed and principal.kind == "agent" and not (confirming is None and confirmed.remote):
             # the proof of this step is the agent's signature on the new agent's certificate beside its request
             notices = steps.taken(connection, principal, "agent_confirm", confirmation.pairing_id, now)
         elif changed_remote and principal.kind == "agent":
@@ -478,9 +493,12 @@ async def create_account(body: accounts.AgentAccountCreate, context: Context) ->
 
 def _person(connection: Connection, principal: Principal) -> bool:
     """Whether the caller may make a session the main orchestrator like the person: the person's browser session, or
-    the person's agent with full access and an identity of its own (ADR-5003). An agent that still holds a copy of the
-    person's identity converts itself first; the agent of a session is refused (`orchestrator.request`)."""
+    the person's agent with full access (ADR-5003). The agent of an account without a passkey holds the account's
+    identity and signs with it as the browser does; one that holds a copy of the identity of a person with a passkey
+    converts itself first. The agent of a session is refused (`orchestrator.request`)."""
     own = principal.kind != "agent" or principal.attributes.get("own_identity") is True
+    if not own and principal.principal_id is not None:
+        own = not store.has_passkey(connection, principal.principal_id)
     return own and store.full_access(connection, principal)
 
 

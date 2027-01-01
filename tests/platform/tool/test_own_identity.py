@@ -108,6 +108,52 @@ def test_an_anchor_that_does_not_open_or_names_other_keys_is_refused() -> None:
     assert refused.value.fields["reason"] == "identity_mismatch"
 
 
+@pytest.mark.parametrize("hub_error", [None, "peer_outdated", "signature_invalid", "forbidden"])
+def test_a_conversion_names_full_access_or_no_kind_where_the_hub_takes_none(
+    monkeypatch: pytest.MonkeyPatch, hub_error: str | None
+) -> None:
+    """ADR-5003 section 6: the agent signs with the identity it holds that it has full access, so it connects others
+    from then on without its user; what the hub does not take is sent once more in the form without a kind."""
+    agent, alice, sent = v.identity("bot"), v.identity("alice"), []
+    saved: list[Json] = []
+
+    def call(method: str, path: str, body: Json) -> Json:
+        assert (method, path) == ("POST", "/v1/agent/identity")
+        sent.append(body)
+        if hub_error is not None and len(sent) == 1:
+            raise PlatformError("hub_refused", hub_error=hub_error)
+        return {}
+
+    account = SimpleNamespace(
+        state={"secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"},
+        home=SimpleNamespace(save=lambda state: saved.append(dict(state))),
+        agent=agent,
+        agent_id=v.pid("bot"),
+        identity=alice,
+        signer=alice,
+        user_id=ALICE,
+        user_pub=v.pub("alice"),
+        me=lambda: {"orgs": []},
+        cred_keys=dict,
+        call=call,
+    )
+    monkeypatch.setattr(convert, "_adopt", lambda _account, user_ct, gen: (user_ct, gen))
+    proven: Json = {"agent_id": v.pid("bot"), "pub": agent.public(), "user_id": ALICE, "gen": 3}
+
+    def kind(body: Json) -> str | None:
+        return agent_crypto.cert_access(alice.sig_public(), body["cert"], **proven)
+
+    if hub_error == "forbidden":
+        with pytest.raises(PlatformError):
+            convert._convert(account, 3)  # type: ignore[arg-type]
+        assert len(sent) == 1
+        return
+    assert convert._convert(account, 3) == (sent[-1]["user_ct"], 3)  # type: ignore[arg-type,comparison-overlap]
+    assert [kind(body) for body in sent] == (["full"] if hub_error is None else ["full", None])
+    # what a repeat after a crash has to send again was stored before each request
+    assert [item["converting"]["user_ct"] for item in saved] == [body["user_ct"] for body in sent]
+
+
 # --- clean-up of revoked agents ---
 
 

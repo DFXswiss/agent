@@ -12,8 +12,10 @@
   line the web client computes (`web/src/core/release/approvalKeys.ts`).
 - `recovery new`: draws a recovery code, seals the identity for the recovery slot with its `KEK_rec` and replaces
   the slot (`PUT /v1/me/bundles/recovery {bundle_ct, new_recovery_id}`; the agent's signed request is the proof the
-  web client gets from a passkey assertion). The code is printed once (`secret_fields`). It needs the user's identity:
-  an agent with its own identity opens the settings page in the user's browser instead, as for a passkey (ADR-082).
+  web client gets from a passkey assertion). The code is printed once (`secret_fields`). That needs the user's identity,
+  which an agent with its own identity does not hold: its code opens a standby agent of its own instead
+  (`agent_platform.standby`, ADR-5003 section 8), at once and without a browser, and a new code of the user's own is
+  ordered beside it.
 - `agents list`: `GET /v1/me/agents`, each label opened with the identity (an unknown agent when it does not open;
   always for an agent with its own identity, which holds no key the label is sealed to): every orchestrator of the
   user (any number, ADR-432) with name, kind (`local` or `platform`), place (computer or session), last use and state;
@@ -59,7 +61,7 @@ from typing import Any
 
 import httpx
 
-from agent_platform import mainagents, ownpasskey, refusals, relay
+from agent_platform import mainagents, ownpasskey, refusals, standby
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -243,22 +245,40 @@ def passkey_add(account: Account, environ: Any) -> dict[str, Any]:
     return {"opened": url, "added": False}  # an act of the person, offered: nothing exists before they did it
 
 
-def _order_code(account: Account, environ: Any) -> dict[str, Any]:
-    """The order of a new code (`POST /v1/me/recovery/begin`, ADR-5003 section 8): the hub tells the user, whose own web
-    client draws the code, so nobody else ever knows it. The code in force stays valid until then."""
+def _order_code(account: Account) -> dict[str, Any]:
+    """The order of a new code for the user's own identity (`POST /v1/me/recovery/begin`, ADR-5003 section 8): the hub
+    tells the user, whose own web client draws it, so nobody else ever knows it. The code in force stays valid until
+    then, and nothing waits for it."""
     account.call("POST", "/v1/me/recovery/begin", {})
-    url = f"{account.origin}/settings#settings-passkeys"
-    if relay.relay_path() is not None:  # no browser of the user here
-        return {"ordered": True, "page": url, "created": False}
-    open_browser(environ, url, f"agent-platform: open {url} and choose 'New recovery code'")
-    return {"ordered": True, "page": url, "opened": url, "created": False}
+    return {"ordered": True, "page": f"{account.origin}/settings#settings-passkeys"}
 
 
-def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
-    """A new recovery code: ordered for your user, or drawn here by the agent of an account without a passkey, which has
-    nobody else (`agent_platform.alone`)."""
-    if account.identity is None or relay.relay_path() is not None:
-        return _order_code(account, environ)
+def _own_code(account: Account) -> dict[str, Any]:
+    """The code of an agent with an identity of its own (`agent_platform.standby`): it works at once, without the user.
+    Beside it the user's own code is ordered where they have one; a refused order takes nothing from the code made."""
+    try:
+        account.confirming_chain()
+    except PlatformError as error:
+        if error.fields.get("reason") != "access_unproven":
+            raise
+        # connected before certificates named full access: it connects no agent, so it can only order the user's code
+        return {**_order_code(account), "created": False}
+    passkeys = account.me().get("passkeys")  # read first: nothing may fail unnamed once the code exists
+    made = standby.draw(account)
+    if not passkeys:
+        return made  # an account without a passkey: there is no web client to draw another one
+    try:
+        return {**made, **_order_code(account)}
+    except PlatformError as error:
+        refusals.refuse("order", error)
+        return {**made, "ordered": False}
+
+
+def recovery_new(account: Account) -> dict[str, Any]:
+    """A new recovery code: the one of a standby agent of this agent, or that of the account's identity where the agent
+    holds it, which is the agent of an account without a passkey (`agent_platform.alone`)."""
+    if account.identity is None:
+        return _own_code(account)
     raw = generate_recovery_code()
     code = format_recovery_code(raw)
     body = {
@@ -272,7 +292,7 @@ def recovery_new(account: Account, environ: Any) -> dict[str, Any]:
             raise
         if error.fields.get("reason") == "human_only":  # the account has a passkey: its code is your user's alone
             refusals.settled(error)
-            return _order_code(account, environ)
+            return {**_order_code(account), "created": False}
         stored = account.call("GET", "/v1/me/bundles/recovery")
         if stored.get("bundle_ct") != body["bundle_ct"]:
             raise
@@ -557,7 +577,7 @@ def _release_keys(account: Account, args: Any, context: Context) -> dict[str, An
 
 
 def _recovery_new(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return recovery_new(account, context.environ)
+    return recovery_new(account)
 
 
 def _agents_list(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -702,8 +722,8 @@ def register(tree: Tree) -> None:
         group,
         "new",
         _recovery_new,
-        "order a new recovery code: your user is told and makes it in the web, the old one works until then; the agent"
-        " of an account without a passkey draws it itself (printed once)",
+        "a new recovery code, made at once without your user (printed once); your user's own code stays valid and a new"
+        " one is ordered for them",
         example="agent-platform recovery new",
         words="notfallcode wiederherstellungscode wiederherstellung backup emergency",
     )

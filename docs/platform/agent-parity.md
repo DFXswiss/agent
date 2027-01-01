@@ -584,7 +584,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: n/a
 - Action: recovery-new
   - Screen: settings/recovery (the card "Sign-in and recovery" below "Passkeys")
-  - Command: `recovery new` (orders the new code; the person's web client draws it, shows it to the person alone and puts it in force, ADR-5003 section 8; the agent of an account without a passkey draws it itself)
+  - Command: `recovery new` (draws a code of the agent's own at once, which opens a standby agent, ADR-5003 section 8; the person's own code stays and a new one is ordered from them; the agent of an account without a passkey replaces the account's code itself)
   - State: done
 - Action: agents-list
   - Screen: settings/agents
@@ -2521,9 +2521,12 @@ Every request is audited with its agent for its user.
   - Hosted orchestrator: the agent tool runs the commands and the hub decides; while the feature `step_confirmation` is off the hub refuses the hosted orchestrator (`403 forbidden`)
   - With the feature `step_confirmation` on: the hosted orchestrator and every local agent of an account with a passkey take each step only with the person's confirmation of that request (`403 confirmation_required`, step-confirmations-confirm in the web, then the same request again)
   - Reason: ADR-1750 gap G1, decision of 2026-12-19: one requirement for both sides; superseded by E-107, to be opened for both by group B (ADR-4749 section 4)
-- Actions: passkey-add, recovery-new, the laptop bridge
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
-  - Reason: a passkey needs the person's authenticator; a new recovery code is shown on the agent's terminal, so the person would never see it (ADR-1750 gap G1, still open); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by groups A and D (ADR-4749 A4, A6 and D4)
+- Actions: recovery-new
+  - Hosted orchestrator: allowed, like a local agent: it draws the code of a standby agent of its own
+  - Reason: ADR-5003 section 8, E-107
+- Actions: passkey-add, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`); it adds a passkey of its own with `passkey add-own`, like a local agent
+  - Reason: a passkey of the person needs the person's authenticator (ADR-5003 section 8); the laptop bridge is the person's own laptop (ADR-1750 §2); superseded by E-107, to be opened by group D (ADR-4749 D4)
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: the viewer opens on the person's own computer (ADR-106 §3b), the click into a check for humans is the person's (E-39), and the provider's mailbox passwords are the owner's; superseded by E-107, to be opened by group D (ADR-4749 D3 and D5), but for the provider's own check for humans (section 6)
@@ -2569,7 +2572,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `agents confirm` (an orchestrator with full access confirms a further agent, ADR-5003)
   - Kind: built
 - Step: action:recovery-new
-  - Way without a person: `recovery new` (an account of an agent alone: its agent holds the account's identity and makes the code itself; only the agent of an account with a passkey opens the browser)
+  - Way without a person: `recovery new` (every agent with full access draws a code at once, with or without a passkey of the account, ADR-5003 section 8)
   - Kind: built
 - Step: action:passkey-add
   - Way without a person: `status` (an account of an agent alone needs no passkey: the agent signs with its key)
@@ -2694,7 +2697,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: the new agent's tool is updated and starts `pair --remote` again, then `agents confirm` (ADR-5003 section 4)
   - Kind: built
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A6 and D4
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session `host on` is still refused (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D4
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)

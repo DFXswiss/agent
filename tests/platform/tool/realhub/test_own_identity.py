@@ -1,6 +1,6 @@
 """The agent's own identity against the real hub (ADR-082): an agent that holds its user's identity converts itself
 when its account gets a passkey (also after an interrupted run), an agent leaves every log and is revoked, the
-recovery code is left to the user's browser, and the credential key's rotation re-signs what an earlier agent of the
+new code of the user is ordered, and the credential key's rotation re-signs what an earlier agent of the
 user wrote. Every step is checked by the hub's own code."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import pytest
 
 from agent_platform import delegate
 from agent_platform.errors import PlatformError
-from tests.platform.tool.conftest import make_tool, wait_for
+from tests.platform.tool.conftest import make_tool
 
 from .support import STEP_CONFIRMATION_OFF, Person, RealHub, pair, person, run_ok
 from .test_alone import give_passkey, platform_invitation, register_alone
@@ -85,11 +85,14 @@ def test_an_agent_leaves_every_log_when_it_revokes_itself(real: RealHub) -> None
 
 
 @STEP_OFF  # the subject is the revocation of every agent, not the person's confirmation of a step
-def test_revoking_every_agent_and_the_recovery_code_in_the_browser(real: RealHub) -> None:
+def test_revoking_every_agent_and_the_ordered_recovery_code(real: RealHub) -> None:
+    """The certificate of this agent names no kind of access, so it draws no code of its own (`test_alone.py` has one
+    that does): it orders the person's, and opens no browser for it."""
     bob = person(real, "Bob")
     pair(real, bob)
-    assert run_ok(bob.tool, "recovery", "new")["page"] == f"{real.origin}/settings#settings-passkeys"
-    assert wait_for(lambda: f"{real.origin}/settings#settings-passkeys" in bob.tool.opened())
+    ordered, opened = run_ok(bob.tool, "recovery", "new"), list(bob.tool.opened())
+    assert (ordered["created"], ordered["ordered"]) == (False, True)
+    assert ordered["page"] not in opened
     every = run_ok(bob.tool, "agents", "revoke", "--all")
     assert (every["this_agent_revoked"], every["revoked"]) == (True, 1)
     assert bob.tool.run("status")[1]["error"] == "not_paired"

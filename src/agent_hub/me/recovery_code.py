@@ -30,10 +30,11 @@ section 5.6; audited `auth.recovery {step: "passkey_add"}`), and what `POST /v1/
 requires before an approval passkey is registered (`agent_hub.auth.approval_passkeys.begin`, 03-api.md section 4.1b,
 same audit step). The `rotate_begin` row of `begin` is therefore the challenge of a proof for any of these uses.
 
-**The agent with full access orders a new code** (ADR-5003 section 8, step A6): its `POST /v1/me/recovery/begin` tells
-the person (`agent_act`, `recovery_new`), whose own client then makes the code as above. The code in force stays valid
-until the client has sealed the identity with the new one, opened it again with the code the person typed back and
-written the slot; doing nothing is the way back. The agent never makes the code of an account with a passkey: it would
+**The agent with full access** draws a recovery code of its own, which opens a standby agent and needs nothing of this
+module (`agent_platform.standby`, ADR-5003 section 8, step A6). Beside it, it orders a new code for the person: its
+`POST /v1/me/recovery/begin` tells them (`agent_act`, `recovery_new`), and their own client makes the code as above.
+The code in force stays valid until the client has sealed the identity with the new one, opened it again with the code
+the person typed back and written the slot; doing nothing is the way back. The agent never makes the code of an account with a passkey: it would
 know it, and a code opens the account for whoever knows it, also after the agent is revoked. The ceremony it gets is
 bound to it and serves no assertion, so it is no challenge somebody could have signed.
 """

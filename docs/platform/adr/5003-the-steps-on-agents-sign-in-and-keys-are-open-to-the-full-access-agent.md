@@ -7,6 +7,7 @@ Status: Accepted (implements group A of [ADR-4749](4749-a-full-access-agent-is-n
 - Summary: A person's own agent with full access takes the steps on the person's agents, sign-in and keys through the same routes, with a proof of its own.
   Nobody else gains anything, and the person is told at once.
   Four steps have a form made for the agent, in which what the agent adds or confirms is its own and ends with it.
+  No form needs a browser of the person, their presence, a recurring sign-in or a passkey of the account.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -77,8 +78,13 @@ It would not end with the revocation of an agent.
 Rejected: agents that outlive the one that connected them, with a notice to the person instead.
 One revocation ends everything an agent connected, and the person revokes nothing one by one.
 
-An agent connected before certificates named the kind of access proves no full access, so it connects nobody until the person connects it again once.
-An agent that holds a copy of the person's identity key (from before ADR-082) converts itself first.
+An agent connected before certificates named the kind of access proves no full access, so it connects nobody until it is connected again.
+Another agent of the person with full access does that (`agents confirm`), or the person where there is none; it happens once and never recurs.
+Reading such a certificate as `full` was rejected: one of an orchestrator made from a session has the same form, so that agent, or a hub that lies about the kind, would pass full access on.
+An agent that holds a copy of the person's identity key (from before ADR-082, or after a recovery) converts itself first.
+It signs its certificate with that identity and names `full` in it, so it connects others at once (section 6).
+On an account without a passkey the agent keeps the identity by design and signs the certificate of the new agent with it.
+It needs the new form for a session it makes an orchestrator, so that no session gets a copy of the identity (`409 client_outdated` for the old form).
 The chain holds eight agents, which bounds the size of an entry.
 Ending the hosted orchestrator also ends the agents it connected.
 
@@ -95,6 +101,8 @@ Their agent takes both through the same routes, and the command is `session orch
 - **A session still makes nothing an orchestrator**, neither itself nor another one.
 - **The device must be able to read a chain** (`log.agent_chain`), else the hub answers `409 peer_outdated`.
 - **The session's agent ends with the one that confirmed it** (section 4).
+- **It works without a passkey of the account as well.**
+  The agent of such an account holds the identity and signs the handover with it.
 
 An agent tool inside the session's virtual machine that is older than this change cannot read a chain.
 Its claim fails, the pairing expires, and the request is made again after the update.
@@ -107,7 +115,8 @@ The code opens the identity, and the identity's signature is the proof for both.
 - The proof is the identity's signature over the hub's single-use challenge, the person, and the keys of the new agent.
 - The passkeys, the other agents and the recovery code stay as they are, and the person is told at once.
 - The new agent converts itself to an identity of its own before its first command (ADR-082), and the person can revoke it like every other.
-  The certificate of that conversion names no kind of access, so this agent connects no other one until the person connects it again once (section 4).
+  The certificate of that conversion names full access, signed with the identity the code opened, so this agent connects others at once.
+  A hub or a device that does not read that form yet gets the older one, and the agent then connects nobody (section 4).
 
 ### 7. What stays with the person
 
@@ -138,12 +147,19 @@ In each form the agent's signed request is the proof, the person is told at once
   - It is never a proof for a step, and the hub reads no presence of a person into it.
   - The command is `passkey add-own`; the person sees the passkey with the agent and can remove it alone.
 
-- **A new recovery code (A6): the agent orders it, the person's client makes it.**
-  - `POST /v1/me/recovery/begin` of an agent tells the person that a new code is asked for, and its ceremony accepts no assertion.
-  - The person's own client draws the code, seals the identity, checks the code the person typed back and writes the slot, as it always does.
-  - The code in force stays valid until then, so doing nothing is the way back.
-  - An agent never stores the code of an account with a passkey (`403 forbidden`, `human_only`).
-    An account without one has no client but its agents, which make the code as before.
+- **A new recovery code (A6): the code of a standby agent.**
+  - `recovery new` draws a code and derives from it the ID, the keys and the handover secret of a further agent (`agent_platform.standby`).
+    The agent connects that standby agent with its own key (section 4) and claims for it in the same request (`claim` of `POST /v1/me/agents`), because nobody runs it yet.
+  - The code works at once, without a browser, a passkey or anybody present.
+    `recover --hub` with it makes a computer that agent, and no other agent ends.
+  - The person is told and sees the standby agent in the list of agents.
+    It ends with the agent that drew the code, and the code with it.
+  - The person's own code stays valid.
+    On an account with a passkey the command also orders a new one from the person: `POST /v1/me/recovery/begin` tells them, their client makes it when they want, and the command waits for nothing of it.
+  - An agent never stores the person's own code (`403 forbidden`, `human_only`).
+    An agent of its own identity could seal nothing in that slot that opens the identity, so the person would lose their way back.
+    With a code that opens the identity, a stolen key would keep the whole account beyond its revocation.
+  - The agent of an account without a passkey holds the identity and makes its code as before.
 
 - **Replacing the key bundle of a passkey (A7): staged beside the one in force.**
   The hub sees only a ciphertext, so the client that holds the passkey decides which bundle holds.
@@ -151,6 +167,8 @@ In each form the agent's signed request is the proof, the person is told at once
   - The person's next sign-in with the passkey gets both.
     Their browser opens the staged one with the passkey, compares the identity in it with the person's, and writes the one that holds.
   - Writing the one in force again is the way back, and the revocation of the agent ends the staged one.
+  - The step of the agent is complete with its request and waits for nobody.
+    Only a sign-in with that passkey ever reads the bundle, so nothing is held back until then, and an account without a passkey has no such bundle.
 
 - **The step confirmation (A10): a proof of the agent for its own request.**
   - `POST /v1/agent/step-confirmations/{confirmation_id}/proof` gives a challenge of ADR-4880 over exactly the stored request: its method, address and the hash of its body.
@@ -158,11 +176,14 @@ In each form the agent's signed request is the proof, the person is told at once
   - The row names the agent and its proof and never a passkey of the person.
   - It works for the steps of `agents.scope.AGENT_PROVEN_STEPS` alone, a closed list whose entries each say what is left after a revocation.
     Today this is the removal of an approval key, which gives no approval and which the person undoes by registering the key again.
+  - In an account without a passkey nobody could confirm, so the gate asks nothing there.
+    It admits a local agent and the hosted orchestrator alike, and an agent that acts as a session stays refused.
   - Every other step behind the confirmation is a defect of ADR-4749 section 4, opened by the pull request of its group, which gives it a result that ends with the agent:
     - `POST /v1/orgs/{org}/person-acts` (C1): pull request #4990, the group C.
     - `POST /v1/me/approval-passkeys/register/begin` and `register/finish` (B2): the pull request of group B.
     - `POST /v1/workgroups/{wg}/deploy-targets` (B3): the pull request of group B.
     - `POST /v1/deploy-targets/{id}/signatures` (B4): the pull request of group B.
+  - Opening them here with the agent's proof alone was rejected, because a stolen key could register an approval key or a deploy device, or approve a deploy, and the result would stay after the revocation.
   - Group B, the release and deploy approval, has no pull request yet.
     The same pull request opens the release approval `POST /v1/workgroups/{wg}/release-approvals` (B1) and with it the merge of a production release (B5), which no confirmation stands before.
 
@@ -171,11 +192,13 @@ What the agent does not have with these forms, because it would need the secret 
 - A browser the agent signed in with its own passkey holds the keys of no person, so what is encrypted for the person stays closed there.
 - The key that seals the bundle of a passkey comes out of that passkey.
   An agent that does not have this key can stage only a bundle the browser refuses, which changes nothing.
-- The new recovery code is shown to the person and not to the agent.
+- The agent's recovery code opens an agent and not the identity, and the person's new code is shown to the person alone.
 
 Rejected: marking an agent's passkey in the table of the person's passkeys.
 Each check of a gesture would have to remember the exception, and one that forgets it turns the agent into the person.
 Rejected: an agent's passkey that becomes the person's once they saw the notice, because silence is no approval.
+Rejected: a recovery code of an agent that outlives the agent, because a thief of its key would draw one before the revocation.
+Rejected: ending the person's own code when an agent asks for a new one, because that locks the person out.
 Rejected: replacing the bundle at once and keeping the old one for a way back, because the person would need the way back at the very moment they cannot sign in.
 Rejected: a proof of the agent for every step that needs the confirmation, before each of them has a result that ends with the agent.
 

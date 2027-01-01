@@ -10,10 +10,9 @@ change here.
 
 The only exceptions are the release approval by the person's own passkey and the pass to a sandbox's screen (ADR-106
 section 3a), which belongs to the button of the person's web page; each entry of `EXCEPTIONS` names its reason. The
-confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted too, and its handler decides: for an account with
-a passkey its essence is the person's passkey approval (concept idea 34), so an agent gets `403 forbidden` there; the
-agent of an account without a passkey (an account of an agent alone, rule E-27, KOR-62) confirms a further orchestrator
-itself (ADR-432: next to the user's other agents, none is replaced). The client end of a VNC tunnel
+confirmation of a main orchestrator (`POST /v1/me/agents`) is admitted too, and its handler decides: an agent with full
+access confirms a further one with its own key, with or without a passkey of the account (ADR-5003; ADR-432: next to the
+user's other agents, none is replaced), and every other agent gets `403 forbidden`. The client end of a VNC tunnel
 (`GET /v1/vnc/{request}`) is admitted as well, and its handler (`agent_hub.vnc.routes`) takes the one who signed the
 request, the user or the user's agent, and closes it for every other key unless it presents the person's one-time pass
 to that one screen (ADR-106 sections 3a and 3b). Where the web client
@@ -39,9 +38,9 @@ While the feature `step_confirmation` is on (ADR-1750 gap G1, the decision of 20
 both kinds of agent of a user with a passkey: a local agent and the hosted orchestrator take a step of
 `ORCHESTRATOR_EXCEPTIONS` only with the person's single-use confirmation of exactly that request, given with a fresh
 passkey assertion (`needs_confirmation`, `steps_confirmable`, `agent_hub.stepconfirm.gate`). An agent paired to a
-session that is not the hosted orchestrator keeps the refusal, and an account without a passkey keeps the behaviour
-above. For a step of `AGENT_PROVEN_STEPS` the agent with full access gives its own single-use proof in the place of the
-person's confirmation (ADR-5003 section 8); no agent ever gives the person's own confirmation.
+session that is not the hosted orchestrator keeps the refusal. In an account without a passkey nobody could confirm:
+there both kinds of agent take the steps without a confirmation (ADR-5003). For a step of `AGENT_PROVEN_STEPS` the agent
+with full access gives its own single-use proof in the place of the person's confirmation (ADR-5003 section 8); no agent ever gives the person's own confirmation.
 
 The steps on the account's agents, passkeys, credential key and approvals of `FULL_ACCESS_STEPS` are no such exception
 any more (ADR-5003, rule E-107): a local agent and the hosted orchestrator take them like their user, with or without
@@ -100,8 +99,8 @@ other agent paired to a session is refused as before (rule E-72). The route itse
 tells the person and audits the agent's own proof (`agent_hub.agents.steps.taken`; the confirmation of a step with the
 proof of `agent_hub.agents.proof`, `agent_hub.stepconfirm.agent`). Four of them do less for the agent than for the
 person, so that nothing a stolen key does outlives the agent's revocation (ADR-5003 section 8): the passkey is the
-agent's own, the bundle is staged, the recovery code is ordered, and only a step of `AGENT_PROVEN_STEPS` is
-confirmed."""
+agent's own, the bundle is staged, the person's recovery code is ordered (the agent draws one of its own beside it, a
+standby agent it confirms, `agent_platform.standby`), and only a step of `AGENT_PROVEN_STEPS` is confirmed."""
 
 
 ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {

@@ -394,10 +394,10 @@ def confirm(
     confirming: UUID | None = None,
 ) -> Confirmed:
     """Confirm an open pairing for `user` by the browser session of the pairing-tagged login (the passkey gesture),
-    or - `by_agent` - by the active agent of an account without a passkey (KOR-62: nobody's approval to ask; refused
-    with `403 forbidden` once the account has a passkey, concept idea 34). The user's other agents stay as they are
-    (ADR-432: no agent is replaced or revoked by a confirmation). A repeat with identical values is idempotent
-    (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
+    or - `by_agent` - by the active agent of an account without a passkey, which holds the identity (KOR-62; `403
+    forbidden` once the account has a passkey: that agent converts itself and is `confirming` then). The user's other
+    agents stay as they are (ADR-432: no agent is replaced or revoked by a confirmation). A repeat with identical values
+    is idempotent (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
     the new form are the caller's (`agents.identity`).
@@ -436,7 +436,7 @@ def confirm(
             unchanged()
             return Confirmed(changed=False, remote=remote, pub=pub)
         raise HubError("id_conflict")
-    _check_session(connection, user, session_id, by_agent=by_agent and confirming is None)
+    _check_session(connection, user, session_id, old_form=body.own is None)
     if body.own is not None:
         check_own(connection, user, body.pairing_id, pub, body.own, confirming=confirming)
     own = body.own
@@ -497,14 +497,15 @@ def _admit(
         lock_user(connection, user)
 
 
-def _check_session(connection: Connection, user: UUID, session_id: UUID | None, *, by_agent: bool) -> None:
+def _check_session(connection: Connection, user: UUID, session_id: UUID | None, *, old_form: bool) -> None:
     """The confirmation of an orchestrator session's pairing (none for another pairing): the person, or the person's
-    agent with full access (ADR-5003; `403 forbidden` for the agent of an account without a passkey, ADR-082 section
-    6.4), only the task owner while the session may still become the orchestrator."""
+    agent with full access (ADR-5003), only the task owner while the session may still become the orchestrator.
+    `old_form`: the identity itself sealed to the new agent, which only an account of an agent alone hands on. A session
+    never gets it (`409 client_outdated`): what it held would outlive its revocation."""
     if session_id is None:
         return
-    if by_agent:
-        raise HubError("forbidden")
+    if old_form:
+        raise HubError("client_outdated")
     orchestrator.check_confirm(connection, user, session_id)
 
 

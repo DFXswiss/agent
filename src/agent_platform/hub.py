@@ -365,4 +365,6 @@ class AgentClient:
         except HubTransportError as error:
             if error.reason == "hub_unreachable":
                 raise no_answer(error.cause, error.sent) from None
-            raise PlatformError("hub_refused", reason=error.reason) from None
+            # the hub signs no answer for a key it does not know; what the answer says of it is named, never believed
+            claimed = {"claimed": error.claimed} if error.claimed == "key_unknown" else {}
+            raise PlatformError("hub_refused", reason=error.reason, **claimed) from None

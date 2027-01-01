@@ -32,6 +32,7 @@ from tests.platform.hub.agents.support import (
     TestAgent,
     agent_row,
     certificate,
+    gesture_client,
     handover,
     revoke_after_gate,
     rows,
@@ -253,6 +254,55 @@ def test_a_pairing_is_confirmed_once(scene: Scene) -> None:
     assert rows(scene.hub, "SELECT count(*) FROM hub.notification") == notices
     other = handover(agent, scene.person.id, scene.person.identity, gen=2, cert=made.body["cert"])
     assert code(client.post(PATH, json={**made.body, "claim_hash": other.body["claim_hash"]})) == (409, "id_conflict")
+
+
+CLAIM_REFUSED = (400, "request_invalid")
+
+
+def test_the_standby_agent_of_a_code_is_active_at_once_and_ends_with_the_agent(scene: Scene) -> None:
+    """ADR-5003 section 8 (A6): the agent derived the new agent's keys from a code it drew, so it claims for it in the
+    same request. Whoever has the code claims again later and gets the same answer."""
+    hub, agent = scene.hub, paired(scene.hub)
+    made = scene.made(agent, scene.chain)
+    body = {**made.body, **made.claim_body}
+    answer = scene.first.actor.browser.post(PATH, json=body)
+    assert (answer.status_code, answer.json()) == (200, {"agent_id": str(agent.agent_id)})
+    submitted(scene.draft)
+    assert scene.state(agent) == "active"
+    assert code(scene.first.actor.browser.post(PATH, json=body)) == (404, "pairing_unknown")  # confirmed once
+    agent.user_id = user_uuid(scene.person)
+    claimed = agent.client(hub).post("/v1/agent/claim", json=made.claim_body)
+    assert (claimed.status_code, claimed.json()["chain"]) == (200, scene.chain.chain)
+    assert agent.client(hub).get("/v1/me").status_code == 200
+    assert scene.person.browser.delete(f"{PATH}/{scene.first.actor.id}").status_code == 200
+    assert scene.state(agent) == "revoked"
+    assert code(agent.client(hub).post("/v1/agent/claim", json=made.claim_body)) == REVOKED
+
+
+def test_a_wrong_claim_confirms_nothing(scene: Scene) -> None:
+    agent = paired(scene.hub)
+    made = scene.made(agent, scene.chain)
+    wrong = handover(agent, scene.person.id, scene.person.identity, gen=2).claim_body
+    answer = scene.first.actor.browser.post(PATH, json={**made.body, **wrong})
+    assert code(answer) == (401, "claim_invalid")
+    assert scene.state(agent) == "open"
+    assert rows(scene.hub, "SELECT count(*) FROM hub.agent WHERE confirmed_by IS NOT NULL") == [(0,)]
+
+
+def test_nobody_else_claims_for_an_agent(scene: Scene) -> None:
+    """The person's browser, an agent that holds the identity, and the confirmation of an agent on another computer: an
+    agent that somebody runs claims for itself."""
+    hub, person = scene.hub, scene.person
+    agent = paired(hub)
+    made = handover(agent, person.id, person.identity, gen=2)
+    body = {**made.body, **made.claim_body}
+    holder = stored_agent(hub, user_uuid(person)).client(hub)
+    for client in (gesture_client(hub, user_uuid(person), agent.agent_id), holder):
+        assert code(client.post(PATH, json=body)) == CLAIM_REFUSED
+    own = scene.made(agent, scene.chain)
+    remote = {**own.body, **own.claim_body, "handover_ct": own.body["label_ct"]}
+    assert code(scene.first.actor.browser.post(PATH, json=remote)) == CLAIM_REFUSED
+    assert scene.state(agent) == "open"
 
 
 def test_a_chain_ends_at_its_longest_form(scene: Scene) -> None:

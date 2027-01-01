@@ -25,10 +25,10 @@ A request the hub cannot decide yet, as a membership log of the user is still to
 (`agent_hub.orgs.logs.LaterLogs`), is refused `503 unavailable` with `Retry-After: 1` before a confirmation is stored
 or consumed, so none is spent on a request the route would then refuse.
 
-An account without an active passkey has no person's authenticator: the gate keeps the behaviour without the feature
-(`Outcome.NO_PASSKEY`; the pipeline then admits a local agent and refuses an agent paired to a session, as before).
-The hosted orchestrator exists only for an account with a passkey (its pairing is confirmed by the person's browser
-session, `agents.hosted` "No extra gesture", and the last passkey of an account cannot be removed, `last_passkey`).
+An account without an active passkey has no person's authenticator: nobody could confirm, so the gate asks nothing and
+admits the agent with full access, a local one and the hosted orchestrator alike (`Outcome.NO_PASSKEY`, ADR-5003). Such
+an account has a hosted orchestrator too: its agent confirms the pairing (`agent_hub.agents.routes`). Any other agent
+paired to a session never comes here, its refusal stands before (`agents.scope.steps_confirmable`).
 
 One step carries more than the consent: an act of the person on GitHub (`ACT`, ADR-3819), whose request only the
 person's own identity may sign. Its confirmation holds the act in plain words (`act`, `personacts.models.asked`), which
@@ -161,7 +161,7 @@ class Outcome(enum.Enum):
     ADMITTED = "admitted"
     """A confirmation of the person was consumed: the route runs."""
     NO_PASSKEY = "no_passkey"
-    """The account has no active passkey: the gate keeps the behaviour without the feature."""
+    """The account has no active passkey, so nobody to ask: the route runs for its agent with full access."""
 
 
 @dataclass(frozen=True)

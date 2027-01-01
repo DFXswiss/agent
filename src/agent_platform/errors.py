@@ -405,9 +405,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("not_own_account", "access_unproven"): (
         "This agent's certificate does not say that the person gave it full access: it was connected before "
-        "certificates named that, or it is the agent of a session. Nothing was confirmed. Ask the person to connect "
-        "this agent again once (`agent-platform pair --replace --reason <text>`); from then on it connects further "
-        "agents itself. Until then the person opens the link."
+        "certificates named that, or it is the agent of a session. Nothing was confirmed. Start "
+        "`agent-platform pair --remote --replace --reason <text>` here once and let another agent of the account with "
+        "full access confirm it (`agent-platform agents confirm`), or the person where there is none; from then on "
+        "this agent connects further agents itself."
     ),
     ("pairing_failed", "claim_lost"): (
         "The pairing may have completed at the hub while its answer was lost, so the hub may list this agent as "
@@ -729,8 +730,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "as the account that runs the command."
     ),
     ("invalid_argument", "recovery_code_unknown"): (
-        "The hub knows no account with this recovery code; check the code and the hub address (a code stops working "
-        "once a new one is made)."
+        "The hub knows no account with this recovery code; check the code and the hub address (an account's code "
+        "stops working once a new one is made, an agent's once that agent or its standby agent was disconnected)."
     ),
     ("invalid_argument", "already_released"): (
         "The workgroup is already released to DFX support with this access (`access`): see `wg support list`; "

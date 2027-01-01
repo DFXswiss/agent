@@ -94,17 +94,18 @@ def test_recovery_code(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("passkey", "list")[1]["hub_error"] == "unavailable"
 
 
-def test_an_account_with_a_passkey_orders_the_recovery_code(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-5003 section 8: the agent never draws the code of such an account; its user's web client does."""
+def test_an_agent_never_replaces_the_persons_own_code(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-5003 section 8: the slot of an account with a passkey is the person's; a new code for it is ordered, and no
+    browser is opened for it. The agent's own code is `test_standby.py`."""
     refusal = {"error": "forbidden", "detail": {"reason": "human_only"}}
     hub.hooks[("PUT", "/v1/me/bundles/recovery")] = lambda body, request: (403, refusal)
     seen = len(tool.opened())
     code, ordered = tool.run("recovery", "new")
     page = f"{hub.origin}/settings#settings-passkeys"
-    assert (code, ordered["ordered"], ordered["created"], ordered["opened"]) == (0, True, False, page)
+    assert (code, ordered["ordered"], ordered["created"], ordered["page"]) == (0, True, False, page)
     assert "recovery_code" not in ordered
     assert views(hub).ordered == 1
-    assert wait_for(lambda: tool.opened()[seen:]) == [page]
+    assert tool.opened()[seen:] == []
 
 
 def test_an_agent_adds_a_passkey_of_its_own(tool: Tool, hub: HubFake, account: User) -> None:

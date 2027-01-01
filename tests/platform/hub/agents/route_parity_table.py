@@ -149,7 +149,7 @@ KEPT: tuple[Kept, ...] = (
     ),
     Kept("B3", "deploy_target", ("POST /v1/workgroups/{wg}/deploy-targets",), CONFIRM, UNCONFIRMED),
     Kept("B4", "deploy_sign", ("POST /v1/deploy-targets/{id}/signatures",), CONFIRM, UNCONFIRMED),
-    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", NOT_FOUND, whole=()),
+    Kept("B5", "release_approve", ("POST /v1/tasks",), "the canary needs the approval of B1", FORBIDDEN, whole=()),
     # C: acts on GitHub with the person's own account
     Kept("C1", "person_act", ("POST /v1/orgs/{org}/person-acts",), CONFIRM, UNCONFIRMED),
     # D: screens, bridges, secrets and what acts between two agents
@@ -611,7 +611,6 @@ REFUSALS: Mapping[str, tuple[str, ...]] = {
     ),
     "the state of the scene does not allow the step": (
         "DELETE /v1/me/registration",  # the registration is finished
-        "PUT /v1/orgs/{org}/devices/{device}/operator-root",  # its device's runner takes no decisions of the hub
         "PUT /v1/tasks/{task}/agent-profile",  # its devices announce no profiles
         "PUT /v1/tasks/{task}/handling",  # its session runs
         "PUT /v1/tasks/{task}/monitor",  # its mode is off

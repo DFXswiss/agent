@@ -6,9 +6,10 @@ admitted exactly once after the person confirmed exactly that request with a fre
 again on its reuse, for another body, another target, after the expiry and after a decline; another user's
 confirmation never admits; an agent of a session that is no hosted orchestrator keeps the refusal; no agent gives the
 person's confirmation (what it confirms with its own proof: `test_agent_proof.py`);
-with the switch off and for an account without a passkey the gate is as before. The step of these tests is the revoke
-of another agent of the user (`DELETE /v1/me/agents/{agent_id}`), which the fixture `gated_revoke` puts back behind the
-gate for this directory: the steps the gate still decides get fewer (ADR-5003), and its rules hold for whichever remain.
+with the switch off the gate is as before, and in an account without a passkey both sides pass it.
+The step of these tests is the revoke of another agent of the user (`DELETE /v1/me/agents/{agent_id}`), which the
+fixture `gated_revoke` puts back behind the gate for this directory: the steps the gate still decides get fewer
+(ADR-5003), and its rules hold for whichever remain.
 """
 
 from __future__ import annotations
@@ -397,13 +398,16 @@ def test_no_agent_hands_in_the_gesture_of_the_person(checkpoints: Checkpoints) -
         assert (tried.status_code, tried.json()) == (403, {"error": "forbidden"})
 
 
-def test_an_account_without_a_passkey_keeps_the_gate_as_before(checkpoints: Checkpoints) -> None:
+def test_an_account_without_a_passkey_asks_neither_side_for_a_confirmation(checkpoints: Checkpoints) -> None:
+    """Nobody could confirm there: a local agent and the hosted orchestrator both take the step (ADR-5003); an agent
+    that acts as a session keeps the refusal (E-72)."""
     hub = checkpoints.outbox.hub
     user = str(uuid7(hub.clock()))
     local = stored_agent(hub, UUID(user)).client(hub)
     assert local.delete(victim(hub, user)).status_code == 200
     hosted = hosted_client(checkpoints, user)
-    refused = hosted.delete(victim(hub, user))
+    assert hosted.delete(victim(hub, user)).status_code == 200
+    refused = session_client(checkpoints, user).delete(victim(hub, user))
     assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
     assert rows(hub, "SELECT count(*) FROM hub.step_confirmation") == [(0,)]
 

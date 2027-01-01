@@ -159,7 +159,7 @@ No command answers `ok: true` when a part of its effect was refused (`refusals.p
 - Reads with a field of their own for it: `prwho.py` `person_error`, `lookup.py` `errors`, `todos.py` `unreadable`, `workvm.py` `partial`, `involvement.py` `unread`.
 - The outcome of a check: `credentials check` and `mailbox check` answer `valid: false`; `merge show` and `workflow-run show` answer the state of a request.
 - An act that waits by design: `pr merge` with `pending`, `pr ready` with `handed`, an accepted `merge request`, a stored `pr ci-start`.
-- An offered act of the person: `passkey add` answers `opened` with `added: false`, `recovery new` `opened` with `created: false`.
+- An offered act of the person: `passkey add` answers `opened` with `added: false`.
 - What another client finishes: `github remove` and `github disconnect` name the address where the token is revoked; `agents revoke` of itself names each organization in `left`.
 
 ### Checked and right
@@ -250,7 +250,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Then it sends `POST /v1/passkeys/register/finish` and answers the stored passkey instead of `opened`.
   Web client: `register/begin` with `{add: true, assertion}`, the browser's ceremony, then `register/finish`.
   Outside: yes, hardware; the key of a passkey is made in an authenticator, and a person's device asks for their gesture.
-- D17, `recovery new` (`security.py:240`); since opened: the agent orders the code and the person's client makes it, in the hosted orchestrator's session as well (ADR-5003 section 8).
+- D17, `recovery new` (`security.py:240`); since opened: the agent draws a code of its own, which opens a standby agent, in the hosted orchestrator's session as well (ADR-5003 section 8).
   Blocks: an agent with its own identity gets the settings page and `opened`; the hosted orchestrator is refused (`relay.py:77`).
   Decision: ADR-082, ADR-1528 section 3; the code seals the user's private identity key, which such an agent does not hold.
   Opened: `recovery new` sends `PUT /v1/me/bundles/recovery` with `{bundle_ct, new_recovery_id}`, as it does today for an agent that holds the identity.

@@ -1,8 +1,9 @@
 """`session orchestrator`: a running session on DFX hardware becomes one of the user's orchestrators (ADR-5003, twin of
 the web client's `core/agents/orchestrator.ts`; 11-agent-access.md section 11).
 
-An agent with full access and an identity of its own does what its user's page does, with its own key where the page
-signs with the user's:
+An agent with full access does what its user's page does, with its own key where the page signs with the user's. The
+agent of an account without a passkey holds the account's identity and signs with it as the page does; the session's
+agent gets an identity of its own there as well, never a copy of the account's:
 
 1. `POST /v1/sessions/{id}/orchestrator` asks the session's runner for keys; the tool reads the session's pairing until
    it is open, at most `WAIT_S`.
@@ -12,9 +13,9 @@ signs with the user's:
    `pairing_failed` (`pairing_mismatch`), and nothing is signed.
 3. The agent signs the certificate of the session's agent for exactly the kind of access it gets - `session`, or `full`
    for the user's hosted orchestrator - and adds it to every organization (`delegate.delegation`). It ends with this
-   agent.
-4. It seals the handover to the session's key and signs it; the session's runner checks that signature under this
-   agent's key from its own verified log.
+   agent, unless the account's identity signed it.
+4. It seals the handover to the session's key and signs it; the session's runner checks that signature under the same
+   signer's key from its own verified log.
 
 The session then claims its access by itself; `agents list` shows it. A repeat for a session that is an orchestrator
 already, or whose handover is on the way, changes nothing.
@@ -113,9 +114,8 @@ def _access(account: Account, session: str) -> str:
 def make(account: Account, session: str) -> dict[str, Any]:
     """`session orchestrator` (module docstring)."""
     session = uuid_argument(session)
-    if account.identity is not None:
-        raise PlatformError("not_own_account", reason="access_unproven")
-    account.confirming_chain()  # refused before the session draws keys for nothing
+    if account.identity is None:
+        account.confirming_chain()  # refused before the session draws keys for nothing
     root = account.platform_root
     if root is None:
         raise PlatformError("state_damaged")
@@ -142,7 +142,7 @@ def make(account: Account, session: str) -> dict[str, Any]:
     if delegate.submit(account, send).get("agent_id") != pairing_id:
         raise PlatformError("hub_refused", reason="response_invalid")
     ct = agent_crypto.seal_handover(b64u_decode(pub["kem"], 32), pairing_id, user, secret, root)
-    sig = agent_crypto.sign_text(account.agent.sig, agent_crypto.orchestrator_handover_text(ct, pairing_id, session))
+    sig = agent_crypto.sign_text(account.signer.sig, agent_crypto.orchestrator_handover_text(ct, pairing_id, session))
     account.call("POST", f"/v1/agent-pairings/{segment(pairing_id)}/orchestrator-handover", {"ct": ct, "sig": sig})
     return {
         "session_id": session,

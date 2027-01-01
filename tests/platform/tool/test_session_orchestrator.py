@@ -128,6 +128,22 @@ def test_the_agent_confirms_and_hands_over_with_its_own_key(account: Session, ho
     assert confirmed["claim_hash"] == b64u_encode(agent_crypto.claim_hash(claim))
 
 
+def test_the_agent_of_an_account_without_a_passkey_signs_with_the_identity_it_holds(account: Session) -> None:
+    """As the page does; the session's agent gets an identity of its own and never the account's."""
+    account.identity = account.person
+    done = make(account)
+    assert (done["agent_id"], done["access"]) == (account.pairing_id, "session")
+    _asked, (_path, confirmed), (_handover, handed) = account.posts()
+    assert "bundle_ct" not in confirmed
+    [batch] = confirmed["batches"]
+    assert (batch["add"]["access"], "chain" in batch["add"]) == ("session", False)
+    person, user = account.person.sig_public(), account.user_id
+    proven = {"agent_id": account.pairing_id, "pub": account.vm.public(), "user_id": user, "gen": 4}
+    assert agent_crypto.cert_access(person, confirmed["cert"], **proven) == "session"
+    text = agent_crypto.orchestrator_handover_text(handed["ct"], account.pairing_id, account.session)
+    agent_crypto.verify_text(person, handed["sig"], text)
+
+
 def test_a_session_that_is_one_already_changes_nothing(account: Session) -> None:
     account.state_of = "active"
     assert make(account)["changed"] is False

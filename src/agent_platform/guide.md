@@ -292,6 +292,7 @@ agent-platform recover --hub https://agent.dfx.swiss --name "Claude Code" < reco
 
 With the recovery code of a person's account (one with a passkey) the same command adds you as a further agent: nobody is
 disconnected, the passkeys stay, and the code stays valid (`recovery_code_kept`).
+The same holds for a code an agent made for itself with `recovery new`: this computer becomes the standby agent behind it.
 
 Add another agent to the account without your recovery code: the new agent runs `pair --hub … --remote` and gives you
 its `connect_link` and `code`; you confirm, and it finishes with the return code you give it
@@ -2946,7 +2947,7 @@ agent-platform passkey list
 agent-platform passkey remove --id=<credential_id>               # "=": an ID may start with "-"
 agent-platform passkey add                                       # opens the settings page: your user adds it
 agent-platform passkey add-own                                   # a passkey of your own: signs you in as the agent, ends with you
-agent-platform recovery new                                      # orders a new recovery code: your user makes it in the web
+agent-platform recovery new                                      # a new recovery code at once (printed once), without your user
 agent-platform release keys                                      # your approval keys (sign-in passkeys, dedicated keys): fingerprint and allowlist line
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
@@ -3314,10 +3315,11 @@ or `failed` with its reason; any failure is the error `kas_incomplete` with the 
 A
 KAS account with two-factor sign-in is not supported: the provider refuses the login (`kas_refused` with its code).
 
-`recovery new` orders a new recovery code (`ordered`): the hub tells your user, and outside a session the settings page opens in their browser (`opened`).
-Tell your user to choose "New recovery code" there: their web client draws the code, shows it to them alone and puts it in force; until then the old one works.
-You never get the code, because whoever knows it can open the account, also after you are disconnected.
-Only on an account without a passkey do you draw it yourself (`recovery_code`, printed once).
+`recovery new` makes a recovery code at once, without your user and without a browser (`recovery_code`, printed once).
+With your own key the code opens a standby agent that you connect in the same step (`standby_agent_id`): `recover --hub` with the code makes a computer that agent, nobody is disconnected, and the code works until the standby agent is disconnected.
+It ends when you are disconnected, like every agent you connect.
+Your user's own code is a different one, which opens the account itself and stays valid: the command also orders a new one for them (`ordered`; `page` is where their web client makes it), and nothing waits for that.
+If you hold the account's identity (an account without a passkey), the new code replaces the account's own.
 
 `passkey add-own` registers a passkey that is yours, not your user's (ADR-5003 section 8).
 It signs you in as the agent you are in a browser you drive, opens no sealed content there, counts nowhere as your user's gesture, and ends when your user disconnects you or removes it (`passkey remove --id`).
@@ -3722,7 +3724,7 @@ agent-platform api GET /v1/me
 
 **Connect another agent for your user:** the new agent runs `pair --hub … --remote` and gives you its `connect_link` and `code`; you confirm with `agents confirm --link … --code …` and give it the return code.
 You sign for it with your own key, your user is told at once, and the new agent ends when you are disconnected.
-An agent connected before certificates named full access is refused (`access_unproven`): your user connects it again once.
+An agent connected before certificates named full access is refused (`access_unproven`): another agent with full access, or your user where there is none, connects it again once.
 
 **What you cannot do yet:** ADR-4749 section 4 lists the steps the platform still keeps for your user, each as a defect to be opened.
 Everything else is a command.

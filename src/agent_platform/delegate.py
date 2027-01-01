@@ -72,15 +72,19 @@ def delegation(
     gen: int,
     user_ct: str | None = None,
     secret: bytes,
-    access: str = agent_crypto.ACCESS_FULL,
+    access: str | None = agent_crypto.ACCESS_FULL,
 ) -> Body:
     """`{gen, cert, user_ct, batches, cred_wraps}` for the agent `agent_id` with the keys `pub` (module docstring);
     `user_ct` given keeps a sealed anchor made before (a repeat must send the same one). `access` is the kind of access
-    an agent's own signature names (ADR-5003): `session` for an agent made from a session."""
+    the signature names (ADR-4880, ADR-5003): `session` for an agent made from a session. None, which only the user's
+    identity may sign, names no kind (`convert`, while a device of an organization reads none)."""
     user = account.user_id
     proof: dict[str, object] = {}
-    if account.identity is not None:
+    if account.identity is not None and access is None:
         cert = agent_crypto.sign_cert(account.identity.sig, agent_id, pub, user, gen)
+    elif account.identity is not None:
+        proof, named = {"access": access}, agent_crypto.CERT_VERSION_ACCESS
+        cert = agent_crypto.sign_cert(account.identity.sig, agent_id, pub, user, gen, version=named, access=access)
     else:
         chained = agent_crypto.CERT_VERSION_CHAINED
         proof = {"access": access, "chain": account.confirming_chain()}
