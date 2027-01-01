@@ -503,7 +503,7 @@ def _working(live: Live, kept: Kept | None) -> Next:
         return Next(WAITING, kept.reason, live.by, live.id, live.since)
     if kept.reason == machine.REVIEW_REFUSED and live.by != REVIEW:
         return _event(kept, kept.reason)
-    rerun =_rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
+    rerun = _rerun(kept).until if kept.reason == machine.RERUN_PENDING else None
     if kept.job is not None:
         until = rerun if kept.reason == machine.RERUN_PENDING else _bound(kept)
         return Next(RUNNING, kept.job, live.by, live.id, live.since, until)
