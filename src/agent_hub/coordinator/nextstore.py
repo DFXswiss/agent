@@ -288,6 +288,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
 def run_job(context: Any) -> int:
     """One pass of the job (module docstring); the number of pull requests of which something changed. The guard of open
     pull requests is told of each of the core repositories (`agent_hub.openpulls.noted`)."""
+    listed_at = context.clock()  # before the listing: a row stored after it may be of a pull request opened since
     with transaction(context.pool) as connection:
         rows = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
@@ -306,23 +307,36 @@ def run_job(context: Any) -> int:
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)
-    _note_worked(context, rows, worked)
+    _note_worked(context, rows, worked, listed_at)
     for org in orgs:
         _settle(context, org, worked[org])
     return len(changed)
 
 
-def _note_worked(context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]]) -> None:
-    """Note each core repository of which this pass worked out every open pull request it listed (`rows` of `OPEN`),
-    for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). A failure other than a lost
-    connection is logged: those settlements then wait for the next pass, as before it."""
+def _note_worked(
+    context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]], listed_at: datetime
+) -> None:
+    """Note each core repository of which this pass worked out every open pull request it listed at `listed_at` (`rows`
+    of `OPEN`), for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). It holds the
+    organizations (`shown.held`, as every writer of their rows), so no row is stored between its read of what was stored
+    since the listing and its note (Review 2 of #5163). Where another writer holds them through every attempt, or the
+    note fails other than by a lost connection, which raises, nothing is noted: those settlements then wait for the next
+    pass, as before it; a failure is logged."""
     listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
     for pull, _org, repo, _number in rows:
         listed[repo].append(pull)
+    orgs = {row[1] for row in rows}
+    if not orgs:
+        return
     done = {pull for pulls in worked.values() for pull in pulls}
+
+    def work(connection: Connection) -> int:
+        return shown.worked_out(connection, listed, done, context.clock(), listed_at=listed_at)
+
     try:
-        with transaction(context.pool) as connection:
-            shown.worked_out(connection, listed, done, context.clock())
+        _written(context, orgs, work)
+    except shown.Contended:
+        return  # another writer holds them: the next pass notes
     except Exception as error:
         if _lost(error):
             raise

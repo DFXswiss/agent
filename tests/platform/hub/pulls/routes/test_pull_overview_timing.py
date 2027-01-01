@@ -159,7 +159,8 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
         listed: dict[UUID, list[UUID]] = {}
         for pull, repo in owner.execute(REPOS_OF, (org,)).fetchall():
             listed.setdefault(repo, []).append(pull)
-        shown.worked_out(owner, listed, pulls, now)  # the pass's note for a settlement after a save (`shown.PROVEN`)
+        # the pass's note for a settlement after a save (`shown.PROVEN`)
+        shown.worked_out(owner, listed, pulls, now, listed_at=now)
         shown.settle(owner, ident, now, worked=pulls)
     quiet(database, *FACTS, "hub.core_repo_worked")
     return pulls
@@ -221,7 +222,8 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
 ) -> None:
     """The settlement of the job `coordinator.next_steps` at the volume, every figure counted again: with nothing
     changed, at the first count, which counts each row, and after the setting lost its last repository and got it
-    back. Then the run of the job `coordinator.saved_settings` after a save of a new order, after a save that added the
+    back. Then the run of the job `coordinator.saved_settings` after the first save of the setting, which counts every
+    row from the passes' note (`shown.PROVEN`), after a save of a new order, after a save that added the
     last repository back, and after saves of `SAVED_AT_ONCE` organizations at the volume in the same moment, from the
     stored state (`nextstore.settle_saved`): each statement below the maximum, and the whole run below one second, so
     the page of each reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105, Review 2
@@ -248,6 +250,22 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
         quiet(migrated_db, *FACTS)
         took[change] = settled(pool, ident, now, pulls)
     whole: list[float] = []
+    # the first save of the setting: no row of the organization yet and no row counted, so the run of the job after the
+    # save counts every repository from the passes' note (`shown.PROVEN`), with every flip and figure (Review 2 of #5163)
+    for statement in (
+        "DELETE FROM hub.core_pull_counted",
+        "UPDATE hub.core_pull_shown SET counted = false",
+        "UPDATE hub.core_pull_figure SET value = 0",
+    ):
+        owner.execute(statement)
+    quiet(migrated_db, *FACTS)
+    took["after a first save"] = settled(pool, ident, now, pulls, whole=whole)
+    first = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_shown WHERE counted), uncounted, counted_at"
+        " FROM hub.core_pull_counted WHERE org_id = %s",
+        (org,),
+    ).fetchall()
+    assert first == [(len(pulls), 0, None)], first  # counted at once; no pass checked this setting's figures yet
     for change, statement in {
         "after a save of a new order": "UPDATE hub.core_pull_overview SET repos = repos[2:] || repos[1:1]",
         "after a save of a repository more": "UPDATE hub.core_pull_overview SET repos = repos[1:49]",
@@ -291,9 +309,17 @@ def test_every_statement_of_the_end_of_a_pass_stays_below_the_maximum(
     assert max(whole) < 1.0, whole  # CONTRIBUTING E-105: within one second of the save
 
 
+PAGES = "running pass"
+"""The name of the thread of the running pass (`running_pass`), whose holds alone `timed_holds` measures."""
+STARTED_SECONDS = 60
+"""How long the test below waits for the running pass to hold its first pages before it fails: a pass that ended or
+hangs must not hang the test (Review 2 of #5163)."""
+
+
 def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., Any]:
-    """`shown.held` that adds the seconds each hold of a page lasted to `holds`, from the lock taken to its release; a
-    hold with a wait in the queue, the settlement's, is measured whole by its caller."""
+    """`shown.held` that adds the seconds each hold of a page of the running pass lasted to `holds`, from the lock taken
+    to its release: only those of the thread `PAGES`, so no settlement after a save counts as a page (Review 2 of
+    #5163); each settlement is measured whole by its caller."""
 
     @contextmanager
     def timed(connection: Any, orgs: Any, *, wait_ms: int = 0) -> Iterator[None]:
@@ -302,10 +328,19 @@ def timed_holds(held: Callable[..., Any], holds: list[float]) -> Callable[..., A
             try:
                 yield
             finally:
-                if not wait_ms:
+                if threading.current_thread().name == PAGES:
                     holds.append(time.perf_counter() - began)
 
     return timed
+
+
+def started(runner: threading.Thread, holds: list[float], pages: int) -> None:
+    """Wait until the running pass held `pages` pages, at most `STARTED_SECONDS`; fail when it ended before."""
+    deadline = time.monotonic() + STARTED_SECONDS
+    while len(holds) < pages:
+        assert runner.is_alive(), "the running pass ended before its pages"
+        assert time.monotonic() < deadline, f"the running pass held {len(holds)} pages in {STARTED_SECONDS} s"
+        time.sleep(0.01)
 
 
 def running_pass(hub: Any, pulls: list[UUID], org: UUID, stop: threading.Event) -> None:
@@ -339,15 +374,14 @@ def test_a_save_during_a_running_pass_is_settled_within_one_second(
     saves: list[float] = []
     runs: list[int] = []
     stop = threading.Event()
-    runner = threading.Thread(target=running_pass, args=(hub, pulls, ident, stop), daemon=True)
+    runner = threading.Thread(target=running_pass, args=(hub, pulls, ident, stop), name=PAGES, daemon=True)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(shown, "held", timed_holds(shown.held, holds))
         patch.setattr(nextstore, "wake", lambda name, after=0.0: False)  # no job loop runs in a test
         nextstore.SAVED.take()
         runner.start()
         try:
-            while len(holds) < 20:  # the pass runs
-                time.sleep(0.01)
+            started(runner, holds, 20)  # the pass runs
             for step in range(1, SAVES + 1):
                 began = time.perf_counter()
                 response = admin.put(path, json={"repos": SETTING[step:] + SETTING[:step]})

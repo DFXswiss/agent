@@ -815,7 +815,8 @@ def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones
     monkeypatch.setattr(shown, "held", locked)
     monkeypatch.setattr(shown, "facts", overtaken)
     store(desk)
-    assert order == ["lock", "facts", "lock", "facts", "lock"]  # the page twice, then the end of the pass
+    # the page twice, then the note of the pass (`nextstore._note_worked`) and its end
+    assert order == ["lock", "facts", "lock", "facts", "lock", "lock"]
     [row] = [item for item in read(desk)["pulls"] if item["number"] == 4]
     assert (row["state"], "checks_red" in row["blockers"]) == ("draft", True)
     assert read(desk, state="draft")["total"] == 1

@@ -705,25 +705,44 @@ WORKED: LiteralString = (
 )
 """Note that a pass worked out every open pull request it listed of these core repositories at `now`; a time only
 moves forward, so two hubs' passes never take one back."""
+STORED_SINCE: LiteralString = (
+    "SELECT s.repo_id, s.pull_id FROM hub.core_pull_shown s WHERE s.repo_id = ANY(%(repos)s::uuid[])"
+    " AND s.stored_at > %(listed)s"
+)
+"""The rows of these core repositories stored after the pass listed its open pull requests (`listed`): a row of a pull
+request the pass did not list was stored by another writer, such as `nextstore.store_now` for one opened since."""
 PROVEN: LiteralString = (
     "SELECT w.repo_id, w.worked_at FROM hub.core_repo_worked w WHERE w.repo_id = ANY(%(repos)s::uuid[])"
     " AND w.worked_at >= %(since)s AND NOT EXISTS (SELECT 1 FROM hub.core_pull p"
     " LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id WHERE p.repo_id = w.repo_id AND p.state = 'open'"
-    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)))"
+    " AND (s.pull_id IS NULL OR s.changed_at IS DISTINCT FROM coalesce(p.changed_at, p.read_at)"
+    " OR s.stored_at > w.worked_at))"
 )
 """The core repositories among `repos` a pass of any hub worked out completely since `since` (`WORKED`), of which every
-open pull request has a row of its present facts still: none opened, reopened or changed since that pass. Each with the
-time of that pass."""
+open pull request has a row of its present facts that was stored no later than that pass: none opened, reopened or
+changed since, and none stored since by another writer (Review 2 of #5163). Each with the time of that pass."""
 
 
 def worked_out(
-    connection: Connection, listed: Mapping[UUID, Collection[UUID]], done: Collection[UUID], now: datetime
+    connection: Connection,
+    listed: Mapping[UUID, Collection[UUID]],
+    done: Collection[UUID],
+    now: datetime,
+    *,
+    listed_at: datetime,
 ) -> int:
     """Note the core repositories of which a pass worked out every open pull request it listed (`listed`: those pull
-    requests per repository; `done`: the ones it worked out and stored) at `now` (`WORKED`); how many. The settlement
-    after a save reads it (`settle`)."""
+    requests per repository, read at `listed_at`; `done`: the ones it worked out and stored) at `now` (`WORKED`); how
+    many. A repository with a row stored since `listed_at` of a pull request the pass did not work out is left out
+    (`STORED_SINCE`): that one was opened or reopened after the listing, so the pass did not work out all of it. The
+    caller holds `held` for the organizations of `listed`, so no other writer stores a row between this read and the
+    note. The settlement after a save reads it (`settle`, `PROVEN`)."""
     worked = frozenset(done)
     repos = sorted(repo for repo, pulls in listed.items() if worked.issuperset(pulls))
+    if repos:
+        asked = {"repos": repos, "listed": listed_at}
+        other = {repo for repo, pull in connection.execute(STORED_SINCE, asked).fetchall() if pull not in worked}
+        repos = [repo for repo in repos if repo not in other]
     if repos:
         connection.execute(WORKED, {"repos": repos, "now": now})
     return len(repos)
@@ -954,8 +973,8 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, worked: Colle
     organization says of it, its count by the same rule as below and its `worked_at`, and `counted_at` stays, so the
     settlement reads only what the passes of any hub stored and counts nothing at the event (KONZEPT E-101). Such a
     repository also has a current count where a pass of any hub worked out all of it within `STALE_SECONDS` and none of
-    its open pull requests changed since (`PROVEN`, `worked_out`), with that pass's time as `worked_at`: so the first
-    save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163).
+    its open pull requests changed or was stored since (`PROVEN`, `worked_out`), with that pass's time as `worked_at`:
+    so the first save of a setting, whose row holds no count yet, shows the counts at once (Review 1 of #5163).
 
     A repository gets a current count only here, with a current read and every open pull request of it in `worked` - of
     a covered one, which a pass works out only when it is due, with a row of its present facts and none later than
