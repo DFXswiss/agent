@@ -19,7 +19,7 @@ import pytest
 import agent_hub
 from agent_hub.audit import readwait
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import conditions, hubdecide, hubfacts, mergerules, mergestore, selfmerge
+from agent_hub.automerge import asked, conditions, hubdecide, hubfacts, mergerules, mergestore, selfmerge
 from agent_hub.errors import HubError
 from agent_hub.merging import policy
 from agent_hub.operations import releases
@@ -57,10 +57,13 @@ def seeding_of(migration: Path) -> str:
 
 @pytest.fixture(autouse=True)
 def fresh_memory() -> Iterator[None]:
+    """Nothing another test of this process left: also no ask for `mergestore`, which would send a frame of its own."""
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     before = selfmerge._BOUND[0]
     yield
     selfmerge._BOUND[0] = before
+    asked.ASKED.clear()
     hubdecide.WAITING.clear()
     policy.set_hand_over(False)
     policy.configure()

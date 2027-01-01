@@ -4,12 +4,13 @@ The live tables keep their rows, columns, indexes and readers. What the hub dele
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
 No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
-unusable. The hub reads `hub.row_history` for four things, the first three through an index:
+unusable. The hub reads `hub.row_history` for five things, the first four through an index:
 
 - whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
   `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
 - the replaced decisions of the last days (`agent_hub.evaluation.replay`);
 - the use a subscription had at the time of a request reported later (`agent_hub.subscriptions.shared.own_times`);
+- when the firing period of an alert ended that another takes the place of (`agent_hub.alerts.evaluate.store`);
 - the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
@@ -534,7 +535,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
-        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # is its begin, the time of the history row its end, never before the begin (migration
+        # `20270101172500_alert_period_end`), and the period that runs is the live row. The other states
         # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
         # their ID, so they go into no export
         "alert_state": (

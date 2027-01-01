@@ -32,7 +32,8 @@
     ["ancestry_doubt_at", "timestamp with time zone"],
     ["ancestry_void_at", "timestamp with time zone"],
     ["ancestry_cursor", "integer"],
-    ["ancestry_cycle", "integer"]
+    ["ancestry_cycle", "integer"],
+    ["blocked", "boolean"]
   ],
   "defaults": [
     ["decision_revision", "0"]
@@ -60,7 +61,9 @@
       "the newest read that confirmed or broke the chain of GitHub's answers of the default branch's ancestry",
       "(hub.core_default_answer): its start, the repository's GitHub ID, the branch and its tip; the hub's time of the",
       "newest sign that the branch may have gone back and of the newest break, the last open pull request the walk of",
-      "the bases took and its round (ADR-695 addendum of 2026-12-30, migration 20261230100000_core_default_ancestry)"
+      "the bases took and its round (ADR-695 addendum of 2026-12-30, migration 20261230100000_core_default_ancestry)",
+      "whether a red develop or staging blocks it, as the page shows it (KONZEPT E-101, migration",
+      "20270101073000_core_branch_stored_figures)"
     ],
     "defaults": [
       "#2383: 0 for every existing row; the previous hub code names the column nowhere"

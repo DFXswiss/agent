@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import Any
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
@@ -363,6 +364,42 @@ def test_a_refresh_that_is_not_pending_any_more_gets_no_further_write(
     assert len(github.requests()) == moved
 
 
+@pytest.mark.parametrize("now", [ENTERED, None, OTHER])
+@pytest.mark.parametrize("moved", [False, True])
+def test_a_write_answered_with_401_goes_once_more_only_while_the_refresh_is_pending(
+    key: rsa.RSAPrivateKey, moved: bool, now: str | None
+) -> None:
+    """The record changes while the provider takes the new token: the repeated write asks it again, and a refused one
+    ends the authorization like every other."""
+    github, runs, refused = taking(), Runs(), list[str]()
+    step, body = ("pulls/7", TEXT) if moved else (REF, MOVED)
+    path = f"/repos/DFXswiss/agent/{step}"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == path and not refused:
+            refused.append(request.headers["authorization"])
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if refused and request.url.path.endswith("/access_tokens"):
+            runs.commit = now
+        return github.handler(request)
+
+    held = provider(github, key, pending=runs, transport=httpx.MockTransport(handler))
+    client = held.role("coordinator").client("measuring.results", "DFXswiss/agent", tenant=TENANT)
+    client.recover(ENTERED, 7)
+    if moved:
+        assert writes(client, REF, MOVED) == ""
+    github.calls.clear()
+    assert writes(client, step, body) == ("" if now == ENTERED else "recovery_refused")
+    sent = github.requests()
+    assert [call.path for call in sent] == ([path] if now == ENTERED else [])
+    assert len(refused) == 1
+    assert refused[0] not in {call.authorization for call in sent}
+    if now != ENTERED:
+        runs.commit = ENTERED
+        assert [writes(client, REF, MOVED), writes(client, "pulls/7", TEXT)] == ["body_refused"] * 2
+        assert github.requests() == []
+
+
 @pytest.mark.parametrize("moved", [False, True])
 def test_a_refused_recovery_ends_the_one_before_it(key: rsa.RSAPrivateKey, moved: bool) -> None:
     github = taking()
@@ -426,6 +463,32 @@ def test_the_client_that_made_the_commit_keeps_no_write_beside_a_recovery(key: r
     assert (raised.value.code, github.requests()) == ("commit_unverified", [])
     begin(client)
     assert writes(client, REF, MOVED) == ""
+
+
+def test_after_a_refused_recovery_only_the_list_of_open_pull_requests_gives_the_text_back(
+    key: rsa.RSAPrivateKey,
+) -> None:
+    """The client has no ID left. A read of the single pull request gives nothing back; one read of the list of the
+    open pull requests names the pull request of the branch again, and the client writes its text without a new commit.
+    The branch still needs one: the commit from before the recovery never reaches it."""
+    github, client = client_of(key, pending=Runs(OTHER))
+    path = "/repos/DFXswiss/agent"
+    github.answers["GET", f"{path}/pulls/7"] = (200, pull(7), {})
+    with pytest.raises(DfxAppError) as raised:
+        client.recover(ENTERED, 7)
+    assert raised.value.code == "recovery_refused"
+    client.request("GET", f"{path}/pulls/7")
+    assert writes(client, "pulls/7", TEXT) == "body_refused"
+    client.request("GET", f"{path}/pulls")
+    assert [writes(client, "pulls/7", TEXT), writes(client, REF, MOVED)] == ["", "body_refused"]
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", f"{path}/git/refs", json={"ref": "refs/heads/measuring/results", "sha": ENTERED})
+    assert raised.value.code == "body_refused"
+    assert [(sent.method, sent.path) for sent in github.requests()] == [
+        ("GET", f"{path}/pulls/7"),
+        ("GET", f"{path}/pulls"),
+        ("PATCH", f"{path}/pulls/7"),
+    ]
 
 
 def test_a_write_github_refused_ends_the_recovery(key: rsa.RSAPrivateKey) -> None:

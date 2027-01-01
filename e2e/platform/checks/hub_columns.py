@@ -663,7 +663,7 @@ ci_check: cichecks | id:uuid head_id:uuid org_id:uuid name:code place:number com
 ci_controller: cichecks | id:number heard_at:time seen_at:time leads:flag
 ci_head: cichecks | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code base:clear digest:code wg_id:uuid
   task_id:uuid session_id:uuid priority:number invalid:clear state:code reason:code posted:clear post_after:time
-  settled_at:time created_at:time ended_at:time
+  settled_at:time created_at:time ended_at:time basis:code
 ci_placement: cichecks | id:uuid source_id:uuid ticket:code session_id:uuid wg_id:uuid epoch:number cpus:number
   memory_mib:number order_sealed:code@ciphertext target_id:uuid refused:uuids state:code reason:code cancel:code
   result_sealed:code@ciphertext created_at:time placed_at:time started_at:time ended_at:time check_id:uuid
@@ -688,10 +688,10 @@ core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:cl
   attempts:number tried_at:time place:number
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
-  green_sha:code
+  green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
   entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
-  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
+  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear pulls_total:number
 core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
   carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
@@ -795,7 +795,7 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
   ancestry_branch:clear ancestry_tip:code ancestry_doubt_at:time ancestry_void_at:time ancestry_cursor:number
-  ancestry_cycle:number
+  ancestry_cycle:number blocked:flag
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid

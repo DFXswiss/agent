@@ -290,6 +290,8 @@ def test_the_core_organizations_setting_reaches_the_readers_list_within_a_pass(
     del core_org
     hub = desk.hub.app.state.hub
     sync.sync_repos(hub)  # the file's repositories, as at the hub's start
+    assert len(frames(published)) == 1  # their branches are listed now
+    published.clear()
     assert put(desk, ["example-org/extra", "DFXswiss/agent"], counted=False)["list_pending"] is True
     assert get(desk, setting_path(desk))["list_pending"] is True
     assert sync.sync_overview(hub) is not None

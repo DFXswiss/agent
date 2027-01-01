@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
 
 from agent_cli.pg import PgError, _bin, create_database, drop_database, ensure_cluster, stop_cluster
@@ -124,13 +125,18 @@ def _cluster_programs(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None
 
 @pytest.fixture(scope="session")
 def runner_pg_admin(tmp_path_factory: pytest.TempPathFactory) -> Iterator[str]:
-    """Admin DSN of the test PostgreSQL server."""
+    """Admin DSN of the test PostgreSQL server. A cluster of this session's own goes with it, so it never waits for the
+    disk, as the throwaway servers of the CI (`scripts/ci_postgres_throwaway.sql`)."""
     configured = os.environ.get(TEST_PG_ENV)
     if configured:
         yield configured
         return
     data = tmp_path_factory.mktemp("runner-pg")
     dsn = ensure_cluster(data)
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        admin.execute("ALTER SYSTEM SET fsync = off")
+        admin.execute("ALTER SYSTEM SET full_page_writes = off")
+        admin.execute("SELECT pg_catalog.pg_reload_conf()")
     yield dsn
     stop_cluster(data)
 
