@@ -6139,7 +6139,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Auth, right: browser, `org:member`
   - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at, light}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
   - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests.
-    `blocked` is a red `develop` or `staging`: by the hub's verdict (`light`), by the CI only while there is none **(ADR-4679)**.
+    `blocked` is a red `develop` or `staging`: by the hub's verdict (`light`), by the CI only while there is none **(ADR-4679)**; the job of the verdicts stores it, and the request reads it.
   - `light` of a branch is the hub's stored verdict **(ADR-4679)**: null until there is one, else `{state, since, red}` with `state` `green` or `red`; it stays while the checks of a newer head run, which `ci` shows.
     `red` is null for a green branch, else `{since, checks, checks_total, causes:[{kind, reason, since, entries, entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_total, pulls_unnamed}]}`; the request computes none of it (contracts/changes/ADR-4679.md).
     `checks`, `entries` and `pulls` hold their first 10; `evidence=all` answers every one the hub keeps, at most 200 each.

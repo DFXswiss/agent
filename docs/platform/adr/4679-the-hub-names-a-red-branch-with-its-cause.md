@@ -113,7 +113,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 10. **Where it shows:** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route of the API.
     A page shows one state per branch, the verdict, and the CI of the newest commit only while there is no verdict; `blocked` follows the same state.
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
-    No request computes anything.
+    That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
+    `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
 11. **What it does not do:** it orders nothing, tells nobody and holds no merge.
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.

@@ -14,6 +14,9 @@ were lost with the process - and nothing for an event whose announcement was onl
 A pass reads all its branches in the same few statements without a lock and judges them in the process. Only a branch
 whose verdict differs from what is stored is judged again under its lock and written, in a transaction of its own. One
 that fails is logged and the pass goes on; the next sweep judges it again.
+
+At its end the pass stores which of these repositories are blocked (`store.block`), so a request only reads it: one
+statement without a lock finds those whose stored value differs, and each is written in a transaction of its own.
 """
 
 from __future__ import annotations
@@ -82,9 +85,28 @@ class Passes:
             missed = isinstance(verdict, rules.Verdict) and not store.by_time(one, verdict)
             if sweep and missed and not first and one.repo_id not in announced:
                 self.finds[one.id] = Find(one.repo_id, one.head, now)
+        changed |= self._block(context, None if sweep else sorted(announced))
         if changed:
             frames.send(sorted(changed, key=str))
         return len(found)
+
+    def _block(self, context: Any, repos: list[UUID] | None) -> set[UUID]:
+        """Store which of `repos`, or of all, are blocked; the organizations whose page shows it differently now."""
+        orgs: set[UUID] = set()
+        if repos is not None and not repos:
+            return orgs
+        with transaction(context.pool) as connection:
+            differ = store.unsettled(connection, repos)
+        for repo in differ:
+            try:
+                with transaction(context.pool) as connection:
+                    org = store.block(connection, repo)
+            except Exception:
+                LOG.exception("pulls.red_branches repo=%s not stored as blocked or free", repo)
+                continue
+            if org is not None:
+                orgs.add(org)
+        return orgs
 
     def _report(self, announced: set[UUID], now: datetime) -> None:
         """Log what the sweep found and no event announced since; an announcement in time clears its repository."""

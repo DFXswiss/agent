@@ -7,6 +7,7 @@
   The job calls it for a branch with news alone; it reads the branch again under its lock. The same facts judged twice
   write nothing. Every opening, change of the causes and closing is one audit row `branch.red` with its reason.
 - `close_unlisted` ends the red phases of branches the hub no longer follows.
+- `block` keeps `hub.core_repo.blocked` as the branches of a repository have it, for the repositories `unsettled` finds.
 - `lights` and `episodes` read what is stored; a request computes nothing. `episodes` is how another part of the hub
   gets the open red phases with their causes.
 """
@@ -37,6 +38,9 @@ ENTRIES_MAX = 200
 SHOWN_MAX = 10
 """The checks, rows and pull requests a page that shows anything else as well gets of each list (06-web.md section
 12.3c, C3); the answer names the number of all of them."""
+BLOCKING = ("develop", "staging")
+"""The branches whose red state makes a repository `blocked` (ADR-1035 section 6): a note for people, no merge waits for
+it."""
 
 _FOLLOWED = "r.unlisted_at IS NULL AND b.unlisted_at IS NULL AND b.head_sha IS NOT NULL AND " + IN_EFFECT
 FOLLOWED = (
@@ -98,7 +102,7 @@ ENTRIES: LiteralString = (
 class Cause:
     """One open cause of a red phase; `entries` are the first rows of the lists it names - one that did not come with it
     has the mark `late` -, `checks` the red checks that named it, `before_lists` and `late_checks` as in `rules.Cause`,
-    `came` is where it came in."""
+    `came` is where it came in, `pulls_total` the stored number of its pull requests (null while they are unknown)."""
 
     id: UUID
     kind: str
@@ -110,6 +114,7 @@ class Cause:
     checks: tuple[str, ...] = ()
     before_lists: bool = False
     late_checks: tuple[str, ...] = ()
+    pulls_total: int | None = None
 
     def held(self, here: bool) -> rules.Held:
         """The cause as the judge takes it; `here`: the newest head named or kept it before."""
@@ -129,7 +134,8 @@ class Cause:
 
 @dataclass(frozen=True)
 class Episode:
-    """One open red phase of a branch, with its open causes, the oldest first."""
+    """One open red phase of a branch, with its open causes, the oldest first; `checks_total` is the stored number of its
+    checks."""
 
     id: UUID
     org_id: UUID
@@ -141,6 +147,7 @@ class Episode:
     head_sha: str
     checks: tuple[str, ...]
     causes: tuple[Cause, ...]
+    checks_total: int
 
 
 @dataclass(frozen=True)
@@ -157,7 +164,8 @@ class Light:
 _READ: LiteralString = (
     "SELECT b.repo_id, b.name, b.light_state, b.light_since, r.full_name, b.id, b.org_id, e.id, e.since, e.head_sha,"
     " e.checks, c.id, c.kind, c.reason, c.since, c.entries, c.entries_total, c.first_red_sha, c.last_good_sha,"
-    " c.unjudged, c.pulls, c.pulls_unnamed, c.checks, c.before_lists, c.late_checks"
+    " c.unjudged, c.pulls, c.pulls_unnamed, c.checks, c.before_lists, c.late_checks,"
+    " c.pulls_total, e.checks_total"
     " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id"
     " LEFT JOIN hub.core_branch_red e ON e.branch_id = b.id AND e.ended_at IS NULL"
     " LEFT JOIN hub.core_branch_red_cause c ON c.red_id = e.id AND c.ended_at IS NULL"
@@ -170,7 +178,7 @@ LIGHT: LiteralString = _READ.replace("{where}", "b.id = ANY(%s::uuid[])")
 def _cause(row: Sequence[Any]) -> Cause:
     pulls = None if row[20] is None else tuple(row[20])
     came = origin.Origin(row[17], row[18], int(row[19]), pulls, int(row[21]))
-    named = (tuple(row[22]), row[23], tuple(row[24]))
+    named = (tuple(row[22]), row[23], tuple(row[24]), row[25])
     return Cause(row[11], row[12], row[13], row[14], tuple(row[15]), int(row[16]), came, *named)
 
 
@@ -185,7 +193,8 @@ def _lights(rows: Sequence[Sequence[Any]]) -> dict[UUID, Light]:
         red = None
         if red_id is not None:
             causes = tuple(_cause(row) for row in held)
-            red = Episode(red_id, org_id, repo_id, repo, branch_id, name, red_since, str(head), tuple(checks), causes)
+            named = (branch_id, name, red_since, str(head), tuple(checks), causes, int(held[0][26]))
+            red = Episode(red_id, org_id, repo_id, repo, *named)
         lights[branch_id] = Light(repo_id, name, state, since, red)
     return lights
 
@@ -212,7 +221,7 @@ def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
         else {
             "since": format_time(red.since),
             "checks": list(red.checks[:most]),
-            "checks_total": len(red.checks),
+            "checks_total": red.checks_total,
             "causes": [
                 {
                     "kind": cause.kind,
@@ -224,13 +233,46 @@ def shown(light: Light, *, whole: bool = False) -> dict[str, Any]:
                     "last_good_sha": cause.came.last_good_sha,
                     "unjudged": cause.came.unjudged,
                     "pulls": None if cause.came.pulls is None else list(cause.came.pulls[:most]),
-                    "pulls_total": None if cause.came.pulls is None else len(cause.came.pulls),
+                    "pulls_total": cause.pulls_total,
                     "pulls_unnamed": cause.came.unnamed,
                 }
                 for cause in red.causes
             ],
         },
     }
+
+
+# --- whether a repository is blocked ---
+
+_BLOCKED: LiteralString = (
+    "EXISTS (SELECT 1 FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL"
+    " AND b.name = ANY(%(blocking)s::text[])"
+    " AND (b.light_state = 'red' OR (b.light_state IS NULL AND b.ci = 'failure')))"
+)
+"""A listed branch of `BLOCKING` is red: by the hub's verdict, by its CI only while there is none."""
+UNSETTLED: LiteralString = (
+    "SELECT r.id FROM hub.core_repo r WHERE r.unlisted_at IS NULL"
+    " AND (%(repos)s::uuid[] IS NULL OR r.id = ANY(%(repos)s::uuid[])) AND r.blocked <> " + _BLOCKED + " ORDER BY r.id"
+)
+BLOCK: LiteralString = (
+    "UPDATE hub.core_repo r SET blocked = NOT r.blocked WHERE r.id = %(repo)s AND r.unlisted_at IS NULL AND r.blocked <> "
+    + _BLOCKED
+    + " RETURNING r.org_id"
+)
+
+
+def unsettled(connection: Any, repos: Sequence[UUID] | None = None) -> list[UUID]:
+    """The listed repositories, of `repos` or of all, whose stored `blocked` is not what their branches say. It takes no
+    lock."""
+    asked = {"repos": None if repos is None else list(repos), "blocking": list(BLOCKING)}
+    return [row[0] for row in connection.execute(UNSETTLED, asked).fetchall()]
+
+
+def block(connection: Any, repo: UUID) -> UUID | None:
+    """Store whether `repo` is blocked; its organization, None where the stored value is right by now. It locks the row
+    of the repository and no branch."""
+    row = connection.execute(BLOCK, {"repo": repo, "blocking": list(BLOCKING)}).fetchone()
+    return None if row is None else row[0]
 
 
 # --- what the judge reads ---

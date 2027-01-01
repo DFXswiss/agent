@@ -271,6 +271,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # how many pull requests are in question for a red branch and how many checks are red on it (KONZEPT E-101,
+            # migration 20270101073000_core_branch_stored_figures)
+            ("core_branch_red_cause_pulls_total",),
+            ("core_branch_red_checks_total",),
             # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
             # 20261229120000_owner_head_writes)
             # the current line of a default branch (migration 20261229214500_core_default_head_confirmed)
@@ -839,6 +843,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "release_own_conditions_total",
         "core_pull_decision_blockers_total",  # migration 20261229125830_decision_blockers_total
         "core_pull_overview_size",  # migration 20261231082400_pull_overview_size
+        "core_branch_red_checks_total",  # migration 20270101073000_core_branch_stored_figures
+        "core_branch_red_cause_pulls_total",
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
         "core_head_chain",  # migration 20261229120000_owner_head_writes
         "core_default_line",  # migration 20261229214500_core_default_head_confirmed

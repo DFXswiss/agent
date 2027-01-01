@@ -56,6 +56,7 @@
   "evidence.sort.cause": "By cause",
   "evidence.capped": "The hub names {count} of the {total} rows of a list that do not pass.",
   "evidence.empty": "No check, row or pull request stands behind a red branch here.",
+  "evidence.none": "The branch is red, but the hub names no check, row or pull request for it.",
   "reason.failed_check": "a check of the code failed",
   "reason.list_check_failed": "the check of the test runs or response times failed",
   "reason.row_expired": "a test run or response time is too old, missing or failed",

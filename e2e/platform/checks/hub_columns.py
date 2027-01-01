@@ -679,10 +679,10 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
-  green_sha:code
+  green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
   entries:json entries_total:number first_red_sha:code last_good_sha:code unjudged:number pulls:numbers
-  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear
+  pulls_unnamed:number checks:clear before_lists:flag late_checks:clear pulls_total:number
 core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear times_check:clear list_branches:clear
   carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
@@ -776,7 +776,7 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
   read_failure_words:clear read_failure_at:time read_failure_remaining:number read_failure_reset_at:time
   coordinated:flag reconciled_at:time decision_revision:number ancestry_read_at:time ancestry_github_id:number
   ancestry_branch:clear ancestry_tip:code ancestry_doubt_at:time ancestry_void_at:time ancestry_cursor:number
-  ancestry_cycle:number
+  ancestry_cycle:number blocked:flag
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid

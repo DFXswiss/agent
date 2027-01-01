@@ -314,6 +314,17 @@ def test_a_repository_is_blocked_by_the_verdict_on_its_branch(desk: Desk, seed: 
     assert [repo["blocked"] for repo in get(desk, "/summary")["repos"]] == [False, True, True, False]
 
 
+def test_the_summary_answers_blocked_as_it_is_stored(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: the request reads the figure and works nothing out. Red on the old state: each request judged the
+    branches again."""
+    repo = seed.repo("dfxswiss/agent", reader="ok", reconcile_seconds=60)
+    seed.branch(repo, "develop", head_sha=SHA_A, ci="failure", light_state="red", light_since=seed.now)
+    for stored in (False, True):
+        seed.run("UPDATE hub.core_repo SET blocked = %(stored)s WHERE id = %(repo)s", {"stored": stored, "repo": repo})
+        body = get(desk, "/summary")
+        assert (body["repos"][0]["blocked"], body["blocked"]) == (stored, int(stored))
+
+
 def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:
     """A listed repository without any open pull request is answered with zero counts (`read.SUMMARY` joins the grouped
     counts to the listed repositories), and the caller's ignore rows on pull requests of an unlisted repository and of

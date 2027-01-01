@@ -904,6 +904,28 @@ def test_the_verdict_needs_no_setting_of_a_workgroup(world: World) -> None:
     assert world.causes()["code"].came == Origin(sha("b"), sha("a"), pulls=(12,))
 
 
+def test_the_length_of_each_list_is_kept_when_it_is_written(world: World) -> None:
+    """KONZEPT E-101: the rows hold the two numbers, whatever a writer sends for them, also the hub code before them,
+    which names no number; `shown` answers the stored ones. Red on the old state: each request counted the lists."""
+    world.green("a")
+    world.push("b", "a", pull=12)
+    world.check("b", types="failure", lint="failure")
+    assert world.step(1)
+    checks = "UPDATE hub.core_branch_red SET {} RETURNING checks_total"
+    pulls = "UPDATE hub.core_branch_red_cause SET {} RETURNING pulls_total"
+    assert world.rows(checks.format("since = since")) == [(2,)]
+    assert world.rows(pulls.format("since = since")) == [(1,)]
+    assert world.rows(checks.format("checks_total = 9")) == [(2,)]
+    assert world.rows(pulls.format("pulls_total = 9")) == [(1,)]
+    assert world.rows(checks.format("checks = '{types}'")) == [(1,)]
+    assert world.rows(pulls.format("pulls = '{12,13,14}'")) == [(3,)]
+    light = world.light()
+    assert light is not None
+    shown = store.shown(light)["red"]
+    assert (shown["checks_total"], shown["causes"][0]["pulls_total"]) == (1, 3)
+    assert world.rows(pulls.format("pulls = NULL")) == [(None,)]
+
+
 def test_the_answer_of_the_summary_names_each_cause(world: World) -> None:
     assert world.light() is None
     world.green("a")

@@ -163,7 +163,9 @@ def test_the_end_of_a_run_brings_the_verdict_to_the_page_without_the_sweep(
     light = shown(world)
     assert light is not None
     assert light["state"] == {"success": "green", "failure": "red"}[result]
-    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})]
+    # a failed check blocks the repository before there is a verdict, which the page is told as well
+    told_pages = {"success": 1, "failure": 2}[result]
+    assert [(item.frame, item.data) for item in frames.items()] == [("pulls", {"org_id": ORG})] * told_pages
 
 
 @pytest.mark.parametrize("broken", [False, True])
@@ -389,6 +391,99 @@ def test_a_branch_the_hub_no_longer_follows_loses_its_state(
     assert world.rows("SELECT ended_at, green_sha FROM hub.core_branch_red") == [(world.clock(), None)]
     assert world.audit()[-1] == ("closed", "unlisted", "code:failed_check", "none")
     assert len(frames.items()) == 1  # the green branch had no red phase to end
+
+
+def blocked(world: World) -> bool:
+    """`blocked` of the repository as it is stored."""
+    return bool(world.rows("SELECT blocked FROM hub.core_repo WHERE id = %s", world.repo)[0][0])
+
+
+def announced(world: World, context: Any, passes: red_jobs.Passes, seconds: float = 1) -> None:
+    """A pass an event of the repository woke; no sweep is due."""
+    world.clock.advance(seconds)
+    passes.swept_at = world.clock()
+    told.announce([world.repo])
+    passes.run(context)
+
+
+@pytest.mark.parametrize(("branch", "blocks"), [("develop", True), ("staging", True), ("main", False)])
+def test_the_job_stores_whether_a_repository_is_blocked(
+    world: World, context: Any, frames: MemoryPublisher, branch: str, blocks: bool
+) -> None:
+    """KONZEPT E-101: the verdict of a red `develop` or `staging` is stored on the repository with the pass that brought
+    it, and taken back with the one that finds the branch green. Red on the old state: each request worked it out."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.branch = branch
+    world.push("a")
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    assert (state(world), blocked(world)) == ("red", blocks)
+    assert len(frames.items()) == 1  # the verdict and the figure go to the page in one frame
+    world.push("b", "a")
+    world.check("b", types="success")
+    announced(world, context, passes, 61)
+    assert (state(world), blocked(world)) == ("green", False)
+    assert len(frames.items()) == 2
+
+
+def test_the_ci_blocks_a_repository_only_while_there_is_no_verdict(world: World, context: Any) -> None:
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # more may come, so there is no verdict yet
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    assert (state(world), blocked(world)) == (None, True)
+    world.writer.execute("UPDATE hub.core_branch SET light_state = 'green', light_since = now()")
+    announced(world, context, passes)
+    assert blocked(world) is False
+
+
+def test_a_branch_taken_off_the_list_blocks_no_longer(world: World, context: Any) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    assert blocked(world) is True
+    with world.writer.transaction():
+        sync.write_list(world.writer, ORG, (CoreRepo("Invented-Org/Core", None, ("main",)),), {}, world.clock())
+    world.clock.advance(60)
+    passes.run(context)
+    assert blocked(world) is False
+
+
+def test_a_pass_without_a_change_waits_for_no_repository_either(
+    world: World, context: Any, owner: psycopg.Connection[Any]
+) -> None:
+    world.push("a")
+    world.check("a", types="failure")
+    passes = red_jobs.Passes()
+    passes.run(context)
+    query = "SELECT ctid::text, xmin::text FROM hub.core_repo"
+    before = world.rows(query)
+    with owner.transaction():
+        owner.execute("LOCK TABLE hub.core_repo IN SHARE ROW EXCLUSIVE MODE")
+        announced(world, context, passes)
+    assert (blocked(world), world.rows(query)) == (True, before)
+
+
+def test_a_repository_that_cannot_be_written_ends_no_pass(
+    world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fails(_connection: Any, _repo: UUID) -> Any:
+        raise RuntimeError("invented")
+
+    world.push("a")
+    world.check("a", types="failure")
+    passes, block = red_jobs.Passes(), store.block
+    monkeypatch.setattr(store, "block", fails)
+    assert passes.run(context) == 1
+    assert f"repo={world.repo} not stored as blocked or free" in caplog.text
+    assert (state(world), blocked(world)) == ("red", False)
+    monkeypatch.setattr(store, "block", block)
+    announced(world, context, passes)
+    assert blocked(world) is True
 
 
 def test_the_job_belongs_to_the_pulls_area(world: World, context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
