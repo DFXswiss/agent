@@ -1513,7 +1513,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: `?category=needs_decision|blocked|working|done&mine=1&since=&before=&limit=` (KOR-39, ADR-076) → `{items:[{task:task_row,attention:attention_row}],next_before,total?}`;
     `category` required, or instead `overview=working|pending|unknown|waiting|no_agent` (the open tasks of one number of the start page: `working`, `pending` and `unknown` = the category of that name, `waiting` = `needs_decision`, `no_agent` = `blocked` and `done` without `done/closed`;
     contracts/changes/HOME-COUNTS.md), or `situation=answer|person|merge|decision|stuck|paused|pull|result|todo|working|closed` (HOT-53, ADR-387 §3: the open tasks of one tile of the sub-page of the situations, `agent_hub.attention.derive.SITUATIONS` – `answer` = `needs_decision/question|approval`, `person` = `needs_decision/assigned`, `merge` = `needs_decision/merge`,
-    `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending` and `wake_unknown`, `paused` = these four,
+    `decision` = every other `needs_decision`, `stuck` = `blocked` without `quota_wait`, `urgency_hold`, `wake_pending`, `wake_unknown` and `model_retry`, `paused` = these five,
     `pull` = `done/pull_*` (contracts/changes/PULL-LACKS.md),
     `result` = `done` without `done/closed`, `done/unstarted` and `done/pull_*`, `todo` = `done/unstarted`, `working` = `working`; `closed` = the closed tasks, with `since` those finished since then), two of them together `request_invalid`; order `since ASC, task_id ASC` for `needs_decision` and `waiting` (longest waiting first), else `since DESC, task_id DESC`; `limit` default 50, max 100;
     `mine=1`: the records that wait for the caller (`waits_for`, §4.6.0); `since` (RFC 3339): only records that entered their category at or after it.
@@ -1981,7 +1981,13 @@ Every task has one attention record (`hub.task_attention`, 02-data-model.md §2.
 it already holds and refreshed at the end of every transaction that changes an input (task and session transitions,
 prompts, operation states).
 `attention_row` = `{task_id,category,reason,ref_kind,ref_id,since,seq,subagents_total,
-subagents_active,updated_at,wait_until?,pulls_unfinished?,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+subagents_active,updated_at,wait_until?,pulls_unfinished?,hub_next,stands_since,agent_state,since_kind,overview,situation,next_action,waits_for}`.
+`hub_next` (ADR-4783) says what the hub does next with the task: `works`, `continues`, `person`, `merges`, `watches_pull`, `nothing` or `unknown`, null for a closed task.
+`stands_since` (time or null, ADR-4783) says since when nothing of the task has worked, whatever reasons the record named since; null while something works, while nobody can tell whether a test runs, and for a closed task.
+Both are derived with the record and stored in it, never while a request is answered.
+`since` is the beginning of the reason the record names, also between two reasons inside `needs_decision` or `blocked`; another object of the same reason keeps it.
+`blocked/pulls_unheard` (ADR-1517 section 10) has `hub_next` `unknown` and the beginning of the device's silence as its `since`.
+A wait for a continuation (`model_retry`) always stands in `blocked`, `agent_state` `paused`, and only for a resting task (ADR-4686); a task of which something works shows that work.
 `pulls_unfinished` (only ever `true`, else absent) stands on a `blocked` record of a failed task beside the reason of its failure: the hub used up its wakes for an open pull request of the task (ADR-1517 section 10).
 The last six
 are what every client shows of the record, derived by the hub on every read from the stored record and the task's
@@ -2005,7 +2011,9 @@ given, kept for tasks stored with them; absent otherwise): the step of the count
 A task row also carries `waits` (ADR-4759): every part of the task that waits or that the hub cannot see, the oldest first and at most 20, each `{cause, since, until, session_id, operation_id}`, also while another part works; absent from an older hub.
 Every row of a session carries `meaning` (ADR-4759, `contracts/common.json#/$defs/session_meaning`): what the session does, `{kind, cause, since}`, while its `state` stays the one the device reported last; absent from an older hub.
 The `state` of a task is `pending` while nothing of the task works and something of it waits, and `unknown` while its device does not answer (02-data-model.md §2.4.1); the rows of the device API say `scheduling` for both, with the state itself in `task_state`.
-`wait_until` (time or null) only on the records of `pending` whose wait names a time (`pending/quota_wait` and `pending/github_wait`, HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time, when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21),
+`wait_until` (time or null) stands on every record that stores a time (ADR-4783).
+It also stands, null when the time is unknown, on `model_retry` and the records named here: those of `pending` whose wait names a time (`pending/quota_wait` and `pending/github_wait`, HOT-52: an operation of a live session waits for the GitHub account's quota and is checked again at that time,
+when it goes on by itself or is held again, ADR-1051 addendum of 2026-12-21),
 `blocked/quota_wait` (until 2026-12-01 `working/quota_wait`) and
 `needs_decision/quota_choice` (a session suspended with `model_quota_exhausted`: the time the task continues by
 itself, ADR-081 §5); categories and reasons: `contracts/enums/attention.json`; derivation: ADR-076 §2

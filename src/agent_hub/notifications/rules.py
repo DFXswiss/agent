@@ -411,7 +411,8 @@ def task_rule(connection: Connection, task_id: UUID, state: str) -> list[Notific
     if task is None or not _wg_reader(connection, task[1], task[2]):
         return []
     # a failure with an open question is no decision the record notifies: the question was notified when it opened,
-    # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`)
+    # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
+    # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done
     passed = {ASSIGNED[1]} if state == "idle" else {ASSIGNED[1], *ASKED_REASONS}
     if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
         return []

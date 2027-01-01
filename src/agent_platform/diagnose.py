@@ -19,10 +19,10 @@ of the preference `auto` or `subscription` then uses DFX access when the own acc
 
 A task is `task_running` only while it works (KONZEPT E-106, ADR-4759). One that only waits is `task_pending`
 (`task_starting` while its main session starts) with the causes and beginnings the hub names (`waits`), one whose device
-is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, one
-whose agent ended its turn is `task_idle`, and one whose turn the model provider refused without anything that
-continues it is `model_refused`. Only `task_running`, `task_idle` and `task_waking` (below) are healthy (`HEALTHY`): in
-every other case the caller learns what the task waits for.
+is silent is `device_silent`, one with a test whose runner does not report whether it runs is `test_unreported`, and one
+whose agent ended its turn is `task_idle` where the hub does nothing more with it (below). Only `task_running`,
+`task_idle` and `task_waking` (below) are healthy (`HEALTHY`): in every other case the caller learns what the task
+waits for.
 
 A session of an open task, the main one or a subagent, that is still on its way to its first turn longer than the limit
 of its state (`START_LIMITS`; since its newest transition into the state, else its creation) is a finding instead of
@@ -76,13 +76,19 @@ the computer of its agent takes no notice of the hub, so nobody knows whether th
 `task_failed` and after it `pulls_unfinished` (`unfinished_beside`).
 
 A task whose agent the hub is waking for the end of a step, or could not wake for it, is no `task_running` either: its
-attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
+attention record names that (`WAKE_RECORDS`, ADR-4685). A finding of this and the paragraph above carries the record's
 beginning as `since`.
 
 Nor is a resting task whose end the hub cannot prove (ADR-4681 section 9): a turn of it stopped early and nothing
 settled that since (`ended_early`), nobody checked the end of its last turn (`end_unchecked`), or closing the task may
 lose something (`result_unread`, `pull_missing`, `terminal_open`, `files_unsaved`, `files_unknown`). Each is the finding
 of its own name (`STANDING`), so diagnose and the page name the same cause.
+
+A resting task none of this is found of is named by what the hub does next with it (`hub_next` of its attention record,
+`STANDS`, ADR-4783), as the task page and `task show` say it: `task_idle` where nothing is left to do, else one that is
+not healthy, `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`. A task that
+works or waits is `task_needs_person` as well while its record asks a person, and one that waits `task_unknown` while
+the device its wait depends on is silent.
 """
 
 from __future__ import annotations
@@ -322,12 +328,12 @@ REASONS |= {
     ),
     "task_continues": (
         "The task waits and does not work now: the platform continues it by itself, at `retry_at` where that is known."
-        " Nothing to do."
+        " `agent-platform task show --task <task_id>` names what it waits for. Nothing to do."
     ),
     "task_needs_person": (
-        "The task stands still and the platform does not know that it goes on by itself. Look at `agent-platform task"
-        " show --task <task_id>` and write to the task to continue it. While its device is offline (`agent-platform"
-        " device list`) it is unknown whether it still goes on there."
+        "The task stands still and the platform does not know that it goes on by itself: a person has the next step."
+        " `agent-platform task show --task <task_id>` names the reason; write to the task to continue it. While its"
+        " device is offline (`agent-platform device list`) it is unknown whether it still goes on there."
     ),
     "pulls_unheard": (
         "Unknown whether the task's agent still works: its computer has not taken the platform's reminder about an open"
@@ -404,6 +410,29 @@ CREDIT_STOP = "model_billing_error"
 """The stop no wait for quota ends: a person adds credit."""
 STANDING = frozenset({"pulls_unheard", "pulls_unfinished"}) | UNPROVEN
 """The reasons of the task's attention record that are a finding of the same name (module docstring)."""
+REASONS |= {
+    "task_merges": "The hub merges the pull request of the task by itself.",
+    "task_watches_pull": (
+        "No agent works on the task; the hub follows its open pull request. `task show` names what the pull request"
+        " lacks. Write to the task to have an agent go on with it."
+    ),
+    "task_unknown": (
+        "The hub does not know whether the task goes on: the computer it depends on does not answer, or the hub has not"
+        " derived the next step yet. Check again in a minute."
+    ),
+}
+STANDS: dict[str, str] = {
+    "continues": "task_continues",
+    "person": "task_needs_person",
+    "merges": "task_merges",
+    "watches_pull": "task_watches_pull",
+    "nothing": "task_idle",
+    "unknown": "task_unknown",
+}
+"""What the hub does next with a task that stands still (`hub_next` of its attention record, ADR-4783) as the reason of
+the finding, where the state of the task does not say it (`_open`): the task page, `task show` and diagnose say the same
+from that one record, and a finding says no more than the record proves (a task may ask a person while a subagent of it
+works). Without a next step (an older hub) the state decides."""
 TAKING = frozenset({"idle", "suspended", "resuming"})
 """The states of a session that runs no turn and could take a waiting prompt now
 (`contracts/enums/session-states.json`): a prompt it holds is a finding; one held by a `working` session waits behind
@@ -763,6 +792,15 @@ def waits_of(row: dict[str, Any]) -> list[dict[str, Any]]:
     return [dict(wait) for wait in listed if isinstance(wait, dict)] if isinstance(listed, list) else []
 
 
+def hub_next(answer: dict[str, Any]) -> object:
+    """What the hub does next with the task, as its attention record in the task answer stores it (ADR-4783); None
+    without a record of this task and from an older hub."""
+    record, row = answer.get("attention"), answer.get("task")
+    if isinstance(record, dict) and isinstance(row, dict) and record.get("task_id") == row.get("task_id"):
+        return record.get("hub_next")
+    return None
+
+
 def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The finding of a task that stands still because the model provider refused a turn (module docstring), None for
     any other: `task_continues` with the `retry_at` of the next try, or `task_needs_person`; `cause` is the reason of
@@ -776,6 +814,8 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
     if named == tasks.ACCESS_MISSING:  # what holds a subagent now, not the refusal before it (ADR-4686)
         missing = tasks.MODEL_ACCESS_STOP
         return {**finding("task", "task_needs_person"), "next": REFUSED[missing], "cause": missing}
+    if named == tasks.MODEL_RETRY and hub_next(answer) == "unknown":
+        return None  # the computer that continues the turn is silent: nobody knows whether it goes on (`STANDS`)
     if named in STANDING or (stop is None and named not in (tasks.MODEL_RETRY, tasks.MODEL_REFUSED)):
         return None  # a silent computer: unknown whether the turn goes on (`_recorded`)
     if stop is not None:
@@ -799,8 +839,8 @@ def _refused(answer: dict[str, Any]) -> dict[str, Any] | None:
 def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
     """The finding of an open task that has a place: a start that does not finish, a prompt that does not arrive, a
     resume that does not finish, a pull request nobody moves on (`STANDING`) or an agent the hub is waking or could not
-    wake (`WAKE_RECORDS`), both with the record's `since`, else what its state says (`_OF_STATE`) with everything of it
-    that waits."""
+    wake (`WAKE_RECORDS`), both with the record's `since`, else what its state says (`_OF_STATE`) or, of a task that
+    rests, asks a person or depends on a silent device, its record (`STANDS`), with everything of it that waits."""
     now = datetime.now(UTC)
     slow = start_stuck(answer, now)
     if slow is not None:
@@ -819,9 +859,11 @@ def _open(account: Account, task: str, answer: dict[str, Any], row: dict[str, An
     if standing is not None:
         since = cast(dict[str, Any], record).get("since")
         return {**finding("task", standing), **({} if _time(since) is None else {"since": str(since)})}
-    waits = waits_of(row)
-    unreported = row.get("state") == "unknown" and row.get("state_reason") == UNREPORTED
-    named = UNREPORTED if unreported else _OF_STATE[str(row["state"])]
+    waits, state, step = waits_of(row), str(row["state"]), str(hub_next(answer))
+    unreported = state == "unknown" and row.get("state_reason") == UNREPORTED
+    named = UNREPORTED if unreported else _OF_STATE[state]
+    if state == "idle" or (state != "unknown" and step in ("person", "unknown")):
+        named = STANDS.get(step, named)
     return {**finding("task", named), **({"waits": waits} if waits else {})}
 
 
