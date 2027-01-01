@@ -17,6 +17,7 @@ import {
   STATES,
   WORK_ACTORS,
   WORK_KINDS,
+  WORK_REPEATS,
   WORK_STEPS,
 } from '../../src/core/repos/openAll';
 import { FORM, FORM_WG } from '../../src/core/repos/openCounts';
@@ -255,6 +256,39 @@ describe('the row of an open pull request', () => {
     );
   });
 
+  it('shows the place of a pull request that waits for its turn, and none beside another step', async () => {
+    const t = await taskWorld();
+    switches(t);
+    const by = { kind: 'hub', id: null };
+    serve(t, [
+      row(1, { work: work('waiting', 'unknown', { unknown: 'heavy_queue', by, place: 2 }) }),
+      row(2, { work: work('waiting', 'unknown', { unknown: 'base_red', by }) }),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    const [queued, red] = (await rowsOf(2)) as [HTMLElement, HTMLElement];
+    expect(within(queued).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'heavy_queue');
+    expect(within(queued).getByTestId('pulls.every.work.place')).toHaveTextContent('Place 2 in the queue');
+    expect(within(red).getByTestId('pulls.every.work.step')).toHaveAttribute('data-step', 'base_red');
+    expect(within(red).queryByTestId('pulls.every.work.place')).toBeNull();
+  });
+
+  // red before: a pull request that never converges looked like every other one (ADR-4718)
+  it('names what repeats without an end with its count, and nothing where nothing does', async () => {
+    const t = await taskWorld();
+    switches(t);
+    serve(t, [
+      row(1, { work: work('waiting', 'rounds_pause', { repeats: { reason: 'many_rounds', count: 12 } }) }),
+      row(2, { work: work('idle', 'fix_review', { repeats: { reason: 'job_again', count: 3 } }) }),
+      row(3),
+    ]);
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    const [rounds, again, none] = (await rowsOf(3)) as [HTMLElement, HTMLElement, HTMLElement];
+    expect(within(rounds).getByTestId('pulls.every.work.repeats')).toHaveTextContent('12 rounds so far');
+    expect(within(rounds).getByTestId('pulls.every.work.step')).toHaveTextContent('A pause before the next Review 1');
+    expect(within(again).getByTestId('pulls.every.work.repeats')).toHaveTextContent('Same job came again 3 times');
+    expect(within(none).queryByTestId('pulls.every.work.repeats')).toBeNull();
+  });
+
   it('has a text for every state, blocker, step and actor in every language', async () => {
     const [en, de] = await Promise.all([
       import('../../src/core/i18n/lazy/pulls.en.json'),
@@ -263,6 +297,7 @@ describe('the row of an open pull request', () => {
     const keys = [
       ...[...STATES, REVIEW].map((state) => `every.state.${state}`),
       ...WORK_STEPS.map((step) => `every.work.step.${step}`),
+      ...WORK_REPEATS.map((reason) => `every.work.repeats.${reason}`),
       ...WORK_ACTORS.map((by) => `every.work.by.${by}`),
       ...WORK_KINDS.map((kind) => `every.work.kind.${kind}`),
       ...BLOCKERS.map((blocker) => `every.blocker.${blocker}`),

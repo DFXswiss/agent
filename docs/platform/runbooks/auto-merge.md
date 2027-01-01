@@ -160,8 +160,10 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   It waits for `rules_mixed` and `rules_release` like every other one (ADR-4767).
 - A pull request whose rules documents an admin of the repository released waits for neither `not_admin` nor `not_eligible` at exactly that head, whoever's task created it (ADR-4767).
   The sweep asks once per head; after a refusal whose reason passes (`policy_changed`, `assessment_unavailable`, `assessment_failed`, `switch_off`) it asks again, at most three requests per head.
+  A request that gave way to a person's (`superseded`) counts as none: once the person's request ended without the merge and says nothing about the head (`grant_revoked`), it asks again.
   The keys are `owner-<hash of repository, number and head>-<attempt>`, so two pull requests with the same head each get their own; a locked queue of the executor (`busy`) waits for the hub, the next pass asks again.
   After a merge, a cancel or a refusal of exactly the head (`unlinked.LASTING`, the set `store.HEAD_REFUSALS`: `github_refused`, `workflows_permission_missing`, `stale_head`, `base_mismatch`, `not_open`, and the workgroup's criteria `branch_protected`, `checks_not_green`, `approvals_missing`) a person merges it, or a new push starts over.
+  The ends of a base merge belong to the set too: `base_rounds`, `base_unwritable`, `base_unverified`, `base_refused`, `base_unknown`, `base_occupied`, `base_unsent` and `base_lost`.
   Why GitHub refused it shows the request's audit row `pr.merge_request` (`GET /v1/orgs/{org}/audit` with `action=pr.merge_request` and `target` the request): `github_status` is GitHub's HTTP status, `github_cause` the class of its words (ADR-1660 section 4, addendum of 2026-12-29); `workflows` names that permission as missing, `silent` an answer without a message, `other` words of no class.
   A push, rebase or conflict fix of a task of anybody else (`hub.core_pull_task` roles `pushed`, `rebased`, `resolved_conflicts`, `adopted`, `created`) makes the pull request nobody's: it waits as before.
   Since the addendum of 2026-12-29 the exemption holds only while the hub's own record proves that every commit of the head besides the default branch was made by the owner's tasks.
@@ -183,7 +185,9 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   Of the open pull requests the lowest are completed first, and one whose bases do not fit beside theirs in the 4000 answers of a repository waits until a lower one is merged or closed.
   The break is a head or boundary without such a row: none at all, none with boundaries, or only rows without `base_sha` or with a `base_sha` that has no valid answer yet.
   `hub.core_default_head` is no longer read; only the hub of before writes it during the rollout.
-  The owner's task's next push heals a lost report, a repeated push, a runner from before and a pull request open at the rollout; a commit nobody of the owner made, also GitHub's "Update branch" merge, keeps the pull request under the rules of everybody else (usually `protected_path`) while the branch carries it.
+  The owner's task's next push heals a lost report, a repeated push, a runner from before and a pull request open at the rollout; a commit nobody of the owner made, also a merge somebody makes with GitHub's "Update branch", keeps the pull request under the rules of everybody else (usually `protected_path`) while the branch carries it.
+  The hub's own base merge has a row of its own once the hub proved it (`agent_hub.automerge.takenin`): its `operation_id` is the ID of the row of `hub.base_take`.
+  Without that row the next push of the owner's task heals it as well.
   A request without a link stops `link_conditions` while a link of the pull request still has conditions of its own, also after its task ended, and `link_opened` when a link auto-merge would take is open again: that link then decides.
   A request whose assessment lifted the exemption goes back to `queued` with `owner_changed` when the owner's row ends, the person is no admin any more or the present head lost its proof before the write, also from GitHub's merge queue; it is assessed again under the rules of everybody else.
   Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there, so the owner's pull requests follow the rules of everybody else.
@@ -252,7 +256,7 @@ The hub's answer tells the device what to tell the task's live session, and the 
   a newer, unreviewed head ready and the hub set it back to draft (ADR-1939 section 2);
   the device's own notices of a call that failed: the repository has no CI gate (`no_workflow`), or the start of the light checks failed otherwise (`dispatch_failed`); a runner before WP-29b still adds its own `not_ready` and `ready_refused` for a `ready` order it carried out.
 
-Each is told once per head and reason, like its audit row `pr.auto_merge`; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
+Each is told once per head and reason; a session that cannot take it now gets it after the next report while the link is assigned, and a closed task is told nothing.
 Notices that wait are handed in the order the hub told them, and a newer one never replaces one that waits.
 An outcome names the head of its attempt, also when the report that carried it already read a newer head, and it is handed also when the device did not read that head (the notice then says so).
 Nothing is told while a required light workflow has no run on the head and no check failed ("Missing light checks"): the red checks or the red guard are then only the missing runs.
@@ -342,7 +346,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Remedy: the task's session fixes it with `github.update_pull_request`
 - Shown: `merge_method`
   - Meaning: GitHub allows neither a merge commit nor a squash on the base, or the methods could not be read
-  - Remedy: allow a squash or a merge commit in the base's ruleset
+  - Remedy: a person allows a squash or a merge commit in the base's ruleset; when the methods could not be read, the hub reads them again with the next build of the facts
 - Told: the hub stopped asking for the Ready of the head (`not_ready` with `stopped`) or has no writer for the
   organization (`not_ready` with `ready_writer_unavailable`)
   - Meaning: three hub Ready intents of the head ended without the write, those that failed for a reason that passes by
@@ -399,7 +403,7 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: the head changes no file against its base, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-29)
   - Remedy: the task's session pushes the change, and the new head is reviewed; a pull request that needs none is closed
 - Shown: `heavy_rows`
-  - Meaning: the rows of the heavy runs are the first hold of the draft the hub names: one is open or red, or the check `heavy test rows` has no result yet (ADR-3478); others may follow, such as a missing Review 2, requested changes, the text, a summary, a protected path or the merge method
+  - Meaning: the rows of the heavy runs are the first hold of the draft the hub names: one is open or red (ADR-3478); others may follow, such as a missing Review 2, requested changes, the text, a summary, a protected path or the merge method
   - Remedy: the task runs the heavy runs its change needs and enters their results; the hub then judges what remains, names the next hold and marks the draft ready once there is none
 - Shown: `summary_missing`
   - Meaning: the text of the draft lacks a summary block its repository requires
@@ -414,8 +418,8 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
   - Meaning: nothing else holds the draft, but the hub's three tries to mark this head ready ended without the write (`not_ready` with `stopped`)
   - Remedy: a person marks it ready; a new head starts anew
 - Shown: `ready_unread`
-  - Meaning: nothing else holds the draft, but the hub could not read the timeline that names a person's hold, or its approval policy did not load, so its Ready rule refuses (`facts_unavailable`, `review_unreadable`)
-  - Remedy: nothing to do, the hub reads both again with the next build of the facts; when it stays, a person marks it ready, and an operator reads why the approval policy does not load
+  - Meaning: nothing else holds the draft, but the hub could not read the timeline that names a person's hold, its approval policy did not load, or the check `heavy test rows` has no result it could read (ADR-3478), so its Ready rule refuses
+  - Remedy: nothing to do, the hub reads them again with the next build of the facts; when it stays, a person marks it ready, and an operator reads why the approval policy does not load or the check has no result
 - Shown: `draft`
   - Meaning: the hub knows of nothing that holds the draft: it can mark it ready, or it has no facts of a new head yet (ADR-695, addendum of 2026-12-31)
   - Remedy: nothing to do, the hub marks it ready once nothing else holds it, or names the hold once it has the facts; when it stays, read the log line `ready not recorded` or `ready dropped` above
