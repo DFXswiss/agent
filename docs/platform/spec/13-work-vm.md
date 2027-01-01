@@ -158,9 +158,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Where the device can never hold the VM, or its runner reports only the room of a runner before DISK-MEASURED.md, that is the whole disk of the clone: the disk of the size, at least the clone base.
   There it advises fewer cores when the size needs more than 16 GiB and more than the clone base, and for a size the device can never hold it names the most the device gives one VM.
   A refusal without a judgement of its own (`later.GRACE`) takes the figures the device reported last.
-  A waiting start of the kind `work` ends once the task of its session is closed.
-  Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
-  In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).
+  A waiting start of the kind `work` ends once its session stops, stopped or failed or its task is closed (`starts.over`).
+  No other state of the session ends or refuses it: a device asks only for a session it runs, and the hub may learn much later that the session started, resumed or was suspended.
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
   Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
   A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).

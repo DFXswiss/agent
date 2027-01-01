@@ -177,17 +177,22 @@
 # agent-hub-coordinator-standstill (warning, 5m). A pull request the hub leads
 # stands still by a defect of the hub (agent_hub_coordinator_standstill of
 # agent_hub.prom above 0, by cause; ADR-1417): it waits without a named reason
-# (silent, after 2 minutes), or its review job (review_late) or its light checks
+# (silent, after 2 minutes), its review job (review_late) or its light checks
 # (light_late) have not started 15 minutes after nothing else was left to wait
-# for. The hub counts those times itself, so one such pull request is already an
-# error; the 5 minutes leave out one that the next passes of the coordinator,
-# one a minute, still repair. The rule reads the count of a cause, which stays
-# above 0 for those 5 minutes, not always for the same pull request. The hub's
-# log names each one once, when it begins: "coordinator task=... pull=... step=...
-# waits without a reason" for silent, "coordinator task=... pull=... review_late
-# cause=..." or "... light_late cause=..." for a late start. The attention list
-# of the task shows only the late starts, not silent. While the hub leads in no
-# workgroup the count is 0.
+# for, or the hub's decision of it, or of its whole task, failed three times in a
+# row (step_failed). The hub counts those times and failures itself, so one such
+# pull request is already an error; the 5 minutes leave out one that the next
+# passes of the coordinator, one a minute, still repair. The rule reads the count
+# of a cause, which stays above 0 for those 5 minutes, not always for the same
+# pull request. The hub's log names each one once, when it begins: "coordinator
+# task=... pull=... step=... waits without a reason" for silent, "coordinator
+# task=... pull=... review_late cause=..." or "... light_late cause=..." for a
+# late start. For step_failed it names every failure with the error:
+# "coordinator task=... pull=... failed", or for a whole task "coordinator.sweep
+# task=... failed" (also coordinator.step). The attention list of the task shows
+# only the late starts, not silent or step_failed. While the hub leads in no
+# workgroup the counts are 0 but that of step_failed, which covers every task in
+# the mode coordinator.
 #
 # agent-hub-mirror-projector-late (warning, 2m). The oldest stored GitHub
 # delivery the mirror has not projected is older than 30 seconds
@@ -1105,14 +1110,17 @@ groups:
           description: >-
             The count agent_hub_coordinator_standstill of this cause stays above 0
             for 5 minutes (ADR-1417), not always for the same pull request: one the
-            hub leads waits without a named reason (silent), or its review job
+            hub leads waits without a named reason (silent), its review job
             (review_late) or its light checks (light_late) have not started 15
-            minutes after nothing else was left to wait for. The hub's log names
-            the pull request: "coordinator task=... pull=... step=... waits without
-            a reason" for silent, "coordinator task=... pull=... review_late
-            cause=..." or "... light_late cause=..." for a late start. The
-            attention list of the task shows only the late starts; runbook
-            hub-operation.md section 6.
+            minutes after nothing else was left to wait for, or the hub's decision
+            of it or of its whole task failed three times in a row (step_failed).
+            The hub's log names the pull request: "coordinator task=... pull=...
+            step=... waits without a reason" for silent, "coordinator task=...
+            pull=... review_late cause=..." or "... light_late cause=..." for a
+            late start, "coordinator task=... pull=... failed" or, for a whole
+            task, "coordinator.sweep task=... failed" (also coordinator.step) with
+            the error for step_failed. The attention list of the task shows only
+            the late starts; runbook hub-operation.md section 6.
         data:
           - refId: A
             relativeTimeRange: { from: 300, to: 0 }

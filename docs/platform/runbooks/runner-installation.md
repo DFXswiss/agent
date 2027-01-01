@@ -333,6 +333,14 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 - Check: `golden`
   - ok: a `ready` golden
   - Typical fail / warn and remedy: `no_golden` – build one
+- Check: `stopped_vms`
+  - ok: `none`, or `held` while no cause holds a stopped outdated VM for longer than the hub's bound (`after_s`)
+  - Typical fail / warn and remedy: warn `held_too_long` - the value names the VMs, their bytes, each cause with its oldest `since`, and the goldens only they keep:
+    `subagent` - end the child session in its task, `workspace_incomplete` - commit and push the work, or end the session, which discards it; never delete such a VM by hand;
+    warn `after_unknown` - the hub sent no bound yet: update the hub first
+- Check: `disk_room`
+  - ok: the free disk takes one more VM start and the build of a golden beside its reserve
+  - Typical fail / warn and remedy: warn `low` - `room_mib` is below `needed_mib` (no new VM starts here and no VM moves to a new golden) or below `build_mib` (no golden can be built here): release what `stopped_vms` and `golden_disk` name; warn `unreadable` - the volume cannot be measured
 - Check: `landlock`
   - ok: ABI ≥ 4 in the build record
   - Typical fail / warn and remedy: warn `record_missing`; fail – rebuild the golden

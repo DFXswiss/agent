@@ -33,7 +33,7 @@ identity's token:
   executor knows without a read of its own whether the company App writes the label (`labeller.labeller`).
   `github.create_pull_request` opens a pull request from that fork when the identity may only read the repository
   and its fork holds the head (`fork.pull_route`). Before either way through a fork the repository itself is taken
-  while another account of the task may write it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
+  while the hub names an account that writes it (`branch_home.writes_here`, HOT-33 addendum of 2026-12-31), and the
   changes of a pull request that account opened are made with it (`branch_home.changes_here`).
 
 RUN-10 registers its own pre-checks for `github.checkout`, `github.commit` and `github.push` (the registry allows one

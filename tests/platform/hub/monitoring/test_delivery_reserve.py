@@ -22,6 +22,7 @@ import pytest
 from agent_doubles.github import webhooks as gh
 from agent_hub.automerge import mirrored
 from agent_hub.deliveryledger import askstore, contents, ledger, listing, redelivery, signing, store
+from agent_hub.ghmirror import losses
 from agent_hub.pulls import queue
 from agent_hub.webhooks import intake
 from tests.platform.hub.monitoring.support import Watch
@@ -210,6 +211,94 @@ def test_a_gap_whose_asks_were_spent_before_closes_settled_without_anybody(scene
     assert ledger.STATS.contents == {(HOOK, contents.REFUSED): len(lost)}
     assert counts(scene.watch)[("refused", "owner")] == len(lost)
     assert scene.stored() == 2
+
+
+def mirror_holds(scene: Scene, repository: int) -> None:
+    """The mirror holds the repository with GitHub's ID `repository`: a delivery of it was stored and projected."""
+    scene.watch.desk.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, default_ref,"
+        " fact_digest, seq, as_of, written_at, source) VALUES (%s, 'dfx-org', 70, 'dfx-org', %s, false, false, false,"
+        " 'main', sha256('r'), 1, now(), now(), 'delivery')",
+        repository,
+        f"dfx-org/read-{repository}",
+    )
+
+
+def lost_for(scene: Scene, repository: int) -> bool:
+    """Whether the readers of the mirror count a lost push of the repository (`ghmirror.losses`)."""
+    since = scene.watch.hub.clock() - timedelta(days=3)
+    with scene.watch.hub.app.state.hub.pool.connection() as connection:
+        return losses.lost(connection, repository, ("push",), since)
+
+
+def test_a_later_refusal_for_the_owner_hides_no_loss_of_a_repository_the_mirror_holds(scene: Scene) -> None:
+    """The first try failed and a later one is refused `403`, as while a binding is missing, for a repository the hub
+    reads: the delivery is lost and stays a loss. Red before 2027-01-01: the gap closed `settled` with the reason
+    `owner`, which the readers of losses leave out, so a lost failed check hid behind a newer pass of its name."""
+    mirror_holds(scene, FOREIGN)
+    lost = foreign(scene)
+    scene.run()
+    assert not proven(scene, FOREIGN)
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, "expired")]
+    assert lost_for(scene, FOREIGN)
+    assert not lost_for(scene, OWN)
+    assert scene.health()["open_failed"] == 0
+    assert ledger.STATS.closed == {(HOOK, "expired"): 1}
+
+
+def test_a_refused_content_hides_no_loss_of_a_repository_the_mirror_holds(scene: Scene, reader: Queue) -> None:
+    """The same once every ask is spent and the read of the content is refused for the owner: the gap closes `expired`
+    with the reason it had, the loss counts and the repository is read once more. Red before 2027-01-01 as above."""
+    mirror_holds(scene, FOREIGN)
+    found = listed(scene, FOREIGN)
+    before(scene)
+    lost = foreign(scene)
+    spend(scene, lost)
+    scene.run()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, "expired")]
+    assert lost_for(scene, FOREIGN)
+    assert scene.health()["open_failed"] == 0
+    assert ledger.STATS.contents == {(HOOK, contents.REFUSED): 1}
+    assert ledger.STATS.closed == {(HOOK, "expired"): 1}
+    assert counts(scene.watch)[("refused", "owner")] == 1
+    assert reader.keys == [(queue.Key.repo(found), "reconcile")]
+
+
+@pytest.mark.parametrize("spent", [False, True])
+def test_a_refusal_for_the_owner_hides_no_loss_of_a_delivery_that_names_no_repository(
+    scene: Scene, owner: psycopg.Connection[Any], reader: Queue, spent: bool
+) -> None:
+    """GitHub's list named no repository for the lost delivery, so nobody knows whose it is: refused for its owner, by a
+    listed attempt or by the read of its content (`spent`), it stays a loss, for every repository. Red before
+    2027-01-01: it closed `settled` with the reason `owner` and was no loss for the readers of `ghmirror.losses`."""
+    if spent:
+        before(scene)
+    lost = foreign(scene)
+    if spent:
+        spend(scene, lost)
+    else:
+        scene.run()
+    owner.execute("UPDATE hub.gh_delivery_gap SET repository_id = NULL")  # the hub's writer may not
+    if spent:
+        scene.run()
+    else:
+        scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "failed", 502, "expired")]
+    assert lost_for(scene, OWN)
+    assert lost_for(scene, FOREIGN)
+    assert scene.health()["open_failed"] == 0
+    assert ledger.STATS.closed == {(HOOK, "expired"): 1}
+    assert reader.keys == []  # no repository to read again: the regular reconciliation reads every one
+
+
+def test_a_refusal_for_the_owner_of_a_repository_the_mirror_does_not_hold_is_no_loss(scene: Scene) -> None:
+    """The production case stays: the hub does not read that repository, so nothing of it is lost for a reader."""
+    lost = foreign(scene)
+    scene.run()
+    scene.later()
+    assert scene.gaps() == [(lost.delivery.delivery_id, "owner", 502, "settled")]
+    assert not lost_for(scene, FOREIGN)
 
 
 def test_the_gaps_of_the_version_before_are_looked_for_only_until_none_is_left(

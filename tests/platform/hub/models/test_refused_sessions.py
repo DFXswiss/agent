@@ -281,6 +281,32 @@ def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) ->
     assert _on(keys, one, two) == [third, third]
 
 
+def test_the_refusals_of_a_session_that_resumes_on_its_only_subscription_make_a_streak(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A session without another subscription waits for its own one after each `429` and resumes there, each time by a
+    new order. None of these orders puts it on another access, so none starts a new grace: its refusals right after
+    each resumption count, and the third within the window marks the subscription used up for everybody. Red before:
+    every refusal after the first was within the grace of the order that ended the wait, so no mark was ever made."""
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    for resumed in range(3):
+        if resumed:
+            _wait(keys, limits.SHORTEST_WAIT.total_seconds())
+            occasions.review(keys.hub)
+        seq = _current(keys, session)[0]
+        assert seq == 1 + 2 * resumed
+        assert _on(keys, session) == [only]
+        assert _observe(keys, session, "429", seq=seq, retry_after=30) == ("ok", None)
+        assert _current(keys, session)[0] == seq + 1
+        assert _on(keys, session) == [None]
+    assert _effects(keys, session) == ["deferred", "counted", "counted"]
+    assert [row[0] for row in _held(keys, only)] == ["deferred", "exhausted"]
+    assert _held(keys, only)[1][1] == _now(keys) + limits.PROBE
+
+
 # --- the reading that ends a provider's wait ---
 
 
