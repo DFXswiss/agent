@@ -22,6 +22,7 @@ from uuid import UUID
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub.coordinator import nextstore
 from agent_hub.http import limits
 from agent_hub.pulls import course, frames, history, lives, persons, shown, signals
 from agent_hub.pulls.covered import store as covered_store
@@ -32,7 +33,7 @@ from tests.platform.hub.pulls.github_double import FakeRepo
 from tests.platform.hub.pulls.routes.bars_support import bar as ask
 from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, FREE, HOURS, LATER, Past, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
-from tests.platform.hub.pulls.routes.test_pull_overview import count
+from tests.platform.hub.pulls.routes.test_pull_overview import count, put
 
 Json = dict[str, Any]
 SLOT = timedelta(seconds=history.SLOT_SECONDS)
@@ -455,6 +456,12 @@ def test_an_event_begins_each_pass_and_not_only_the_interval(story: Story, monke
     # a pass that changed no figure wakes nothing
     count(story.desk)
     assert woken == []
+    # a saved setting changes what the page counts before the next pass
+    nextstore.SAVED.take()
+    put(story.desk, [CORE, LATER], counted=False)
+    woken.clear()
+    assert nextstore.settle_saved(story.context) == 1
+    assert woken == [frames.COURSE]
     assert {job.name for job in JOBS if job.wakeable} >= {lives.JOB, frames.COURSE}
 
 

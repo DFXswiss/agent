@@ -374,7 +374,7 @@ def settle_saved(context: Any) -> int:
             continue  # the next pass of `JOB` settles it
         if moved:
             changed += 1
-            frames.send([org])
+            frames.counted([org])
     if again:
         SAVED.put(again)
         wake(SAVED_JOB, after=PAUSE_SECONDS)
