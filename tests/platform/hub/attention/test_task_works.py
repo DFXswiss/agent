@@ -22,7 +22,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
-from agent_hub.sessions.work import STOP_REPORT_WAIT
+from agent_hub.sessions.work import RETRY_STARTS, STOP_REPORT_WAIT
 from agent_hub.stream import presence
 from agent_hub.tasks import completion
 from tests.platform.hub.attention.support import Situation
@@ -320,7 +320,8 @@ def test_the_comparison_logs_a_lost_change_also_beside_a_passed_end(
     _derive(situation, task)
     assert _state(situation, task) == ("working", None)
     assert [cause for cause, _since in _waits(situation, task)] == ["model_retry"]
-    situation.hub.clock.advance(181)
+    # the continuation counts as due while its turn starts (`RETRY_STARTS`), then the wait ends without a write
+    situation.hub.clock.advance(181 + int(RETRY_STARTS.total_seconds()))
     if lost:
         now, device = situation.hub.clock(), situation.scene.device.id
         situation.desk.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", now, device)
@@ -402,7 +403,9 @@ def test_a_stop_by_the_model_provider_carries_its_reason_and_its_time(situation:
     situation.hub.clock.advance(60)
     situation.step(session, "idle", "model_rate_limit")
     stopped = situation.hub.clock()
-    assert _state(situation, task) == ("pending", "model_retry")
+    # the task keeps the reason of its stop, which the hub's continuation finds it by (ADR-4686); the wait is listed
+    assert _state(situation, task) == ("idle", "model_rate_limit")
+    assert [cause for cause, _since in _waits(situation, task)] == ["model_retry"]
     assert situation.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [
         ("idle", "model_rate_limit")
     ]
@@ -508,13 +511,14 @@ def test_an_instruction_behind_a_refused_login_is_no_work(situation: Situation) 
     assert record is not None
     assert (record.kind, record.since) == (("needs_decision", "model_refused"), stopped)
     assert _busy(situation, task)
-    # the login works again and the subagent takes the instruction: now it runs, and the task works
+    # the login works again and the subagent takes the instruction: its turn runs, and the task works
     situation.step(child, "working")
     assert _state(situation, task) == ("working", None)
-    assert situation.kind(task) == ("working", "operation")
-    # the subagent's turn ends well: what still runs of the instruction counts as every operation
+    assert situation.kind(task) == ("working", "subagents")
+    # the subagent's turn ends well: the instruction that still runs waits for the subagent and is no work (ADR-4759)
     situation.step(child, "idle")
-    assert situation.kind(task) == ("working", "operation")
+    assert _state(situation, task) == ("pending", "subagent")
+    assert situation.kind(task) == ("pending", "subagent")
 
 
 def test_an_instruction_to_a_suspended_subagent_waits_with_its_cause(situation: Situation) -> None:
@@ -526,26 +530,31 @@ def test_an_instruction_to_a_suspended_subagent_waits_with_its_cause(situation: 
     until = since + timedelta(hours=2)
     _order(situation, child, "model_quota_exhausted", since, until)
     _derive(situation, task)
-    assert _state(situation, task) == ("idle", None)
-    assert (situation.kind(task), _word(situation, task)) == (("blocked", "quota_wait"), "paused")
+    # the subagent waits for its quota, a wait that ends by itself at a time (ADR-4759): the task is `pending` for it
+    assert _state(situation, task) == ("pending", "quota_wait")
+    assert (situation.kind(task), _word(situation, task)) == (("pending", "quota_wait"), "paused")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [(until,)]
     assert _busy(situation, task)  # no agent works, but the task is not finished: the hub does not close it
     assert _told(situation, task) == 0
-    # no access exists any more: the cause and the beginning of that wait, and its owner is told
+    # no access exists any more: nothing goes on by itself, so the task rests (the order derives it,
+    # `agent_hub.models.access._written`) with the cause and the beginning of that wait, and its owner is told
     situation.hub.clock.advance(60)
     gone = situation.hub.clock()
     _order(situation, child, "model_access_unavailable", gone, gone + timedelta(minutes=15))
-    situation.refresh(task)
+    _derive(situation, task)
+    assert _state(situation, task) == ("idle", None)
     record = situation.record(task)
     assert record is not None
     assert (record.kind, record.since) == (("blocked", "model_access_missing"), gone)
     assert _busy(situation, task)
     assert [_told(situation, task) for _again in range(2)] == [1, 0]
-    # an access serves again and the subagent resumes for the instruction: that is work
+    # an access serves again and the subagent resumes for the instruction: a start is a wait, never work (ADR-4759)
     _served(situation, child)
     situation.step(child, "resuming", "platform_wake")
+    assert _state(situation, task) == ("pending", "subagent")
+    assert situation.kind(task) == ("pending", "subagent")
+    situation.step(child, "working")
     assert _state(situation, task) == ("working", None)
-    assert situation.kind(task) == ("working", "operation")
 
 
 def test_a_suspended_subagent_nobody_waits_for_is_no_wait(situation: Situation) -> None:
@@ -613,7 +622,7 @@ def test_a_refused_login_is_expected_to_continue_in_a_subagent_only(situation: S
     situation.step(session, "idle")
     situation.step(child, "idle", "model_authentication_failed")
     stopped = situation.hub.clock()
-    assert _state(situation, task) == ("pending", "model_retry")
+    assert _state(situation, task) == ("idle", "model_authentication_failed")
     assert situation.kind(task) == ("blocked", "model_retry")
     assert situation.desk.rows("SELECT wait_until FROM hub.task_attention WHERE task_id = %s", task) == [
         (stopped + STOP_REPORT_WAIT,)

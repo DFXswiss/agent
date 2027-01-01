@@ -158,8 +158,11 @@ def test_the_causes_and_the_task_states_equal_the_contract() -> None:
         (_session("idle", interrupted=SINCE), False, "device", SINCE, None),
         (_session("idle"), False, None, None, None),
         (_session("suspended"), False, None, None, None),
-        (_session("idle", retry=(LATER, SINCE)), False, "model_retry", SINCE, LATER),
-        (_session("idle", retry=(PASSED, SINCE)), False, None, None, None),
+        # the wait of a continued turn began with its stop, also when a later time was named since (ADR-4686)
+        (_session("idle", retry=(LATER, SINCE)), False, "model_retry", ENTERED, LATER),
+        # a continuation is still due for `RETRY_STARTS` past its time, and no longer after it
+        (_session("idle", retry=(PASSED, SINCE)), False, "model_retry", ENTERED, PASSED + work.RETRY_STARTS),
+        (_session("idle", retry=(PASSED - work.RETRY_STARTS, SINCE)), False, None, None, None),
         (_session("idle", github=(LATER, SINCE)), False, "github_wait", SINCE, LATER),
         (_session("idle", github=(PASSED, SINCE)), False, None, None, None),
         # the turn of a session goes on beside an operation that waits for the quota: both are named
@@ -321,7 +324,7 @@ def test_a_stop_waits_for_the_report_of_its_continuation_once() -> None:
     assert named.sessions == {str(SESSION): work.meaning(work.WAIT, Wait("model_retry", stopped))}
     # the reported continuation replaces the expected one
     reported = work.parts([_session("idle", retry=(LATER, SINCE))], None, NOW, stop=("model_rate_limit", stopped))
-    assert reported.waits == (Wait("model_retry", SINCE, LATER, SESSION),)
+    assert reported.waits == (Wait("model_retry", ENTERED, LATER, SESSION),)
 
 
 def test_a_refused_login_waits_for_its_continuation_in_a_subagent_only() -> None:

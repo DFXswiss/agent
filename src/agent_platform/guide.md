@@ -1282,7 +1282,8 @@ While the agent still works with the question open, `task wait` waits as for eve
 What the state fields of `task show`, `task wait` and `task list` mean (ADR-4581, ADR-4759; the hub derives each of them once, the web shows the same values):
 - `task.state` says whether the task works: `scheduling` (it waits for a device), `starting`, `working`, `pending`, `unknown`, `idle`, `failed` or `closed`.
 - `working` holds only while something demonstrably runs: a turn of any session of the task, or a machine that carries out an operation of it, such as a test run whose VM runs it.
-- `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks`, `github_wait` or `model_retry`) and `task.state_at` its beginning.
+- `pending` means that nothing of the task runs now and that it goes on by itself: `task.state_reason` names the cause of the oldest wait (for example `queued`, `starting`, `test_vm`, `checks` or `github_wait`) and `task.state_at` its beginning.
+  A task whose refused turn the platform continues stays `idle` with the class of the stop as its reason: its wait is listed in `task.waits` with the cause `model_retry`, and its record is `blocked/model_retry`.
 - `unknown` with the reason `device_silent` means that the device which carries the work does not answer: nobody knows whether the task still runs.
   With the reason `test_unreported` the runner of a test is of an older version and does not report whether the test runs or still waits for its VM.
 - `task.waits` lists every part that waits or is unknown, the oldest first, also while another part of the task works.

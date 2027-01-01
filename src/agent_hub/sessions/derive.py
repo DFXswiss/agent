@@ -27,7 +27,8 @@ Otherwise the parts of the task decide (`agent_hub.sessions.work`), in this orde
 3. the main session starts or resumes ⇒ `starting`;
 4. the hub cannot know about a part ⇒ `unknown`: the device that carries it does not answer (`device_silent`, since the
    device went away), or the runner of a test does not report whether it runs (`test_unreported`, since the request);
-5. a part waits ⇒ `pending` with the cause of the oldest wait as its reason, since that wait began;
+5. a part waits ⇒ `pending` with the cause of the oldest wait as its reason, since that wait began; the wait for the
+   continuation of a refused turn (`model_retry`) is listed like every wait and leaves the state to step 7 (below);
 6. the main session `failed` ⇒ `failed` with the session's reason (a follow-up prompt creates a new main session, so
    a failed main session is never "retry pending");
 7. else ⇒ `idle`: the turn ended and the task waits for a person.
@@ -51,8 +52,10 @@ the open kinds).
 **A stop by the model provider.** An `idle` task whose live session ended its last turn because the model provider
 refused the request carries that as its reason (`MODEL_STOP_REASONS`, `model_stop_sql`, ADR-4581): the runner
 reports the `idle` transition of such a turn with the reason `model_<class>` (`MODEL_STOPS`), and the stop holds
-until that session works again. The task's `state_at` is the time of the stop. While the runner continues the turn
-by itself the task is `pending` with the reason `model_retry`; once it gave up the task is `idle` and the attention
+until that session works again. The task's `state_at` is the time of the stop. The task keeps that state and that
+reason while the platform continues the turn by itself (ADR-4686): the hub's own continuation, its bounds and its
+notices find the task by them (`agent_hub.sessions.model_wake`). That the turn goes on, and when, is said by the wait
+`model_retry` in `hub.task.waits` and by the attention record `blocked/model_retry`; once nothing continues it the
 record asks a person (`needs_decision/model_refused`, `agent_hub.attention.derive`).
 """
 
@@ -349,6 +352,12 @@ ACTIVE_TASK_STATES = (SCHEDULING, STARTING, WORKING, PENDING, UNKNOWN)
 such a task goes on by itself, so no reader takes it for finished or free (ADR-4759)."""
 ACTIVE_TASK_SQL = "('scheduling', 'starting', 'working', 'pending', 'unknown')"
 """`ACTIVE_TASK_STATES` as the literal list of the partial index `task_active`."""
+CONTINUED_TASK_SQL = (
+    f"state = '{IDLE}' AND state_reason IN ({_quoted(MODEL_STOP_REASONS - {MODEL_STOPS['billing_error']})})"
+)
+"""SQL over a row of `hub.task`: it stands still after a refusal of the model provider the platform continues after, so
+a wait `model_retry` of it may end without a write of its own. The predicate of the partial index `task_model_stopped`
+(`agent_hub.sessions.model_wake.STOPPED_SQL` reads the same tasks)."""
 RESTS = "agent_exited"
 """The failure reason of a main session that may only rest (`MainSession.rests`): the guest found its agent gone. The
 other one is `stalled` after a resume of a resting session (`agent_hub.sessions.taskstate.RESTING_FAILURES`)."""
@@ -422,8 +431,8 @@ def task_state(  # noqa: PLR0911 - one answer per step of the order of ADR-4759 
         return TaskState(STARTING)
     if parts.silent is not None:
         return TaskState(UNKNOWN, parts.silent.cause, parts.silent.since)
-    if parts.pending is not None:
-        return TaskState(PENDING, parts.pending.cause, parts.pending.since)
+    if parts.goes_on is not None:
+        return TaskState(PENDING, parts.goes_on.cause, parts.goes_on.since)
     if main.state == FAILED and not main.rests:
         return TaskState(FAILED, main.state_reason)
     if model_stop is not None and model_stop[0] in MODEL_STOP_REASONS:

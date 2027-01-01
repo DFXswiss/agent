@@ -37,7 +37,7 @@ A test fails when a state or an operation type is added without a meaning.
 | `working` on a device that is offline | unknown | `device.offline_since` | `device_silent`, since `offline_since` |
 | any live state, interrupted because the device failed | wait | `session.interrupted_at` | `device`, since `interrupted_at` |
 | `idle` | rest | `session.state` | |
-| `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since `retry_wait_at` or the stop |
+| `idle` whose refused turn the runner continues | wait | `retry_wait_until`, `retry_wait_at`; for 60 seconds after the stop the newest `idle` transition with its class | `model_retry`, since the stop; the task stays `idle` with the class of the stop (section 5) |
 | `idle` subagent whose turn ended with a refused login | wait | as the row above | `model_retry`, as the row above |
 | `idle` whose refused turn nothing continues | rest, and a wait for a person | the `idle` transition with a class of `MODEL_STOPS` | record `needs_decision/model_refused`, since the stop |
 | `idle` or `suspended` with an open question, approval or missing connection, device or credit | rest, and a wait for a person | the attention record | record `needs_decision`, its `since` |
@@ -140,6 +140,7 @@ The hub reads the parts of a task in one statement, and `agent_hub.sessions.deri
    Both are waits, for a place and for a start.
 4. A part is unknown: `unknown`, with the cause of the oldest such part (`device_silent` or `test_unreported`) as `state_reason` and its beginning as `state_at`.
 5. A part waits: `pending`, with the cause of the oldest wait as `state_reason` and its beginning as `state_at`.
+   The wait `model_retry` alone leaves the state to step 7 (section 5).
 6. The main session failed: `failed`.
 7. Otherwise `idle`: rest.
 
@@ -148,8 +149,7 @@ The task object serves them as `waits`.
 The existing `waiting_action` names what a person can do about a missing place and is not the same thing, so it stays.
 
 `idle` with the class of a model stop as its reason keeps its stored form, because a command line client of today returns from `task wait` on it, and nothing would ever end that wait.
-What the task shows is the record: `needs_decision/model_refused`, a wait for a person since the stop.
-After such a stop nothing continues the turn by itself.
+What the task shows is the record: `blocked/model_retry` while the platform continues the turn by itself, and `needs_decision/model_refused`, a wait for a person since the stop, once nothing continues it.
 The supervision of [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) may still wake a task that has unfinished pull requests.
 
 The names `pending` and `unknown` are chosen because installed command line clients treat a task state named `waiting` as settled.
@@ -157,8 +157,11 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `quota_wait`, `urgency_hold`, `device`.
-- The wait `model_retry` keeps the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md), `blocked/model_retry` with `wait_until` and `since`, state word `paused`: the task is stored as `pending` with that cause, and the record, its notifications and the tools that read it stay as that decision built them.
-  The wait counts for 60 seconds past its time, while the turn starts, as there.
+- The wait `model_retry` keeps the stored form and the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md): the task stays `idle` with the class of its stop as its reason, and its record is `blocked/model_retry` with `wait_until` and `since`, state word `paused`.
+  That decision finds the tasks it continues, bounds and hands on by that state and that reason, so this wait alone makes no task `pending`; the record, its notifications and the tools that read it stay as that decision built them.
+  The wait is listed in `hub.task.waits` and is the meaning of its session like every wait, so the task never shows work and names what it waits for and until when.
+  The record reads the time at the moment it is derived, and the wait counts for 60 seconds past its time, while the turn starts, as there.
+  The comparison of the operations' job also reads the tasks that stand still after such a stop, so a listed wait whose time passed leaves the list without a write of the task.
 - An instruction that waits behind a subagent that stands still, and a subagent whose access order names no access because none exists, are no wait that goes on by itself (ADR-4686 section 4): they are no part of the task, so it rests and its record names what holds it, `needs_decision/model_refused` or `blocked/model_access_missing`.
 - `needs_decision/model_refused` has the state word `question`, as ADR-4686 decided.
 - The cause `confirmation` is no reason of `pending`, because a person ends that wait: its record is `needs_decision/confirmation`.

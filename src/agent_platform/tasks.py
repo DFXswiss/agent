@@ -524,51 +524,38 @@ def record_field(row: dict[str, Any], record: object, name: str) -> str | None:
     return None
 
 
-def _stopped_by(answer: dict[str, Any]) -> str | None:
-    """The class of the refusal a session of the task carries (`MODEL_STOPS`), the newest session's first."""
-    for item in reversed(_objects(answer.get("sessions"))):
-        session = item.get("session")
-        reason = session.get("state_reason") if isinstance(session, dict) else None
-        if isinstance(reason, str) and reason in MODEL_STOPS:
-            return reason
-    return None
-
-
 def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task, `MODEL_ACCESS_STOP` on a `failed` one), `at` (the time of the stop, the task's
     `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
     `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
     continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
-    of the category `pending`). A task that waits for the continuation is `pending` for `model_retry` (ADR-4759): its
-    stop names the class its session carries.
+    of the category `pending`). A task that waits for the continuation keeps the state `idle` and the reason of its
+    stop (ADR-4686); one of which another part waits is `pending` (ADR-4759) and names no stop.
 
     A record that outranks `blocked/model_retry` in the hub's rules (a quota wait of an operation in `blocked`, an
     operation that waits for a person) carries no time of the continuation: the answer's `retry_at` is that time,
     apart from the record."""
     row = answer["task"]
     state, reason = row.get("state"), row.get("state_reason")
-    if state == "pending" and reason == MODEL_RETRY:
-        reason = _stopped_by(answer)
-    refused = state in ("idle", "pending") and reason in MODEL_STOPS
+    refused = state == "idle" and reason in MODEL_STOPS
     if not refused and not (state == "failed" and reason == MODEL_ACCESS_STOP):
         return None
     record = answer.get("attention")
-    retry, continues = None, state == "pending"
+    retry, continues = None, False
     if refused:
-        due = answer.get("retry_at")  # absent from a hub before the field: then the state and the record alone decide
+        due = answer.get("retry_at")  # absent from a hub before the field: then the record alone decides, as before
         retry = due if isinstance(due, str) else None
-        continues = continues or retry is not None
+        continues = retry is not None
     if refused and isinstance(record, dict) and record.get("task_id") == row.get("task_id"):
         # the record of a stopped task names a wait while something goes on by itself: the continuation of the turn
-        # (`model_retry`, with its time) or a wait that comes before it, such as a GitHub quota wait of an operation;
-        # a hub before ADR-4759 sorted these waits into the category `working`
+        # (`model_retry`, with its time) or, from a hub before ADR-4759, which left such a task `idle`, a wait that
+        # comes before it, such as a GitHub quota wait of an operation, in the category `working`
         waits = record_field(row, record, "reason")
         if waits == MODEL_RETRY:
             until = record.get("wait_until")
             retry = until if isinstance(until, str) else retry
-            # a waiting task without a time: the runner's report of the continuation is due within a minute
-            continues = retry is not None or state == "pending"
+            continues = retry is not None
         elif record.get("category") in ("pending", "working"):
             continues = True
         elif waits == ACCESS_MISSING:  # no try is made before an access exists, whatever time was named before

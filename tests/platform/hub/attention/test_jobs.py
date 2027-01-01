@@ -13,6 +13,7 @@ from agent_hub.attention.derive import BEFORE_4759
 from agent_hub.jobs import Job
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.registry import JOBS, concat_sequences
+from agent_hub.sessions import work
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
 from agent_hub.stream.publish import MemoryPublisher
@@ -92,7 +93,9 @@ def test_a_timed_wait_whose_time_passed_ends_without_a_report(
     comparison of the operations' job derives the task and its record again, without a report and without the warning
     of a lost event."""
     task, session = situation.working()
-    situation.step(session, "idle")
+    retried = reason == "model_retry"
+    # a continued turn is one the model provider refused: its task rests with that reason (ADR-4686)
+    situation.step(session, "idle", "model_rate_limit" if retried else None)
     context = situation.hub.app.state.hub
     begun = context.clock()
     until = begun + timedelta(minutes=20)
@@ -107,15 +110,16 @@ def test_a_timed_wait_whose_time_passed_ends_without_a_report(
     effects.flush()
     record = situation.record(task)
     assert record is not None
-    category = "blocked" if reason == "model_retry" else "pending"
-    assert (record.kind, record.since) == ((category, reason), begun)
+    assert (record.kind, record.since) == (("blocked" if retried else "pending", reason), begun)
     assert operation_jobs.settle_lagging(context) == 0
     published.clear()
-    situation.hub.clock.advance(20 * 60)
+    # a continuation is still due while its turn starts (`RETRY_STARTS`)
+    situation.hub.clock.advance(20 * 60 + (work.RETRY_STARTS.total_seconds() if retried else 0))
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.settle_lagging(context) == 1
     assert operation_jobs.LAGGING_METRIC not in caplog.text
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == (("needs_decision", "model_refused") if retried else ("done", "idle"))
+    assert situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task) == [([],)]
     assert [data["task_id"] for _, data in attention_frames(published)] == [task]
     assert operation_jobs.settle_lagging(context) == 0
 

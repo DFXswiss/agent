@@ -4,7 +4,7 @@ section 2.4.1."""
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -168,6 +168,13 @@ def test_a_stop_by_the_model_provider_is_the_reason_of_an_idle_task_only(stop: s
     assert derived(NOTHING, main("stopped")) == stopped  # the stop holds a subagent that still lives
     assert derived(WORKS, main("idle", stop)) == TaskState("working")
     assert derived(WAITS, main("idle", stop)) == PENDING
+    # the continuation of the refused turn is a wait of the task and leaves it its state and its reason (ADR-4686):
+    # the hub's own continuation finds the task by them
+    continued = Parts(waits=(Wait("model_retry", BEGUN, BEGUN + timedelta(minutes=10)),))
+    assert derived(continued, main("idle", stop)) == stopped
+    assert derived(continued, main("idle"), None) == TaskState("idle")
+    beside = Parts(waits=(*continued.waits, *WAITS.waits))
+    assert derived(beside, main("idle", stop)) == PENDING
     assert derived(NOTHING, main("resuming")) == TaskState("starting")
     assert derived(NOTHING, main("failed", "oom")) == TaskState("failed", "oom")
     assert derived(NOTHING, main("idle"), "idle_timeout") == TaskState("idle")

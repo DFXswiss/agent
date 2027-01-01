@@ -100,10 +100,17 @@ from agent_hub.billing import credit
 from agent_hub.openpulls.wakes import LIMIT, limited, silent
 from agent_hub.operations.types import PERSON_REQUEST
 from agent_hub.orchestration import events
-from agent_hub.sessions.derive import unserved_subagents_sql
+from agent_hub.sessions.derive import retry_until_sql, unserved_subagents_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.rows import as_json
-from agent_hub.sessions.work import CONFIRMATION, GITHUB_WAIT, MODEL_RETRY, machine_runs_sql
+from agent_hub.sessions.work import (
+    CONFIRMATION,
+    GITHUB_WAIT,
+    LOGIN_STOP,
+    MODEL_RETRY,
+    continuation_expected,
+    machine_runs_sql,
+)
 from agent_hub.supervision.rules import OF_TODOS
 from agent_hub.tasks.pending import REST, broken_off_sql, end_unchecked_sql, ended_early_sql, unread_sql, unsaved_sql
 
@@ -294,7 +301,9 @@ _INPUTS = (
     """ CASE WHEN t.waits @> '[{{"cause": "confirmation"}}]' THEN (SELECT h.confirm_by FROM hub.vault_send h"""
     """ WHERE h.operation_id = (jsonb_path_query_first(t.waits, '$[*] ? (@.cause == "confirmation")')"""
     " ->> 'operation_id')::uuid AND h.confirm_by IS NOT NULL AND h.decided_at IS NULL"
-    " ORDER BY h.until DESC LIMIT 1) END"
+    " ORDER BY h.until DESC LIMIT 1) END,"
+    # rule 3d (ADR-4686): the continuation of a refused turn, read at this moment as the hub's continuation reads it
+    " s.retry_until, s.subagent_login"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice, device_id FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -307,7 +316,13 @@ _INPUTS = (
     " count(*) FILTER (WHERE depth > 0 AND state = 'working' AND t.state IN ('working', 'closed')"
     " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(t.waits) AS h(wait)"
     " WHERE h.wait->>'session_id' = session.id::text AND h.wait->>'operation_id' IS NULL"
-    " AND h.wait->>'cause' <> 'github_wait')) AS subagents_active"
+    " AND h.wait->>'cause' <> 'github_wait')) AS subagents_active,"
+    # the earliest continuation of a turn a model error ended that is to come or starting (FIX-02 amendment 2026-12-11)
+    f" {retry_until_sql('%(now)s')} AS retry_until,"
+    # a subagent rests with a refused login, which the runner continues (`continuation_expected`); the row keeps the
+    # stop's reason through a pause (`agent_hub.sessions.transitions._STOP_KEPT`)
+    " COALESCE(bool_or(depth > 0 AND state IN ('idle', 'suspended')"
+    f" AND state_reason = '{LOGIN_STOP}'), false) AS subagent_login"
     " FROM hub.session WHERE task_id = t.id) s"
     f" CROSS JOIN LATERAL {unserved_subagents_sql('t.id')} u"
     " WHERE t.id = %(task)s"
@@ -563,6 +578,9 @@ def _read(
     wait = _named_wait(state, main_id, row[20])
     until = None if wait is None or wait["until"] is None else datetime.fromisoformat(wait["until"])
     held_send = next((found for found in row[20] if found["cause"] == CONFIRMATION), None) if confirm_by else None
+    # the query keeps only a time that has not passed, or that the turn is starting at (`retry_until_sql`); until the
+    # runner names one its report is expected for a moment after the stop, the task's `state_at`
+    expected = continuation_expected(reason, state_at, now, subagent_login=bool(row[40])) if state == "idle" else None
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -590,6 +608,7 @@ def _read(
         conflict_untold=state == "idle" and untold,
         pulls_unfinished=bool(pulls_unfinished),
         access_missing_since=missing_since,
+        retry_until=row[39] or expected,
         instruction_until=instruction_until,
         pulls_unheard=silent_since,
         ended_early=bool(ended_early),

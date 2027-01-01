@@ -23,7 +23,7 @@ All changes are additive (ADR-027 section 3).
 ## Attention
 - New category `pending` with the causes of a wait as its reasons, and new category `unknown` with the reasons `device_silent` and `test_unreported`.
 - The reasons `queued`, `starting` and `github_wait` leave the category `working` and stand in `pending`.
-  `model_retry` stays in `blocked`, where [ADR-4686](ADR-4686.md) put it; the task of such a record has the state `pending` with the reason `model_retry`.
+  `model_retry` stays in `blocked`, where [ADR-4686](ADR-4686.md) put it; the task of such a record keeps the state `idle` with the class of its stop as its reason, and lists the wait in `waits` with the cause `model_retry`.
 - `model_refused` moves from `blocked` to `needs_decision`: nothing goes on by itself, so a person decides.
 - New reason `confirmation` of `needs_decision`: a `mail.send` or `telegram.send` waits until a person confirms it.
   `ref_kind` is `user`, and `ref_id` and `waits_for` name that person, who need not own the task.

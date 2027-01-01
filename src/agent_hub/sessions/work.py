@@ -333,9 +333,10 @@ class Parts:
         return next((wait for wait in self.waits if wait.cause in UNKNOWNS), None)
 
     @property
-    def pending(self) -> Wait | None:
-        """The oldest wait."""
-        return next((wait for wait in self.waits if wait.cause not in UNKNOWNS), None)
+    def goes_on(self) -> Wait | None:
+        """The oldest wait that makes the task `pending`: every one but the continuation of a refused turn, whose task
+        stays `idle` with the reason of its stop (ADR-4686, `agent_hub.sessions.derive`)."""
+        return next((wait for wait in self.waits if wait.cause not in (*UNKNOWNS, MODEL_RETRY)), None)
 
 
 def _interrupted(alias: str) -> str:
@@ -397,7 +398,9 @@ def _at(value: str | None) -> datetime | None:
     return None if value is None else datetime.fromisoformat(value)
 
 
-def _session(row: Sequence[Any], now: datetime) -> tuple[bool, list[Wait]]:
+def _session(  # noqa: PLR0911 - one answer per row of the table of ADR-4759 section 2
+    row: Sequence[Any], now: datetime
+) -> tuple[bool, list[Wait]]:
     """Whether the session of a row of `parts_sql` works, and what of it waits or is unknown."""
     session = UUID(row[0])
     state, placed = row[1:3]

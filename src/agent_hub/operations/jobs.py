@@ -80,7 +80,7 @@ from agent_hub.notifications import steps
 from agent_hub.operations import reviews
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
-from agent_hub.sessions.derive import ACTIVE_TASK_SQL, moded_sql
+from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, outdated, settle_all
 
@@ -242,12 +242,14 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
 
 ACTIVE_SQL = (
     f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
-    " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')) x"
+    " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
+    f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}) x"
     " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
 """One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
-wait or are unknown (`task_active`) and those with a running operation (`operation_task_running`); the literal states
-are those of the partial indexes."""
+wait or are unknown (`task_active`), those with a running operation (`operation_task_running`) and those that stand
+still after a refusal the platform continues after, whose wait `model_retry` ends at its time (`task_model_stopped`,
+ADR-4686); the literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
 

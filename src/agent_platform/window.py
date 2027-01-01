@@ -925,10 +925,6 @@ RECORDS = {
         " model-consent --task {task}), otherwise it goes on by itself when the quota is back."
     ),
     ("needs_decision", "assigned"): "The task waits for the person it is assigned to.",
-    ("needs_decision", "model_refused"): (
-        "The model provider refused the session's last request, and nothing continues it by itself; a prompt continues"
-        " the task."
-    ),
     ("needs_decision", "confirmation"): (
         "A message of the session waits until the person whose account sends it confirms it (`agent-platform vault"
         " held`, `agent-platform vault decide`). Without a decision within 15 minutes it is not sent."

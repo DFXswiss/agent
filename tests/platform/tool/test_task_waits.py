@@ -35,12 +35,13 @@ def test_the_wait_goes_on_for_a_task_that_waits_or_is_unknown(
     assert (waited["agent_state"], waited["agent_reason"]) == (word, reason)
 
 
-def test_a_task_that_waits_for_its_continuation_names_the_stop_of_its_session(
+def test_a_task_that_waits_for_its_continuation_names_its_stop_and_a_waiting_one_none(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
+    """ADR-4686: the task keeps the state and the reason of its stop while the platform continues the turn; a task of
+    which another part waits is `pending` and names no stop."""
     task, _write = working_task(tool, hub, account)
-    hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "model_retry", "state_at": STOPPED_AT}
-    hub.tasks[task]["sessions"][0]["session"] |= {"state": "idle", "state_reason": "model_overloaded"}
+    hub.tasks[task]["task"] |= {"state": "idle", "state_reason": "model_overloaded", "state_at": STOPPED_AT}
     record(hub, task, "blocked", "model_retry", wait_until=RETRY_AT)
     assert tasks.provider_stop(hub.tasks[task]) == {
         "reason": "model_overloaded",
@@ -48,6 +49,9 @@ def test_a_task_that_waits_for_its_continuation_names_the_stop_of_its_session(
         "retry_at": RETRY_AT,
         "continues": True,
     }
+    hub.tasks[task]["task"] |= {"state": "pending", "state_reason": "test_vm"}
+    record(hub, task, "pending", "test_vm")
+    assert tasks.provider_stop(hub.tasks[task]) is None
 
 
 @pytest.mark.parametrize(

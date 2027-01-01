@@ -2,7 +2,7 @@
 
 [ADR-4581](../../docs/platform/adr/4581-a-task-works-while-anything-of-it-works.md), without a feature switch.
 All changes are additive (ADR-027 section 3).
-[TASK-WAITS](TASK-WAITS.md) (ADR-4759) changes parts of it: `working` no longer holds for a start or an operation that only waits, `model_retry` is a reason of the category `pending`, `model_refused` one of `needs_decision`, and `continues` follows the wait and no longer the category `working`.
+[TASK-WAITS](TASK-WAITS.md) (ADR-4759) changes parts of it: `working` no longer holds for a start or an operation that only waits, `model_retry` is a reason of the category `blocked` ([ADR-4686](ADR-4686.md)), `model_refused` one of `needs_decision`, and `continues` follows the wait and no longer the category `working`.
 
 ## Task row and session row
 - New values of `state_reason` of the `task_row` and of the `session_row` (`common.json#/$defs/model_stop_reason`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.

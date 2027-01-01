@@ -15,7 +15,7 @@ from agent_hub.attention.derive import Attention, Inputs, Operation
 from agent_hub.orchestration.events import kind_of
 from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.sessions.transitions import SESSION_FAILURE_REASONS
-from agent_hub.sessions.work import CAUSES
+from agent_hub.sessions.work import CAUSES, CONTINUED_STOPS
 from agent_hub.tasks.pending import FILES_UNKNOWN, FILES_UNSAVED, PULL_MISSING, TERMINAL_OPEN
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -618,7 +618,8 @@ def test_a_held_send_waits_for_the_person_who_confirms_it() -> None:
     that works or is unknown, before a question and a quota wait, after a decision the main session itself needs."""
     held = {"confirm_by": PERSON, "confirm_until": WAIT_UNTIL}
     found = Attention("needs_decision", "confirmation", "user", PERSON, WAIT_UNTIL)
-    assert set(CAUSES) - set(derive.GOES_ON) == {"confirmation"}
+    # the other cause that is no reason of `pending` is the continuation of a refused turn (`blocked/model_retry`)
+    assert set(CAUSES) - set(derive.GOES_ON) == {"confirmation", "model_retry"}
     assert derive.derive(_inputs("pending", main_state="idle", task_reason="confirmation", **held)) == found
     assert derive.derive(_inputs("working", main_state="working", main_working=True, **held)) == found
     assert derive.derive(_inputs("unknown", main_state="idle", task_reason="device_silent", **held)) == found
@@ -663,7 +664,7 @@ def test_a_refused_turn_on_a_silent_device_is_unknown_and_no_wait_for_a_person()
     refused = Attention("needs_decision", "model_refused", "session", MAIN)
     for reason in sorted(MODEL_STOP_REASONS):
         unknown = Attention("blocked", "pulls_unheard", "session", MAIN)
-        expected = unknown if reason in derive.CONTINUED_STOPS else refused
+        expected = unknown if reason in CONTINUED_STOPS else refused
         assert derive.derive(_inputs("idle", **silent, task_reason=reason)) == expected
     limited = _inputs("idle", **silent, task_reason="model_rate_limit", retry_until=WAIT_UNTIL)
     assert derive.derive(limited) == Attention("blocked", "model_retry", None, None, WAIT_UNTIL)
@@ -679,6 +680,11 @@ def test_a_subagent_that_stands_still_without_an_access_is_a_wait_with_its_cause
     missing = Attention("blocked", "model_access_missing", "session", MAIN, since=since)
     for more in ({}, {"task_reason": "model_rate_limit"}, {"retry_until": until}, {"instruction_until": until}):
         assert derive.derive(_inputs("idle", main_state="idle", access_missing_since=since, **more)) == missing
+    # a subagent that waits for its quota is a wait of the task (ADR-4759): the order alone names its time
+    ordered = _inputs("pending", main_state="idle", task_reason="quota_wait", instruction_until=until)
+    assert derive.derive(ordered) == Attention("pending", "quota_wait", wait_until=until)
+    other = _inputs("pending", main_state="idle", task_reason="checks", instruction_until=until)
+    assert derive.derive(other) == Attention("pending", "checks")
     works = _inputs("working", main_state="working", main_working=True, access_missing_since=since)
     assert derive.derive(works) == Attention("working", "working")
     assert derive.derive(_inputs("closed", access_missing_since=since)) == Attention("done", "closed")

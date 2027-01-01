@@ -363,7 +363,7 @@ def _retry_wait(keys: Keys, session: str, until: str | None, at: str) -> tuple[s
 def test_a_continuation_after_a_model_error_shows_in_the_overview_with_its_time(keys: Keys) -> None:
     """FIX-02 amendment 2026-12-11: a turn ended on a rate limit (`429`) and the session sat idle; nothing showed that
     the platform would continue it, so a person wrote to it. The runner reports when it continues the turn (cause
-    `model_retry`): the task is `pending` and names that time, kept apart from both other waits."""
+    `model_retry`): the record of the task names that time, kept apart from both other waits."""
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     _transition(keys, session, "idle")
@@ -396,7 +396,7 @@ def test_the_continuation_reported_after_a_refused_turn_replaces_the_expected_ti
     task, session = keys.bill.meter.session("subscription")
     _transition(keys, session, "working")
     _transition(keys, session, "idle", "model_rate_limit")
-    assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("pending", "model_retry")]
+    assert keys.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task) == [("idle", "model_rate_limit")]
     expected = _attention(keys, task)
     assert expected[:2] == ("blocked", "model_retry")
     until = keys.bill.meter.time(180)

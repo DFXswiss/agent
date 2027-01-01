@@ -11,9 +11,11 @@ a record is never selected, and a refresh of the same state writes nothing. A ba
 `scheduling`): their category also depends on the workgroup's device assignments and the device's presence
 (`device_missing`, `device_unreachable`, `queued`), which change without a write to the task - and of the tasks with a
 record only a hub before ADR-4759 stored (`derive.BEFORE_4759`, or active subagents of a task that does not work;
-none is left after the first passes). A wait whose time
-has passed is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and
-the record with it.
+none is left after the first passes) - and of the tasks whose
+record is `blocked/model_retry` with a `wait_until` that has passed (ADR-4686: the time of a continued turn is read
+when the record is derived, and nothing is written to the task when it passes). Every other wait whose time has passed
+is no matter of this job: the task state itself follows (`agent_hub.operations.jobs.settle_lagging`), and the record
+with it.
 A changed record is
 announced like any refresh (frame, notification after the commit); an unchanged one writes nothing. Each task
 has its own short transaction (the refresh holds the global audit lock), and the backfill batches are small for the
@@ -44,6 +46,7 @@ from agent_hub.attention.derive import (
     BEFORE_4759,
     IDLE,
     MERGE,
+    MODEL_RETRY,
     NO_AGENT_STEP,
     PULL_LACKS,
     PULLS_UNFINISHED,
@@ -98,6 +101,7 @@ _RECHECK = (
     " UNION SELECT a.task_id FROM hub.task_attention a"
     " JOIN unnest(%(categories)s::text[], %(reasons)s::text[]) AS k(category, reason)"
     " ON k.category = a.category AND k.reason = a.reason"
+    f" UNION SELECT task_id FROM hub.task_attention WHERE reason = '{MODEL_RETRY[1]}' AND wait_until <= %(now)s"
     " UNION (SELECT a.task_id FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
     " WHERE a.subagents_active > 0 AND t.state NOT IN ('working', 'closed') ORDER BY 1 LIMIT 100)"
     f" UNION SELECT a.task_id FROM hub.task_attention a WHERE a.reason = '{PULLS_UNFINISHED[1]}'"
@@ -153,7 +157,11 @@ def recheck(context: Any) -> int:
     with context.pool.connection() as connection:
         with connection.transaction():
             old = sorted(BEFORE_4759)
-            params = {"categories": [entry[0] for entry in old], "reasons": [entry[1] for entry in old]}
+            params = {
+                "categories": [entry[0] for entry in old],
+                "reasons": [entry[1] for entry in old],
+                "now": context.clock(),
+            }
             found = [task_id for (task_id,) in connection.execute(_RECHECK, params).fetchall()]
         lacking = _moved(connection, context.clock())
         found += lacking
