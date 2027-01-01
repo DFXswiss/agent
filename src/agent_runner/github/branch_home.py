@@ -20,9 +20,10 @@ whether the acting identity was chosen (`identity.Resolved.chosen`), the login o
 task opened a pull request with here (`records.pull_opener`), which counts until the hub keeps that pull request.
 
 The answer `unknown` is a new pull request whose head neither side knows: a person pushed it, to the repository or to
-the acting account's fork alone. The operation needs to find that branch as it always did (`fork.pull_route`); only the
-repository comes first (`gitdata.tip`), because a fork holds copies of its branches. Found there, the hub is asked
-again with that fact and the pull request goes on in the repository; else the acting account's own way finds the fork.
+the acting account's fork alone. So is, outside the core repositories, a commit or push of a branch with an open pull
+request of the acting account. The branch is found as always (`fork.pull_route`), only in the repository first
+(`gitdata.tip`), because a fork holds copies of its branches. Found there, the hub is asked again with that fact and the
+operation goes on in the repository; else the acting account's own way finds the fork.
 
 An answer with a writer raises `identity.WriterNeeded` with exactly that record: the pre-check runs once more with it,
 or is `repo_read_only` and names it where the acting account was chosen. Without a writer the acting account goes on as

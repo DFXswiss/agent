@@ -36,7 +36,9 @@ acting GitHub account; `opened`, the record the task's own operation on the devi
 - `unknown`: a pull request whose head nobody is known to have written in the repository - no device fact, no write
   of a task and no open pull request from there. A person may have pushed it into the repository or into the acting
   account's fork alone: the device takes the way of the acting account, or asks again with `here` where it finds the
-  branch in the repository. Only a pull request needs a branch that exists; a commit or a push makes it.
+  branch in the repository. Only a pull request needs a branch that exists; a commit or a push makes it. So for these
+  the answer is `unknown` only outside the core repositories, where the acting account opened the open pull request
+  with that head: the hub keeps it (`hub.covered_pull`), but not whether it comes from a fork.
 
 **The account**: a company record of the task's organization with a GitHub App (ADR-681), enabled for the session's
 workgroup (`hub.github_enablement`), in every repository, coordinated or not. To write a branch it is first the
@@ -54,6 +56,7 @@ merge or change protected paths follows from the task and the paths, never from 
 **Statement** (ADR-1191): one, after the device's view, of indexed reads - the session's primary key,
 `core_repo_listed_name`, the open pull requests of the repository (`core_pull_open_class`) with their facts by key,
 `core_head_write_branch`, the pull request by its number there and in `hub.covered_pull` (`covered_repo_name`),
+the open pull requests there (`covered_pull_open`),
 `github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`.
 Nothing is written.
 """
@@ -96,7 +99,9 @@ READ: LiteralString = (
     " EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s)"
     " OR EXISTS (SELECT 1 FROM hub.core_pull p JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id"
     "  AND f.number = p.number WHERE p.repo_id = r.id AND p.state = 'open' AND p.head = %(branch)s"
-    "  AND f.facts ->> 'fork' = 'false')"
+    "  AND f.facts ->> 'fork' = 'false'),"
+    " EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.repo_id = g.id AND p.state = 'open' AND p.head = %(branch)s"
+    "  AND lower(p.author) = lower(%(login)s::text))"
     " FROM hub.session s"
     " LEFT JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = %(name)s AND r.unlisted_at IS NULL"
     " LEFT JOIN hub.core_pull q ON q.repo_id = r.id AND q.number = %(number)s"
@@ -112,7 +117,8 @@ READ: LiteralString = (
 )
 """Everything the answer reads (module docstring): the workgroup of the session on the asking device, whether the branch
 stays in a fork, the record that writes and whether its installation is known to reach the repository, the record that
-opened the pull request and whether the branch is known to be in the repository. No row for another device's or an
+opened the pull request, whether the branch is known to be in the repository and whether the acting account has an open
+pull request with that head outside the core repositories. No row for another device's or an
 unknown session."""
 
 
@@ -145,14 +151,14 @@ def _named(identity_id: UUID, slug: str, installed: bool) -> dict[str, Any]:
 
 def _account(row: tuple[Any, ...], asked: Asked) -> dict[str, Any]:
     """The answer for a session of the device from the row of `READ`: the account, or why there is none."""
-    _wg, stays, writer, slug, installed, opener, opener_slug, known = row
+    _wg, stays, writer, slug, installed, opener, opener_slug, known, outside = row
     if asked.act == CHANGE:
         # the App opened the pull request there, so its installation reaches the repository
         return {"writer": None, "reason": "author"} if opener is None else _named(opener, opener_slug, True)
     reason = _why(asked, bool(stays))
     if reason is None and writer is None:
         reason = "no_writer"
-    if reason is None and asked.act == PULL and not (asked.here or known):
+    if reason is None and (asked.act == PULL or outside) and not (asked.here or known):
         reason = "unknown"
     return _named(writer, slug, bool(installed)) if reason is None else {"writer": None, "reason": reason}
 

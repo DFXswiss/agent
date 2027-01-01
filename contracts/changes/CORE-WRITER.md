@@ -21,7 +21,7 @@ Additive contract change (ADR-027 section 3), without a feature switch and witho
 
 - `agent_runner.github.branch_home` asks only when GitHub's answer for the repository says that the acting account may not push.
 - An older hub answers `404`: the runner then takes the way through the fork as before and says what will not run there.
-- After `unknown` it looks for the head of the new pull request in the repository, and asks again with `here=1` when it is there; else the acting account's way through its fork goes on as before.
+- After `unknown` it looks for the branch in the repository, and asks again with `here=1` when it is there; else the acting account's way through its fork goes on as before.
 - With `installed: false` it looks whether exactly that App may write the repository, and asks again with `passed` when it may not.
 - A hub that cannot answer now fails the operation visibly (`upstream_error`); it is never sent to a fork for it.
 - The raise `PR-4889.json` (`src/agent_runner/runner_raises/`, the same bytes in `src/agent_hub/runner_raises/`) names what an older runner does not carry out.

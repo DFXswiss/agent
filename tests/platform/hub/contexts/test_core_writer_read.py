@@ -159,13 +159,9 @@ def test_an_app_whose_installation_the_hub_does_not_know_is_named_for_the_device
     assert error(client.get(f"{head}&here=1")) == named(min(apps), apps[min(apps)], installed=False)
 
 
-def test_the_author_of_a_pull_request_outside_the_core_repositories_counts_once_it_is_read(ops: Ops) -> None:
-    client = ops.fleet.client(ops.device)
-    _task, session = ops.session()
-    opener, other = record(ops, app=OTHER_APP, slug="other-app"), record(ops)
-    ask = path(session, "someone-else/tool", act="change", number=7)
-    assert error(client.get(ask)) == none("author")
-    assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")
+def covered(ops: Ops, author: str = "unknown") -> str:
+    """The open pull request #7 of the branch `feature` of a repository that is no core one, as the hub keeps it; the
+    repository's ID."""
     repo_id = new_id()
     ops.desk.execute(
         "INSERT INTO hub.covered_repo (id, org_id, full_name, state, due_at, first_seen_at)"
@@ -175,13 +171,45 @@ def test_the_author_of_a_pull_request_outside_the_core_repositories_counts_once_
     )
     ops.desk.execute(
         "INSERT INTO hub.covered_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, changed_at, platform) VALUES (%s, %s, %s, 7, 'x', 'unknown', false, 'open', 'main',"
+        " created_at, updated_at, changed_at, platform) VALUES (%s, %s, %s, 7, 'x', %s, false, 'open', 'main',"
         " 'feature', %s, now(), now(), now(), true)",
         new_id(),
         ops.scene.org,
         repo_id,
+        author,
         SHA,
     )
+    return repo_id
+
+
+def test_a_branch_with_an_open_pull_request_of_the_acting_account_outside_the_core_repositories_is_looked_for(
+    ops: Ops,
+) -> None:
+    """The hub does not keep whether it comes from a fork, so the device looks before a second branch is made."""
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    writer = record(ops)
+    repo_id = covered(ops, author="SomeOne")
+    there = named(writer, installed=False)
+    ask = path(session, "someone-else/tool", branch="feature", login="someone")
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1")) == there
+    assert error(client.get(f"{ask}&fork=1")) == none("fork")
+    assert error(client.get(path(session, "someone-else/tool", branch="other", login="someone"))) == there
+    assert error(client.get(path(session, "someone-else/tool", branch="feature", login="another"))) == there
+    assert error(client.get(path(session, "someone-else/tool"))) == there
+    ops.desk.execute("UPDATE hub.covered_pull SET state = 'closed', closed_at = now() WHERE repo_id = %s", repo_id)
+    assert error(client.get(ask)) == there
+
+
+def test_the_author_of_a_pull_request_outside_the_core_repositories_counts_once_it_is_read(ops: Ops) -> None:
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    opener, other = record(ops, app=OTHER_APP, slug="other-app"), record(ops)
+    ask = path(session, "someone-else/tool", act="change", number=7)
+    assert error(client.get(ask)) == none("author")
+    assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")
+    repo_id = covered(ops)
     assert error(client.get(f"{ask}&opened={opener}")) == named(opener, "other-app[bot]")  # not read yet
     for author, expected in (
         ("other-app[bot]", named(opener, "other-app[bot]")),

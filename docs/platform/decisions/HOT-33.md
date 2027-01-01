@@ -94,10 +94,12 @@ The App was used only where a session named it as `github_identity`.
     After such a move only the pushes count, because the result of a new branch does not name its repository.
     The head of an open pull request from a fork stays there too when the acting account opened it and no task wrote a branch of that name in the repository.
     When that pull request is the task's own, only a later write of the task itself counts: a branch the task made again in the repository goes on there, also while its old pull request from the fork is open.
+    Outside the core repositories the hub keeps an open pull request and its author, but not whether it comes from a fork: the device then looks for the branch in the repository, and goes on in the fork where it is not there.
     Another account's pull request comes from another fork and decides nothing, also one the task took over.
     A fork copies the branches of its repository, so a branch of the same name alone says nothing.
     A new branch always goes to the repository.
-    So does the commit or the push of a branch nobody is known to have written: the write makes the branch in the repository, with every commit below it, also when a person pushed a branch of that name into the fork alone and no pull request is open for it.
+    So does the commit or the push of a branch nobody is known to have written: the write makes the branch in the repository, with every commit below it, also when a person pushed a branch of that name into the fork alone and no pull request the hub keeps is open for it.
+    A pull request outside the core repositories that neither the platform opened nor the hub has read yet is not kept.
     Only a new pull request needs a head that exists.
     When neither the hub nor the task knows where it is, the device looks for it in the repository first and then, as before, in the acting account's fork.
 13. **No silent dead end.**

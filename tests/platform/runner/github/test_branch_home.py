@@ -63,6 +63,8 @@ class WriterHub:
     asked: list[dict[str, str]] = field(default_factory=list)
     installed: bool = True
     """The hub keeps that the App's installation reaches the repository."""
+    pulled: bool = False
+    """The hub keeps an open pull request of the acting account with the branch, not where it comes from."""
 
     def install(self) -> WriterHub:
         original = self.hub.route
@@ -102,7 +104,8 @@ class WriterHub:
             return "chosen"
         if self.writer is None or query.get("passed") == self.writer:
             return "no_writer"
-        return "unknown" if query["act"] == "pull" and "here" not in query else None
+        looks = query["act"] == "pull" or (self.pulled and "branch" in query)
+        return "unknown" if looks and "here" not in query else None
 
 
 async def started(r: R10) -> tuple[Kit, str, str, WriterHub]:
@@ -380,6 +383,34 @@ def test_a_branch_only_the_fork_holds_opens_its_pull_request_from_there(
         assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
         assert acted(op) != company
         assert hub.asked == [{"act": "pull", "branch": "topic"}]
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("both", [False, True], ids=["only in the fork", "in the repository as well"])
+def test_a_commit_to_the_branch_of_an_open_pull_request_looks_where_the_branch_is(
+    store_dsn: str, start_github: Any, tmp_path: Path, both: bool
+) -> None:
+    """A later task goes on with an open pull request of the acting account outside the core repositories: its commits
+    reach the branch of the fork, and no second branch of that name is made in the repository."""
+    github = start_github(world=forked_world())
+    world = github.double.world
+    names = [tuple(FORK.split("/")), ("octo-org", "hello")]
+    for owner, name in names if both else names[:1]:
+        found = world.repo(owner, name)
+        assert found is not None
+        found.refs[WORK] = found.refs["refs/heads/main"]
+
+    async def body(r: R10) -> None:
+        _kit, company, sid, hub = await started(r)
+        hub.pulled = True
+        commit = await committed(r, sid, "more\n")
+        made = ok(commit, COMMIT_TYPE)
+        push = ok(await pushed(r, sid, made["commit_sha"]), PUSH_TYPE)
+        assert made.get("fork") == push.get("fork") == (None if both else FORK)
+        assert (acted(commit) == company) is both
+        assert (WORK in refs(github, REPO)) is both
+        assert refs(github, REPO if both else FORK)[WORK] == made["commit_sha"]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
