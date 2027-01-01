@@ -36,10 +36,12 @@ and the hub sets the constraints of the event only for a publication with that d
 
 **The kept constraints are those of the saved settings.** Whoever reads the settings with this tool also reads what the
 hub keeps for exactly that settings event and compares the two in the form of the publication (`kept_differs`,
-`constraints_body`). When they differ, a user with `wg:write` publishes the constraints of the saved settings
+`constraints_body`). When they differ, a caller with `wg:write` publishes the constraints of the saved settings
 (`_contest`): the hub then holds two publications of one event that differ, stops the workgroup's merges and tells the
-organization's admins, until the settings are saved again. Settings this user cannot read, settings that do not fit the
-contract and constraints of another event are never compared, and nothing is published for them.
+organization's admins, until the settings are saved again. The hub's `constraints_mismatch` is that wanted outcome
+(`refusals.settled`); any other refusal of this publication is named as a part not done (`refusals.refuse`). Settings
+this user cannot read, settings that do not fit the contract and constraints of another event are never compared, and
+nothing is published for them.
 """
 
 from __future__ import annotations
@@ -51,6 +53,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+from agent_platform import refusals
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import NEXT, NEXT_FOR_REASON, PlatformError, unanswered
@@ -372,7 +375,7 @@ def kept_differs(shown: dict[str, Any], answer: dict[str, Any]) -> bool:
 
 def _contest(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
     """The state after the hub was found to keep other constraints than the settings `shown` hold (`kept_differs`): a
-    user with `wg:write` publishes those of the settings, which the hub answers with `constraints_mismatch` and the
+    caller with `wg:write` publishes those of the settings, which the hub answers with `constraints_mismatch` and the
     dispute of the kept ones (`disputed`), or with the kept ones when they are the settings' own by now (`current`).
     Anybody else, and a publication the hub did not answer that way, leaves the state open (`state` null, `reason`
     `constraints_differ`, with the `cause`): it is never reported as `current`."""
@@ -383,6 +386,10 @@ def _contest(account: Account, shown: dict[str, Any]) -> dict[str, Any]:
         return publish_constraints(account, shown)
     except PlatformError as error:
         cause = error.fields.get("reason")
+        if cause == MISMATCH:
+            refusals.settled(error)  # the wanted effect: with this answer the hub disputes the kept constraints
+        else:
+            refusals.refuse("contest_merge_constraints", error)  # the kept constraints stay undisputed
     if cause != MISMATCH:
         return {"state": None, "reason": DIFFER, "cause": cause, "scope_seq": seq, "newest_seq": seq}
     found = {"state": DISPUTED, "scope_seq": seq, "newest_seq": seq}

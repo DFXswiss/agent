@@ -370,9 +370,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("constraints_unpublished", "constraints_differ"): (
         "The hub keeps other merge constraints for the stored workgroup settings (event `seq`) than these settings "
         "hold, and this command could not have them contested (`cause`; with `changed` false it left the settings as "
-        "they were). Save the settings again as a person with write access, which makes a new event and publishes its "
-        "constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with the present value "
-        "changes nothing else."
+        "they were). Save the settings again, which needs write access to the workgroup, makes a new event and "
+        "publishes its constraints: `agent-platform wg settings --wg <wg_id> --pr-draft-default <true|false>` with "
+        "the present value changes nothing else."
     ),
     ("hub_refused", "settings_tool_outdated"): (
         "The hub did not take this save of the workgroup settings (`hub_error` `client_outdated`): it takes the "

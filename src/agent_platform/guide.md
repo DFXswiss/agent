@@ -2060,8 +2060,9 @@ When only the first is, it fails with `constraints_unpublished`: `seq` names the
 `repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
 `wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
 The same read compares what the hub keeps for the stored settings event with the settings themselves, and so do `repos allow` and `repos disallow` that change nothing.
-When they differ, a user with write access publishes those of the stored settings, which the hub answers with the dispute (`disputed`; the hub merges nothing for the workgroup and tells the admins until the settings are saved again).
+When they differ, the command publishes those of the stored settings where its account has write access to the workgroup, which the hub answers with the dispute (`disputed`; the hub merges nothing for the workgroup and tells the admins until the settings are saved again).
 Where that is not possible, the state is null with the reason `constraints_differ` and its `cause`, and a change of nothing fails with `constraints_unpublished` and that reason.
+A publication the hub refused for another reason is also named in `refused` of the answer (`contest_merge_constraints`), which then ends with `partly_refused`.
 Settings this user cannot read and settings that do not fit their contract are never compared or published.
 
 **Devices**
