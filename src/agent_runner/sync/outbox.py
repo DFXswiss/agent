@@ -32,9 +32,10 @@ row versions keep of the task.
 
 `sync_state` keys: `pushed_origin_seq` (advanced only by the hub's `acked_through`, set by `adopt_hub_position`, moved
 back by `rewind` and `realign` for an `origin_seq_gap`),
-`hub_ws_last_connect`, `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops
-pushing until an operator clears it), `outbox_numbering` (counted up by every renumbering that moved an item,
-`position`).
+`hub_ws_last_connect`, `outbox_asked` (the question of the push loop about the first item after that position,
+`asked`; removed when the hub lost items),
+`sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
+clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
 After a store wipe the numbering must continue at the hub's `last_origin_seq + 1`. Until `pushed_origin_seq` is known
 the push loop sends nothing; `adopt_hub_position(conn, last_origin_seq)` (called with the value of
@@ -86,6 +87,8 @@ CHANNEL = "runner_outbox"
 PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
+ASKED = "outbox_asked"
+"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> <question>` (`asked`)."""
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
@@ -452,6 +455,16 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
     return None if value is None else int(value)
 
 
+async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, str] | None:
+    """The question an earlier process left (`agent_runner.sync.push`), None when it is settled: it holds only while
+    its item is the first one after `pushed`, which moves past it with every answer that settles it."""
+    value = await get_state(conn, ASKED)
+    if value is None:
+        return None
+    number, question = value.split(" ")
+    return (int(number), question) if int(number) == pushed + 1 else None
+
+
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
     """The fatal sync condition (`origin_seq_conflict`, ...) that stopped pushing, None when syncing is allowed."""
     return await get_state(conn, FATAL)
@@ -591,8 +604,9 @@ async def due(conn: AsyncConnection[Any]) -> bool:
 
 async def rewind(conn: AsyncConnection[Any], expected: int) -> None:
     """`origin_seq_gap`: the hub expects `expected` next, so the next push starts there (under the outbox lock, so a
-    concurrent `prune` sees the rewound position)."""
+    concurrent `prune` sees the rewound position). What the hub held under a number may be gone: no question stands."""
     await _lock(conn)
+    await delete_state(conn, ASKED)
     await set_state(conn, PUSHED, str(expected - 1))
 
 
@@ -627,6 +641,7 @@ async def realign(conn: AsyncConnection[Any], storage_key: bytes, expected: int)
             (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
         )
     await set_state(conn, PUSHED, str(expected - 1))
+    await delete_state(conn, ASKED)
     await _renumbered(conn)
     lost = last - expected + 1 - len(rows)
     alert = {
@@ -690,16 +705,23 @@ async def divide(
     item_kind: str,
     hub_last: int,
     parts_of: Callable[[dict[str, Any]], list[dict[str, Any]]],
+    *,
+    only: int | None = None,
 ) -> int:
     """Give each item of `item_kind` the hub does not have (above `hub_last` and `pushed_origin_seq`) that `parts_of`
     divides into several the body of its first part, and keep the combined one beside it (module docstring). No number
     is given to another item, so a position read before (`head`) still covers what it covered. Caller's transaction,
-    under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open."""
+    under the outbox lock; returns the number of items divided. `CryptoError` for a stored item that does not open.
+    With `only` just that item, of which the hub already has the first part: that settles the question about it
+    (`asked`), and from now on the row says what is still to follow."""
     await _lock(conn)
+    if only is not None:
+        await delete_state(conn, ASKED)
     floor = max(await pushed_origin_seq(conn) or 0, hub_last)
     cur = await conn.execute(
-        "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s ORDER BY origin_seq",
-        (floor, item_kind),
+        "SELECT origin_seq, body_ct FROM runner.outbox WHERE origin_seq > %s AND item_kind = %s"
+        " AND origin_seq = COALESCE(%s::bigint, origin_seq) ORDER BY origin_seq",
+        (floor, item_kind, only),
     )
     divided = 0
     for seq, blob in await cur.fetchall():
@@ -761,6 +783,16 @@ async def undivide(conn: AsyncConnection[Any], storage_key: bytes, origin_seq: i
     found = await _combined(conn, origin_seq)
     if found is not None:
         await _set_body(conn, storage_key, (origin_seq, found[0]), found[1], None)
+
+
+async def written_within(conn: AsyncConnection[Any], origin_seq: int, seconds: float) -> bool:
+    """Whether the item was written in the last `seconds`; False for one from the future, when the clock was set."""
+    cur = await conn.execute(
+        "SELECT 1 FROM runner.outbox WHERE origin_seq = %s AND created_at <= now()"
+        " AND created_at > now() - make_interval(secs => %s)",
+        (origin_seq, seconds),
+    )
+    return await cur.fetchone() is not None
 
 
 async def stored(conn: AsyncConnection[Any], origin_seq: int) -> bool:

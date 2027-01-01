@@ -239,14 +239,15 @@ def test_a_delivery_announces_the_pull_requests_it_changed_and_wakes_the_job(mon
     ]
     handoff.enqueue(pulls, DirtyQueue())
     assert set(TOLD.known()) == {(repo, 1)}
-    both = ["pulls.ready", "cicontrol.plan"]  # the build, and the pass that plans the checks of a new head
-    assert woken == both
+    # the build, the pass that plans the checks of a new head, and the one that stores what holds each merge
+    every = ["pulls.ready", "cicontrol.plan", "evaluation.hold"]
+    assert woken == every
     handoff.enqueue([handoff.Read(Key.repo(repo), "issues")], DirtyQueue())
-    assert woken == both
+    assert woken == every
     queue = DirtyQueue()
     assert handoff.enqueue(handoff.Reads(unread=[(repo, 3)]), queue) == 0  # a check ended, the CI state stayed
     assert set(TOLD.known()) == {(repo, 1), (repo, 3)}
-    assert woken == both * 2
+    assert woken == every * 2
 
 
 def test_a_build_asked_for_once_more_wakes_the_job_when_it_is_due(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -774,9 +775,17 @@ def test_the_job_builds_with_the_readers_guard_and_repositories(
     reader_app: Any = scene.reader.app
     own = SimpleNamespace(guard=None, rest=reader_app.rest)
     monkeypatch.setattr("agent_hub.github_access.client_for", lambda _config, **_named: own)
+    based: list[tuple[Any, list[UUID]]] = []
+
+    async def bases(_context: Any, app: Any, repos: list[UUID]) -> int:
+        based.append((app, repos))
+        return 0
+
+    monkeypatch.setattr("agent_hub.pulls.mergebase.read_due", bases)
     scene.builds = [GitHubAppError("throttled")]
     assert ready_job.run(scene.context) == 0  # the budget held the build
     assert own.guard is reader_app.guard
+    assert based == [(own, [scene.repo.id])]  # the merge bases of the light checks come before the builds
     # less than the reserve of the window's quota left: a head without a review is left to the reader
     at = scene.context.clock().timestamp()
     stand_in, real = reader_app.guard, RateGuard()
@@ -872,8 +881,9 @@ def test_a_change_and_an_unreadable_repository_name_the_outdated_views_to_the_de
     assert (woken, named) == (["decide"] * 2, keys)
     relayed: list[object] = []
     monkeypatch.setattr(told_area, "_RELAY", [relayed.append])
+    monkeypatch.setattr(told_area, "_RELAY_OUTDATED", [lambda: relayed.append("views")])
     told_area.outdated()
-    assert (relayed, woken) == ([()], ["decide"] * 2)
+    assert (relayed, woken) == (["views"], ["decide"] * 2), "no announcement, which would begin other jobs as well"
 
 
 @pytest.mark.parametrize("brought", [built(), hubfacts.Unbuilt("config_invalid")], ids=["built", "failed"])

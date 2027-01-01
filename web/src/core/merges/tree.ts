@@ -39,7 +39,9 @@ export interface Entry {
 }
 
 export interface ConditionTree {
+  /** The head and the base the tree is of: the card shows it for no other ones. */
   readonly headSha: string;
+  readonly base: string;
   /** Whether the hub's stored decision judges exactly this head for this base. */
   readonly judged: boolean;
   /** Whether the hub ever read facts of this head for this base. */
@@ -126,7 +128,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
   if (!isRecord(answer) || typeof answer.repo !== 'string' || answer.repo.toLowerCase() !== repo.toLowerCase())
     return null;
   const points = entriesOf(answer.points, 1);
-  const { done, judged, head_sha: headSha } = answer;
+  const { done, judged, base, head_sha: headSha } = answer;
   // a hub from before these fields says neither: then the judged head alone tells whether it was read
   const { facts_built_at: factsAt = judged === true ? undefined : null, facts_outdated: outdated = false } = answer;
   if (
@@ -135,7 +137,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     !oneOf(PULL_STATES, answer.state) ||
     answer.number !== number ||
     !isSha(headSha) ||
-    !isBranch(answer.base) ||
+    !isBranch(base) ||
     typeof judged !== 'boolean' ||
     points === null ||
     points.length === 0 ||
@@ -146,6 +148,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
     return null;
   return {
     headSha,
+    base,
     judged,
     read: factsAt !== null,
     factsAt: factsAt ?? null,
@@ -157,7 +160,7 @@ export function treeOf(answer: unknown, repo: string, number: number): Condition
 }
 
 /** The one condition of the tree that holds a pull request whose reviews, checks and merge state are clean
- *  (`agent_hub.pulls.review_source.held_by`), as the lists of pull requests carry it (`merge_hold`). */
+ *  (`agent_hub.evaluation.hold`), as the lists of pull requests carry it (`merge_hold`). */
 export type MergeHold = Pick<Entry, 'kind' | 'found'>;
 
 /** The `merge_hold` of an answer: null while nothing holds the pull request and for a hub from before the field,

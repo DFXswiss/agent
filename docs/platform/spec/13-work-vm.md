@@ -1471,6 +1471,7 @@ machine-id at first boot (cloud-init new instance-id).
   Both kept failures outlast a restart of the runner in `runner.workvm_unheard` (migration `20261231221100_workvm_unheard`), with the time of the failure, so the 120 s go on over the restart.
   A failure leaves the table before it is told, so a restart does not tell it again, and what drops it in memory drops it there as well: a VM whose volume opened or that started again since is not refused (`manager.UnheardStore`).
   The first read after a restart removes those of a VM that is `deleted`, because its row stays and the cascade does not reach them.
+  It takes none of a VM deleted while it runs either, and the store drops those right after it (`UnheardStore.remove`).
   When the store does not answer within 0.5 s, the call goes on without it, the log says `unheard_store_failed`, and the next change or call tries again.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
@@ -2214,7 +2215,7 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 
 `/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
 (8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly
-that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced); `connect` joins stdin and
+that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced; the clipboard goes only from the viewer to the screen, ADR-106 §4c); `connect` joins stdin and
 stdout with that port (one long-lived process per viewer, the runner carries the bytes through the hub's tunnel);
 `stop` ends the server and removes the password file below `/run/workvm-vnc` (0700); `selftest` checks the packages.
 

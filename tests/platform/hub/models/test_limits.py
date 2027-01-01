@@ -458,7 +458,8 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys, subscrip
     assert _effects(keys, session)[-1] == "blocked"
 
     def orders(*earlier: tuple[str | None, str | None, bool]) -> bool | None:
-        """`before` of the order after `earlier` (`(kind, key, applied)` each) on `second` for a new session."""
+        """`before` of the order after `earlier` (`(kind, key, applied)` each) on `second` for a new session. An order
+        without a kind is never applied (`access.applies`)."""
         fresh = _session(keys)
         rows = [*earlier, ("subscription", second, True)]
         for seq, (kind, key, applied) in enumerate(rows, start=1):
@@ -482,9 +483,14 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys, subscrip
         return None if found is None else found[2]
 
     # an earlier order without a kind (no access, a wait) provisioned nothing; the same access is no other one
-    assert orders((None, None, True), ("subscription", second, True)) is False
-    # an earlier order no runner carried out: that runner chose its access itself
+    nothing = (None, None, False)
+    assert orders(nothing) is False
+    assert orders(nothing, ("subscription", second, True), nothing) is False
+    # an earlier order for an access no runner carried out: that runner chose its access itself
     assert orders(("subscription", second, False)) is True
+    # an order without a kind hides neither that one nor an order on another access
+    assert orders(("subscription", second, False), nothing) is True
+    assert orders(("subscription", first, True), nothing) is True
 
 
 @each_kind()
@@ -1508,6 +1514,8 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _observe(keys, session, "401") == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    # the key names the owner, the block the record it was made for
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", own) == [(primary,)]
     _answered(keys, session, keys.device, _wait(keys, 5))
     _answered(keys, session, keys.device, _wait(keys, 5), primary)
     assert _held(keys, own) == [("blocked", None, None)]

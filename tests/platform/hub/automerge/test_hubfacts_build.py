@@ -264,6 +264,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
+    "workflow_red": False,
     "heavy_rows_v2": "success",
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
@@ -394,7 +395,8 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
     rules.migrations = GitHubAppError("unavailable", 502)
     built = build(read)
     assert built.facts == {
-        **EXPECTED,
+        # without the lists the build does not say whether a required workflow ended red
+        **{name: value for name, value in EXPECTED.items() if name != checks.WORKFLOW_RED},
         "base_release_rule": True,
         "checks": "failure",
         "migrations": "success",  # the head's lists read; the migration status of its own module failed...
@@ -889,6 +891,44 @@ def test_the_details_name_the_runs_a_runner_or_github_ended(rules: Rules) -> Non
         read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
     details = build(read).facts["check_details"]
     assert (details["time_limit"], details["runner"]) == ([], [21])
+
+
+def _ended(path: str, conclusion: str | None, suite: int, hour: int = 10, status: str = "completed") -> dict[str, Any]:
+    run = {"path": f".github/workflows/{path}", "status": status, "conclusion": conclusion, "check_suite_id": suite}
+    return {**run, "id": suite, "created_at": f"2026-12-15T{hour}:00:00Z", "pull_requests": [{"number": NUMBER}]}
+
+
+@pytest.mark.parametrize("message", ["The job has exceeded the maximum execution time of 3m0s",
+                                     "The runner has received a shutdown signal."])  # fmt: skip
+def test_the_details_name_the_workflows_that_passed_beside_a_run_nothing_in_the_change_ended(
+    rules: Rules, message: str
+) -> None:
+    """Red before: the facts named none, so the second start of the light checks repeated a workflow that had passed.
+    Named is one whose newest run that was not skipped succeeded, and none of whose check runs is the ended one."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"] = {
+        "workflow_runs": [
+            _ended("limited.yml", "cancelled", 1),
+            _ended("green.yml", "failure", 2),
+            _ended("green.yml", "success", 3, hour=11),
+            _ended("green.yml", "skipped", 4, hour=12),
+            _ended("red.yml", "success", 5),
+            _ended("red.yml", "failure", 6, hour=11),
+            _ended("again.yml", "success", 7),
+            _ended("again.yml", None, 8, hour=11, status="in_progress"),
+            _ended("lenient.yml", "success", 9),  # it succeeded although a job of it was ended
+        ]
+    }
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("unit", "cancelled", suite=1, ident=21), run_("extra", "cancelled", suite=9, ident=22)]
+    }
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = [{"title": "", "message": message}]
+    assert build(read).facts["check_details"]["passed"] == [".github/workflows/green.yml"]
+    # without such a run no start follows that needs the names, so the facts stay as they were
+    for ident in (21, 22):
+        read.answers[f"/repos/{REPO}/check-runs/{ident}/annotations"] = []
+    assert "passed" not in build(read).facts["check_details"]
 
 
 def test_the_details_of_the_checks_are_no_part_of_what_auto_merge_decides(rules: Rules) -> None:

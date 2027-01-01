@@ -40,8 +40,11 @@ time changes such an answer, so it takes only those that changed or were last wo
 among them (ADR-4675), and one GitHub did not answer for has that as its step.
 
 A save of an organization's setting does not wait for the next pass: it wakes `SAVED_JOB` after its commit (`saved`),
-which settles that organization alone by what the last pass worked out (`settle_saved`, `LAST`) and sends the frame
-`pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105).
+which settles that organization alone from what the passes of any hub stored (`settle_saved`) and sends the frame
+`pulls`, so the page reads the saved setting with its counts within one second of the save (CONTRIBUTING E-105). It
+waits for a running pass at most one page (`shown.held` with `shown.WAIT_MS`). For it each pass notes the core
+repositories of which it worked out every open pull request it listed (`_note_worked`, `hub.core_repo_worked`), so a
+first save counts them as well.
 """
 
 from __future__ import annotations
@@ -52,7 +55,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timedelta
-from typing import Any, LiteralString, NamedTuple
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
@@ -65,6 +68,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
+from agent_hub.pulls.history import slot_of
 
 from . import nextstep
 
@@ -89,6 +93,10 @@ COVERED_MAX = 500
 NOT_CORE = "not_core"
 """The next step of a pull request of no core repository (`nextstep.STEPS`)."""
 
+SLOT: list[datetime | None] = [None]
+"""The slot of the chart over time in which the last pass of this process ended; None before its first pass, when the
+job of the chart starts by itself."""
+
 
 Kept = tuple[dict[UUID, UUID], set[UUID]]
 """What a page stored: the organization of each pull request of which something changed, by its ID, and every pull
@@ -100,7 +108,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
     follows the merge of each (`mergereleases.store`); one that is no longer open is not worked out. `records` is the
     switch `records_decide` (`review_source.params`). The caller holds the lock of their organizations and gives one
     snapshot (`_written`)."""
-    facts = shown.facts(connection, pulls, records=records, now=now)
+    facts = shown.facts(connection, pulls, records=records)
     found = nextstep.read(connection, facts, now)
     steps = {
         ident: shown.Step(
@@ -109,7 +117,7 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
                 ready=item.ready,
                 release=item.release,
                 task=item.task is not None,
-                held=item.hold is not None,
+                held=None if item.hold is None else item.hold["found"]["code"],
             ),
             work=found[ident].work,
             outside=found[ident].outside,
@@ -156,19 +164,26 @@ def _pause() -> None:
     time.sleep(PAUSE_SECONDS)
 
 
-def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection], T]) -> T:
+def _written[T](
+    context: Any, orgs: Collection[UUID], work: Callable[[Connection], T], *, wait_ms: int = 0, again: bool = True
+) -> T:
     """`work` in one transaction that reads one snapshot, taken while the figures of `orgs` are held (`shown.held`): it
     holds what every other writer of them committed, and none commits before this one ended. While another hub holds
-    them it pauses and tries again, without a transaction; no statement waits for that hub. A write PostgreSQL refuses
-    for a change since the snapshot, which no writer that holds them makes, runs again with a new one."""
+    them it pauses and tries again, without a transaction; no statement waits for that hub longer than `wait_ms`
+    (`shown.held`). Without `again` a holder ends it at once with `shown.Contended`. A write PostgreSQL refuses for a
+    change since the snapshot, which no writer that holds them makes, runs again with a new one."""
     for attempt in range(1, ATTEMPTS + 1):
         try:
-            with context.pool.connection() as connection, shown.held(connection, orgs), connection.transaction():
+            with (
+                context.pool.connection() as connection,
+                shown.held(connection, orgs, wait_ms=wait_ms),
+                connection.transaction(),
+            ):
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 connection.execute(overview.NO_JIT)  # the statements probe per task, never compiled (ADR-1191 V47)
                 return work(connection)
         except (psycopg.errors.SerializationFailure, shown.Contended) as error:
-            if attempt == ATTEMPTS:
+            if attempt == ATTEMPTS or (not again and isinstance(error, shown.Contended)):
                 raise
             if isinstance(error, shown.Contended):
                 _pause()  # nothing is held meanwhile, neither a lock nor a connection
@@ -228,7 +243,7 @@ def _settled(context: Any, org: UUID, worked: Collection[UUID]) -> bool:
 def _settle(context: Any, org: UUID, worked: Collection[UUID]) -> None:
     """The end of the pass for one organization (`_settled`), with the frame `pulls` when its figures changed."""
     if _settled(context, org, worked):
-        frames.send([org])
+        frames.counted([org])
 
 
 def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], list[UUID]]:
@@ -270,7 +285,7 @@ def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
     listed = list(pulls.items())
     for start in range(0, len(listed), PAGE):
         found, _worked = _page(context, dict(listed[start : start + PAGE]))
-        frames.send(found.values())
+        frames.counted(found.values())
 
 
 def run_job(context: Any) -> int:
@@ -289,31 +304,35 @@ def run_job(context: Any) -> int:
         for start in range(0, len(listed), PAGE):
             page = dict(listed[start : start + PAGE])
             found, done = _page(context, page, source)
-            frames.send(found.values())
+            frames.counted(found.values())
             noted.note_pulls(keys[pull] for pull in found if pull in keys)
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)
+    _note_worked(context, rows, worked)
     for org in orgs:
         _settle(context, org, worked[org])
-    first = LAST[0] is None
-    LAST[0] = Pass(context.clock(), frozenset(pull for done in worked.values() for pull in done))
-    if first:
-        wake(SAVED_JOB)  # the saves before the first pass ended wait for it (`settle_saved`)
+    before, SLOT[0] = SLOT[0], slot_of(context.clock())
+    if before is not None and before != SLOT[0]:
+        wake(frames.COURSE)  # the totals are of another slot now, and the course answers no line before it counted it
     return len(changed)
 
 
-class Pass(NamedTuple):
-    """What the last pass of `JOB` in this process that ended worked out: the core pull requests (`Kept`), and when it
-    ended."""
-
-    ended: datetime
-    worked: frozenset[UUID]
-
-
-LAST: list[Pass | None] = [None]
-"""The last pass of `JOB` in this process that ended, None before the first one; a pass that raised leaves the one
-before. Only `settle_saved` reads it (`shown.settle` with `after_save`)."""
+def _note_worked(context: Any, rows: Sequence[Sequence[Any]], worked: Mapping[UUID, Collection[UUID]]) -> None:
+    """Note each core repository of which this pass worked out every open pull request it listed (`rows` of `OPEN`),
+    for the settlement after a save on any hub (`shown.worked_out`, `settle_saved`). A failure other than a lost
+    connection is logged: those settlements then wait for the next pass, as before it."""
+    listed: defaultdict[UUID, list[UUID]] = defaultdict(list)
+    for pull, _org, repo, _number in rows:
+        listed[repo].append(pull)
+    done = {pull for pulls in worked.values() for pull in pulls}
+    try:
+        with transaction(context.pool) as connection:
+            shown.worked_out(connection, listed, done, context.clock())
+    except Exception as error:
+        if _lost(error):
+            raise
+        LOG.exception("coordinator.next_steps could not note the core repositories it worked out")
 
 
 JOB = Job("coordinator.next_steps", INTERVAL_SECONDS, run_job)
@@ -356,43 +375,44 @@ def saved(org_id: UUID) -> None:
 
 
 def settle_saved(context: Any) -> int:
-    """One pass of `SAVED_JOB`: settle each noted organization by what the last pass of `JOB` worked out (`LAST`,
-    `shown.settle` with `after_save`) and tell its browsers (the frame `pulls`), so the page reads the saved setting
-    with its counts right after the save. A repository counts only when that pass worked out every open pull request of
-    it and none changed since; any other keeps what it had until a pass of `JOB` worked it out, and no time moves past
-    that pass's end (Review 1 of #4932). Before the first pass of this process ended it settles nothing: that pass
-    settles every organization, and the ones noted stay for the wake at its end. Where another hub holds the
-    organization through every attempt (`shown.Contended`), the organization is noted again and the job woken after
-    `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
-    transaction does. A lost connection notes every organization not
-    settled yet again for the next pass; any other failure is logged and leaves the organization to the next pass of
-    `JOB`. The number of organizations whose figures changed."""
-    changed, again = 0, []
-    last = LAST[0]
-    if last is None:
-        return 0  # they stay noted: the end of the first pass wakes the job again (`run_job`)
-    orgs = SAVED.take()
-    for index, org in enumerate(orgs):
+    """One pass of `SAVED_JOB`: settle each noted organization from the stored state (`shown.settle` with nothing worked
+    out) and tell its browsers (the frame `pulls`), so the page reads the saved setting with its counts right after the
+    save. Each repository keeps what the stored row of the organization says of it, as the passes of any hub of the
+    deployment left it, and no time moves: no memory of this process takes part, so a hub that just started settles at
+    once, and one whose passes another hub ran settles as well (Review 1 and Review 2 of #4932).
 
-        def work(connection: Connection, org: UUID = org, last: Pass = last) -> bool:
-            return shown.settle(connection, org, last.ended, worked=last.worked, after_save=True)
+    The organizations go in the order of their saves, first each once with a lock it only tries: so none that a writer
+    holds delays one that is free. Then each held one waits in the lock's queue for at most `shown.WAIT_MS`, which a
+    pass of `JOB` on any hub gives it between two of its pages. One still held then is noted again and the job woken
+    after `PAUSE_SECONDS`, since the holder may have read its snapshot before the save; this ends when the holder's
+    transaction does. A lost connection notes every organization not settled yet again for the next pass; any other
+    failure is logged and leaves the organization to the next pass of `JOB`. The number of organizations whose figures
+    changed."""
+    changed, orgs = 0, SAVED.take()
+    for wait_ms in (0, shown.WAIT_MS):
+        held: list[UUID] = []
+        for index, org in enumerate(orgs):
 
-        try:
-            moved = _written(context, [org], work)
-        except shown.Contended:
-            again.append(org)
-            continue
-        except Exception as error:
-            if _lost(error):
-                SAVED.put([*again, *orgs[index:]])
-                raise  # the database, not the organization: the next pass tries again
-            LOG.exception("coordinator.saved_settings could not settle the figures of organization %s", org)
-            continue  # the next pass of `JOB` settles it
-        if moved:
-            changed += 1
-            frames.send([org])
-    if again:
-        SAVED.put(again)
+            def work(connection: Connection, org: UUID = org) -> bool:
+                return shown.settle(connection, org, context.clock(), worked=())
+
+            try:
+                moved = _written(context, [org], work, wait_ms=wait_ms, again=False)
+            except shown.Contended:
+                held.append(org)
+                continue
+            except Exception as error:
+                if _lost(error):
+                    SAVED.put([*held, *orgs[index:]])
+                    raise  # the database, not the organization: the next pass tries again
+                LOG.exception("coordinator.saved_settings could not settle the figures of organization %s", org)
+                continue  # the next pass of `JOB` settles it
+            if moved:
+                changed += 1
+                frames.counted([org])
+        orgs = held
+    if orgs:
+        SAVED.put(orgs)
         wake(SAVED_JOB, after=PAUSE_SECONDS)
     return changed
 

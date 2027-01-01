@@ -351,7 +351,8 @@ def rows_state(facts: Mapping[str, Any]) -> str:
 RUNNING = "checks_running"
 """The kept fact that a check of the head has no result yet (`running`); absent otherwise. A gate that holds the head
 until its checks are green turns `checks` into `failure` already while they run (`hubfacts._gate_holds`), so only this
-fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`)."""
+fact tells such a head from one that nothing will turn green (`agent_hub.coordinator.store.wait_of`,
+`agent_hub.automerge.store._told`)."""
 
 
 def checks_with_rows(state: str, rows: str) -> str:
@@ -386,6 +387,20 @@ def running(
         status_state(status) == "pending" for status in without_rows(statuses) if status["context"] not in verdicts
     )
     return {RUNNING: True} if open_workflows or open_runs or open_statuses else {}
+
+
+WORKFLOW_RED = "workflow_red"
+"""The kept fact whether a required workflow ended without `success` (`workflow_red`). `red_checks` counts the check
+runs and statuses alone, and such a workflow may have none that failed, so only this fact tells a real failure from
+checks that only run (`agent_hub.automerge.store._told`). Absent in the facts of a build before it: nobody knows."""
+
+
+def workflow_red(workflows: tuple[str, ...], workflow_runs: list[dict[str, Any]] | None) -> dict[str, bool]:
+    """The fact `WORKFLOW_RED` (the hub's own, no copy); true as well when the workflow runs did not read, since
+    `checks` is `failure` for that alone."""
+    if workflow_runs is None:
+        return {WORKFLOW_RED: bool(workflows)}
+    return {WORKFLOW_RED: any(workflows_state((path,), workflow_runs) == "failure" for path in workflows)}
 
 
 LIFECYCLE_OPEN = "lifecycle_open"

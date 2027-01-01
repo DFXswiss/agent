@@ -13,7 +13,7 @@
   2026-12-12 none is sealed or sent, `Checkpointer.upload` refuses them; `objects_of_task` lists only checkpoints).
 - `context_pr_link`: registrations of pull requests at the hub (`pr_link_work`, `pr_link_state`).
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
-  (`involvement_work`, `pull_of_branch`, `read_before`, `involvement_state`).
+  (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
 A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
 `mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
@@ -179,13 +179,32 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
-    """A person's terminal was attached to the resting session: nothing known of its workspace holds any more, and a
-    session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
     await conn.execute(
-        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL"
-        " WHERE session_id = %s",
+        "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
+        " terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
+
+
+async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int | None:
+    """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
+    open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
+    restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
+    for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
+    orchestrator's."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session AS c"
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
+        f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
+        " terminal_attaches = c.terminal_attaches + 1 RETURNING c.terminal_attaches",
+        (session_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
 
 
 async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: timedelta) -> int:
@@ -317,6 +336,7 @@ async def taken(
     workspace: str,
     at: datetime,
     references: list[dict[str, Any]] | None = None,
+    modes: bool = True,
 ) -> None:
     """The checkpoint of the request numbered `due_seq` (`DueSession.due_seq`, read before its export) is taken (or
     identical) with the workspace state `workspace` - kept as `archive_state` next to `archive_sha256`, so an identical
@@ -326,8 +346,9 @@ async def taken(
     (`_THIS_REQUEST`); when that request forgot the archive hash (`mark_due` with `forget`: the hub expired the upload
     of an object) the hash stays forgotten, so its export is taken as a new object even when it is identical. The state
     answers for the present rest (`workspace_state`) only when no request was marked since: an export that began during
-    the turn says nothing about its end."""
-    answer = workspace if workspace in WORKSPACE_ANSWERS else None
+    the turn says nothing about its end. `modes` False: the file modes were not compared, so `git` proves only the
+    contents and is no answer for the rest (ADR-4681 section 8); the checkpoint's own state stays `git`."""
+    answer = workspace if workspace in WORKSPACE_ANSWERS and (modes or workspace != "git") else None
     await conn.execute(
         "UPDATE runner.context_session SET"
         " archive_sha256 = CASE WHEN due_seq <> %s AND archive_sha256 IS NULL THEN NULL ELSE %s END,"
@@ -1576,27 +1597,65 @@ async def read_before(conn: AsyncConnection[Any], touch: Touch, repo: str, numbe
     """Whether the session read the same pull request before (`contexts.involvement` registers the first read): a read
     of the same name and number that names no other ID of the head's repository and no other head branch where both
     name one (follow-up of #4532, finding C of the review of #4532: the new #1 of a repository made anew under the same
-    name is another pull request than the old #1 the session read)."""
+    name is another pull request than the old #1 the session read). Where the session read one with another ID or
+    branch before, a read that does not name that fact may be one of that pull request, so it is no read of this one
+    (follow-up of #4598): then only a read that names the same ID or branch is."""
     head = touch.result.get("head") if touch.type == "github.get_pull_request" else None
     branch = head.get("ref") if isinstance(head, dict) else None
     head_id = touch.result.get("head_repo_id")
     cur = await conn.execute(
-        "SELECT 1 FROM runner.operation WHERE session_id = %s AND type = ANY(%s) AND state = 'succeeded'"
-        " AND lower(params->>'repo') = lower(%s) AND params->'number' = to_jsonb(%s::bigint)"
-        " AND (%s::text IS NULL OR COALESCE(result->>'head_repo_id', '') IN ('', %s::text))"
-        " AND (%s::text IS NULL OR type <> 'github.get_pull_request'"
-        " OR COALESCE(result->'head'->>'ref', '') IN ('', %s::text))"
-        " AND (created_at, id) < (%s, %s) LIMIT 1",
-        (
-            touch.session_id,
-            list(READ_TYPES),
-            repo,
-            number,
-            *[None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id)] * 2,
-            *[branch if isinstance(branch, str) and branch else None] * 2,
-            touch.created_at,
-            touch.operation_id,
-        ),
+        "WITH earlier AS MATERIALIZED (SELECT COALESCE(result->>'head_repo_id', '') AS head_id,"
+        " CASE type WHEN 'github.get_pull_request' THEN COALESCE(result->'head'->>'ref', '') ELSE '' END AS branch"
+        # the session's one task too: no index leads with the session, `operation_task` leads with the task
+        " FROM runner.operation WHERE task_id = %(task)s AND session_id = %(session)s AND type = ANY(%(types)s)"
+        " AND state = 'succeeded' AND lower(params->>'repo') = lower(%(repo)s)"
+        " AND params->'number' = to_jsonb(%(number)s::bigint)"
+        " AND (created_at, id) < (%(at)s, %(operation)s))"
+        " SELECT 1 FROM earlier e WHERE (%(head_id)s::text IS NULL OR e.head_id = %(head_id)s::text OR (e.head_id = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.head_id NOT IN ('', %(head_id)s::text))))"
+        " AND (%(branch)s::text IS NULL OR e.branch = %(branch)s::text OR (e.branch = ''"
+        " AND NOT EXISTS (SELECT 1 FROM earlier o WHERE o.branch NOT IN ('', %(branch)s::text)))) LIMIT 1",
+        {
+            "task": touch.task_id,
+            "session": touch.session_id,
+            "types": list(READ_TYPES),
+            "repo": repo,
+            "number": number,
+            "head_id": None if not isinstance(head_id, int) or isinstance(head_id, bool) else str(head_id),
+            "branch": branch if isinstance(branch, str) and branch else None,
+            "at": touch.created_at,
+            "operation": touch.operation_id,
+        },
+    )
+    return await cur.fetchone() is not None
+
+
+UNREPORTED_ROWS = 1000
+"""The newest operations of a task `unreported` looks at: it bounds the read for a task of any age."""
+
+
+async def unreported(conn: AsyncConnection[Any], task_id: str, repo: str, number: int, *, since: datetime) -> bool:
+    """Whether a succeeded operation of the task on this device that names the pull request by its number (every one of
+    `INVOLVEMENT_TYPES` but a push and a rebase, which name a branch) had not been registered at the hub at `since`: it
+    has no registration yet, a `pending` one, or one that was `done` only after it. The hub then knew no link of the
+    task by it, and a further read would not bring one sooner (a session's first read counts). One range of the index
+    `operation_task`, at most `UNREPORTED_ROWS` rows, each with its registration by key; an older one is not seen."""
+    cur = await conn.execute(
+        "SELECT 1 FROM (SELECT id, type, state, org_id, params, result FROM runner.operation WHERE task_id = %(task)s"
+        " ORDER BY created_at DESC LIMIT %(rows)s) o"
+        " LEFT JOIN runner.context_pr_involvement i ON i.operation_id = o.id"
+        " WHERE o.type = ANY(%(types)s) AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
+        f" AND lower(params->>'repo') = lower(%(repo)s) AND ({NUMBER_OF}) = %(number)s"
+        " AND (i.operation_id IS NULL OR i.state = 'pending' OR (i.state = 'done' AND i.updated_at >= %(since)s))"
+        " LIMIT 1",
+        {
+            "task": task_id,
+            "rows": UNREPORTED_ROWS,
+            "types": list(INVOLVEMENT_TYPES),
+            "repo": repo,
+            "number": str(number),
+            "since": since,
+        },
     )
     return await cur.fetchone() is not None
 

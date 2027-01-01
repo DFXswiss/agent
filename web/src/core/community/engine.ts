@@ -569,7 +569,8 @@ export class Community {
       if (this.#watchers === 0) await this.refresh();
     };
     if (change === 'message' || change === 'delete') void follow().catch(() => undefined);
-    else if (change === 'key' || change === 'mute') void this.refresh().catch(() => undefined);
+    // `read`: the person or an agent of the person moved the read position, maybe in another browser
+    else if (change === 'key' || change === 'mute' || change === 'read') void this.refresh().catch(() => undefined);
     else if (change === 'request' && this.#key !== null) {
       this.#timers.setTimeout(() => void this.serve(), Math.floor(this.#random() * SERVE_DELAY_MS));
     } else if (change === 'hello') {

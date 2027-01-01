@@ -36,7 +36,7 @@ from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
 CONSTRAINTS = "/v1/workgroups/{wg}/merge-constraints"
-ALARMS = frozenset({constraints.NOT_AUTHOR, constraints.MISMATCH})
+ALARMS = frozenset({constraints.NOT_AUTHOR, constraints.MISMATCH, constraints.NOT_OF_EVENT, constraints.UNBOUND})
 """The refusals of a publication after which the workgroup's merges stay held until a person acts
 (`agent_hub.notifications.constraints`)."""
 

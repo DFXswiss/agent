@@ -4,15 +4,19 @@ in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
+from uuid import UUID
 
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
+from agent_hub.pulls import device_writer
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, link, ops, repo
@@ -22,6 +26,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 APP = identity.load()
 LOGIN = f"{APP.slug}[bot]"
 OTHER_APP = APP.app_id + 1
@@ -111,8 +116,8 @@ def none(reason: str) -> tuple[int, dict[str, Any]]:
     return 200, {"writer": None, "reason": reason}
 
 
-def named(found: str, login: str = LOGIN, *, installed: bool = True) -> tuple[int, dict[str, Any]]:
-    return 200, {"writer": {"identity": found, "login": login, "installed": installed}}
+def named(found: str, login: str = LOGIN) -> tuple[int, dict[str, Any]]:
+    return 200, {"writer": {"identity": found, "login": login, "installed": True}}
 
 
 def test_the_hub_names_the_platforms_app_that_reaches_the_core_repository(ops: Ops, core_org: CoreOrg) -> None:
@@ -124,8 +129,8 @@ def test_the_hub_names_the_platforms_app_that_reaches_the_core_repository(ops: O
     released = record(ops, enabled=False)
     reach(ops, REPO.lower())
     assert error(client.get(path(session))) == none("no_writer")
-    other = record(ops, app=OTHER_APP, slug="other-app")  # the hub knows nothing of its installation
-    assert error(client.get(path(session))) == named(other, "other-app[bot]", installed=False)
+    record(ops, app=OTHER_APP, slug="other-app")  # the hub knows nothing of its installation
+    assert error(client.get(path(session))) == none("unread")
     first = record(ops)
     second = record(ops)
     assert error(client.get(path(session))) == named(min(first, second))
@@ -141,22 +146,24 @@ def test_the_hub_names_the_platforms_app_that_reaches_the_core_repository(ops: O
     assert {row[0] for row in audit_rows(ops.desk, "read.device.core_writer")} == {"device"}
 
 
-def test_an_app_whose_installation_the_hub_does_not_know_is_named_for_the_device_to_look(ops: Ops) -> None:
-    """A repository the hub coordinates nothing in, of an organization whose installation the hub does not keep: every
-    App the workgroup may use, one after the other, until the device has passed the last one."""
+def test_an_app_whose_installation_the_hub_does_not_know_is_a_gap_and_named_nowhere(ops: Ops) -> None:
+    """Blocker 2 of Review 2 of #4889: nobody looks at GitHub for it. Naming an identity is the way out."""
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
-    apps = {record(ops): LOGIN, record(ops, app=OTHER_APP, slug="other-app"): "other-app[bot]"}
-    record(ops, app=OTHER_APP + 1, slug="third-app", enabled=False)
+    record(ops)
     ask = path(session, "someone-else/tool", branch="feature")
-    passed = ""
-    for found in sorted(apps):
-        assert error(client.get(ask + passed)) == named(found, apps[found], installed=False)
-        passed = f"&passed={found}"
-    assert error(client.get(ask + passed)) == none("no_writer")
-    head = path(session, "someone-else/tool", act="pull", branch="feature")
-    assert error(client.get(head)) == none("unknown")
-    assert error(client.get(f"{head}&here=1")) == named(min(apps), apps[min(apps)], installed=False)
+    assert error(client.get(ask)) == none("unread")  # GitHub never answered what the platform's App reaches
+    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")
+    assert error(client.get(f"{ask}&fork=1")) == none("fork")
+    ops.desk.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, failed_at) VALUES (%s, '{}', now())", ops.scene.org
+    )
+    assert error(client.get(ask)) == none("unread")  # asked, and no answer yet
+    ops.desk.execute("UPDATE hub.installation_reach SET read_at = now()")
+    assert error(client.get(ask)) == none("no_writer")  # it does not reach the repository
+    assert error(client.get(f"{ask}&chosen=1")) == none("no_writer")
+    record(ops, app=OTHER_APP, slug="other-app")
+    assert error(client.get(ask)) == none("unread")
 
 
 def covered(ops: Ops, author: str = "unknown") -> str:
@@ -182,18 +189,45 @@ def covered(ops: Ops, author: str = "unknown") -> str:
     return repo_id
 
 
-def test_a_branch_with_an_open_pull_request_of_the_acting_account_outside_the_core_repositories_is_looked_for(
-    ops: Ops,
-) -> None:
-    """The hub does not keep whether it comes from a fork, so the device looks before a second branch is made."""
+def mirrored(ops: Ops, head: int | None) -> None:
+    """The mirror's pull request #7 of `someone-else/tool` with the head in the repository `head`."""
+    ops.desk.execute(
+        "INSERT INTO hub.gh_repo (id, owner, owner_id, owner_login, full_name, private, fork, archived, fact_digest,"
+        " seq, as_of, written_at, source) VALUES (70, 'someone-else', 7, 'someone-else', 'someone-else/tool', false,"
+        " false, false, sha256('r'), 1, now(), now(), 'delivery') ON CONFLICT DO NOTHING"
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, head_ref, head_sha,"
+        " head_repository_id, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches,"
+        " text_digest, fact_digest, as_of, written_at, source) VALUES (7000, 'someone-else', 70, 7, 'open', false,"
+        " false, 'feature', %s, %s, 'main', %s, '{}', '{}', now(), false, '{}', sha256('a'), sha256('b'), now(),"
+        " now(), 'read')"
+        " ON CONFLICT (id, owner) DO UPDATE SET head_repository_id = EXCLUDED.head_repository_id",
+        SHA,
+        head,
+        SHA,
+    )
+
+
+def test_the_mirror_says_where_an_open_pull_request_outside_the_core_repositories_comes_from(ops: Ops) -> None:
     client = ops.fleet.client(ops.device)
     _task, session = ops.session()
     writer = record(ops)
+    reach(ops, "someone-else/tool")
     repo_id = covered(ops, author="SomeOne")
-    there = named(writer, installed=False)
+    there = named(writer)
     ask = path(session, "someone-else/tool", branch="feature", login="someone")
     assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")
+    mirrored(ops, None)  # a fork that is gone, or one GitHub did not name
+    assert error(client.get(ask)) == none("unknown")
+    mirrored(ops, 71)
+    assert error(client.get(ask)) == none("fork")
     assert error(client.get(f"{ask}&here=1")) == there
+    mirrored(ops, 70)
+    assert error(client.get(ask)) == there
+    assert error(client.get(ask.replace("act=branch", "act=pull"))) == there
+    mirrored(ops, 71)
     assert error(client.get(f"{ask}&fork=1")) == none("fork")
     assert error(client.get(path(session, "someone-else/tool", branch="other", login="someone"))) == there
     assert error(client.get(path(session, "someone-else/tool", branch="feature", login="another"))) == there
@@ -202,11 +236,11 @@ def test_a_branch_with_an_open_pull_request_of_the_acting_account_outside_the_co
     ops.desk.execute("UPDATE hub.covered_repo SET state = 'retired' WHERE id = %s", repo_id)
     assert error(client.get(ask)) == there
     ops.desk.execute("UPDATE hub.covered_repo SET state = 'covered' WHERE id = %s", repo_id)
-    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(ask)) == none("fork")
     listed = repo(ops, "someone-else/tool")
     assert error(client.get(ask)) == there
     ops.desk.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", listed)
-    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(ask)) == none("fork")
     ops.desk.execute("UPDATE hub.covered_pull SET state = 'closed', closed_at = now() WHERE repo_id = %s", repo_id)
     assert error(client.get(ask)) == there
 
@@ -255,7 +289,7 @@ def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_itsel
 
 
 def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknown(ops: Ops, core_org: CoreOrg) -> None:
-    """A person may have pushed it into a fork alone: the device looks. A commit or a push makes its branch."""
+    """A person may have pushed it into a fork alone: nothing is decided. A commit or a push makes its branch."""
     repo_id = core(ops, core_org)
     client = ops.fleet.client(ops.device)
     task, session = ops.session()
@@ -271,6 +305,168 @@ def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknow
     assert error(client.get(ask)) == named(writer)  # an open pull request from the repository
     wrote(ops, repo_id, task, "other")
     assert error(client.get(path(session, act="pull", branch="other"))) == named(writer)
+
+
+def placed(ops: Ops, repo_id: str, *, present: bool | None, at: float, branch: str = "feature") -> None:
+    """The last delivered push or deletion of `branch`, `at` seconds after the hub's time."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at) VALUES (%s, %s, %s, %s, %s)"
+        " ON CONFLICT (repo_id, name) DO UPDATE SET present = EXCLUDED.present, at = EXCLUDED.at",
+        repo_id,
+        branch,
+        ops.scene.org,
+        present,
+        ops.hub.clock() + timedelta(seconds=at),
+    )
+
+
+def written(ops: Ops, at: float) -> UUID:
+    """The event of a write the device saw end `at` seconds after the hub's time (a UUIDv7)."""
+    millis = int((ops.hub.clock() + timedelta(seconds=at)).timestamp() * 1000)
+    return UUID(int=millis << 80 | 7 << 76 | 2 << 62)
+
+
+def lost(ops: Ops, repository: int | None, event: str | None, *, at: float, closed_by: str | None = None) -> None:
+    """A delivery GitHub lists, `at` seconds after the hub's time, that the hub never got (`hub.gh_delivery_gap`)."""
+    when = ops.hub.clock() + timedelta(seconds=at)
+    ops.desk.execute(
+        "INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,"
+        " repository_id, closed_at, closed_by) VALUES ('app:agent', %s, %s, 502, 'failed', %s, %s, %s, %s, %s)",
+        new_id(),
+        event,
+        when,
+        when,
+        repository,
+        None if closed_by is None else when,
+        closed_by,
+    )
+
+
+def test_a_write_counts_until_the_branch_is_deleted(ops: Ops, core_org: CoreOrg) -> None:
+    """Blocker 3 of Review 2 of #4889: a task wrote the branch once, it was deleted, and its name is used again in a
+    fork alone. Its pull request comes from the fork; the next write in the repository counts again."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature", login="someone")
+    wrote(ops, repo_id, task, at=10)
+    assert error(client.get(ask)) == named(writer)
+    placed(ops, repo_id, present=True, at=12)
+    assert error(client.get(ask)) == named(writer)
+    placed(ops, repo_id, present=False, at=20)
+    assert error(client.get(ask)) == none("fork")
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    # the task's own newest write counts by its time; without one it is the commit to push, made for the repository
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == none("fork")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
+    assert error(client.get(f"{ask}&here=1")) == named(writer)
+    pulled(ops, repo_id, fork=True)  # the deleted branch does not hold the next step of this pull request here
+    again = path(session, branch="feature", login="someone", here=1)
+    assert error(client.get(path(session, branch="feature", login="someone"))) == none("fork")
+    assert error(client.get(f"{again}&wrote={written(ops, 19)}")) == none("fork")
+    assert error(client.get(f"{again}&wrote={written(ops, 21)}")) == named(writer)
+    wrote(ops, repo_id, task, at=30)
+    assert error(client.get(ask)) == named(writer)
+    placed(ops, repo_id, present=True, at=5, branch="person")  # pushed by nobody the hub knows a write of
+    assert error(client.get(path(session, act="pull", branch="person"))) == named(writer)
+
+
+def test_githubs_own_time_of_a_deletion_orders_it_with_the_tasks_write(ops: Ops, core_org: CoreOrg) -> None:
+    """The deletion was made before the write and delivered after it: the write stands."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    placed(ops, repo_id, present=False, at=40)
+    ask = f"{path(session, act='pull', branch='feature')}&here=1&wrote={written(ops, 30)}"
+    assert error(client.get(ask)) == none("fork")
+    ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", ops.hub.clock() + timedelta(seconds=25))
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_a_deletion_delivered_late_takes_no_later_write_of_a_task_away(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: a task made the branch again after its deletion, and the deletion is delivered last. By
+    GitHub's time the write is the later one, so the pull request does not go to a fork."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    wrote(ops, repo_id, task, at=30)
+    placed(ops, repo_id, present=False, at=40)
+    assert error(client.get(ask)) == none("fork")  # without GitHub's time the delivery counts
+    for deleted, expected in ((25, named(writer)), (30, named(writer)), (31, none("fork"))):
+        when = ops.hub.clock() + timedelta(seconds=deleted)
+        ops.desk.execute("UPDATE hub.core_branch_place SET pushed_at = %s", when)
+        assert error(client.get(ask)) == expected
+
+
+def test_a_place_the_deliveries_do_not_prove_is_unknown_until_a_write_since(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #4995: a push and a deletion of the same second (`handoff.PLACE`). Neither the repository nor the
+    fork is named, unless a task wrote the branch since."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, act="pull", branch="feature")
+    wrote(ops, repo_id, task, at=10)
+    placed(ops, repo_id, present=None, at=20)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == none("unknown")
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 21)}")) == named(writer)
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+    wrote(ops, repo_id, task, at=21)
+    assert error(client.get(ask)) == named(writer)
+
+
+@pytest.mark.parametrize("present", [True, False])
+def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core_org: CoreOrg, present: bool) -> None:
+    """Review 1 of #4995: the lost push may have made or deleted the branch, so neither the repository nor the fork is
+    named for the head of a new pull request. What a task wrote since and a later push count again."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+    placed(ops, repo_id, present=present, at=20)
+    ask = path(session, act="pull", branch="feature")
+    kept_place = named(writer) if present else none("fork")
+    for repository, event, at, closed in (
+        (70, "push", 10, None),  # before the kept one
+        (71, "push", 30, None),  # another repository's
+        (70, "issues", 30, None),
+        (70, "push", 30, "stored"),  # it came after all
+    ):
+        lost(ops, repository, event, at=at, closed_by=closed)
+        assert error(client.get(ask)) == kept_place
+    unnamed: tuple[tuple[int | None, str | None], ...] = ((70, None), (None, "push"), (70, "push"))
+    for repo_named, event_named in unnamed:
+        ops.desk.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored'")
+        assert error(client.get(ask)) == kept_place
+        lost(ops, repo_named, event_named, at=30)
+        assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(f"{ask}&chosen=1")) == none("chosen")  # the way out
+    older = named(writer) if present else none("unknown")  # a write from before the deletion proves nothing
+    assert error(client.get(f"{ask}&here=1&wrote={written(ops, 19)}")) == older
+    wrote(ops, repo_id, task, at=25)
+    assert error(client.get(ask)) == named(writer)
+    placed(ops, repo_id, present=present, at=35)
+    assert error(client.get(ask)) == kept_place
+
+
+def test_a_request_reads_no_file_of_the_app(ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Blocker 5 of Review 2 of #4889: the App's identity is read and checked when the hub starts."""
+    core(ops, core_org)
+    writer = record(ops)
+    _task, session = ops.session()
+
+    def read_again() -> None:
+        raise AssertionError("the request read the App's identity")
+
+    monkeypatch.setattr(identity, "load", read_again)
+    assert APP.app_id == device_writer.APP_ID
+    assert error(ops.fleet.client(ops.device).get(path(session))) == named(writer)
 
 
 def test_a_branch_of_a_fork_stays_there(ops: Ops, core_org: CoreOrg) -> None:
@@ -347,6 +543,35 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
     assert error(client.get(ask)) == none("author")
 
 
+def test_where_a_branch_is_counts_in_a_repository_that_is_only_shown_as_well(ops: Ops, core_org: CoreOrg) -> None:
+    """The hub keeps pull requests and writes of a core repository it does not coordinate, so they decide there too."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    pulled(ops, repo_id, fork=True)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    ask = path(session, branch="feature", login="someone")
+    assert error(client.get(ask)) == none("fork")
+    wrote(ops, repo_id, task)
+    assert error(client.get(ask)) == named(writer)
+
+
+def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None:
+    """An operation counts characters (200), so a name of two-byte letters has more bytes than a limit in bytes of the
+    same number would let through after the branch was made."""
+    limit = json.loads((CONTRACTS / "ops" / "rules.json").read_text(encoding="utf-8"))["branch"]["max_length"]
+    writer = record(ops)
+    reach(ops, REPO.lower())
+    _task, session = ops.session()
+    name = "\u00e4" * 130 + "/" + "\u00e4" * (limit - 131)
+    assert (len(name), len(name.encode()) > device_writer.BRANCH_MAX) == (limit, True)
+    client = ops.fleet.client(ops.device)
+    assert error(client.get(path(session, branch=name))) == named(writer)
+    longest = "\u00e4" * device_writer.BRANCH_MAX
+    assert error(client.get(path(session, branch=longest))) == named(writer)
+
+
 @pytest.mark.parametrize(
     ("query", "pointers"),
     [
@@ -361,9 +586,9 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
         ({"fork": "0"}, ["/fork"]),
         ({"chosen": "yes", "session": ""}, ["/session", "/chosen"]),
         ({"here": "0"}, ["/here"]),
+        ({"here": "1", "wrote": "x"}, ["/wrote"]),
         ({"login": "octo-app[bot]"}, ["/login"]),
         ({"opened": "x"}, ["/opened"]),
-        ({"passed": "x"}, ["/passed"]),
     ],
 )
 def test_a_malformed_request_is_refused(ops: Ops, query: dict[str, str], pointers: list[str]) -> None:

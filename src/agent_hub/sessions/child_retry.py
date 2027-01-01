@@ -136,7 +136,7 @@ from agent_hub.device.features import (
     outdated_devices,
 )
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
-from agent_hub.models import access, occasions
+from agent_hub.models import access
 from agent_hub.operations import placement
 from agent_hub.scheduler import load, sessionvms, settings
 from agent_hub.scheduler.core import Candidate
@@ -1103,10 +1103,9 @@ def begin(connection: Connection, session_id: UUID, now: datetime, effects: Effe
     held = connection.execute(CLOSE_SQL, (now, str(session_id))).rowcount > 0
     if state != "requested" or device is None or (decided and not held):
         return False
-    if not decided:
-        occasions.end_stored(connection, task.owner_id, now)  # as the registration of a child does
-        if access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects) is None:
-            raise Undecided
+    decides = not decided
+    if decides and access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects) is None:
+        raise Undecided
     if parent is not None:
         effects.hint(parent, RECONCILE_HINT, {})
     _announce(connection, task, session_id, UUID(str(device)), now=now, effects=effects)

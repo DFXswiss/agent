@@ -98,6 +98,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   `github.bundle` and `github.merge_base` (ADR-4717): `without_mirror_source(answer)` leaves both out.
   A guest before `FORK_NOTICE` knows no `fork_notice` in the results of `github.create_branch` and
   `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
+  A guest before `FORK_OF` knows no `fork_of` in the result of `github.push` (the same addendum, point 12):
+  `without_fork_of(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -316,9 +318,9 @@ async def answer_for(
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
-    `without_mirror_source` before `MIRROR_SOURCE`, `without_fork_notice` before `FORK_NOTICE`), in the order of
-    `older_forms`; `without_outdated_codes` names
-    `runner_outdated` by `op_type`."""
+    `without_mirror_source` before `MIRROR_SOURCE`, `without_fork_notice` before `FORK_NOTICE`, `without_fork_of`
+    before `FORK_OF`), in the order of `older_forms`; `without_outdated_codes` names `runner_outdated` by
+    `op_type`."""
     out = dict(answer)
     for feature, form in older_forms(op_type):
         if not await current_guest(db_or_conn, vm_id, feature):
@@ -366,6 +368,7 @@ def older_forms(
         (TODO_TEXTS, without_todo_texts),
         (MIRROR_SOURCE, without_mirror_source),
         (FORK_NOTICE, without_fork_notice),
+        (FORK_OF, without_fork_of),
     )
 
 
@@ -677,6 +680,10 @@ NO_WORKSPACE = Change("CONTEXT-NO-WORKSPACE")
 the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contexts.checkpoint`). An older guest gets
 the former request and still exports its workspace, which the runner leaves out before it seals anything
 (`contexts.gitpart.strip`)."""
+TREE_MODES = Change("CONTEXT-TREE-MODES")
+"""The guest change that takes the `executable` files of each of those `trees` and counts a changed execute bit or file
+type as unsaved (ADR-4681 section 8). An older guest compares contents only and refuses the field, so it gets none, and
+its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")
@@ -754,6 +761,20 @@ def without_fork_notice(answer: Mapping[str, Any]) -> dict[str, Any]:
     result = out.get("result")
     if isinstance(result, dict) and "fork_notice" in result:
         out["result"] = {key: value for key, value in result.items() if key != "fork_notice"}
+    return out
+
+
+FORK_OF = Change("HOT-33-fork-of")
+"""The guest change that knows `fork_of` in the result of `github.push` (HOT-33 addendum of 2026-12-31, point 12)."""
+
+
+def without_fork_of(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `FORK_OF` accepts: a result without `fork_of` (its `fork` still
+    names the fork); every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "fork_of" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "fork_of"}
     return out
 
 
@@ -907,6 +928,9 @@ CONTINUATION_AGAIN = HANDOVER
 that prompt still holds its turn, so a registration again never brings back a continuation the guest refused, withdrew
 or accepted. A guest without it gets no registration again: its binding is left for the acceptance or a newer turn
 (Review 1 of #2335 at 820195a, finding 3)."""
+JOBS_ATTEMPT = Change("COORDINATOR-ATTEMPT")
+"""The gate of the attempt of a prompt with jobs of the coordinator (`agent_runner.notices.delivery._keeping`, #4786):
+the guest takes `attempt` also without `turn` and names it in its refusal; an older guest refuses the registration."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

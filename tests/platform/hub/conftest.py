@@ -205,13 +205,14 @@ def echo_of_own_writes() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def owners_cursor_at_the_start() -> Iterator[None]:
     """The cursors of the hub's own passes over the finished pull requests (`hubdecide._FINISHED_AFTER`) and over the
-    pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are memory of the process: every test starts and
-    ends with them at the start, so no window of one test hides a pull request of another. The waiting list of the
-    link path (`hubdecide.WAITING`), the pull requests whose links wait to be named (`hubdecide._UNNAMED`) and the
-    marks of pull requests without an entry (`hubdecide._GONE`) are such memory too: every test starts and ends with
-    them empty."""
+    pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`, `_UNLINKED_FIRST`) are memory of the process: every
+    test starts and ends with them at the start, so no window of one test hides a pull request of another. The waiting
+    list of the link path (`hubdecide.WAITING`), the pull requests whose links wait to be named (`hubdecide._UNNAMED`)
+    and the marks of pull requests without an entry (`hubdecide._GONE`) are such memory too: every test starts and ends
+    with them empty."""
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._UNLINKED_FIRST.clear()
     hubdecide.WAITING.clear()
     hubdecide._UNNAMED.clear()
     hubdecide._GONE.clear()
@@ -219,6 +220,7 @@ def owners_cursor_at_the_start() -> Iterator[None]:
     yield
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._UNLINKED_FIRST.clear()
     hubdecide.WAITING.clear()
     hubdecide._UNNAMED.clear()
     hubdecide._GONE.clear()
@@ -580,13 +582,37 @@ def copy_template(database: HubDatabase, template: MigratedTemplate) -> None:
         admin.execute(script)  # one round trip, one transaction
 
 
+def forget_access_decisions() -> None:
+    """Empty what the process keeps of the rows of one database between two passes: the parts of the open access
+    decisions and the rows a lock left over (`agent_hub.models.pending`), and the positions, the pause after a failed
+    pass and the left-over steps of the hub's continuations (`agent_hub.sessions.model_wake`). Not the counts of the
+    notification worker (`agent_hub.notifications.signals`): each piece it took still runs and is counted, so they agree
+    by themselves, and emptying them under a waiting piece would put them out of step. Nor the counts of the look at the
+    logins (`_Look.changes`, `_Look.moves`): a pass only compares them with what it found when it began."""
+    from agent_hub.jobs import turns  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.models import pending  # noqa: PLC0415 - imported with the app's areas
+    from agent_hub.sessions import model_wake  # noqa: PLC0415 - imported with the app's areas
+
+    pending._PART.clear()
+    pending.LEFT.clear()
+    for tasks in (model_wake.WOKEN, model_wake.KEPT, model_wake.LOGINS):
+        tasks.clear()
+    model_wake.CHILDREN.clear()
+    model_wake._Cursor.last = model_wake._Look.after = model_wake._FIRST
+    model_wake._Look.again = False
+    model_wake._Look.pause = turns.AGAIN_S
+
+
 @pytest.fixture
 def migrated_db() -> Iterator[HubDatabase]:
     """A database as `hub_db` with every migration applied: a copy of the process's migrated template (applying the
-    migrations for each test cost about 0.3 s of every hub test)."""
+    migrations for each test cost about 0.3 s of every hub test). What the process keeps of the rows of a database
+    lives no longer than the database (`forget_access_decisions`)."""
     with own_database(empty=False) as database:
         copy_template(database, migrated_template(database.admin_params))
+        forget_access_decisions()
         yield database
+        forget_access_decisions()
 
 
 @pytest.fixture

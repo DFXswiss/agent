@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.repair_owner.json",
+  "title": "audit detail org.repair_owner",
+  "description": "detail of audit rows with action org.repair_owner: an admin of the organization named themself as the owner of the tasks the hub creates to repair a red branch of a repository, or took that back (ADR-4983); actor and owner are the same person, target core_repo/<its row>, wg_id the workgroup of these tasks. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "step": {
+      "type": "string",
+      "enum": [
+        "set",
+        "cleared"
+      ]
+    }
+  },
+  "required": [
+    "step"
+  ],
+  "additionalProperties": false
+}

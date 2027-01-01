@@ -97,6 +97,7 @@ None beyond ADR-001.
 2026-12-30, a repair of the outbox push; it changes the batch limits of decision 1 for a device with a backlog.
 
 Context: since [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md) the hub stores at most four parts of a push and acknowledges those.
+Since #5329 parts that hold no event and never wait for the audit lock have a bound of their own, four as well, so a push runs at most eight parts.
 A part ends where an event meets an item that may wait for a lock, so for a queue that mixes events with session transitions, audit rows and operations four parts may be a few items.
 The runner sent its next 500 items (at most 4 MiB) with every push all the same, and the hub read, checked and hashed all of them, the digests while it held the device's stream row.
 So a push of a device with a backlog cost the most and moved the queue the least.
@@ -137,6 +138,7 @@ Decision:
    At most two such pushes and three registrations run at a time per event loop, the steps of a start sent ahead (next amendment) counted among the registrations; the other calls that take this lock have no turn.
    Any other push begins without a turn, and that one of its items is refused, which leaves an audit row too, shows only while it runs.
    It takes the lock for that row without waiting; while another transaction holds the lock the part is rolled back, and the push gives its thread and its connection back and goes on with that part in its turn.
+   The order of the locks is the same there: the rows of the organizations, the audit lock, the scope heads.
 5. The tasks of the reported steps are settled once a part, after its last item, and a step sends its statements in two pipelines.
    Every answer the hub waits for behind the audit lock also costs a wait for the interpreter, so the lock is held for fewer of them.
    A task whose operation begins and ends in one part keeps no transition in between.

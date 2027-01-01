@@ -1,0 +1,25 @@
+-- 20270101115900_merge_constraints_kept_rows_first: a run of the migrations takes the kept merge constraints before their stored state (ADR-1316 D-7)
+-- requires: 20261231214800_merge_constraints_state
+--
+-- A publication takes the one kept row of its workgroup (`hub.wg_merge_constraints`) and then, through the trigger of
+-- that row, the row of the stored state (`hub.wg_merge_constraints_state`;
+-- `agent_hub.mergepolicy.constraints.publish`). A run of the migrations takes them in the same order, whichever of its
+-- migrations are pending: this one locks the kept rows against writes, and it is the first of the migrations that
+-- take either table after the one that created the stored state - `20270101120000_merge_constraints_selected_event`
+-- and `20270101124100_merge_constraints_dispute_told` take the table of the stored state, and
+-- `20270101170400_merge_constraints_repair_waits` takes the kept rows again. So a run and a publication wait for each
+-- other in one direction only: the run waits here for every transaction that writes a kept row, and a publication that
+-- begins later waits for the run.
+--
+-- Its ID lies before the ones of those migrations on purpose and is not the time of its writing: the order of the run
+-- is the order of the IDs, and only an ID before theirs puts this lock first where they are pending as well. Where
+-- they are applied already, it runs first among the pending ones and takes the lock
+-- `20270101170400_merge_constraints_repair_waits` would take next, or the lock alone.
+--
+-- The lock is held to the end of the run and waits at most the lock timeout of the run
+-- (`agent_hub.db.migrate.LOCK_TIMEOUT_MS`); reads go on, and the taking of a settings event reads the kept row without
+-- a lock the table lock refuses.
+--
+-- Additive: no table, column, index, function, row or right changes. The previous hub code starts on this schema.
+
+LOCK TABLE hub.wg_merge_constraints IN SHARE ROW EXCLUSIVE MODE;

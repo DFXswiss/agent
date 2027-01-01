@@ -190,7 +190,8 @@ def test_auto_merge_line_names_what_comes_next_and_who_does_it() -> None:
     )
     assert pulls.auto_merge_line({**MERGE, "reason": "outdated"}) == (
         "Auto-merge: waiting - outdated (next: the hub checks again by itself: the last attempt ended without a"
-        " decision on this head, or another merge request or a merge freeze comes first)"
+        " decision on this head, the hub itself merged the base into it, or another merge request or a merge freeze"
+        " comes first)"
     )
     assert pulls.auto_merge_line({**MERGE, "reason": "ready_writer_unavailable"}) == (
         "Auto-merge: waiting - ready_writer_unavailable (next: a person marks it ready, or the hub once it can write"

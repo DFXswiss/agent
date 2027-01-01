@@ -11,7 +11,6 @@ import pytest
 from agent_runner.guestlink import cursor
 from agent_runner.guestlink.client import GuestClient, JournalPage, JournalRecord
 from agent_runner.guestlink.reader import JournalReader, JournalRewound
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 
 from .conftest import Guest
@@ -110,11 +109,9 @@ def test_rewound_journal_and_old_records() -> None:
     assert asyncio.run(body()) == ("guest_journal_rewound", [])
 
 
-def test_cursor_store(runner_dsn: str) -> None:
-    assert migrate(runner_dsn).status == "applied"
-
+def test_cursor_store(migrated_dsn: str) -> None:
     async def body() -> Any:
-        db = await open_pool(runner_dsn)
+        db = await open_pool(migrated_dsn)
         try:
             first = await cursor.load_cursor(db, "vm-0a1b2c3d")
             await cursor.save_cursor(db, "vm-0a1b2c3d", 5)

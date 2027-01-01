@@ -2446,6 +2446,111 @@ def test_a_taken_start_never_goes_to_another_workgroup_after_a_restart(tmp_path:
     assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 1)
 
 
+OLDER: dict[str, Any] = {"repo": REPO.lower(), "number": 7, "sha": SHA, "names": ["lint"], "member": True}
+"""A start of ADR-4463 as the ledger of a controller from before the hub's word `outside` kept an admin's: without its
+workgroup, whatever repository it was of."""
+
+
+def _older(ident: str, **more: Any) -> StartIntent:
+    found = start_intent_of({**OLDER, "id": ident, "poll_only": True, **more})
+    assert found is not None
+    assert found[1].unplaced
+    return found[1]
+
+
+@pytest.mark.parametrize("asked", [None, "taken"], ids=["not asked yet", "taken asked"])
+@pytest.mark.parametrize("outside", [None, True], ids=["a hub without the word", "outside"])
+def test_a_start_an_older_ledger_kept_without_its_workgroup_counts_for_the_one_the_hub_names(
+    tmp_path: Path, asked: str | None, outside: bool | None
+) -> None:
+    """Review 1 of #4503, a security defect: the older controller took an admin's start outside the core repositories
+    for one whose workgroup the hub had judged and wrote it without one. After the upgrade the note stood, the list was
+    not read for it again, and the start ran for whichever workgroup bore the run. Both directions, as for a new one."""
+    control, link, _github, clock, _logs = _followed(tmp_path)
+    before = _lints(link)
+    marks: dict[str, Any] = {"by_admin": True} if outside is None else {"outside": True}  # never both (ADR-4463)
+    for ident, wg in ((THIRD, OTHER), (FOURTH, WG)):
+        control.start_intents[ident] = _older(ident, **({} if asked is None else {"end": asked}))
+        link.hub.starts[ident] = outside_start(ident, wg=wg, **marks)
+        link.beyond.add(ident)
+        _ticks(control, clock, 4)
+        if wg != WG:
+            assert (link.hub.ended[ident][:2], _lints(link)) == (("refused", "other_workgroup"), before)
+    assert (link.hub.ended[FOURTH][:2], _lints(link)) == (("taken", None), before + 1)
+    assert control.bearers == {KEY: (SHA, {"lint": WG})}
+
+
+def test_a_start_placed_after_the_update_orders_no_check_that_began_for_it_already(tmp_path: Path) -> None:
+    """Review 2 of #5085: the older controller asked `taken`, the check began for the start (`StartIntent.served`) and
+    the answer was lost. Placing the start in the workgroup the hub names emptied that note with the end, so the
+    confirmed start ordered the check a second time. The note stays, and the start is confirmed without a new run."""
+    control, link, _github, clock, _logs = _setup(tmp_path)
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    link.lose = 1
+    _ticks(control, clock, 1)
+    intent = control.start_intents[THIRD]
+    assert intent.end == "taken"
+    link.fits = {}
+    for _ in range(2):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert intent.served == ("lint",)
+    _end_lint(link, "cancelled")
+    _tick(control, poll=False)
+    # as the older controller kept it: of ADR-4463 and without its workgroup, and the hub recorded no end of it
+    intent.poll_only = True
+    assert intent.unplaced
+    link.hub.ended.pop(THIRD, None)
+    link.hub.starts[THIRD], link.beyond = outside_start(THIRD, wg=WG, by_admin=True), {THIRD}
+    _ticks(control, clock, 5)
+    assert THIRD not in control.start_intents
+    assert (link.hub.ended[THIRD][:2], _lints(link)) == (("taken", None), 1)
+
+
+def test_a_start_an_older_ledger_kept_without_its_workgroup_is_left_out_when_the_hub_names_none(
+    tmp_path: Path,
+) -> None:
+    control, link, _github, clock, _logs = _followed(tmp_path)
+    before = _lints(link)
+    control.start_intents[THIRD] = _older(THIRD)
+    link.hub.starts[THIRD], link.beyond = {**start(THIRD, checks=("lint",)), "by_admin": True}, {THIRD}
+    _ticks(control, clock, 4)
+    assert (THIRD in control.start_intents, THIRD in link.hub.ended, _lints(link)) == (False, False, before)
+
+
+def test_an_admins_start_of_a_core_repository_an_older_ledger_kept_goes_on(tmp_path: Path) -> None:
+    """The hub says `outside` false: it judged the workgroup itself, and the ledger says so from then on (`core`)."""
+    control, link, _github, clock, _logs = _followed(tmp_path)
+    before = _lints(link)
+    control.start_intents[THIRD] = _older(THIRD)
+    link.hub.starts[THIRD], link.beyond = outside_start(THIRD, wg=OTHER, by_admin=True, outside=False), {THIRD}
+    _tick(control)
+    kept = control.start_intents.get(THIRD)
+    assert kept is None or (kept.core and start_intent_of(kept.entry(THIRD)) == (THIRD, kept))
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[THIRD][:2], _lints(link)) == (("taken", None), before + 1)
+
+
+def test_a_taken_start_without_its_workgroup_that_the_hub_no_longer_lists_starts_nothing(tmp_path: Path) -> None:
+    """The older controller asked `taken`, the hub recorded it, and the answer was lost: the hub's answer to the repeat
+    names no workgroup, so nothing says for whom the check may run. It starts nothing; a new start runs the check."""
+    control, link, _github, clock, logs = _followed(tmp_path)
+    before = _lints(link)
+    control.start_intents[THIRD] = _older(THIRD, end="taken")
+    link.hub.starts[THIRD], link.beyond = outside_start(THIRD, wg=OTHER, by_admin=True), {THIRD}
+    link.hub.ended[THIRD] = ("taken", None, link.device)
+    _ticks(control, clock, 4)
+    assert (THIRD in control.start_intents, control.pending, _lints(link)) == (False, {}, before)
+    assert "ci.start_dropped number=7 reason=workgroup_unknown" in logs
+    link.hub.starts[FOURTH] = outside_start(FOURTH)
+    link.beyond.add(FOURTH)
+    _ticks(control, clock, 4)
+    assert (link.hub.ended[FOURTH][:2], _lints(link)) == (("taken", None), before + 1)
+
+
 def test_a_start_outside_the_core_repositories_without_a_workgroup_is_left_out(tmp_path: Path) -> None:
     control, link, _github, clock, _logs = _setup(tmp_path)
     link.hub.starts[START], link.beyond = start(checks=("lint",)), {START}

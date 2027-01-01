@@ -6,10 +6,12 @@
   operation of the task is written then. So the states of the tasks with a part on the device follow now
   (`agent_hub.sessions.taskstate.settle_all`), with their `task` frames and attention records, and no reader waits for
   an interval. The same holds for a task whose session on the device is being woken for the end of a step (ADR-4685):
-  its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`).
-- `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.capacity.starts`): an attempt of a test of
-  the task was placed, began the test or ended. The writers of an attempt never take the audit lock a task state
-  needs, so the state follows here.
+  its record says whether that device can be asked at all (`blocked/wake_pending` or `blocked/wake_unknown`). Then the
+  records follow that depend on the device while no part of the task does: a waiting prompt or a due continuation of a
+  resting session there (`agent_hub.attention.signals.follow_device`, ADR-4783).
+- `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.runplace.jobs`, `agent_hub.capacity.starts`): an
+  attempt of a test of the task was placed, began the test or ended. The writers of an attempt never take the audit
+  lock a task state needs, so the state follows here.
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are
@@ -38,6 +40,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
+from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notifications import signals as worker
 from agent_hub.sessions.effects import Effects
@@ -50,7 +53,8 @@ DEVICE_TASKS = (
     "WITH waited AS MATERIALIZED (SELECT o.session_id FROM hub.operation o"
     " WHERE o.state IN ('accepted', 'executing')"
     " UNION SELECT p.session_id FROM hub.session_ping p WHERE p.next_at < 'infinity')"
-    " SELECT r.task_id FROM waited JOIN hub.session r ON r.id = waited.session_id"
+    " SELECT r.task_id FROM waited CROSS JOIN LATERAL"
+    " (SELECT q.task_id, q.device_id FROM hub.session q WHERE q.id = waited.session_id OFFSET 0) r"
     " WHERE r.device_id = %(device)s"
     " UNION SELECT s.task_id FROM hub.session s WHERE s.device_id = %(device)s"
     " AND s.state NOT IN ('stopped', 'failed') AND s.state NOT IN ('idle', 'suspended', 'stopping')"
@@ -62,7 +66,8 @@ for the end of a step (ADR-4685), a session that is not at rest (`session_device
 (`run_placement_target`). The literal states are those of the partial indexes. The running operations are read once by
 `operation_task_running`, the open wakes once by `session_ping_due`, and both reach each of their sessions by its
 primary key: the materialized part keeps the planner from starting at every session that was ever placed on the device
-(`session_device`), which grows with the device's history
+(`session_device`), which grows with the device's history, and the lookup of its own for each (`OFFSET 0`) keeps it from
+joining them with a scan of every session of the hub, which it took for a few hundred of them
 (`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
 _lock = threading.Lock()
 _pending: set[UUID] = set()
@@ -114,7 +119,12 @@ def on_device(_name: str, ids: Mapping[str, Any]) -> None:
     """`device.presence` and `device.retired`: the task states that depend on the device follow, one pending piece of
     work per device (module docstring)."""
     device = UUID(str(ids["device_id"]))
-    _queue(device, lambda context: follow_device(context, device))
+
+    def follow(context: Any) -> None:
+        follow_device(context, device)
+        records.follow_device(context, device)
+
+    _queue(device, follow)
 
 
 def on_placement(_name: str, ids: Mapping[str, Any]) -> None:
