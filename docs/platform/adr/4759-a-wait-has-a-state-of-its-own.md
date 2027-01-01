@@ -162,7 +162,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
   The task itself is `pending` with the reason `model_retry`, so no reader takes it for finished; once nothing continues the turn it is `idle` with the class of its stop as its reason.
   The continuation of ADR-4686 does not depend on that public state: it finds a task that stands still in both forms (`agent_hub.sessions.derive.stands_still`), by the partial indexes `task_model_stopped` and `task_active`, and reads the class of the stop from the transitions of the session.
   Another wait beside it is the reason of the task, whichever began first, so this reason always means that the task waits for nothing else.
-  That decision finds the tasks it continues, bounds and hands on by that state and that reason, so this wait alone makes no task `pending`; the record, its notifications and the tools that read it stay as that decision built them.
+  The record, its notifications and the tools that read it stay as that decision built them.
   The wait is listed in `hub.task.waits` and is the meaning of its session like every wait, so the task never shows work and names what it waits for and until when.
   The record reads the time at the moment it is derived, and the wait counts for 60 seconds past its time, while the turn starts, as there.
   The comparison of the operations' job also reads the tasks that stand still after such a stop, so a listed wait whose time passed leaves the list without a write of the task.
@@ -301,6 +301,9 @@ The derivation of the task writes it in the statement that stores the waits of t
   A session another transaction holds is skipped, never waited for, and its outdated meaning keeps its task in the comparison of section 6.
 - The running operations are read without a bound on their number, because one left out may be the one that decides; the lookups grow with the open operations of this one task alone, and each of them expires.
   A `subagent.request` is not read: it is no part.
+- The inputs of the attention record are read without JIT compilation, switched off by the statement that locks the records, so no statement is added to a derivation.
+  The estimate of a part only a rested task reads had passed the limits of the compilation, which took about two seconds for each task under the audit lock.
+- The read of the tasks of a device reaches each session by its primary key in a lookup of its own, so the planner never joins them with a scan of every session.
 - A transition has recorded the `session` frame already, and that frame takes the new meaning.
   Only a meaning that changes without a transition (a device that goes silent or returns, a wait that begins or ends) reads the frame of its session: the three statements of `rows.session_frames`, by the session's ID.
   They run in the background for a device, and in the device's own push for a reported wait.

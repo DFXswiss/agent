@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from itertools import pairwise
 from typing import Any
@@ -519,6 +519,24 @@ def test_concurrent_refreshes_of_one_task_serialize_on_the_row(situation: Situat
     assert record is not None
     # the start (`pending`), the work and the end of the turn: the second refresh adds none
     assert (record.kind, record.seq) == (("done", "idle"), 3)
+
+
+def test_the_inputs_of_a_record_are_read_without_compilation(situation: Situation) -> None:
+    """The estimate of the statement passes the limits of the JIT compilation by a part most tasks never read, and the
+    compilation took about two seconds under the audit lock: every way that reads the inputs turns it off first."""
+    task, _session = situation.working()
+    hub, key = situation.hub, UUID(task)
+    ways: dict[str, Callable[[Any], object]] = {
+        "refresh": lambda connection: store.refresh(connection, task, hub.clock(), Effects()),
+        "moved": lambda connection: store.moved(connection, [key], hub.clock()),
+        "read": lambda connection: store.read_inputs_all(connection, [key], hub.clock()),
+        "rehearse": lambda connection: store.rehearse(connection, UUID(int=1), hub.clock()),
+    }
+    for name, way in ways.items():
+        with hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL jit = on")
+            way(connection)
+            assert connection.execute("SHOW jit").fetchone() == ("off",), name
 
 
 def test_the_inputs_of_a_task_are_read_beside_many_rows_of_another_one(

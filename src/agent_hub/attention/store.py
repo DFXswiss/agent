@@ -440,14 +440,23 @@ def _ids(task_ids: Sequence[UUID | str]) -> list[UUID]:
     return [UUID(str(task_id)) for task_id in task_ids]
 
 
+_JIT_OFF = pulls.NO_JIT.removeprefix("SELECT ")
+"""`pulls.NO_JIT` as a column of a statement that is sent anyway."""
+
+
 def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[str, Any]]:
-    """The first query of `read_inputs_all` (`_INPUTS_ALL`) with its parameters."""
+    """The first query of `read_inputs_all` (`_INPUTS_ALL`) with its parameters. It is read without JIT compilation,
+    local to the caller's transaction (`pulls.NO_JIT`, for `refresh_all` with the lock of the records): a part that only
+    a rested task needs (`unread_sql`) is estimated far above `jit_optimize_above_cost` where one session had many
+    subagents, so PostgreSQL compiled the some 700 expressions of the statement at every call, also for a task that
+    never reads that part - about two seconds each, under the audit lock."""
     return _INPUTS_ALL.format(person=person_input("t.id")), {"tasks": list(task_ids), "now": now}
 
 
 def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     """The inputs' query of a refresh planned ahead for a task nobody has (`agent_hub.operations.rehearsal`); not the
     queries after it, whose parameter types follow the values of the tasks' rows."""
+    connection.execute(pulls.NO_JIT)
     connection.execute(*_inputs_query([unknown], now)).fetchall()
 
 
@@ -466,8 +475,10 @@ def read_inputs_all(
     already (`refresh_all`, sent with the lock of the records). `pull_known`: what a read of every link of a task just
     found its pull requests lack (`agent_hub.attention.pulls.lacks_sent`, `known`)."""
     ordered = list(task_ids)
-    found_rows = connection.execute(*_inputs_query(ordered, now)).fetchall() if rows is None else rows
-    rows_by_task = {cast(UUID, row[0]): _standing(tuple(row[1:])) for row in found_rows}
+    if rows is None:
+        connection.execute(pulls.NO_JIT)
+        rows = connection.execute(*_inputs_query(ordered, now)).fetchall()
+    rows_by_task = {cast(UUID, row[0]): _standing(tuple(row[1:])) for row in rows}
     turns = [task_id for task_id in ordered if rows_by_task[task_id][10] is not None]
     last_turns: dict[UUID, list[Operation]] = {task_id: [] for task_id in ordered}
     turns_sent = None
@@ -694,15 +705,16 @@ def _lock(
         (now, task_ids),
     )
     locking = connection.execute(
-        f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) ORDER BY task_id"
-        " FOR UPDATE",
+        # the last column is no part of the record: what is read after it is not compiled (`_inputs_query`)
+        f"SELECT task_id, {_STORED}, {_JIT_OFF} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])"
+        " ORDER BY task_id FOR UPDATE",
         (task_ids,),
     )
     following = connection.execute(*then)
     new = {cast(UUID, row[0]) for row in inserting.fetchall()}
     found = locking.fetchall()
     rows = following.fetchall()
-    return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}, rows
+    return {cast(UUID, row[0]): (Stored(*row[1:-1]), row[0] in new) for row in found}, rows
 
 
 def _refused_before(current: Stored) -> bool:
@@ -876,6 +888,7 @@ def moved(
             f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%b::uuid[])", (ids,)
         ).fetchall()
     }
+    connection.execute(pulls.NO_JIT)
     inputs = [row for row in connection.execute(*_inputs_query(ids, now)).fetchall() if row[0] in stored]
     reads = read_inputs_all(connection, sorted(stored), now, rows=inputs, pull_known=pull_known) if stored else {}
     return [

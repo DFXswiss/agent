@@ -5,6 +5,7 @@ person - and leaves alone what a runner, a person or an order holds. Against a r
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -22,6 +23,7 @@ from agent_hub.notices import model_wake as notices
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.notifications import rules
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import model_wake, prompts
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
@@ -171,7 +173,11 @@ def test_at_the_bound_the_stop_is_named_for_a_person(situation: Situation, reaso
     situation.hub.clock.advance(60)
     attention_jobs.recheck(situation.hub.app.state.hub)
     assert situation.kind(task) == ("needs_decision", "model_refused")
-    assert situation.desk.rows("SELECT state_reason FROM hub.task WHERE id = %s", task) == [(reason,)]
+    # the comparison ends the wait whose time passed: the task rests with the class of its stop (ADR-4759)
+    assert operation_jobs.settle_lagging(situation.hub.app.state.hub) == 1
+    found = situation.desk.rows("SELECT state, state_reason, waits FROM hub.task WHERE id = %s", task)
+    assert found == [("idle", reason, [])]
+    assert situation.kind(task) == ("needs_decision", "model_refused")
     assert audit_rows(situation.desk, model_wake.AUDIT)[-1][3]["step"] == "exhausted"
     assert _notices(situation) == []
 
@@ -336,10 +342,12 @@ def test_a_pass_with_nothing_to_do_is_two_reads(situation: Situation, monkeypatc
     """Also with a working session; the look at the logins and their notices is two and the bound of its lock waits."""
     situation.working()
     sent: list[Any] = []
+    own = threading.get_ident()
     execute = psycopg.Connection.execute
 
     def noted(connection: Any, query: Any, *rest: Any, **options: Any) -> Any:
-        sent.append(query)
+        if threading.get_ident() == own:  # the pool and the publisher may still work for the turn above on theirs
+            sent.append(query)
         return execute(connection, query, *rest, **options)
 
     monkeypatch.setattr(psycopg.Connection, "execute", noted)

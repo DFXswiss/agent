@@ -541,8 +541,8 @@ def provider_stop(answer: dict[str, Any]) -> dict[str, Any] | None:
     """The stop of a task whose model provider refused the request (ADR-4581), None for every other task: `reason` (one
     of `MODEL_STOPS` on an `idle` task or one that is `pending` for its continuation alone, `MODEL_ACCESS_STOP` on a
     `failed` one; null when no session of such a `pending` task names it), `at` (the time of the stop, the
-    task's `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention record
-    `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
+    task's `state_at`), `retry_at` (when the platform continues the turn by itself: the `wait_until` of the attention
+    record `model_retry`, and else the task's `retry_at`, which the hub serves whichever record wins; null when nothing
     continues it) and `continues` (whether something of the task still goes on by itself, the continuation or a wait
     of the category `pending`). A task that waits for nothing but the continuation is `pending` with the reason
     `model_retry` (ADR-4759), from an older hub `idle` with the class of its stop; one of which another part waits is
