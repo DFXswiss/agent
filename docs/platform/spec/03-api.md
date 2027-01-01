@@ -6461,11 +6461,12 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - With `form=3` (ADR-1516 section 17, contracts/changes/PULLS-COURSE.md) the answer is another one: `{slot_seconds, days, counts, state, counted_at, failed_since, held_since, points}`, each point `{at, open}`.
     - Query: `days` and `age` as above; `person` means what it means in `open-counts` with `form=3`, also `none` and `hidden`; `wg` is `400 request_invalid`.
     - Every point counts the repositories `open-counts` counts now, for that person and age, at the start of its slot of 1800 seconds; a pull request counts for the person responsible for it today.
-      The last point is the `total` of `open-counts` for the same filter, from the same snapshot of the database.
+      The last point is the `total` of `open-counts` for the same filter at `counted_at`, from the same snapshot of the database; no point is newer.
     - `state` is `ready`; `building` while the hub counts the past for the present repositories and the workgroups the caller reads; `none` while `total` is null.
       `points` is empty in the last two, and holds up to 1,441 entries in the first.
-    - `failed_since` is the time since which the hub's read of a past the course waits for fails, null while none does and unless `state` is `building`; the hub tries again every five minutes.
-      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none and unless `state` is `building`; the read goes on by itself.
+    - `failed_since` is the time since which the hub's read of GitHub fails, null while none does; the hub tries again every five minutes.
+      `held_since` is the time since which the hub's budget of requests to GitHub holds such a read, null while it holds none; the read goes on by itself.
+      While `state` is `building` both are of a past the course waits for, while it is `ready` of any repository the points count, whose newest check is missing then; both are null while it is `none`.
     - The job `pulls.course` stores the lines (`hub.pull_course_line`), from the times the job `pulls.lives` reads from GitHub; the request reads one line and adds up nothing.
 - Method and path: `GET /v1/orgs/{org}/pulls/states` **(new, [ADR-4518](../adr/4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md))**
   - Auth, right: browser, `org:member`; for a program that follows pull requests, such as `agent-platform pr list`, and for the state of a linked pull request in the web client.
@@ -8609,7 +8610,8 @@ JSON bodies except tar streams.
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
     `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what an export of workspace files into the hub's storage leaves out; no runner orders one since the ADR-631 addendum of 2026-12-12);
     a guest with the change `CHECKPOINT-EXCLUDE` answers an order without it `400 request_invalid` with `detail.cause` `decision_missing`;
-    `trees` `[{dir,files,format?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`: `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
+    `trees` `[{dir,files,format?,executable?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`, and its executable files where the runner knows them, change `CONTEXT-TREE-MODES`:
+    `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
     without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the session folder's key, added before the guest reads (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`);
     transcript over its limit `413 size_exceeded`, no conversation or no complete turn yet (no `user` and `assistant` record, after a bounded wait for a quiet transcript) `409 state_conflict`, both with `detail.cause` `workspace_clean` or `workspace_unsaved` when `trees` were given and the workspace was counted (REST-CHECKED);

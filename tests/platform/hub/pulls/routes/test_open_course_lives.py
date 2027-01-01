@@ -17,7 +17,7 @@ from agent_hub import github_access
 from agent_hub.pulls import lives
 from agent_hub.pulls.covered import reader as covered_reader
 from agent_hub.pulls.github_app import GitHubAppError, GraphQLAnswer
-from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives
+from agent_hub.pulls.graphql import AnswerInvalid, lives_repository, parse_lives, with_older
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.course_support import CORE, COVERED, Past, Story, tell
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -76,6 +76,51 @@ def test_a_read_takes_every_page_of_the_window_and_nothing_older(story: Story) -
     story.later(day)
     story.count()
     assert story.read() == 2
+
+
+def often(story: Story, *, first: float, step: float) -> Past:
+    """A pull request closed and reopened 130 times from `first` hours before the story on."""
+    opened = tuple(first - step * index for index in range(131))
+    return story.add(CORE, opened, tuple(at - step / 2 for at in opened[:-1]))
+
+
+def stored(story: Story, past: Past) -> tuple[tuple[datetime, ...], tuple[datetime, ...]]:
+    kept = "SELECT opened, closed FROM hub.pull_life WHERE repo_id = %s AND number = %s"
+    [(opened, closed)] = story.desk.fleet.rows(kept, story.repos[past.repo], past.number)
+    return tuple(opened), tuple(closed)
+
+
+def test_every_event_of_the_window_is_read_however_many_there_are(story: Story) -> None:
+    past = often(story, first=700, step=5)
+    assert story.read() == 2
+    assert stored(story, past) == (past.opened, past.closed)
+    # 260 events: the newest 100 with the list, the others in two requests
+    assert [asked["number"] for operation, asked in story.github.queries if operation == "life"] == [past.number] * 2
+
+
+def test_events_before_the_window_are_not_asked_for(story: Story) -> None:
+    past = often(story, first=2000, step=14)
+    assert story.read() == 2
+    assert [operation for operation, _asked in story.github.queries if operation == "life"] == []
+    since = story.start - lives.WINDOW
+    opened, closed = stored(story, past)
+    assert [time for time in opened if time >= since] == [time for time in past.opened if time >= since]
+    assert [time for time in closed if time >= since] == [time for time in past.closed if time >= since]
+
+
+def test_the_budget_and_the_end_hold_for_the_events_as_well(story: Story, monkeypatch: pytest.MonkeyPatch) -> None:
+    often(story, first=700, step=5)
+    story.github.repos[COVERED].pulls.clear()
+    left = iter((True,))
+    with monkeypatch.context() as patch:
+        patch.setattr(covered_reader.Budget, "admits", lambda *_asked: next(left, False))
+        assert story.read() == 0
+    assert state(story, CORE) == (False, 0, None)
+    monkeypatch.setattr(lives, "PAGES_MAX", 1)
+    assert story.read() == 1
+    assert state(story, CORE)[2] == "invalid_answer"
+    with pytest.raises(AnswerInvalid):
+        with_older(parse_lives(answer())[0][0], GraphQLAnswer({"repository": {"pullRequest": None}}, ()))
 
 
 def test_a_repository_without_a_pull_request_is_read_with_one_request(story: Story) -> None:
@@ -224,6 +269,7 @@ def test_the_job_makes_one_reader_once_there_is_a_client(story: Story, monkeypat
 
 KNOWN = lives.Times(at(-50), (at(-50),), ())
 ENDED = lives.Times(at(-50), (at(-50),), (at(-20),))
+AGAIN = lives.Times(at(-50), (at(-50), at(-5)), (at(-20),))
 
 
 @pytest.mark.parametrize(
@@ -247,6 +293,10 @@ ENDED = lives.Times(at(-50), (at(-50),), (at(-20),))
         # one the platform created was known with the time of its registration, and GitHub names the earlier creation
         (KNOWN, (at(-60), at(1), None), ((at(-60),), ()), False),
         (ENDED, (at(-60), at(-20), at(-20)), ((at(-60),), ENDED.closed), False),
+        # reopened as GitHub says: the row still names the end before it, hears of it, and ends it
+        (AGAIN, (at(-50), at(-20), at(-20)), (AGAIN.opened, AGAIN.closed), False),
+        (AGAIN, (at(-50), at(1), None), (AGAIN.opened, AGAIN.closed), False),
+        (AGAIN, (at(-50), at(1), at(1)), (AGAIN.opened, (at(-20), at(1))), False),
         # the row is older than GitHub's answer: it had not heard of the end yet
         (ENDED, (at(-50), at(-30), None), (ENDED.opened, ENDED.closed), False),
     ],
@@ -271,7 +321,10 @@ def answer(*events: tuple[str, float], state: str = "OPEN", closed: float | None
         "createdAt": at(-50).isoformat(),
         "updatedAt": at(0).isoformat(),
         "closedAt": None if closed is None else at(closed).isoformat(),
-        "timelineItems": {"nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events]},
+        "timelineItems": {
+            "pageInfo": {"hasPreviousPage": False, "startCursor": None},
+            "nodes": [{"__typename": kind, "createdAt": at(when).isoformat()} for kind, when in events],
+        },
     }
     info = {"hasNextPage": more, "endCursor": "next" if more else None}
     data = {"repository": {"databaseId": 4242, "pullRequests": {"pageInfo": info, "nodes": [node]}}}
@@ -300,7 +353,7 @@ CLOSED, MERGED, REOPENED = "ClosedEvent", "MergedEvent", "ReopenedEvent"
 def test_the_times_of_githubs_events(events: Any, present: str, closed: float | None, times: Any) -> None:
     [life], cursor = parse_lives(answer(*events, state=present, closed=closed))
     opened, ended = times
-    assert (life.opened, life.closed) == (tuple(map(at, opened)), tuple(map(at, ended)))
+    assert life.spans == (tuple(map(at, opened)), tuple(map(at, ended)))
     assert (life.number, life.title, life.created_at, life.updated_at, cursor) == (
         *(7, "Add the export", at(-50), at(0)),
         None,

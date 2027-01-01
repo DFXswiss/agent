@@ -879,10 +879,17 @@ def _leave_rows(item: ItemContext) -> None:
 
 
 def _leave_task(item: ItemContext) -> None:
-    """The task an applied session transition leaves to be derived (`ItemContext.owes`, rule 3b)."""
+    """The task an applied session transition leaves to be derived (`ItemContext.owes`, rule 3b). A step of an operation
+    of such a task (`ItemContext.settles`) is no end of a turn: what it lets be booked needs the device's proof."""
+    owed = item.push.owed
     if item.owes is not None:
-        task, state = item.owes
-        item.push.owed.setdefault(task, Owed(state)).effects.append(item.effects)
+        task, state, turn = item.owes
+        left = owed.setdefault(task, Owed(state))
+        left.effects.append(item.effects)
+        left.turn = turn
+    for task in item.settles:
+        if task in owed:
+            owed[task].turn = None
 
 
 READS_NO_TASK = frozenset({"event", "job_memory", "metrics", "operation_transition", "runtime", "usage"})
@@ -1139,6 +1146,7 @@ def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> E
         effects,
         touched=owed.keys(),
         recorded=[sent for left in owed.values() for sent in left.effects],
+        turns_ended={left.turn for left in owed.values() if left.turn is not None},
     )
     return effects
 

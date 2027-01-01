@@ -156,6 +156,8 @@
   "open.history.building": "Der Hub rechnet die Vergangenheit für diese Auswahl noch aus. Die Linie erscheint hier, sobald sie vollständig ist.",
   "open.history.building-failed": "Seit {time} bekommt der Hub von GitHub dafür keine brauchbare Antwort. Er fragt alle fünf Minuten erneut.",
   "open.history.building-held": "Seit {time} wartet der Hub damit, weil ihm bei GitHub nur noch wenige Anfragen bleiben. Er macht von selbst weiter, sobald es wieder genug sind.",
+  "open.history.ready-failed": "Seit {time} bekommt der Hub von GitHub keine brauchbare Antwort, um diese Linie zu prüfen. Sie zeigt, was der Hub weiß; er fragt alle fünf Minuten erneut.",
+  "open.history.ready-held": "Seit {time} wartet der Hub mit der Prüfung dieser Linie bei GitHub, weil ihm dort nur noch wenige Anfragen bleiben. Sie zeigt, was der Hub weiß.",
   "open.history.none": "Der Hub zählt noch kein Repository, darum gibt es keine Linie.",
   "open.history.person-note": "Jeder Pull Request zählt für die Person, die heute für ihn verantwortlich ist, auch in der Vergangenheit.",
   "open.age.label": "Alter",

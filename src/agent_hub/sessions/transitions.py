@@ -97,6 +97,7 @@ from agent_hub.sessions import (
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
+    CUT_REASONS,
     FAILED,
     FINAL,
     IDLE,
@@ -277,13 +278,15 @@ class SessionRow:
 class Applied:
     """The outcome of `apply`: whether the state changed and the effects to send after the commit. `taken`: it did not,
     because the hub took this very step before (`taken`). `owes`: the task the caller has to derive (`apply`, `later`),
-    None when it is derived."""
+    None when it is derived. `turn`: the session, when its turn ended with the step (`_turn_ends`), for the caller's
+    derivation (`taskstate.settle_all`, `turns_ended`)."""
 
     changed: bool
     state: str
     effects: Effects = field(default_factory=Effects)
     taken: bool = False
     owes: UUID | None = None
+    turn: UUID | None = None
 
 
 TAKEN = (
@@ -457,11 +460,19 @@ def record_all(
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
+        turns = frozenset(each.session.id for each in steps if _turn_ends(each.session, each.state, each.reason))
         for found in last.values():
             if found.task.state != CLOSED:
-                refresh_task(connection, found.task, found.received_at, actor, effects)
+                refresh_task(connection, found.task, found.received_at, actor, effects, turns_ended=turns)
         if closed:
             attention.refresh_all(connection, closed, steps[-1].received_at, effects)
+
+
+def _turn_ends(session: SessionRow, state: str, reason: str | None) -> bool:
+    """Whether the step of `session`, its row before, is the end of a turn itself: the session worked and is idle now.
+    A turn the platform cut off (`CUT_REASONS`) did not end, and a later step of a resting session, such as its
+    suspension, ends none."""
+    return session.state == WORKING and state == IDLE and reason not in CUT_REASONS
 
 
 def _rested(steps: Sequence[Step], effects: Effects) -> None:
@@ -623,7 +634,8 @@ def apply(
     if result == SAME:
         return _rewait(connection, task, session, checked, wait=wait, at=at, received_at=received_at, actor=actor)
     owed = later and state not in FINAL and after_turn is None and task.state != CLOSED
-    applied = Applied(changed=True, state=state, owes=task.id if owed else None)
+    turn = session.id if _turn_ends(session, state, checked) else None
+    applied = Applied(changed=True, state=state, owes=task.id if owed else None, turn=turn)
     if cut_prompt is not None:
         prompts.record_cut(connection, session.id, cut_prompt, received_at)
     if state == FAILED:

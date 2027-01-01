@@ -117,7 +117,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
         ahead=item.push.ahead,
         later=item.push.settling,
     )
-    item.owes = None if applied.owes is None else (applied.owes, body.state)
+    item.owes = None if applied.owes is None else (applied.owes, body.state, applied.turn)
     if applied.taken:
         item.taken = True  # everything it reports was stored when it came first
         return

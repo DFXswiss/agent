@@ -33,9 +33,11 @@ lock after it, so with `FOR UPDATE` a writer that held the audit lock first and 
 insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
-as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
-close locks the task's session rows after the attention refresh took the audit lock, like a person's close and the
-system's (`complete_if_done`): the global audit lock serialises these writers, so the order adds no deadlock.
+as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); only the
+refresh of that turn's own end transition (`turns_ended`) books it without the device's proof that the close loses
+nothing, every other refresh asks for it (ADR-4681 section 8). That close locks the task's session rows after the
+attention refresh took the audit lock, like a person's close and the system's (`complete_if_done`): the global audit
+lock serialises these writers, so the order adds no deadlock.
 """
 
 from __future__ import annotations
@@ -413,12 +415,15 @@ def refresh_task(
     *,
     scheduling_reason: str | None = None,
     reopen: bool = False,
+    turns_ended: Collection[UUID] = (),
 ) -> TaskRow:
     """Derive and store the task state with its waits and the meaning of its sessions, touch `last_activity_at`, record
     the `task` frame (module docstring).
 
     `scheduling_reason` is the scheduler's reason while the main session waits for a device; without it a task that
     stays `scheduling` keeps its reason. A closed task is left alone unless `reopen` (a follow-up prompt).
+    `turns_ended`: the sessions whose turn ends with the very transition this refresh follows
+    (`agent_hub.sessions.transitions.record_all` alone names them here, a push to `settle_all`).
     """
     if task.state == CLOSED and not reopen:
         attention.refresh(connection, task.id, now, effects)
@@ -430,7 +435,7 @@ def refresh_task(
     _session_frames(connection, task, meant(), effects)
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task.id) or {})
     attention.refresh(connection, task.id, now, effects)
-    return _booked(connection, task, now, effects)
+    return _booked(connection, task, now, effects, turns_ended)
 
 
 def _store_sent(
@@ -453,14 +458,16 @@ def _store_sent(
     return task, lambda: {str(row[0]): row[1] for row in written.fetchall()}
 
 
-def _booked(connection: Connection, task: TaskRow, now: datetime, effects: Effects) -> TaskRow:
-    """The last step of a derivation, after the attention record: an `idle` task's turn ended, and its agent may have
-    booked the task as done in it (HOT-53, `agent_hub.tasks.completion`)."""
+def _booked(
+    connection: Connection, task: TaskRow, now: datetime, effects: Effects, turns_ended: Collection[UUID]
+) -> TaskRow:
+    """The last step of a derivation, after the attention record: an `idle` task rests, and its agent may have booked
+    it as done in its last turn (HOT-53, `agent_hub.tasks.completion`); `turns_ended` as in `refresh_task`."""
     if task.state != IDLE:
         return task
     from agent_hub.tasks.completion import agent_done  # noqa: PLC0415 - the tasks area builds on this module
 
-    return agent_done(connection, task, now, effects) or task
+    return agent_done(connection, task, now, effects, turns_ended=turns_ended) or task
 
 
 def _session_frames(
@@ -560,6 +567,7 @@ def settle_all(
     *,
     touched: Collection[UUID] = (),
     recorded: Sequence[Effects] = (),
+    turns_ended: Collection[UUID] = (),
 ) -> list[UUID]:
     """After something a task's state is derived from changed - an operation of each task began or ended, a test took
     or lost its place, a device went away -: the task state follows, then the attention record (ADR-4759). The tasks
@@ -575,7 +583,8 @@ def settle_all(
 
     `touched`: those of the tasks of which a session made a transition (`agent_hub.sessions.transitions.apply`,
     `later`): such a task is written in any case, since its last activity and its `task` frame follow every transition.
-    `recorded`: what these transitions have to send, whose `session` frames take the new meanings."""
+    `recorded`: what these transitions have to send, whose `session` frames take the new meanings. `turns_ended`: the
+    sessions whose turn ended with the last of these transitions of their task (as in `refresh_task`)."""
     tasks = sorted(set(task_ids))
     if not tasks:
         return []
@@ -599,7 +608,7 @@ def settle_all(
             effects.org_frame(task.org_id, "task", frames.get(task.id, {}))
         attention.refresh_all(connection, [task.id for task, _derived_now in found], now, effects)
     for task, _meant in sent:
-        _booked(connection, task, now, effects)
+        _booked(connection, task, now, effects, turns_ended)
     return [task.id for task, _meant in sent]
 
 

@@ -93,10 +93,14 @@ class TurnFirst(Exception):
 @dataclass
 class Owed:
     """A task whose derivation applied session transitions of a part left for later (`PushContext.owed`): the one state
-    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`)."""
+    all of them reported, and what each of them has to send (`agent_hub.sessions.taskstate.settle_all`, `recorded`).
+    `turn`: the session whose turn ended with the last of them, None once anything of the task followed it, another
+    transition or a step of an operation: only the derivation right after the end of its turn books a task without the
+    device's proof (`turns_ended`, ADR-4681 section 8)."""
 
     state: str
     effects: list[Effects] = field(default_factory=list)
+    turn: UUID | None = None
 
 
 @dataclass
@@ -284,9 +288,9 @@ class ItemContext:
     settles: list[UUID] = field(default_factory=list)
     """The tasks whose state and attention record follow a reported operation step of the item: settled once for all
     items of the part, after the last one (`agent_hub.outbox.process`, rule 3b); a refused item's are dropped."""
-    owes: tuple[UUID, str] | None = None
-    """The task the item's session transition left to be derived, with the reported state (`PushContext.owed`); a
-    refused item's is dropped with it."""
+    owes: tuple[UUID, str, UUID | None] | None = None
+    """The task the item's session transition left to be derived, with the reported state and the session when its turn
+    ended with it (`PushContext.owed`); a refused item's is dropped with it."""
     taken: bool = False
     """The hub took what the item reports before, in another push: the step of a start that came ahead of the queue
     (`agent_hub.outbox.ahead`). It changed nothing now."""
