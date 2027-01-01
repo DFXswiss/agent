@@ -1688,7 +1688,9 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     without one is started again (`_review`), so no review is ordered twice. Taken over is what reads by itself and no
     fact tells. The job `closing` no session got is lost with the state, so the head counts as not closed and the job
     comes again (as `_withdrawn`), but not where the hub writes the closing comment and its write does not read: a
-    second one could follow it. Without facts it is the start."""
+    second one could follow it. A head without a change is observed: no review is ordered for it (`_without_change`),
+    so none is waited for. So is a head other than the one `value` names while its changed files are not counted: no
+    job was given for it. Without facts it is the start."""
     if facts is None:
         return State()
     same = value.get("head") == facts.head
@@ -1718,10 +1720,25 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
+    if facts.unchanged or not (same or facts.change_read):
+        return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
-    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
-    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    if first is None or first.result != NO_DEFECT:
+        return replace(state, step=REVIEW_1)
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
+    # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
+    # carried one too, is that run itself
+    runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
+    given = runs or (same and _second_given(value))
+    second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _second_given(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says anywhere that Review 2 of its head was ordered (`rebuilt`)."""
+    order = value.get("order")
+    kind = order.get("kind") if isinstance(order, Mapping) else None
+    return REVIEW_2 in (value.get("step"), kind) or value.get("running") == 2
 
 
 def runs_of(value: object) -> Runs:
