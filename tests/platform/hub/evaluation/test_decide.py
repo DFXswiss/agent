@@ -383,7 +383,7 @@ def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch:
     last look (Review 2 of #5145), so nothing is left to wait for."""
     asked: list[float] = []
     now, valid = [NOW], timedelta(seconds=hubfacts.MAX_AGE_S)
-    monkeypatch.setattr(decide, "_monotonic", lambda: (now[0] - NOW).total_seconds())
+    monkeypatch.setattr(decide, "_monotonic", lambda: (now[0] - NOW) / timedelta(seconds=1))
     monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: asked.append(seconds))
     pool = FakePool([(REPO_ID, 42)], {})
     pool.next_built = NOW - valid + timedelta(seconds=10)
@@ -403,7 +403,7 @@ def test_a_view_that_ages_during_a_pass_begins_the_next_one_at_once(monkeypatch:
 @pytest.mark.parametrize(
     ("begins", "decisions", "marked_at"),
     [(0.0, 2, 0.45), (0.12, 2, 0.12), (0.04, 2, 0.49), (0.04, 1, 0.49), (0.04, 0, 0.25)],
-    ids=["before the second", "before the first", "before the second, begun later", "after the only one", "without one"],
+    ids=["before the second", "before the first", "before the second, later", "after the only one", "without one"],
 )
 def test_a_view_that_ages_right_after_a_look_waits_for_one_decision_at_most(
     monkeypatch: pytest.MonkeyPatch, begins: float, decisions: int, marked_at: float
