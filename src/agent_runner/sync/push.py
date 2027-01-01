@@ -739,6 +739,11 @@ class Pusher:
             await outbox.set_narrowed(conn, last)
         self._narrowed = last
 
+    async def _end_narrowing(self, replayed: bool) -> None:
+        """Once the hub stored something of this process, an earlier conflict of several items is settled."""
+        if not replayed and self._narrowed is not None:
+            await self._narrow(None)
+
     def _taken(self, origin_seq: int, body: str) -> PushOutcome:
         """The hub has `body`: the combined item, or its first measurement and nobody knows which others, or an item
         without a conflict whose receipt is gone (`UNPROVEN`). It counts as acknowledged and nothing follows (module
@@ -1028,8 +1033,7 @@ class Pusher:
         self._follow_ups, self._again = follow_ups, again
         self._rest = rest
         reported = await self._store_acked() if follow_ups or again or rest else False
-        if not replayed and self._narrowed is not None:
-            await self._narrow(None)  # last, so a failure of the store loses nothing of the answer
+        await self._end_narrowing(replayed)  # last, so a failure of the store loses nothing of the answer
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
 

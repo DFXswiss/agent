@@ -653,7 +653,7 @@ def test_a_hub_restored_while_it_is_asked_for_its_position_charges_the_item_once
 
 @pytest.mark.parametrize(
     ("held", "late", "slept"),
-    [(12, "combined", False), (16, "combined", True),(None, "combined", False), (None, "first", False)],
+    [(12, "combined", False), (16, "combined", True), (None, "combined", False), (None, "first", False)],
     ids=["twelfth-push", "twelfth-push-after-a-sleep", "position", "position-first-tick"],
 )
 def test_a_request_held_while_a_slow_hub_is_restored_charges_the_item_once(
@@ -1130,10 +1130,10 @@ def test_items_the_hub_has_are_compared_one_by_one_and_the_others_go_together(ha
             await env.sync.pusher.drain()
             pushes = [request.body for request in env.hub.requests if request.method == "POST"]
             numbers = [[item["origin_seq"] for item in push["items"]] for push in pushes]
-            # three times each: the combined item, its first tick and the combined item, as the hub is beyond it
-            compared = [[number, 2**53 - 1] for number in (2, 2, 2, 3, 3, 3)]
-            assert numbers == [[1, 2, 3, 4, 5], [1], *compared, *numbers[8:]]
-            assert sorted({number for push in numbers[8:] for number in push}) == [4, 5]
+            # once each: nothing met a conflict, so `replayed` is the acknowledgement
+            compared = [[number, 2**53 - 1] for number in (2, 3)]
+            assert numbers == [[1, 2, 3, 4, 5], [1], *compared, *numbers[4:]]
+            assert sorted({number for push in numbers[4:] for number in push}) == [4, 5]
             assert [push.get("needs") for push in pushes] == [["ticks"], *[None] * (len(pushes) - 1)]
             assert charged() == expected(*sent)
             assert await state(env) == (5, None)
