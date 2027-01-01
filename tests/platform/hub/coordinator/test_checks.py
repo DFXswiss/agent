@@ -332,6 +332,21 @@ def test_a_run_whose_annotations_fill_the_page_is_not_started_again(first: str, 
     assert ended() == named
 
 
+LIMIT = {"message": "The job has exceeded the maximum execution time of 20 minutes."}
+NEWER_RUN = {"message": "Canceling since a higher priority waiting request for 'x' exists"}
+
+
+@pytest.mark.parametrize("cancelled", [BY_A_PERSON, NEWER_RUN])
+@pytest.mark.parametrize("other", [LIMIT, {"message": LOST}])
+def test_a_cancelled_run_is_not_started_again_whatever_else_ended_it(
+    cancelled: dict[str, str], other: dict[str, str]
+) -> None:
+    """Red before for the time limit: it was asked first, so the cancellation beside it did not count."""
+    for page in ([cancelled, other], [other, cancelled]):
+        read = Answers({notes(1): page})
+        assert asyncio.run(checks.ended_outside(read, REPO, [run_(1, "cancelled")], VERDICTS)) == {"time_limit": []}
+
+
 def test_a_plain_failure_whose_annotations_fill_the_page_is_not_re_run() -> None:
     """What makes the run one that is never re-run stands on the second page. Red before: it was re-run."""
     page = [{"message": f"note {number}"} for number in range(checks.ANNOTATIONS)]

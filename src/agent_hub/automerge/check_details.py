@@ -107,7 +107,7 @@ def with_passed(
     return {**details, PASSED: found} if found else details
 
 
-def helpers(runs:Sequence[Mapping[str, Any]], ignored: Collection[int]) -> list[str]:
+def helpers(runs: Sequence[Mapping[str, Any]], ignored: Collection[int]) -> list[str]:
     """The names that only helper jobs carry (module docstring)."""
 
     def helper(run: Mapping[str, Any]) -> bool:

@@ -3,6 +3,7 @@ decided as auto-merge decides; the mapping without a database and the assessor a
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -15,6 +16,7 @@ import pytest
 
 from agent_hub.automerge import holds, hubfacts, ignores, review_columns, unchanged
 from agent_hub.automerge.rules import checks, draft_hold
+from agent_hub.coordinator import checks as red_checks
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -1176,6 +1178,51 @@ def test_the_passes_start_a_light_run_a_limit_or_a_runner_ended_once_more_and_th
     _claim_all(owner, record_only, start)
     assert planned(plan.RERUN_WAIT_SECONDS - 1) == []
     assert [kind for kind, _reason, _mode in planned(plan.RERUN_WAIT_SECONDS)] == ["fix_checks"]
+
+
+class _Annotated:
+    """GitHub's answer to the read of one check run's annotations."""
+
+    def __init__(self, *messages: str) -> None:
+        self.notes = [{"message": message} for message in messages]
+
+    async def get(self, _path: str, _params: Any = None) -> Any:
+        return self.notes
+
+
+LIMIT = "The job has exceeded the maximum execution time of 20 minutes."
+BY_A_PERSON = "The run was canceled by @dev-one."
+
+
+@pytest.mark.parametrize(
+    ("messages", "kind"),
+    [((LIMIT,), "ci_recover"), ((LIMIT, BY_A_PERSON), "fix_checks"), ((BY_A_PERSON, LIMIT), "fix_checks")],
+)
+def test_a_run_a_person_cancelled_is_not_started_again_for_its_time_limit(
+    owner: psycopg.Connection[Any], messages: tuple[str, ...], kind: str
+) -> None:
+    """From the annotations through the kept fact to the plan of `jobs.decide`. Red before with both annotations: a
+    `ci_recover`, which started again what a person had cancelled."""
+    run = {"id": 41, "name": "unit", "status": "completed", "conclusion": "cancelled"}
+    ended = asyncio.run(red_checks.ended_outside(_Annotated(*messages), "o/r", [run], frozenset()))
+    _comment_only, record_only = _record_only(owner)
+    details = {"not_started": [], "helpers": [], **ended}
+    _facts_set(owner, [record_only.repo_id], {"checks": "failure", "red_checks": True, "check_details": details})
+    _red_check(owner, record_only, "unit", 41)
+    # the check's row is a change of the pull request: the facts are those of a build after it
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET built_at = now(), source_read_at = now() WHERE repo_id = %s",
+        (record_only.repo_id,),
+    )
+    _led(owner, record_only.repo_id, 7)
+    now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    known = {record_only.full_name.lower(): Chain.of(["develop", "main"])}
+    assessor = facts.FactsAssessor(records=True)
+    jobs.decide(owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True)
+    rows = owner.execute(
+        "SELECT kind FROM hub.core_pull_intent WHERE repo_id = %s AND kind <> 'status'", (record_only.repo_id,)
+    )
+    assert [str(row[0]) for row in rows] == [kind]
 
 
 def test_a_review_2_that_follows_the_merge_holds_neither_ready_nor_the_merge() -> None:
