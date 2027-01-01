@@ -239,10 +239,73 @@ def test_the_comparison_finds_a_rename_and_the_taken_name_at_once(listed: World)
     listed.clock.advance(600)
     says(listed, HOME, NEW, OLD, **{NEW: IDENT, OLD: OTHER_IDENT})
     listed.pass_()
-    assert settings(listed, NEW) == before  # all of it was written before the other repository was seen
-    assert not any(settings(listed, OLD).values())
+    # nothing says since when the name is taken, so no grant and no order moves; rules and links are of the listed one
+    orders = {table.name for table in renames.TABLES if table.orders}
+    found, left = settings(listed, NEW), settings(listed, OLD)
+    for table in SETTINGS:
+        assert (found[table], left[table]) == (([], before[table]) if table in orders else (before[table], []))
     assert former(listed) == [(OLD, IDENT, NEW, True, "comparison")]
     assert repo_names.present(OLD) == OLD
+
+
+def taken(world: World, since: datetime | None) -> None:
+    """Another repository is covered under the old name, known to have it since `since`."""
+    world.writer.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state, due_at,"
+        " first_seen_at, name_taken_at) VALUES (%s, %s, %s, %s, true, 'main', 'covered', %s, %s, %s)",
+        (uuid4(), ORG, OLD, OTHER_IDENT, world.clock(), world.clock(), since),
+    )
+
+
+def test_a_grant_from_before_the_known_time_of_the_taken_name_moves_and_a_later_one_stays(listed: World) -> None:
+    before = settings(listed, OLD)
+    later = listed.clock() + timedelta(seconds=300)
+    taken(listed, later)
+    listed.writer.execute(
+        "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, until, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'main', false, %s, %s, %s)",
+        (uuid4(), ORG, ORG, uuid4(), OLD, later + timedelta(days=1), PERSON, later),
+    )
+    listed.clock.advance(600)
+    says(listed, HOME, NEW, OLD, **{NEW: IDENT, OLD: OTHER_IDENT})
+    listed.pass_()
+    assert settings(listed, NEW)["merge_grant"] == before["merge_grant"]
+    assert [row["base"] for row in settings(listed, OLD)["merge_grant"]] == ["main"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_the_versioned_list_moves_a_grant_only_by_a_known_time_of_the_taken_name(listed: World, known: bool) -> None:
+    before = settings(listed, OLD)
+    taken(listed, listed.clock() + timedelta(seconds=300) if known else None)
+    listed.writer.execute(
+        "INSERT INTO hub.covered_repo (id, org_id, full_name, github_id, private, default_branch, state, due_at,"
+        " first_seen_at) VALUES (%s, %s, %s, %s, true, 'main', 'covered', %s, %s)",
+        (uuid4(), ORG, NEW, IDENT, listed.clock(), listed.clock()),
+    )
+    listed.clock.advance(600)
+    listed.core(HOME, NEW)
+    assert settings(listed, NEW)["core_merge_rule"] == before["core_merge_rule"]
+    assert settings(listed, NEW)["merge_grant"] == (before["merge_grant"] if known else [])
+    assert former(listed) == [(OLD, IDENT, NEW, True, "list")]
+
+
+def test_a_statement_and_the_memory_name_the_same_repository_for_a_constant(listed: World) -> None:
+    def both() -> set[str]:
+        repo_names.load(listed.writer)
+        return {repo_names.listed(OLD, {OLD}), str(listed.one(f"SELECT {repo_names.stands(OLD)}")[0])}
+
+    assert both() == {OLD}
+    now = listed.clock()
+    for name, ident, first, until in (("second", 72, 200, None), ("after", 71, 0, 100)):
+        listed.writer.execute(
+            "INSERT INTO hub.repo_former_name (org_id, full_name, github_id, present_name, renamed_at,"
+            " first_renamed_at, taken_at, source) VALUES (%s, %s, %s, %s, %s, %s, %s, 'event')",
+            (
+                *(ORG, OLD, ident, f"example-org/{name}", now, now + timedelta(seconds=first)),
+                None if until is None else now + timedelta(seconds=until),
+            ),
+        )
+    assert both() == {NEW}
 
 
 def test_a_second_rename_and_the_way_back(listed: World) -> None:

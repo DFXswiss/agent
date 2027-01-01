@@ -265,8 +265,8 @@ class Rule:
 def _names(repo: str, patterns: tuple[str, ...]) -> bool:
     """Whether `patterns` (`owner/name` or `owner/*`, in any case) name `repo`; a pattern of before GitHub renamed a
     repository means that repository (`agent_hub.repo_names.listed`)."""
-    beside = {pattern.lower() for pattern in patterns}
-    return any(fnmatch.fnmatchcase(repo.lower(), repo_names.listed(pattern, beside)) for pattern in beside)
+    beside, name = {pattern.lower() for pattern in patterns}, repo_names.present(repo)
+    return any(fnmatch.fnmatchcase(name, repo_names.listed(pattern, beside)) for pattern in beside)
 
 
 @dataclass(frozen=True)

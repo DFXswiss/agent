@@ -37,7 +37,7 @@ from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import rights, store
 from agent_hub.personacts.store import Judged, Scope
 from agent_hub.release import exception, facts, gate, merge_word
-from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release, parse
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, Release, parse, repo_now
 from agent_hub.requests import store as device_requests
 
 Connection = psycopg.Connection[Any]
@@ -155,7 +155,7 @@ def conditions(
 def merged_as(connection: Connection, org: UUID, number: int, release: Release | None = None) -> tuple[str | None, str]:
     """The merge commit GitHub made of the release pull request, or None and why not. With `release` it must be the
     release of the text: the same head, and where the last facts of that head are kept also their base and tree."""
-    row = connection.execute(_MERGED, {"org": org, "repo": REPO, "number": number}).fetchone()
+    row = connection.execute(_MERGED, {"org": org, "repo": repo_now(), "number": number}).fetchone()
     if row is None or tuple(row[:3]) != ("merged", BRANCH, HEAD_BRANCH):
         return None, "not_merged"
     head, sha, fact_head, fact_base, tree = row[3:]
@@ -171,7 +171,7 @@ def merged_as(connection: Connection, org: UUID, number: int, release: Release |
 
 def _granted(connection: Connection, scope: Scope, wg: UUID) -> bool:
     """The person holds a live merge grant of `main`."""
-    return grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now) is not None
+    return grants.covering(connection, wg, person=scope.person, repo=repo_now(), base=BRANCH, now=scope.now) is not None
 
 
 def _rollout_right(connection: Connection, scope: Scope, wg: UUID, right: rights.Right) -> str | None:
@@ -183,7 +183,7 @@ def _rollout_right(connection: Connection, scope: Scope, wg: UUID, right: rights
 
 def drafted(connection: Connection, org: UUID, number: int) -> bool:
     """The release pull request is a draft, as the hub keeps it."""
-    pull = store.pull(connection, Scope(NOBODY, org, NEVER), REPO, number)
+    pull = store.pull(connection, Scope(NOBODY, org, NEVER), repo_now(), number)
     return pull is not None and pull.draft
 
 
@@ -205,7 +205,7 @@ def offer(
     """What the release page offers every kind of person (`rights.KINDS`): the act, what is passed over with it, and one
     refusal per kind, also with a confirmed account (`rights.CONFIRMED`) and for a rollout with a merge grant of `main`
     (`GRANTED`), for the head it names. The job `personacts.offers` stores it, and `offered` selects from it."""
-    pull = store.pull(connection, Scope(NOBODY, org, NEVER), REPO, number)
+    pull = store.pull(connection, Scope(NOBODY, org, NEVER), repo_now(), number)
     node, head = (None, None) if pull is None else (pull.node_id, pull.head_sha)
     if shown.open:
         judged = conditions(connection, org, shown, found, draft=pull is not None and pull.draft)
@@ -241,8 +241,8 @@ def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID, firs
     sends this list with the approval; only for a request that asks for the `first` ones it holds so many, the draft
     always first (`conditions`), and says how many are stored (`conditions_total`, kept by a trigger: migration
     `20261229050500_condition_totals`)."""
-    right = rights.shown(connection, scope.person, scope.org, REPO)
-    row = connection.execute(_OFFER, (REPO.lower(), wg, number)).fetchone()
+    right = rights.shown(connection, scope.person, scope.org, repo_now())
+    row = connection.execute(_OFFER, (repo_now(), wg, number)).fetchone()
     unread: dict[str, Any] = {"act": store.MERGE, "conditions": [], "refusals": None, "node_id": None}
     stored, total = (unread, 0) if row is None else row
     refusals = stored["refusals"]
@@ -266,7 +266,7 @@ def admit(
     conflict` for the rest; a present condition the person did not name is `conditions_changed`. The person's record
     and account stay as they are until the approval is stored (`store.hold`)."""
     store.hold(connection, scope.person, scope.now)
-    right = rights.of(connection, scope.person, scope.org, REPO, scope.now)
+    right = rights.of(connection, scope.person, scope.org, repo_now(), scope.now)
     store.same_account(right, given.account)
     if judged.refusal is not None:
         raise HubError("conflict", detail={"reason": judged.refusal})
@@ -318,13 +318,13 @@ def order(
     one ends (`ended`) after its commit (`merging.requests.note_ended`)."""
     asked = store.Asked(
         act=store.ROLLOUT if admitted.merged is not None else store.MERGE,
-        repo=REPO,
+        repo=repo_now(),
         number=release.pull,
         base=BRANCH,
         head_sha=release.head,
         method=None if admitted.merged is not None else METHOD,
     )
-    pull = store.pull(connection, scope, REPO, release.pull)
+    pull = store.pull(connection, scope, repo_now(), release.pull)
     if asked.act == store.MERGE and _unready(pull):
         raise HubError("conflict", detail={"reason": "facts_missing"})
     node = None if pull is None else pull.node_id
@@ -335,12 +335,12 @@ def order(
     # never writes it with the App
     grant = None
     if admitted.merged is not None:
-        grant = grants.covering(connection, wg, person=scope.person, repo=REPO, base=BRANCH, now=scope.now)
+        grant = grants.covering(connection, wg, person=scope.person, repo=repo_now(), base=BRANCH, now=scope.now)
     merge = requests.insert_release(
         connection,
         org=scope.org,
         wg=wg,
-        repo=REPO,
+        repo=repo_now(),
         number=release.pull,
         base=BRANCH,
         head=release.head,

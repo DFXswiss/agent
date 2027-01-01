@@ -58,7 +58,7 @@ from agent_hub.pulls.derive import RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError, GraphQLAnswer, named
 from agent_hub.pulls.reader import app_of as reader_app_of
 from agent_hub.release import exception, facts, merge_word, parts, rules
-from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, Release, governs, repo_now
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
@@ -113,7 +113,7 @@ TITLES = "SELECT number, title FROM hub.core_pull WHERE repo_id = %s AND number 
 
 
 def _state(connection: Connection, org: UUID, number: int, shown: int = SHOWN_PULLS) -> tuple[Any, ...] | None:
-    found = connection.execute(STATE, {"org": org, "repo": REPO, "number": number, "shown": shown}).fetchone()
+    found = connection.execute(STATE, {"org": org, "repo": repo_now(), "number": number, "shown": shown}).fetchone()
     return None if found is None else tuple(found)
 
 
@@ -320,7 +320,7 @@ def view(
     """`GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=&conditions=` (`wg:read`, module
     docstring)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    if repo.lower() != REPO:
+    if not governs(repo, BRANCH):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     org = cast(UUID, rights.wg_org(connection, wg))
     shown = SHOWN_PULLS if ask is None else ask.limit if ask.part is None else KEPT_PULLS
@@ -426,7 +426,7 @@ def pulls_of(nodes: Any) -> set[int]:
     found: set[int] = set()
     for commit in nodes:
         for pull in _node(commit, "associatedPullRequests", "nodes") or []:
-            own = str(_node(pull, "baseRepository", "nameWithOwner")).lower() == REPO
+            own = governs(str(_node(pull, "baseRepository", "nameWithOwner")), BRANCH)
             if own and _node(pull, "state") == "MERGED" and _node(pull, "headRefName") not in RELEASE_HEADS:
                 number = _node(pull, "number")
                 if type(number) is int and number > 0:
@@ -462,7 +462,7 @@ def names_of(tree: Any) -> frozenset[str]:
 
 
 async def _asked(app: App, query: str, **variables: Any) -> dict[str, Any]:
-    owner, name = REPO.split("/", 1)
+    owner, name = repo_now().split("/", 1)
     answer = await app.graphql(query, {"owner": owner, "name": name, **variables})
     repository = answer.data.get("repository")
     if answer.issues or not isinstance(repository, dict):
@@ -593,7 +593,7 @@ def collect(context: Any) -> int:
                 return 0
             scope.refresh_installed()
             scope.refresh(connection)
-            permitted = [(org, number) for org, number in pulls if scope.permits(org, REPO)]
+            permitted = [(org, number) for org, number in pulls if scope.permits(org, repo_now())]
             run = PROCESS.loop.run_until_complete
             read = run_pass(context.pool, context.clock, app, permitted, run)
             rules.run_pass(context.pool, context.clock, app.guard, AppRead(app, context.clock), permitted, run=run)

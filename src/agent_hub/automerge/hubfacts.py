@@ -3649,7 +3649,7 @@ _REQUESTED = (
 """A live merge request of the hub's merge executor names the pull request (ADR-1660, `merge_request_live`): its
 facts are built for the executor's assessment (ADR-1688), also for a release pull request no task link names."""
 _RELEASE = (
-    f"(r.full_name = '{release_text.REPO}' AND p.base = '{release_text.BRANCH}'"
+    f"(r.full_name = {repo_names.stands(release_text.REPO)} AND p.base = '{release_text.BRANCH}'"
     f" AND p.head = '{release_text.HEAD_BRANCH}' AND f.facts ->> 'fork' IS DISTINCT FROM 'true')"
 )
 """The release pull request of the one-step release (ADR-1821, `agent_hub.release.facts`): the release automation opens
@@ -3759,7 +3759,7 @@ pull requests `build_told` still builds while the budget is scarce."""
 _OWED = (
     "("
     + (
-        "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
+        "lower(r.full_name) IN (" + ", ".join(repo_names.stands(name) for name in sorted(platform_light.PLATFORM)) + ")"
         if platform_light.PLATFORM
         else "false"
     )
@@ -3767,8 +3767,8 @@ _OWED = (
     + mergerules.NOTICED
     + ")"
 )
-"""The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the constant names of
-`light.PLATFORM`, in lower case as `platform_runs` compares them, or one a rule of the notice selects now
+"""The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the repositories
+`light.PLATFORM` names, by their names of now as `platform_runs` compares them, or one a rule of the notice selects now
 (`mergerules.NOTICED`, read once per statement; Review 2 of #4212). Asked only of kept facts without a mark
 (`_UNMARKED`), so the facts of every other repository stay as they are."""
 _UNMARKED = (

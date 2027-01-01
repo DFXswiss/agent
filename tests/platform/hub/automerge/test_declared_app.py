@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_hub import repo_names
 from agent_hub.automerge import declared
 from agent_hub.automerge.declared import Changed
 from agent_hub.automerge.rules.paths import ChangeClass
@@ -130,6 +132,17 @@ def check(
 )
 def test_the_layout_is_the_hubs_constant_by_repository(repo: str, layout: declared.Layout) -> None:
     assert declared.layout_of(repo) is layout
+
+
+def test_the_layout_follows_a_renamed_repository(monkeypatch: pytest.MonkeyPatch) -> None:
+    renamed = repo_names.Former("dfxswiss/app", "dfxswiss/wallet", datetime(2027, 1, 1, tzinfo=UTC))
+    monkeypatch.setattr(repo_names._Known, "rows", (renamed,))
+    assert declared.layout_of("DFXswiss/Wallet") is declared.layout_of(APP) is declared.APP
+    # a bug fix changes no switch file there, as before the rename
+    read = Read(repo="DFXswiss/Wallet")
+    changed = [*CODE, Changed(PRD_PATH)]
+    assert check(read, "Auto-merge class: bugfix", CODE, repo="DFXswiss/Wallet") == ("bugfix", None)
+    assert check(read, "Auto-merge class: bugfix", changed, repo="DFXswiss/Wallet") == ("none", "class_paths")
 
 
 def test_the_real_switch_files_read() -> None:

@@ -47,7 +47,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.release import approvals
-from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, repo_now
 
 Connection = psycopg.Connection[Any]
 AUDIT = "pr.release_approval"
@@ -92,7 +92,7 @@ PER_PASS = 200
 
 
 def _params(now: datetime, **more: object) -> dict[str, object]:
-    return {"now": now, "branch": BRANCH, "head_branch": HEAD_BRANCH, "repo": REPO, "limit": PER_PASS, **more}
+    return {"now": now, "branch": BRANCH, "head_branch": HEAD_BRANCH, "repo": repo_now(), "limit": PER_PASS, **more}
 
 
 def _audited(connection: Connection, voided: list[tuple[Any, ...]], now: datetime) -> list[tuple[Any, ...]]:

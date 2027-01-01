@@ -51,7 +51,7 @@ class GitHub:
     """The hub's REST read (`automerge.hubfacts.AppRead`): both answers, a failure where one is an exception."""
 
     def __init__(self, listed: Any, found: Any) -> None:
-        self.answers = {rules.RULES_PATH: listed, rules.BRANCH_PATH: found}
+        self.answers = {rules.rules_path(): listed, rules.branch_path(): found}
         self.asked: list[str] = []
 
     async def _answer(self, path: str) -> Any:

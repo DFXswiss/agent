@@ -18,7 +18,8 @@ Three ways lead there:
 **Another repository takes the old name.** Each repository is known by its ID. Once GitHub names the old name with
 another ID (any `repository` delivery, or the comparison), the former name is marked taken: from then on it means the
 other repository alone. Where the hub learns both at once, what was written under the name after it was taken stays with
-it (`Moved.taken`).
+it (`Moved.taken`). Where it does not know since when the name is taken (`Moved.unsure`), a grant or an order may be of
+either repository: none of them moves (`Table.orders`), and the renamed repository gets its own anew.
 
 **What keeps its name.** The covered repositories (`hub.covered_repo`): their job retires the old name and covers the
 new one (ADR-4518). Rows no writer may change (`hub.merge_operation`, `hub.pull_record`), which are history. Where a row
@@ -29,9 +30,10 @@ Every write runs under the lock of the list of the core repositories (`sync.LOCK
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
@@ -61,21 +63,25 @@ class Moved:
     old: str
     new: str
     taken: datetime | None = None
+    unsure: bool = False
+    """`taken` is only when the hub learned of it: the name was taken before."""
 
 
 @dataclass(frozen=True)
 class Table:
     """A table that names a repository in its column `repo`, with the column of a row's time and the condition under
-    which the row `o` of the new name leaves no place for the row `t` of the old one ('': none)."""
+    which the row `o` of the new name leaves no place for the row `t` of the old one ('': none). `orders`: a row gives a
+    right at the repository or orders something there, so it moves only where it is known to be of this repository."""
 
     name: LiteralString
     at: LiteralString
     held: LiteralString = ""
+    orders: bool = False
 
 
 TABLES = (
-    Table("auto_merge_order", "set_at"),
-    Table("merge_grant", "set_at"),
+    Table("auto_merge_order", "set_at", orders=True),
+    Table("merge_grant", "set_at", orders=True),
     Table("core_merge_rule", "set_at", "o.org_id = t.org_id AND o.base = t.base"),
     Table("core_branch_rule", "set_at", "o.org_id IS NOT DISTINCT FROM t.org_id"),
     Table("pr_link_pull", "named_at"),
@@ -85,13 +91,14 @@ TABLES = (
         "created_at",
         "o.org_id = t.org_id AND ((o.number = t.number AND o.state IN ('queued', 'running')"
         " AND t.state IN ('queued', 'running')) OR (o.base = t.base AND o.state = 'running' AND t.state = 'running'))",
+        orders=True,
     ),
-    Table("ci_start", "created_at"),
-    Table("base_take", "taken_at"),
+    Table("ci_start", "created_at", orders=True),
+    Table("base_take", "taken_at", orders=True),
     Table("ci_creation", "attempted_at"),
-    Table("person_act", "created_at"),
+    Table("person_act", "created_at", orders=True),
     Table("person_pull", "asked_at", "o.org_id = t.org_id AND o.person_id = t.person_id AND o.number = t.number"),
-    Table("workflow_run_request", "created_at"),
+    Table("workflow_run_request", "created_at", orders=True),
     Table("workflow_run_outside", "created_at"),
 )
 """Every table with a repository's name that a later read or decision looks up; `hub.core_repo`, the overview setting,
@@ -102,11 +109,14 @@ KNOWN: LiteralString = (
     " AND github_id = %(id)s"
 )
 KEEP: LiteralString = (
-    "INSERT INTO hub.repo_former_name AS f (org_id, full_name, github_id, present_name, renamed_at, taken_at, source)"
-    " VALUES (%(org)s, %(old)s, %(id)s, %(new)s, %(now)s, %(taken)s, %(source)s)"
+    "INSERT INTO hub.repo_former_name AS f (org_id, full_name, github_id, present_name, renamed_at, first_renamed_at,"
+    " taken_at, source) VALUES (%(org)s, %(old)s, %(id)s, %(new)s, %(now)s, least(%(now)s, %(taken)s::timestamptz),"
+    " %(taken)s, %(source)s)"
     " ON CONFLICT (org_id, full_name, github_id) DO UPDATE SET present_name = EXCLUDED.present_name,"
     " renamed_at = EXCLUDED.renamed_at, taken_at = EXCLUDED.taken_at, source = EXCLUDED.source"
 )
+"""A repository that leaves the name again keeps the time it left it first (`first_renamed_at`), which says who had the
+name first (`repo_names.listed`)."""
 MOVE_ON: LiteralString = (
     "UPDATE hub.repo_former_name SET present_name = %(new)s WHERE org_id = %(org)s AND github_id = %(id)s"
     " AND present_name <> %(new)s"
@@ -213,9 +223,12 @@ def apply(connection: Any, moved: Moved, now: datetime, source: str) -> bool:
     connection.execute(MOVE_ON, asked)
     connection.execute(KEEP, asked)
     connection.execute(TAKEN, {**asked, "name": moved.new})
+    repo_names.load(connection)  # before the commit: a rule of the repository holds under both names all the time
     for table in TABLES:
-        connection.execute(_moving(table), asked)
-    connection.execute(LEADS, asked)
+        if not (moved.unsure and table.orders):
+            connection.execute(_moving(table), asked)
+    if not moved.unsure:
+        connection.execute(LEADS, asked)
     _overview(connection, asked)
     if moved.taken is None:
         connection.execute(REACH, asked)
@@ -264,7 +277,7 @@ def from_delivery(
     if action == "renamed" and (name := _before(payload)) is not None:
         old = f"{owner}/{name}"
         for (org_id,) in connection.execute(HOLDERS, {"old": old, "id": ident}).fetchall():
-            if apply(connection, Moved(org_id, ident, old, new), at, EVENT):
+            if apply(connection, _moved(connection, Moved(org_id, ident, old, new), now), at, EVENT):
                 orgs[org_id] = None
     if action != "deleted":
         taken = connection.execute(TAKEN, {"now": now, "name": new, "id": ident, "org": None}).fetchall()
@@ -282,6 +295,8 @@ def from_delivery_safely(
             return from_delivery(connection, hook_id, payload, at=at, now=now)
     except Exception as exc:
         LOG.warning("pulls.renames event=repository failed (%s)", type(exc).__name__)
+        with contextlib.suppress(Exception), connection.transaction():
+            repo_names.load(connection)  # what `apply` read before the failure is taken back
         return []
 
 
@@ -299,7 +314,9 @@ HELD: LiteralString = (
 """Every name the organization holds with GitHub's ID, and what the hub knows of it as a former name."""
 NAME_TAKEN: LiteralString = (
     "SELECT name_taken_at FROM hub.covered_repo WHERE org_id = %(org)s AND full_name = %(old)s AND github_id <> %(id)s"
+    " AND state <> 'retired'"
 )
+"""Since when another repository is known to have the old name."""
 
 
 def compare(connection: Any, org_id: UUID, facts: Mapping[str, Any], now: datetime) -> bool:
@@ -320,17 +337,24 @@ def compare(connection: Any, org_id: UUID, facts: Mapping[str, Any], now: dateti
         name, asked_at = present.get(ident, (old, None))
         if name == old or known not in (None, old) or not _newer(asked_at, renamed):
             continue
-        since = None
-        if other:
-            row = connection.execute(NAME_TAKEN, {"org": org_id, "old": old, "id": ident}).fetchone()
-            since = now if row is None or row[0] is None else row[0]
-        waiting.append(Moved(org_id, ident, old, name, since))
+        waiting.append(_moved(connection, Moved(org_id, ident, old, name), now, other=other))
     while waiting:
         left = [moved for moved in waiting if not _found(connection, moved, now)]
         if len(left) == len(waiting):
             break
         changed, waiting = True, left
     return changed
+
+
+def _moved(connection: Any, moved: Moved, now: datetime, *, other: bool = False) -> Moved:
+    """The rename `moved` with the time since which another repository has the old name, as the organization knows it;
+    `other`: GitHub's list says that one has it."""
+    asked = {"org": moved.org_id, "old": moved.old, "id": moved.github_id}
+    row = connection.execute(NAME_TAKEN, asked).fetchone()
+    if row is None and not other:
+        return moved
+    since = None if row is None else row[0]
+    return replace(moved, taken=since or now, unsure=since is None)
 
 
 def _newer(asked_at: datetime | None, renamed: datetime | None) -> bool:
@@ -359,7 +383,10 @@ def from_list(connection: Any, org_id: UUID | str, names: Iterable[str], now: da
     case) and no longer by the one of the row; whether there were any. In the transaction of the sync."""
     ident = UUID(str(org_id))
     rows = connection.execute(RELISTED, {"org": ident, "names": sorted(set(names))}).fetchall()
-    found = [apply(connection, Moved(ident, github_id, old, new), now, LIST) for old, github_id, new in rows]
+    found = [
+        apply(connection, _moved(connection, Moved(ident, github_id, old, new), now), now, LIST)
+        for old, github_id, new in rows
+    ]
     return any(found)
 
 

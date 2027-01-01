@@ -5,6 +5,7 @@
     ["github_id", "bigint"],
     ["present_name", "text"],
     ["renamed_at", "timestamp with time zone"],
+    ["first_renamed_at", "timestamp with time zone"],
     ["taken_at", "timestamp with time zone"],
     ["source", "text"]
   ],

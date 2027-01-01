@@ -46,7 +46,7 @@ from agent_hub.github_budgets import hub_meter
 from agent_hub.merging.github_writer import READ, SHA, USER_AGENT
 from agent_hub.merging.policy import TokenSource, TokenUnavailable
 from agent_hub.pulls.github_app import API_URL, API_VERSION, TIMEOUT_SECONDS
-from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO, Release
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, Release, repo_now
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.release")
@@ -155,7 +155,7 @@ def check(connection: Connection, org: UUID, release: Release, now: datetime) ->
 
 def judge(connection: Connection, org: UUID, release: Release, now: datetime) -> str | None:
     """`check`, with `NO_MERGE` told apart from another merge."""
-    row = connection.execute(CHECK, {"org": org, "repo": REPO, "number": release.pull}).fetchone()
+    row = connection.execute(CHECK, {"org": org, "repo": repo_now(), "number": release.pull}).fetchone()
     if row is None:
         return "not_open"
     state, base, head_branch, pull_head, head, main, merge, first, second, tree, read_at = row
@@ -189,7 +189,7 @@ def moved_since(connection: Connection, org: UUID, release: Release, since: date
     whatever the current facts say; None when nothing moved (or the repository is no listed, coordinated one, which
     `check` refuses anyway)."""
     row = connection.execute(
-        HISTORY, {"org": org, "repo": REPO, "number": release.pull, "head": release.head, "since": since}
+        HISTORY, {"org": org, "repo": repo_now(), "number": release.pull, "head": release.head, "since": since}
     ).fetchone()
     return None if row is None else row[0]
 
@@ -309,7 +309,7 @@ class Reader:
 
     def _token(self, org: str) -> str:
         try:
-            return self._tokens.token(REPO, READ, org=org)
+            return self._tokens.token(repo_now(), READ, org=org)
         except TokenUnavailable as refused:
             raise FactError(f"token_{refused.code}") from None
 
@@ -325,7 +325,7 @@ class Reader:
     def _post(self, org: str, query: str, variables: dict[str, Any]) -> Any:
         """The body of GitHub's answer to one GraphQL read of the repository; a 401 drops the token and asks once
         more."""
-        owner, name = REPO.split("/", 1)
+        owner, name = repo_now().split("/", 1)
         payload = {"query": query, "variables": {"owner": owner, "name": name, **variables}}
         from agent_hub import github_calls  # noqa: PLC0415 - as in `__init__`, so the module's imports stay as they are
 
@@ -337,7 +337,7 @@ class Reader:
             )
             if answer.status_code == 401:
                 self._measure(answer, None)
-                self._tokens.drop(REPO, READ, token, org=org)
+                self._tokens.drop(repo_now(), READ, token, org=org)
                 token = self._token(org)
                 answer = self._client.post(
                     "/graphql", json=payload, headers={"Authorization": f"token {token}"}, extensions=named
@@ -376,7 +376,7 @@ class Reader:
 
 def open_pulls(connection: Connection, orgs: Iterable[str]) -> list[tuple[UUID, int]]:
     """The open release pull requests of `orgs` the reader keeps (`_OPEN`)."""
-    params = {"branch": BRANCH, "head": HEAD_BRANCH, "repo": REPO, "orgs": sorted(orgs), "limit": PULLS_PER_PASS}
+    params = {"branch": BRANCH, "head": HEAD_BRANCH, "repo": repo_now(), "orgs": sorted(orgs), "limit": PULLS_PER_PASS}
     return [(row[0], int(row[1])) for row in connection.execute(_OPEN, params).fetchall()]
 
 

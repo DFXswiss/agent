@@ -37,7 +37,7 @@ from agent_hub.db import snapshot
 from agent_hub.db.pool import transaction
 from agent_hub.personacts import release, store
 from agent_hub.release import exception, overview
-from agent_hub.release.text import BRANCH, HEAD_BRANCH, REPO
+from agent_hub.release.text import BRANCH, HEAD_BRANCH, repo_now
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.personacts")
@@ -170,7 +170,7 @@ def _step(context: Any, work: Callable[..., int], *asked: Any, **named: Any) -> 
 def run_job(context: Any) -> int:
     """One pass of the job (module docstring); the number of answers that changed."""
     records, now = context.config.features.enabled(features.RECORDS_DECIDE), context.clock()
-    asked = {"base": BRANCH, "head": HEAD_BRANCH, "repo": REPO, "recent": now - RECENT, "limit": RELEASES}
+    asked = {"base": BRANCH, "head": HEAD_BRANCH, "repo": repo_now(), "recent": now - RECENT, "limit": RELEASES}
     with transaction(context.pool) as connection:
         ids = [row[0] for row in connection.execute(OPEN).fetchall()]
         ids += [row[0] for row in connection.execute(ENDED).fetchall()]

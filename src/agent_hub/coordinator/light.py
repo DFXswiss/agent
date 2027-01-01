@@ -45,7 +45,7 @@ def manual_retry(repo: str) -> bool:
     """The automatic jobs of this repository already allocate its whole per-update budget (ADR-1467): no red run is
     retried but one its time limit or a failure of a runner ended. A start that brought no run used none of that
     budget, so its one recovery stays (`agent_hub.prflow.plan.NO_RUN`)."""
-    return repo.lower() == "dfxswiss/agent"
+    return repo_names.named(("dfxswiss/agent",), repo)
 
 
 PLATFORM: Mapping[str, tuple[str, ...]] = MappingProxyType({"dfxswiss/backend": ("checks", "format")})
@@ -101,4 +101,4 @@ def runs_of(repo: str) -> tuple[str, ...]:
 
 def takes_base(repo: str, workflow: str) -> bool:
     """Whether the light workflow takes the input `base` (`WITH_BASE`)."""
-    return (repo.lower(), workflow) in WITH_BASE
+    return any(file == workflow and repo_names.named((name,), repo) for name, file in WITH_BASE)

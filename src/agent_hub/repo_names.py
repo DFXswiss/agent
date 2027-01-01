@@ -8,7 +8,8 @@ may call them.
 
 A former name counts for the renamed repository until another repository takes it (`taken`). From then on the name is
 that other repository's: `present` leaves it as it is, and no rule a versioned list gives the renamed repository under
-it holds for the other one (`entry`).
+it holds for the other one (`entry`). A name several repositories had means in a versioned list the one that had it
+first (`listed`), for the list was written for that one.
 
 This module imports nothing of the hub: `agent_hub.github_access` and the rules of auto-merge read it.
 """
@@ -33,6 +34,9 @@ class Former:
     renamed: datetime
     taken: datetime | None = None
     """Since when another repository has the name."""
+    first: datetime | None = None
+    """When the repository left the name for the first time; None: with `renamed`. The times at which repositories had
+    one name do not overlap, so this orders them by who had it first."""
 
 
 class _Known:
@@ -42,10 +46,11 @@ class _Known:
 
 
 READ = (
-    "SELECT full_name, present_name, max(renamed_at), max(taken_at) FROM hub.repo_former_name"
-    " WHERE full_name <> present_name GROUP BY full_name, present_name ORDER BY max(renamed_at) DESC, full_name"
+    "SELECT full_name, present_name, max(renamed_at), max(taken_at), min(first_renamed_at) FROM hub.repo_former_name"
+    " GROUP BY full_name, present_name ORDER BY max(renamed_at) DESC, full_name"
 )
-"""Every former name once, whichever organizations know the repository; the newest rename first."""
+"""Every name a repository left once, whichever organizations know it, also one it has again; the newest rename
+first."""
 
 
 def load(connection: Any) -> None:
@@ -68,27 +73,47 @@ def present(name: str) -> str:
 def renamed(name: str) -> bool:
     """Whether the repository that is called `name` now had another name before."""
     lower = name.lower()
-    return any(row.present == lower for row in _Known.rows)
+    return any(row.present == lower != row.name for row in _Known.rows)
+
+
+def _holders(lower: str) -> list[Former]:
+    """The repositories that left the name `lower`, the one that had it first at the front."""
+    found = [row for row in _Known.rows if row.name == lower]
+    return sorted(found, key=lambda row: (row.first or row.renamed, row.taken is None, row.taken or row.renamed))
 
 
 def listed(name: str, beside: Collection[str]) -> str:
-    """The present name of the repository a versioned list names `name`, in lower case. A list written before the rename
-    means the renamed repository, also once another one took the name; a list that names the new name too (`beside`,
-    every name of the list in lower case) means the one that has the name now."""
+    """The present name of the repository a versioned list names `name`, in lower case: of those that had the name, the
+    one that had it first, also once other ones took it. One the list names by its new name too (`beside`, every name of
+    the list in lower case) is not meant where another one took the name: then it is the next that had it, and at last
+    the one that has it now."""
     lower = name.lower()
-    found = next((row for row in _Known.rows if row.name == lower), None)
-    return lower if found is None or (found.taken is not None and found.present in beside) else found.present
+    for row in _holders(lower):
+        if row.present == lower or row.taken is None or row.present not in beside:
+            return row.present
+    return lower
+
+
+def stands(name: str) -> str:
+    """SQL for the stored name of the repository a versioned list names `name` alone, as `listed` answers it, for a
+    statement that compares a column with a constant of the code."""
+    lower = name.lower()
+    return (
+        f"coalesce((SELECT h.present_name FROM hub.repo_former_name h WHERE h.full_name = '{lower}'"
+        f" ORDER BY h.first_renamed_at, h.taken_at, h.github_id LIMIT 1), '{lower}')"
+    )
 
 
 def entry[Entry](known: Mapping[str, Entry], name: str) -> Entry | None:
-    """What a versioned list, by name in lower case, says of the repository that is called `name` now."""
-    lower = name.lower()
+    """What a versioned list, by name in lower case, says of the repository `name`, given by its name of now or by a
+    former one (`present`)."""
+    lower = present(name)
     names = [lower, *(row.name for row in _Known.rows if row.present == lower)]
     return next((known[key] for key in names if key in known and listed(key, known) == lower), None)
 
 
 def named(names: Collection[str], name: str) -> bool:
-    """Whether a versioned list, as names in lower case, names the repository that is called `name` now."""
+    """Whether a versioned list, as names in lower case, names the repository `name` (`entry`)."""
     return entry(dict.fromkeys(names, True), name) is True
 
 

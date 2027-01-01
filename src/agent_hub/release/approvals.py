@@ -115,7 +115,7 @@ from agent_hub.orgs import rights
 from agent_hub.personacts import release as personal
 from agent_hub.personacts.store import Scope
 from agent_hub.release import exception, facts, gate, overview, review, targets
-from agent_hub.release.text import BRANCH, REPO, Release, parse
+from agent_hub.release.text import BRANCH, Release, governs, parse, repo_now
 from agent_hub.requests.store import RequestRow
 
 Connection = psycopg.Connection[Any]
@@ -393,7 +393,7 @@ def list_requests(
 ) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (module docstring)."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    if repo.lower() != REPO:
+    if not governs(repo, BRANCH):
         raise HubError("request_invalid", detail={"pointers": ["/repo"]})
     rows = connection.execute(_LIST, (wg, number, SHOWN)).fetchall()
     target = gate.bound_target(connection, wg)
@@ -583,7 +583,7 @@ def _order(
             connection,
             org=scope.org,
             wg=cast(UUID, row[3]),
-            repo=REPO,
+            repo=repo_now(),
             number=release.pull,
             base=BRANCH,
             head=release.head,
@@ -676,13 +676,13 @@ def approve(
         raise HubError("mode_needs_instruction")
     release = parse(body.text)
     org = cast(UUID, rights.wg_org(connection, wg))
-    grant = grants.covering(connection, wg, person=user, repo=REPO, base=BRANCH, now=now)
+    grant = grants.covering(connection, wg, person=user, repo=repo_now(), base=BRANCH, now=now)
     if grant is None and body.act is None:
         raise HubError("forbidden", detail={"reason": "no_grant"})
     _, repeated = _repeat(connection, _READ_BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
     if repeated is not None:  # before any lock: a row lock alone would make the transaction write
         return repeated
-    requests.lock_pull(connection, org, REPO, release.pull)
+    requests.lock_pull(connection, org, repo_now(), release.pull)
     row, repeated = _repeat(connection, _BY_TEXT, user=user, wg=wg, release=release, body=body, now=now)
     if repeated is not None:  # the same call, stored while this one waited for the lock
         return repeated

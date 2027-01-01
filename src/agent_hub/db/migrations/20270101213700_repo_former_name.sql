@@ -3,7 +3,8 @@
 --
 -- GitHub keeps the ID of a repository when it is renamed. One row per organization, former name and ID, written by
 -- `agent_hub.pulls.renames` with the stored names it moves to the present one. `present_name`: the name the repository
--- has now, moved on in every row of the ID by a later rename. `renamed_at`: when the hub learned it. `taken_at`: since
+-- has now, moved on in every row of the ID by a later rename. `renamed_at`: when the hub learned it, the last time the
+-- repository left the name; `first_renamed_at`: the first time, which says who had the name first. `taken_at`: since
 -- when another repository has the former name; from then on that name means the other repository alone. `source`: what
 -- told the hub: GitHub's delivery (`event`), the comparison with the list of the installations (`comparison`) or the
 -- versioned list of the core repositories (`list`).
@@ -20,6 +21,7 @@ CREATE TABLE hub.repo_former_name (
                CHECK (present_name = lower(present_name)
                  AND present_name ~ '^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$'),
   renamed_at   timestamptz NOT NULL,
+  first_renamed_at timestamptz NOT NULL,
   taken_at     timestamptz,
   source       text        NOT NULL CHECK (source IN ('event', 'comparison', 'list')),
   PRIMARY KEY (org_id, full_name, github_id)

@@ -38,6 +38,7 @@ from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
 from typing import Any
 
+from agent_hub import repo_names
 from agent_hub.pulls import list_entries
 from agent_hub.pulls.derive import storable
 
@@ -171,7 +172,7 @@ def _columns(name: str) -> tuple[tuple[str, ...], ...]:
 
 def specs(full_name: str | None, branches: Sequence[str]) -> tuple[Spec, ...]:
     """The files of a repository with these listed branches, in a stable order."""
-    paths = PATHS.get(str(full_name).lower(), DEFAULT)
+    paths = repo_names.entry(PATHS, str(full_name)) or DEFAULT
     return tuple(Spec(branch, name, paths[name]) for branch in BRANCHES if branch in branches for name in LISTS)
 
 
