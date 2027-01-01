@@ -10,10 +10,12 @@ closes or opens a device wakes the collection as well is tested with the release
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -35,6 +37,7 @@ from agent_hub.jobs import wakes as wakes_of
 from agent_hub.loki import client
 from agent_hub.models import candidate_rows, pending
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
+from agent_hub.ops import alerts as alert_lines
 from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.alerts import COLOURS
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
@@ -47,6 +50,7 @@ from agent_hub.usage.outbox import REPORTED
 from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, connections, evaluate, figures
 from tests.platform.hub.alerts.test_alerts import context as alert_context
 from tests.platform.hub.conftest import HubHarness
+from tests.platform.hub.core.test_health_backup import gauges, status_text
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
 from tests.platform.hub.monitoring.support import Watch
@@ -255,6 +259,70 @@ def test_a_process_with_an_old_figure_never_replaces_the_newer_one_of_another(
     assert collected(older) == GREY
 
 
+@pytest.mark.parametrize("paused", ["open", "fstat"], ids=["before-the-open", "after-the-open"])
+def test_of_two_reads_of_the_backup_the_one_that_opened_the_file_later_counts(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, paused: str
+) -> None:
+    """Two processes read the status file while a failed run replaces it, and one of them is held up. Held up before it
+    opens the file it sees the failure, which the other one's earlier read does not hide; held up afterwards it still
+    has the good state, which never turns the page green again."""
+    context = context_of(hub, backup_status_dir=tmp_path)
+    at = int(hub.clock().timestamp()) - 3600
+    slow, quick = backup.StateStore(), backup.StateStore()
+
+    def publish(success: int) -> None:
+        part = tmp_path / "part"
+        values = gauges(run_success=success, run_at=at, success_at=at, dump_at=at)
+        part.write_text(status_text(values), encoding="utf-8")
+        part.replace(tmp_path / backup.STATUS_FILE)
+
+    def quick_read() -> None:
+        hub.clock.advance(1)
+        quick.put(tmp_path, backup.compute(tmp_path, hub.clock))
+        hub.clock.advance(1)
+
+    def pause(*args: Any) -> Any:
+        monkeypatch.setattr(backup, "os", os)
+        if paused == "open":
+            quick_read()
+            publish(0)
+        else:
+            publish(0)
+            quick_read()
+        return getattr(os, paused)(*args)
+
+    publish(1)
+    calls: dict[str, Any] = {"open": os.open, "fstat": os.fstat, "read": os.read, "close": os.close, paused: pause}
+    monkeypatch.setattr(backup, "os", SimpleNamespace(**calls))
+    slow.put(tmp_path, backup.compute(tmp_path, hub.clock))
+    read_by = [states.served(tmp_path, hub.clock()).state.status for states in (quick, slow)]
+    assert read_by == (["ok", "failed"] if paused == "open" else ["failed", "ok"])
+    for states in (quick, slow):
+        monkeypatch.setattr(backup, "STATES", states)
+        jobs.collect_items(context)
+    assert colours(hub)["backup"] == RED
+
+
+@pytest.mark.parametrize("seconds", [20, 61])
+def test_a_slow_read_of_the_backup_holds_as_long_as_the_health_route_serves_it(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seconds: int
+) -> None:
+    """The read is as old as its beginning, but it counts from its end, on both: also one that took longer than the
+    time it holds."""
+    states = backup.StateStore()
+    monkeypatch.setattr(backup, "STATES", states)
+    began, ended = hub.clock(), hub.clock.advance(seconds)
+    last = began - timedelta(hours=1)
+    states.put(tmp_path, (ended, BackupState("ok", (), last, None, None, read_from=began)))
+    jobs.collect_items(context_of(hub, backup_status_dir=tmp_path))
+    (line,) = [found for found in read(hub)["items"] if found["kind"] == "backup"]
+    end = ended + timedelta(seconds=backup.CACHE_SECONDS)
+    assert (line["measured_at"], line["stale_at"]) == (format_time(began), format_time(end))
+    for after, status, colour in ((0, "ok", GREEN), (backup.CACHE_SECONDS - 1, "ok", GREEN), (1, "unknown", GREY)):
+        now = hub.clock.advance(after)
+        assert (states.served(tmp_path, now).state.status, colours(hub)["backup"]) == (status, colour), after
+
+
 def test_a_slow_query_of_the_log_store_stores_and_audits_nothing_old(
     hub: HubHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -309,6 +377,82 @@ def test_a_change_no_event_told_is_logged_as_a_defect(watch: Watch, caplog: pyte
     wake(COLLECT_JOB)  # the event of the change the pass was quicker than
     jobs.collect_items(context)
     jobs.collect_items(context)
+    assert lost(caplog) == []
+
+
+def test_a_state_that_comes_back_after_nothing_was_known_is_no_silent_one(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A good backup ends, a pass shows that nothing is known, and the same good state is read again without its event:
+    the timed pass turns the page green and logs the lost one."""
+    states, last = backup.StateStore(), hub.clock() - timedelta(hours=1)
+    monkeypatch.setattr(backup, "STATES", states)
+    context = context_of(hub, backup_status_dir=tmp_path)
+    for seconds, good, colour in ((0, True, GREEN), (0, False, GREEN), (backup.CACHE_SECONDS, False, GREY)):
+        hub.clock.advance(seconds)
+        if good:
+            states.put(tmp_path, (hub.clock(), BackupState("ok", (), last, None, None)))
+        jobs.collect_items(context)
+        assert colours(hub)["backup"] == colour
+    assert lost(caplog) == []
+    states.put(tmp_path, (hub.clock.advance(1), BackupState("ok", (), last, None, None)))
+    jobs.collect_items(context)
+    assert colours(hub)["backup"] == GREEN
+    jobs.collect_items(context)
+    assert lost(caplog) == ["backup"]
+
+
+@pytest.mark.parametrize("ahead", [-0.5, 0.5])
+def test_a_database_clock_half_a_second_off_hides_and_loses_nothing(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, ahead: float
+) -> None:
+    """The hub's clock dates what the process holds of the backup and the subscriptions, and the same clock says how old
+    it is: a failed backup and another number of waiting subscriptions show in the pass their events woke."""
+    monkeypatch.setattr(store, "clock", lambda _connection: watch.now() + timedelta(seconds=ahead))
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    monkeypatch.setattr(subscriptions, "STATES", subscriptions.StateStore())
+    context = context_of(watch.hub, backup_status_dir=tmp_path, health_subscription_org=watch.mine.id)
+    last, one = watch.now() - timedelta(hours=1), Waiting("unreadable", "manual", None)
+    for status, waiting, expected in (("ok", (), (GREEN, GREEN)), ("failed", (one,), (RED, YELLOW))):
+        watch.hub.clock.advance(1)
+        read_now = BackupState(status, (), last, None, None)
+        counted = SubscriptionState("waiting" if waiting else "ok", watch.now(), waiting)
+        monkeypatch.setattr(backup, "compute", lambda _directory, clock, found=read_now: (clock(), found))
+        monkeypatch.setattr(subscriptions, "compute", lambda *_args, found=counted, **_options: found)
+        health_jobs.refresh_backup_state(context)
+        health_jobs.refresh_subscription_state(context)
+        jobs.collect_items(context)
+        shown = colours(watch.hub)
+        assert (shown["backup"], shown["subscriptions"]) == expected
+    for _ in range(2):
+        watch.hub.clock.advance(1)
+        jobs.collect_items(context)
+    assert lost(caplog) == []
+
+
+@pytest.mark.parametrize("ahead", [-0.5, 0.5])
+def test_a_database_clock_half_a_second_off_ends_nothing_too_early(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, ahead: float
+) -> None:
+    """The hub's clock dates the heartbeats and the results of the sources, so it says when they are too old: a device
+    last heard 29.7 s ago is online, and a result counts until its end and no longer."""
+    monkeypatch.setattr(store, "clock", lambda _connection: watch.now() + timedelta(seconds=ahead))
+    context, key = context_of(watch.hub), f"device:{watch.own.id}"
+    assert context.config.device_online_seconds == 30
+    watch.desk.execute("UPDATE hub.device_presence SET last_heartbeat_at = %s", watch.now())
+    jobs.collect_items(context)
+    online = colours(watch.hub)[key]
+    assert online != RED
+    watch.hub.clock.advance(29.7)
+    for _ in range(2):
+        jobs.collect_items(context)
+        assert colours(watch.hub)[key] == online
+    tests = add(admin(watch), "live-a", "live_tests")
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    for seconds, state_ in ((0, "passed"), (26 * 3600 - 0.3, "passed"), (0.6, "outdated"), (1, "outdated")):
+        watch.hub.clock.advance(seconds)
+        jobs.store_sources(context)
+        assert [line["state"] for line in read(watch.hub)["items"] if line["kind"] == "live_tests"] == [state_]
     assert lost(caplog) == []
 
 
@@ -504,6 +648,26 @@ def test_every_firing_series_is_one_line_for_platform_admins(watch: Watch) -> No
     watch.desk.execute("UPDATE hub.alert_state SET state = 'ok', rank = 4, listed = false WHERE rule = %s", VOLUME)
     assert jobs.store_alerts(context) == 1
     assert alerts(watch) == [("alert", FAILING, "firing", YELLOW)]  # an alert that is over loses its line
+
+
+def test_an_evaluation_during_the_read_leaves_neither_the_alert_nor_the_line_out(watch: Watch) -> None:
+    """An alert begins to fire right after each statement of the pass: the pass says one or the other, never nothing."""
+    judged(watch)
+
+    class Between:
+        def __init__(self, connection: Any) -> None:
+            self.connection = connection
+
+        def execute(self, *statement: Any) -> Any:
+            found = self.connection.execute(*statement)
+            state(watch, VOLUME, {}, "firing", 0)
+            return found
+
+    with watch.hub.pool.connection() as connection:
+        found: Any = Between(connection)
+        assert [(line.kind, line.state) for line in alert_lines.items(found, watch.now())] == [("alerts", "ok")]
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alert", VOLUME, "firing", RED)]
 
 
 def test_more_series_than_the_hub_lists_are_a_note_and_no_further_alert(watch: Watch) -> None:
