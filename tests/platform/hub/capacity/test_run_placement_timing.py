@@ -308,7 +308,7 @@ def test_the_job_of_a_switched_off_hub_ends_the_live_runs_in_short_steps_at_prod
     steps: list[float] = []
     real_step = jobs.step
 
-    def timed(connection: Any, now: Any) -> tuple[int, int, int]:
+    def timed(connection: Any, now: Any) -> tuple[int, list[UUID], int]:
         started = time.perf_counter()
         try:
             return real_step(connection, now)

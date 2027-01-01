@@ -259,8 +259,8 @@ def _told(situation: Situation, task: str) -> dict[str, Any]:
     counts, summary = get(f"/v1/orgs/{org}/tasks/counts"), get(f"/v1/orgs/{org}/attention/summary")
     overviews = [name for name in OVERVIEW if get(f"/v1/orgs/{org}/attention", overview=name)["items"]]
     situations = [name for name in SITUATIONS if get(f"/v1/orgs/{org}/attention", situation=name)["items"]]
-    named = {f"open_{name}" for name in (*overviews, *situations)}
-    assert {name for name, number in summary.items() if number and name.startswith("open_")} == {*named, "open_total"}
+    opened = {"open_total", *(f"open_{name}" for name in (*overviews, *situations))}
+    assert {name for name, number in summary.items() if number and name.startswith("open_")} == opened
     states = [name for name in WORK_STATES if _tasks(situation, work_state=name)]
     for group, names in (("by_work_state", states), ("by_overview", overviews), ("by_situation", situations)):
         assert [name for name, number in counts[group].items() if number] == names, group
