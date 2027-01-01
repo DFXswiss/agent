@@ -305,7 +305,9 @@ A person starts both reviews, the release review and the security review, on the
   Amended on 2026-12-28 ([ADR-3765](adr/3765-the-platform-decides-who-reaches-a-repository.md), not built yet): from its package RA-07 on it answers only who reaches the repository, and everybody else as for an unknown pull request.
 - The button creates one ordinary task with `release_review` (`POST /v1/tasks`): the repository, the pull request, the type, the head, the tip of `main` and the start of the reviewed range, exactly as the page showed them.
   A release review reads from the tip of `main`; a security review builds on the newest finished security review of the pull request at another head and reads from that head, else from the tip of `main`.
-- Only a person with a live grant to merge the repository into `main` starts one, never an agent of any kind, and nothing starts by itself.
+- Only a person with a live grant to merge the repository into `main` starts one, and nothing starts by itself.
+  The person's agent with full access, connected by the person or the hosted orchestrator, starts one like the person and with the person's grant ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+  The agent of a session starts none (`403 mode_needs_instruction`), so that no session orders its own review.
 - A pull request of a fork is no release, also when its branch is named `staging`.
   The hub knows it from the facts it kept of any head; before it has any, a review starts only while the head is the tip of the repository's own `staging`.
 - One review of a type runs per pull request and head: a second click, a second person or a reload finds the first (`409 conflict`, `exists`).
@@ -630,7 +632,7 @@ Operations, the same for a session, a local agent and the hosted orchestrator, a
 | `task.todo_list` | returns the to-dos of a task | every session of the task and every review of one of its pull requests |
 | `task.todo_add` | adds one to-do | the same, and a person with write rights |
 | `task.todo_done` | marks one done, with pull request and head | a session of the task, and a person |
-| `task.todo_drop` | drops one | a person only |
+| `task.todo_drop` | drops one | a person or their agent with full access, never a session |
 
 A review does not call `task.todo_add` for its findings: while the switches `finding_classes` and `task_todos` are both on, the hub writes the to-dos of a review record itself, in the transaction that stores the record, for the task responsible for the pull request (ADR-2294 point 6).
 With either switch off a review record opens and reopens no to-do, and its findings are stored as before the switches.
@@ -680,7 +682,7 @@ The details this concept left open, decided in its sense when the list was built
 - A person's add, done, drop and reopen take the global audit lock before the task's row, the order of every writer of `hub.task` ([data model](spec/02-data-model.md), `hub.core_pull`).
 - A person reopens a done or dropped to-do (#2411) beside done and drop, with the same rights: `POST /v1/tasks/{task}/todos/{todo}/reopen`, the action "Reopen" of a done or dropped row in the web, and `agent-platform todo reopen`.
   It takes the audit lock, then the task's row with its count within 200 open to-dos, then the to-do, and writes one audit row `task.todo_reopen` naming the person.
-  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person undoes what was done or dropped.
+  An open to-do is a conflict (`todo_state`); a session has no operation for it, because only a person or their agent with full access undoes what was done or dropped.
 - A repetition reads the list only while the switch is on, refuses a clear field its type cannot have (`params_invalid`, `/task_todo`), and carries the first registration's field unchanged.
   Its digest is kept in the detail of the operation's audit row `operation.accepted` (`task_todo`), the place where the hub already keeps what a repetition is checked against, so no table is added; another field is `id_conflict`.
   The work runs before that audit row, which also keeps whether this operation's work was refused (`task_todo_refused`), so a repetition answers what its own operation did, never another operation's success.
@@ -1100,7 +1102,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   The links are found by their names (`hub.pr_link_pull`).
   A link tied to another core pull request by what its task did there is that one's, whatever its name says (`requests.tie_allows`), so its `off` holds only there.
   One tied to this very pull request, from when the organization listed the repository, holds it also without a name.
-  An `off` of a link without a name holds as well while that link is marked same as a named one or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
+  An `off` of a link without a name holds as well while that link is marked same as a named one or as one tied to this pull request (#4999), or belongs to a task the hub knows worked on the pull request, since the hub cannot tell which pull request it is.
   Such a task is the row's, the one of a named link, one in a working role under a named link (created, adopted, pushed, rebased, resolved its conflicts, or asked by a person, `requests.OWNING_ROLES`), or one that gave a record of it.
   Once the organization lists the repository, only the named links of the old row count beside the core pull request's own.
   Once nothing else is open the row is held `held:opt_out` and a person can still merge it.
@@ -1110,7 +1112,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head the hub asked for before turns `held:asked` then, since the hub asks once per head and a person merges it.
   A person's `on` or `inherit` of a link takes back the `off` of the other links named as the same pull request, tied to it or marked same in the workgroup, also when the link itself has no name.
   Where the names of links marked same contradict each other, or the hub's own records tie one of them to another pull request or several of them to different ones, a link without a name is no pull request for certain, so its setting reaches no other link (`requests.LINK_PULL`).
-  Every link of the pull request shows an `off` that holds through names or marks as its own setting.
+  While no link of such a group has a name, their common tie to a pull request of a repository the organization took off its list names it.
+  Every link of the pull request shows an `off` that holds through names, ties or marks as its own setting.
   It leaves the `off` of a link without a name that only shares the task: a person sets that link itself, or names it first (`agent-platform pr name`).
   The merge executor asks the same again right before every send of its write, also after it renewed its token, and refuses with `opt_out`; the hub asks once per head, so a person merges that head then.
   The page of the pull request shows that reason and who can merge it: a person, or the hub once nothing is open any more (`hold` of the first page of its records).
@@ -1121,7 +1124,14 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A person also does while a link of the pull request is set `off`.
   Who can merge follows the settings and the roles (#4956): the setting of a link and the entry that makes another person an admin, or takes that role, write it again in their own transaction for at most 50 held pull requests, and the open page hears of it at once.
   A setting that ends holds writes only these, and the job does the rest.
-  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`), and each pass of `records.outside_merge` does it again for a wake a restart lost.
+  The job `records.outside_follow` writes what is left and what a name, a mark or a merged link changed right after it (`agent_hub.records.outside_follow.settle`); every setting and every change of the admins wakes it as well, also when it moved no hold itself.
+  No statement waits for a row another transaction holds: the job looks again after 0.1 to 0.8 seconds until nothing is left (#4999, `outside_follow.LEFT`, `outside_merge.RETRIES`).
+  Its timed pass every ten seconds is only the safety net: what it alone corrects was announced by nobody and is logged as a defect of the event path (`outside_merge.LOST`), except in the first pass of a process, which takes over what changed while the hub was stopped.
+  A wake explains such a correction only within two seconds after that pass (`outside_merge.WAKE_SECONDS`); a later one belongs to another change.
+  A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
+  The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).
+  A hold from before these two parts were kept apart is judged again once from the facts of its row, without a read of GitHub (`outside_merge.judge_again`, migration `20270101062000_pull_record_pull_judged_again`); one of a pull request closed at the upgrade once it is reopened.
+  A hold that is not shown, as of a closed pull request, does not follow; the write that shows it again wakes the job (`outside_hold.announced`).
   Each hold is audited `pr.merge_held {number, reason, merged_by}` on the row, in its workgroup and task: once while the next builds find the same reason again.
   The transaction that keeps a build writes that reason already, so the status of a resting task never loses it between two builds (#3178); while a request of the head lives nothing is held, and the executor judges the build itself.
   A fork, a base outside `auto_merge.bases` and a protected path keep only the hub from merging, so each is named only while nothing else is open.

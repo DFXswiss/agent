@@ -16,7 +16,8 @@ import {
   selectOwnNames,
 } from '../../../src/core/org/orgname';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
-import type { Actor } from '../log/world';
+import { type Actor, actors } from '../log/world';
+import { agentAdd } from './trust-world';
 import { type OrgWorld, orgWorld } from './world';
 
 /** ada (founder, admin), bob (member), cy (a second admin), in a team org or a private one; the hub answers profile
@@ -227,7 +228,115 @@ function ownNames(w: OrgWorld, user: string, ...display: string[]): void {
   ]);
 }
 
+/** A display name of `user` that `author` signed, as the reader put it into the store. */
+function nameSignedBy(w: OrgWorld, author: string, user: string, name: string): void {
+  seq += 1;
+  putEvents(w.store, w.org, [
+    {
+      org: w.org,
+      scopeId: w.org,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: {},
+      status: 'verified',
+      code: null,
+      header: { kind: 'member.profile', author, ref: user, lh: 0, wg: '', id: `s${seq}` },
+      body: { display_name: name },
+    },
+  ]);
+}
+
+/** The user's agents as the hub names them: `[id, session, state]`, and the agent of the hosted orchestrator. */
+function agentsOf(w: OrgWorld, rows: readonly [string, string | null, string?][], hosted: string | null = null): void {
+  w.client.on('GET /v1/me/agents', () => ({
+    agents: rows.map(([agent_id, session_id, state = 'active']) => ({ agent_id, session_id, state })),
+  }));
+  w.client.on('GET /v1/me/orchestrator', () => ({
+    orchestrator: hosted === null ? null : { agent: { agent_id: hosted, state: 'active' } },
+    orchestrators: [],
+  }));
+}
+
 describe('ensureNames', () => {
+  /** A private org of ada, named after "Ada", in which the agent `bot` of ada signed the name "Ada Example". */
+  async function named() {
+    const { w, a } = await setup('ada', true);
+    const [bot] = await actors('orgname session bot');
+    w.world.add(bot!);
+    await w.world.batch(a.ada, [await agentAdd(a.ada, bot!, 1)]);
+    await w.sync();
+    names(w, 'Privat Ada', 'Privat Ada');
+    ownNames(w, w.me.id, 'Ada');
+    nameSignedBy(w, bot!.id, w.me.id, 'Ada Example');
+    return { w, bot: bot!.id };
+  }
+
+  it.each([
+    ['a local agent', null, false, 'active', 'renamed'],
+    ['the hosted orchestrator', 'session-1', true, 'active', 'renamed'],
+    ['the agent of an ordinary session', 'session-1', false, 'active', 'kept'],
+    ['an agent the hub revoked', null, false, 'revoked', 'kept'],
+  ] as const)('takes the name %s set only with full access', async (_, session, hosted, state, result) => {
+    const { w, bot } = await named();
+    agentsOf(w, [[bot, session, state]], hosted ? bot : null);
+    expect(await ensureNames(w.context, w.org)).toBe(result);
+    expect(w.client.of('POST /v1/events')).toHaveLength(result === 'renamed' ? 1 : 0);
+  });
+
+  it.each([
+    ['GET /v1/me/agents', null],
+    ['GET /v1/me/agents', { agents: null }],
+    ['GET /v1/me/orchestrator', null],
+  ])('writes nothing while %s does not say which agents have full access', async (route, answer) => {
+    const { w, bot } = await named();
+    agentsOf(w, [[bot, null]]);
+    w.client.on(route, () => answer);
+    await expect(ensureNames(w.context, w.org)).rejects.toMatchObject({ code: 'unavailable' });
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+    // tried again at the next opening
+    expect(await ensureNamesOnce(w.context, w.org)).toBeNull();
+    agentsOf(w, [[bot, null]]);
+    expect(await ensureNamesOnce(w.context, w.org)).toBe('renamed');
+  });
+
+  it('plans nothing from the next person’s store after a sign-out while the agents are read', async () => {
+    const { w, bot } = await named();
+    agentsOf(w, [[bot, null]]);
+    w.client.on('GET /v1/me/agents', () => {
+      w.store.reset();
+      return { agents: [] };
+    });
+    await expect(ensureNames(w.context, w.org)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it("follows a name the person's active agent set, never one of another agent or a replaced one", async () => {
+    const { w, a } = await setup('ada', true);
+    const [bot, next, foreign] = await actors('orgname bot', 'orgname bot 2', 'orgname foreign bot');
+    w.world.add(bot!, next!, foreign!);
+    await w.world.batch(a.ada, [await agentAdd(a.ada, bot!, 1)]);
+    await w.world.batch(a.bob, [await agentAdd(a.bob, foreign!, 1)]);
+    await w.sync();
+    const own = () => selectOwnNames(w.org, w.me.id, new Set([bot!.id, next!.id, foreign!.id]))(w.store.getState());
+    agentsOf(w, [[bot!.id, null]]);
+    names(w, 'Privat Ada', 'Privat Ada');
+    ownNames(w, w.me.id, 'Ada');
+    nameSignedBy(w, foreign!.id, w.me.id, 'Set by the agent of another person');
+    nameSignedBy(w, a.bob.id, w.me.id, 'Set by another person');
+    expect(own()).toEqual(['Ada']);
+    nameSignedBy(w, bot!.id, w.me.id, 'Ada Example');
+    expect(own()).toEqual(['Ada', 'Ada Example']);
+    expect(await ensureNames(w.context, w.org)).toBe('renamed');
+    expect((await sent(w, a.bob)).map((event) => [event.kind, event.body.name])).toEqual([
+      ['org.profile', 'Privat Ada Example'],
+      ['wg.profile', 'Privat Ada Example'],
+    ]);
+    // the next agent replaces the first one: what the replaced one wrote counts no longer
+    await w.world.batch(a.ada, [await agentAdd(a.ada, next!, 2)]);
+    await w.sync();
+    expect(own()).toEqual(['Ada']);
+  });
+
   it("names a default workgroup still called Default like the org, once per admin's sign-in", async () => {
     const { w, a } = await setup();
     names(w, 'Example', 'Default');
@@ -238,10 +347,10 @@ describe('ensureNames', () => {
 
   it('names a private org still called Private "Privat <own name>", and follows a new own name', async () => {
     const { w, a } = await setup('ada', true);
-    expect(selectOwnNames(w.org, w.me.id)(w.store.getState())).toEqual([]);
+    expect(selectOwnNames(w.org, w.me.id, new Set())(w.store.getState())).toEqual([]);
     names(w, 'Private', 'Default');
     ownNames(w, w.me.id, 'Ada');
-    expect(selectOwnNames(w.org, w.me.id)(w.store.getState())).toEqual(['Ada']);
+    expect(selectOwnNames(w.org, w.me.id, new Set())(w.store.getState())).toEqual(['Ada']);
     expect(await ensureNames(w.context, w.org)).toBe('renamed');
     expect(await sent(w, a.bob)).toEqual([
       { kind: 'org.profile', wg: '', body: { name: 'Privat Ada' } },

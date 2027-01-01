@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the previous version does not say whether a checked turn ended work or only answered a question, so the hub keeps a task with an earlier early stop open until its device is updated"}

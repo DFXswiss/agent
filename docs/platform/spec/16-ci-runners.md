@@ -2942,26 +2942,28 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
-GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
-have sent the `POST` without getting its answer, each end widened by `operations.creations.OWN_SKEW_S` (30 s): this operation
-from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
-pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
-request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
-as `timeout` after a restart) from its `created_at` to its `updated_at`.
+GitHub's `created_at` lies inside the span of a `POST` of this session for that repository, head and base whose answer
+was lost, each end widened by `operations.creations.OWN_SKEW_S` (30 s).
+The device keeps every such `POST` before it leaves and how it ended (`runner.creation_post`, 02-data-model.md): `opened`
+with GitHub's ID, `refused` (a refusal, such as the `422` of a pull request that exists, or a `POST` that never left the
+device), or `sent` while it is on its way and for good once its answer is lost.
+The row stays whatever the operation does afterwards, and an operation without one sent nothing: an attempt that failed
+before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
-The account does not tell two sessions apart, so such a find is undecided while an operation of another session of this
-device for the same repository, head and base may have opened the pull request (`operations.creations`): it runs, or it
-succeeded or failed with a span that holds GitHub's `created_at`, and its result does not exclude it.
-A result excludes it when it found the pull request open without having opened it itself, or names another number or ID;
-an undecided find excludes nothing.
-The undecided result is `existing` to everybody, and this device's `result` column alone keeps GitHub's time
-(`undecided_at`).
-`creations.settle`, asked before the controller's question and before every round of registrations, takes both away once
-every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
-involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
-Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
-Such a find is judged again with every question, by two indexes of its own (`20270101080000_operation_creation`,
+The account does not tell two sessions apart, so such a find is undecided while a `POST` of another session of this
+device for the same repository, head and base may have opened the pull request (`operations.creations`): one that is
+`sent` and whose span holds GitHub's `created_at`.
+The undecided result is `existing` to everybody, and this device's `result` column alone names those rows
+(`undecided_by`).
+`creations.settle` takes both away once each of them is known to have opened nothing or another pull request: the row is
+then an ordinary creation, its link is sealed as created and its involvement (ADR-650) is `created`.
+It runs when an operation or a `POST` of the repository ends, and the registrations then go out at once, not at their
+next poll; it runs as well before every round of registrations and before the controller's question (after a restart).
+Until then the involvement is registered as `adopted` at once (below), and the link waits at most `ADOPTED_WAIT_S`
+(below) and says adopted after that; what was registered so is registered again as the creation once it is decided.
+Where both sessions lost an answer nobody is the creator.
+The reads have indexes of their own (`20270101094500_creation_post`,
 `tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its

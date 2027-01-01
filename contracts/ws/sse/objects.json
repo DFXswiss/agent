@@ -721,8 +721,45 @@
         },
         {
           "$ref": "#/$defs/frame_platform_ops_sources"
+        },
+        {
+          "$ref": "#/$defs/frame_device_waiting"
         }
       ]
+    },
+    "data_device_waiting": {
+      "type": "object",
+      "description": "the operations of a device that wait for their start changed (contracts/changes/DEVICE-OPERATIONS-WAITING.md): the value the device lists show from now on; the newer `at` of a list and a frame counts",
+      "properties": {
+        "device_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "operations_waiting": {
+          "$ref": "../../common.json#/$defs/device_operations_waiting"
+        }
+      },
+      "required": [
+        "device_id",
+        "operations_waiting"
+      ],
+      "additionalProperties": false
+    },
+    "frame_device_waiting": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "device_waiting"
+        },
+        "data": {
+          "$ref": "#/$defs/data_device_waiting"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
     },
     "data_platform_alerts": {
       "type": "object",

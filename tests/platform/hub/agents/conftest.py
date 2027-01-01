@@ -4,6 +4,7 @@ module state (no cached logs, no bound signal context of another test)."""
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import contextmanager
 
 import pytest
 
@@ -17,8 +18,9 @@ from tests.platform.hub.auth.authenticator import FakeBrowser
 from tests.platform.hub.conftest import HubHarness
 
 
-@pytest.fixture(autouse=True)
-def fresh_state() -> Iterator[None]:
+@contextmanager
+def clean_state() -> Iterator[None]:
+    """The module state one running hub leaves in the process, cleared before and after the block."""
     for cache in (logs.ORG_LOGS, logs.PLATFORM_LOGS):
         cache.clear()
     scheduler_signals._context.clear()
@@ -31,6 +33,12 @@ def fresh_state() -> Iterator[None]:
     scheduler_signals._context.clear()
     device_signals._context.clear()
     signals.configure()
+
+
+@pytest.fixture(autouse=True)
+def fresh_state() -> Iterator[None]:
+    with clean_state():
+        yield
 
 
 @pytest.fixture

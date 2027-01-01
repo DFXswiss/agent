@@ -13,13 +13,14 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.operations import records as op_records
 from agent_runner.pings import note
+from agent_runner.queries import elsewhere
 from agent_runner.queries.tools import get_operation as get_operation_module
 from agent_runner.queries.tools.list_operations import ERROR_CODES
 from agent_runner.subagents import guest_features
 
 from ..reconcile.rig import Rig
 from ..sync.fakehub import SCHEMAS
-from .kit import ORG, TASK, TASK_B, WG, RKit, run
+from .kit import ORG, TASK, TASK_B, WG, WG_ONE, RKit, run, task_row
 
 ROOT = Path(__file__).resolve().parents[4]
 
@@ -89,6 +90,140 @@ def test_a_running_operation_is_pending_after_the_wait(rig: Rig) -> None:
             "status": "pending",
         }
         assert k.env.clock.now - before >= 3
+
+    run(rig, body)
+
+
+def _at_hub(k: RKit, op_id: str, state: str, *, code: str | None = None, event: str | None = None) -> None:
+    """The hub's registration of the operation of `TASK`."""
+    k.hub.tasks = [task_row(TASK)]
+    row = {"id": op_id, "type": "github.comment", "state": state, "error_code": code, "result_event_id": event}
+    k.hub.operations[TASK] = [row]
+
+
+def _result(k: RKit, op_id: str, body: dict[str, Any], *, task: str = TASK) -> str:
+    """The `operation.result` event another device wrote for the operation."""
+    return k.events.add("rdev", "operation.result", {"operation_id": op_id, **body}, ref=op_id, task=task)
+
+
+def test_a_step_of_an_earlier_session_on_another_device_is_read_from_the_hub(rig: Rig) -> None:
+    """ADR-4685: the hub wakes the newest main session for the step of an earlier one, also on another device; the
+    result is the signed event the hub registered for the operation, and only for the own task."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id, result = uuid7(), {"url": "https://github.example/octo-org/hello/pull/1#issuecomment-1", "comment_id": 1}
+        good = _result(k, op_id, {"status": "succeeded", "result": result})
+        _at_hub(k, op_id, "succeeded", event=good)
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        assert found == {"operation_id": op_id, "status": "succeeded", "result": result}
+        other = await k.session(2, task=TASK_B)
+        assert await k.error(other, "get_operation", {"operation_id": op_id}) == "not_found"
+
+        # an operation of its own each: a device keeps one result per operation and author
+        op_id, failure = uuid7(), {"code": "upstream_error", "message": "GitHub did not answer.", "retryable": True}
+        failed = _result(k, op_id, {"status": "failed", "error": failure})
+        _at_hub(k, op_id, "failed", code="upstream_error", event=failed)
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        assert found == {"operation_id": op_id, "status": "failed", "error": failure}
+
+        # an event of another task, and no event: never taken for the result
+        op_id = uuid7()
+        foreign = _result(k, op_id, {"status": "succeeded", "result": result}, task=TASK_B)
+        for event in (foreign, None):
+            _at_hub(k, op_id, "succeeded", event=event)
+            assert await k.error(sid, "get_operation", {"operation_id": op_id}) == "unavailable"
+
+    run(rig, body)
+
+
+def test_a_step_that_ended_without_a_result_names_the_reason_of_the_hub(rig: Rig) -> None:
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = uuid7()
+        _at_hub(k, op_id, "expired", code="timeout")
+        error = {"code": "timeout", "message": elsewhere.UNREPORTED}
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        assert found == {"operation_id": op_id, "status": "failed", "error": error}
+        _at_hub(k, op_id, "failed", code="device_failed")
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        assert (found["status"], found["error"]["code"]) == ("failed", "device_failed")
+        _at_hub(k, op_id, "denied", code="rights_denied")
+        found = await k.ok(sid, "get_operation", {"operation_id": op_id})
+        assert (found["status"], found["error"]["code"]) == ("denied", "rights_denied")
+        k.hub.unreachable = True
+        assert await k.error(sid, "get_operation", {"operation_id": op_id}) == "unavailable"
+
+    run(rig, body)
+
+
+def test_a_repeated_step_of_another_device_is_refused_for_good(rig: Rig) -> None:
+    """A duplicate did nothing and never gets a result: the answer says so and where to look, not to try again."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = uuid7()
+        _at_hub(k, op_id, "duplicate")
+        answer = await k.read(sid, "get_operation", {"operation_id": op_id, "wait_seconds": 25})
+        assert answer["error"] == {"error": "not_found", "message": elsewhere.DUPLICATE.message}
+        assert len(k.hub.queries) == 1  # final: no wait for a change
+        assert "again" not in elsewhere.DUPLICATE.message
+
+    run(rig, body)
+
+
+def test_a_step_that_runs_on_another_device_is_pending_after_the_wait(rig: Rig) -> None:
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = uuid7()
+        _at_hub(k, op_id, "executing")
+        before = k.env.clock.now
+        pending = {"operation_id": op_id, "status": "pending"}
+        assert await k.ok(sid, "get_operation", {"operation_id": op_id, "wait_seconds": 25}) == pending
+        assert k.env.clock.now - before >= 25
+        assert len(k.hub.queries) == 4  # at once and every ten seconds, the last time at the end of the wait
+
+    run(rig, body)
+
+
+def test_an_end_the_hub_set_replaces_the_running_operation_of_this_device(rig: Rig) -> None:
+    """ADR-4685: the hub ended the operation for want of a report. The session reads that end at once instead of
+    `pending`, for its own operation and for one of another session of its task; what the hub decided at the
+    registration is no end, since this device hears it itself."""
+
+    async def body(k: RKit) -> None:
+        first = await k.session(1)
+        second = await k.session(2, depth=1, parent=first)
+        op_id = await _received(k, first, "github.comment")
+        pending = {"operation_id": op_id, "status": "pending"}
+        _at_hub(k, op_id, "executing")
+        assert await k.ok(second, "get_operation", {"operation_id": op_id}) == pending
+        for state, code in (("duplicate", None), ("denied", "rights_denied"), ("rejected", "params_invalid")):
+            _at_hub(k, op_id, state, code=code)
+            assert await k.ok(first, "get_operation", {"operation_id": op_id}) == pending
+        _at_hub(k, op_id, "expired", code="timeout")
+        ended = {
+            "operation_id": op_id,
+            "status": "failed",
+            "error": {"code": "timeout", "message": elsewhere.UNREPORTED},
+        }
+        for session in (second, first):
+            assert await k.ok(session, "get_operation", {"operation_id": op_id}) == ended
+        k.hub.unreachable = True
+        assert await k.ok(first, "get_operation", {"operation_id": op_id}) == pending
+
+    run(rig, body)
+
+
+def test_a_hub_that_answers_no_task_or_another_workgroup_gives_no_operation(rig: Rig) -> None:
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = uuid7()
+        _at_hub(k, op_id, "expired", code="timeout")
+        k.hub.tasks = [task_row(TASK, WG_ONE)]
+        assert await k.error(sid, "get_operation", {"operation_id": op_id}) == "not_found"
+        k.hub.raw[f"/v1/device/tasks/{TASK}"] = (200, {"task": task_row(TASK_B), "operations": []})
+        assert await k.error(sid, "get_operation", {"operation_id": op_id}) == "unavailable"
 
     run(rig, body)
 

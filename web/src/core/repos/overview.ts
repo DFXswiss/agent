@@ -4,8 +4,9 @@
 //
 // - `loadSummary`: `GET /v1/orgs/{org}/pulls/summary` - per core repository and in total the counts, the CI of the
 //   listed branches and the hub's verdict on each (`light.ts`), `blocked`, the newest read and the reader's state (`ok`,
-//   `throttled` until a time, `not_configured`). A page that shows only the first repositories asks for them (`SummaryView`,
-//   contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that of all of them.
+//   `throttled` until a time, `not_configured`). A page that shows only the first repositories asks for them
+//   (`SummaryView`, contracts/changes/LISTS-REPOSITORIES.md): the hub filters and orders, and every figure stays that
+//   of all of them.
 // - `loadPulls`: `GET /v1/orgs/{org}/pulls?repo=…` - one repository's pull requests with the filters the route offers
 //   (class, author, `task=none`, `release=1`, `ignored=1`, or `counted_as`: exactly the pull requests behind a count of
 //   the overview page of a GitHub owner, ADR-2895), one page of `limit` (at most 50), the next one after `next`; the
