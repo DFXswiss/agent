@@ -35,7 +35,7 @@ Status: Accepted (2026-12-31), on the order to give the platform an operations v
    A row carries `stale_at`, two and a half intervals after its evaluation, and a reader shows it as unknown from then on.
    A pass that fails stores nothing, so its rows end by themselves.
 6. **One row per rule and one per series that is not in order.**
-   The states are written by the job alone and served as stored, in the stored order.
+   The states are written by the two jobs alone, `alerts.evaluate` for every rule and `alerts.connections` for the one of point 10, and served as stored, in the stored order.
    A rule lists at most 20 series and says when there are more.
    A series that is in order again keeps its row outside the list, and that row is overwritten when the series fires again.
    When a rule fired and for how long stands nowhere else in the hub, so E-66 covers it: each period in which a rule or a series fired is kept in `hub.row_history`, as the hub keeps every overwritten state.
