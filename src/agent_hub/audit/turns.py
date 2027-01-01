@@ -12,7 +12,8 @@ runs behind the lock at a time, and the turns keep the next ones ready.
 
 The two kinds have turns of their own, so a registration, whose session waits for the answer, never waits behind the
 pushes of all devices: `PUSHES` for the outbox pushes whose items may take the lock (`agent_hub.outbox.process.audits`),
-`REGISTRATIONS` for `POST /v1/device/operations`. Together they hold at most half of the device pool. A push whose only
+`REGISTRATIONS` for `POST /v1/device/operations` and for the steps of a start that come ahead of the outbox, whose
+session waits as well (`agent_hub.outbox.ahead`). Together they hold at most half of the device pool. A push whose only
 audit row is that of a refused item takes the lock without a turn: nothing says before that an item is refused.
 
 `kept` holds a call together that a cancelled request must not end half way: the transaction runs on, and what follows

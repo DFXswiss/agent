@@ -972,7 +972,7 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
     monkeypatch.setattr(lists, "BATCH", 250)
     monkeypatch.setattr(lists, "BATCH_BYTES", 1024 * 1024)
     repo, spec = held.repo(), Spec("develop", TESTS, TEST_PATH)
-    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(500)] for turn in "abc"]
+    turns = [[Row(f"{turn} {index} {'x' * 100}", NEVER) for index in range(2 * lists.BATCH)] for turn in "abc"]
     read: list[int] = []
 
     class Counted:
@@ -994,9 +994,9 @@ def test_the_names_that_vanished_are_marked_by_their_keys_alone(held: Scene, mon
         for rows in turns:
             lists.write(Counted(), repo, Wanted(spec, SHA), rows, FIXED_NOW)
     found = _rows(held, "develop", TESTS)
-    assert len(found) == 1500
+    assert len(found) == 6 * lists.BATCH
     assert {row[0] for row in found if row[-1] is None} == {row.entry for row in turns[-1]}
-    assert read == [250] * 4
+    assert read == [lists.BATCH] * 4
 
 
 # --- the time of the statements ------------------------------------------------------------------------------------

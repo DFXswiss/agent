@@ -440,6 +440,25 @@ describe('the account', () => {
     expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([{ account_id: 42 }]);
   });
 
+  it('is kept with its reason where the hub does not take it, until an attempt succeeds', async () => {
+    // red on the old state: the start of the app dropped the refusal
+    const t = await taskWorld();
+    await connectAccount(t);
+    t.client.on('PUT /v1/me/github-account', () => {
+      throw new HubError('forbidden', 403);
+    });
+    await nameAccount(t.context);
+    const failed = () => t.store.getState().followups.failed;
+    expect(failed()).toMatchObject([{ id: 'account', kind: 'account', code: 'forbidden' }]);
+    t.client.on('PUT /v1/me/github-account', () => ({}));
+    await failed()[0]!.again();
+    expect(failed()).toEqual([]);
+    expect(t.client.of('PUT /v1/me/github-account').map((call) => call.body)).toEqual([
+      { account_id: 42 },
+      { account_id: 42 },
+    ]);
+  });
+
   it('is none without a connection, and an unreadable record is an error', async () => {
     const t = await taskWorld();
     expect(await readAccount(t.context)).toBeNull();

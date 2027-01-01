@@ -2615,11 +2615,12 @@ An administrator starts a run by hand; the hub of production also starts one per
 From 04:45 on a night without them gets its run all the same, which ends with the reason.
 The same job keeps, at any hour, every night that passed without a run of a measured repository in `hub.measuring_night` with its reason (`agent_hub.measuring.nights`), also for an organization without a setting and after an outage of the hub.
 A pass starts the runs first and records the nights afterwards, so a record that fails or is blocked takes no start away.
-Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are placed, bounded and entered like those of every other run, and a row gets at most three such runs per expiry.
+Between the nights the job `measuring.renew` (every 300 s, `agent_hub.measuring.renewal`) starts a run of the rows of develop that would be too old within `renew_hours` of the setting, 24 at first: its VMs are bounded and entered like those of every other run, the urgent ones are placed first (point 1), and a row gets at most three such runs per expiry.
 The job `measuring.waits` (every 300 s and right after an event, `agent_hub.measuring.waits`) stores the rows that need a person.
 From 04:45 on the night ends such a run and measures its rows with its own.
 
-1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs, the one that enters results first, then the longest.
+1. **Placement**: the hub's job `measuring.place` (every 5 s, at most 20 VMs a round, `agent_hub.measuring.place`) places the waiting VMs: first the urgent ones, the one whose row is too old first before the others, then the one that enters results, then the longest.
+   Urgent is a VM of a run of `measuring.renew` that measures or enters a row which is too old within `renew_hours` (`renewal.urgent`); the run of a night and one by hand have none.
    Eligible are those of these devices that are online, announce `ci.measuring`, have a class that offers the cores and have room, in the order of ADR-1452; the free share stays free beside the VM.
    A VM that gets the whole memory of its device goes only to a device that holds no VM.
    A VM that measures endpoints goes only to a device with a load score of at most 50 and without another measuring VM, and no other one joins it there.
@@ -2646,7 +2647,11 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    A check that waits on its controller's device, and the waiting start of any VM there for the CI area, holds this device.
    A work VM a session asks for while it runs a `test.run` counts too, because the hub cannot tell the two apart.
    What waits for an organization without credit holds no device.
-   The guaranteed share is the exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
+   An urgent VM no free device takes goes to a device that test runs alone wait for, beyond the share below and without its pause (`agent_hub.measuring.place._preferred`).
+   It does so on one device per repository at a time: the one its run has its VMs on, any one while it has none, and no further one while it has VMs on two.
+   A device a CI check waits for stays closed to it, and it needs the same room as every measuring VM: nothing is ended and no device is kept free for it.
+   When no device took it for an hour, its rows stand in `given_up` with the reason `not_placed` until one does (`renewal.PATIENT`).
+   The guaranteed share is the other exception: while an organization has fewer placed measuring VMs than half of its `total_vms`, rounded up, the next one is placed although something waits (`Bounds.guaranteed`, 4 of the default 8).
    It goes to a device nothing waits for when one has room, else to one that is waited for.
    The latter gets it only while it hosts no measuring VM of any organization, also none the hub gave up, and none ended there within the last 60 seconds (`agent_hub.measuring.place.FREED`).
    So the measuring VMs of a device that is waited for leave it together, and what waits has that time to take it; a device nothing waits for is refilled at once.
@@ -2943,26 +2948,28 @@ without a registration (`contexts.store.settle_own_adoptions`), and the link sta
 `existing`
 itself names only a pull request the operation did not open (`github.pulls`): an open pull request found for the same
 head and base is the session's own creation only when its author is the identity's own account (numeric `user.id`) and
-GitHub's `created_at` lies inside the span of an operation of this session for that repository, head and base that may
-have sent the `POST` without getting its answer, each end widened by `operations.creations.OWN_SKEW_S` (30 s): this operation
-from its `created_at` to now once it may have sent its `POST` (a later attempt after a lost answer; the `422` of a
-pull request that exists answers the attempt's own `POST`, which created nothing, so on the first attempt the pull
-request it finds is an adoption), or an earlier operation that ended without a pull-request number (failed, expired, or failed
-as `timeout` after a restart) from its `created_at` to its `updated_at`.
+GitHub's `created_at` lies inside the span of a `POST` of this session for that repository, head and base whose answer
+was lost, each end widened by `operations.creations.OWN_SKEW_S` (30 s).
+The device keeps every such `POST` before it leaves and how it ended (`runner.creation_post`, 02-data-model.md): `opened`
+with GitHub's ID, `refused` (a refusal, such as the `422` of a pull request that exists, or a `POST` that never left the
+device), or `sent` while it is on its way and for good once its answer is lost.
+The row stays whatever the operation does afterwards, and an operation without one sent nothing: an attempt that failed
+before its `POST` makes no pull request the session's own.
 Its link is then sealed as created; a pull
 request of the same account opened outside every such span stays an adoption.
-The account does not tell two sessions apart, so such a find is undecided while an operation of another session of this
-device for the same repository, head and base may have opened the pull request (`operations.creations`): it runs, or it
-succeeded or failed with a span that holds GitHub's `created_at`, and its result does not exclude it.
-A result excludes it when it found the pull request open without having opened it itself, or names another number or ID;
-an undecided find excludes nothing.
-The undecided result is `existing` to everybody, and this device's `result` column alone keeps GitHub's time
-(`undecided_at`).
-`creations.settle`, asked before the controller's question and before every round of registrations, takes both away once
-every such operation is excluded: the row is then an ordinary creation, its link is sealed as created and its
-involvement (ADR-650) is `created`; both wait for it at most `ADOPTED_WAIT_S` (below) and say adopted after that.
-Where both sessions lost an answer, or the other one failed without a result, nobody is the creator.
-Such a find is judged again with every question, by two indexes of its own (`20270101080000_operation_creation`,
+The account does not tell two sessions apart, so such a find is undecided while a `POST` of another session of this
+device for the same repository, head and base may have opened the pull request (`operations.creations`): one that is
+`sent` and whose span holds GitHub's `created_at`.
+The undecided result is `existing` to everybody, and this device's `result` column alone names those rows
+(`undecided_by`).
+`creations.settle` takes both away once each of them is known to have opened nothing or another pull request: the row is
+then an ordinary creation, its link is sealed as created and its involvement (ADR-650) is `created`.
+It runs when an operation or a `POST` of the repository ends, and the registrations then go out at once, not at their
+next poll; it runs as well before every round of registrations and before the controller's question (after a restart).
+Until then the involvement is registered as `adopted` at once (below), and the link waits at most `ADOPTED_WAIT_S`
+(below) and says adopted after that; what was registered so is registered again as the creation once it is decided.
+Where both sessions lost an answer nobody is the creator.
+The reads have indexes of their own (`20270101094500_creation_post`,
 `tests/platform/runner/github/test_creations_timing.py`).
 An adoption is registered
 `contexts.store.ADOPTED_WAIT_S` (the bound of "Late links" below, `ci.bounds.LINK_WAIT_S`, 30 minutes) after its

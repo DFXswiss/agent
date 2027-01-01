@@ -517,6 +517,72 @@ def test_a_stop_names_its_row_at_once(desk: Desk, seed: Seed, core: str, sent: p
     assert told(desk, sent) == 2  # the run that ended, and the row
 
 
+def test_a_renewal_no_device_takes_names_its_row_until_one_does(
+    desk: Desk,
+    seed: Seed,
+    core: str,
+    sent: publish_frames.MemoryPublisher,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Only the time passed until then, which is no event the hub missed; the placement is one."""
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - renewal.PATIENT) == 1
+    assert waiting(desk, now - timedelta(seconds=1)) == []
+    sent.clear()
+    assert renewed(desk, now) == 0
+    assert shown(desk) == [(ROW, rules.NOT_PLACED, None)]
+    assert told(desk, sent) == 1
+
+    def takes(_context: Any, job: store.Job, _until: float) -> store.Placement | None:
+        with transaction(desk.hub.pool) as connection:
+            return store.place(connection, job.id, DEVICE, now, SESSION)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(place, "_step", lambda *_given: None)
+        assert place.place_waiting(desk.hub.app.state.hub) == 0
+        assert shown(desk) == [(ROW, rules.NOT_PLACED, None)]
+        patched.setattr(place, "_step", takes)
+        assert place.place_waiting(desk.hub.app.state.hub) == 1
+    assert shown(desk) == []
+    assert told(desk, sent) == 1
+    for minutes in (5, 10):
+        assert renewed(desk, now + timedelta(minutes=minutes)) == 0
+    assert "no event brought" not in caplog.text
+
+
+def test_a_row_whose_vm_the_hub_gave_up_stays_named_until_the_run_ends(desk: Desk, seed: Seed, core: str) -> None:
+    now = tries_failed(desk, seed, 0)
+    assert renewed(desk, now - renewal.PATIENT) == 1
+    for _ in range(2):
+        assert waiting(desk, now) == [(ROW, 1, rules.NOT_PLACED, None)]
+        unfinished(seed, now)
+    fail(seed, now)
+    assert waiting(desk, now) == []  # the hub starts another run
+
+
+def test_a_run_by_hand_that_waits_names_no_row(desk: Desk, seed: Seed, core: str) -> None:
+    now = tries_failed(desk, seed, 0)
+    start(desk, CORE)
+    plan.plan_waiting(desk.hub.app.state.hub)
+    assert (TESTS, ROW) in rows_of(desk)
+    assert waiting(desk, now + 2 * renewal.PATIENT) == []
+
+
+def test_the_night_takes_a_row_that_waited_for_a_device_off_the_page(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher
+) -> None:
+    seed.run(AGED, {"at": RUN + 2 * HOUR, "row": ROW})
+    assert renewed(desk, RED - HOUR) == 1
+    assert renewed(desk, LATE - timedelta(minutes=1)) == 0
+    assert shown(desk) == [(ROW, rules.NOT_PLACED, None)]
+    sent.clear()
+    assert begun(desk, LATE) == 1
+    assert shown(desk) == []
+    assert told(desk, sent) == 2  # the run that began, and the row
+
+
 @pytest.mark.parametrize("written", [True, False])
 def test_the_end_of_the_writing_names_its_row_at_once(
     desk: Desk,

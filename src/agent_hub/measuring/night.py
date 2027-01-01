@@ -12,8 +12,8 @@ repository and night, in every organization that has set the task of its runs.
 - A run under way holds the night back until it ended. One that was stopped by hand does not start again. From `LAST` on
   the night takes over from a run that only renews a few rows (`agent_hub.measuring.renewal`): it ends that run and
   measures its rows with all the others, once its own can start (`plan.ready`); the same transaction writes the audit
-  row `measuring_run.stop` with the reason `night_began`. A run by hand goes on, and so does a renewal whose pull
-  request the hub is writing.
+  row `measuring_run.stop` with the reason `night_began`, and after its commit the rows that need a person are derived
+  anew (`told.run`). A run by hand goes on, and so does a renewal whose pull request the hub is writing.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
@@ -134,7 +134,7 @@ def _starts(
                 for run in freed:  # last: it takes the lock of the audit log
                     append_audit(connection, _took_over(org_id, run, now))
             count += begun
-            if begun:
+            if begun or freed:  # a row that waited for a VM of the renewal is the night's now
                 effects = Effects()
                 told.run(effects, org_id)
                 effects.flush()

@@ -27,7 +27,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.db.pool import transaction
-from agent_hub.measuring import plan, renewal, store, told
+from agent_hub.measuring import plan, renewal, rules, store, told
 from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
@@ -73,9 +73,14 @@ def _missed(kept: Sequence[Any], rows: Sequence[Any], earlier: Sequence[Any], un
     """How many rows changed since they were stored for another reason than the time: what is known now already gave
     another answer when the hub last looked (`earlier`) than the one stored, however long ago that was. A row that waits
     for the lists of one of the repositories `unread`, which the hub still held then, is none of them: the push that
-    took them away brings no event, as the hub reads them again at once."""
+    took them away brings no event, as the hub reads them again at once. Nor is one whose VM no device took: that begins
+    with the time alone (`renewal.PATIENT`), also when a device gave the VM back."""
     before, after, then = _named(kept), _named(rows), _named(earlier)
-    begun = {row for row, said in after.items() if said["reason"] == plan.LISTS_NOT_READ and row[:2] in unread}
+    begun = {
+        row
+        for row, said in after.items()
+        if said["reason"] == rules.NOT_PLACED or (said["reason"] == plan.LISTS_NOT_READ and row[:2] in unread)
+    }
     changed = [row for row in (before.keys() | after.keys()) - begun if before.get(row) != after.get(row)]
     return sum(then.get(row) != before.get(row) for row in changed)
 

@@ -497,8 +497,9 @@ def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
 ) -> None:
     """The statements #2497 names, on the seed with `FIXES`: auto-fix's read of a page of `ASSIGNED_MAX` links
     (`autofix.store.fixing`) is two - the orders with their turns (`_FIXING`) and their pull requests - and the whole
-    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is five: the links, their auto-merge
-    state, those two and the notices (a device outside the core organization reads no core repositories)."""
+    assignment of `GET /v1/device/pr-watch` with auto-fix on (`watch.assigned`) is six: the links, their auto-merge
+    state with the setting before it (`automerge.store.NO_JIT`), those two and the notices (a device outside the core
+    organization reads no core repositories)."""
     wgs, measured, _other = fixed
     monkeypatch.setitem(autofix_pulls._state, "bound", autofix_pulls._DEFAULT)  # ADR-1137's tables, as the hub binds
     switches = Switches("test", frozenset({AUTO_FIX_CONFLICTS, ROUNDS_FROM_HUB}))
@@ -515,7 +516,8 @@ def test_the_auto_fix_read_and_the_whole_assignment_run_a_fixed_few_statements(
         answer = hub_watch.assigned(
             cast(Any, counting), cast(Any, Assigned(wgs)), measured, now=datetime.now(UTC), switches=switches
         )
-        assert len(counting.statements) == 5, counting.statements
+        assert len(counting.statements) == 6, counting.statements
+        assert connection.execute("SHOW jit").fetchone() == ("off",)  # also without a transaction around the read
     assert len(answer["items"]) == hub_watch.ASSIGNED_MAX
     assert all("auto_fix" in item for item in answer["items"])
     assert answer["core_repos"] == []
