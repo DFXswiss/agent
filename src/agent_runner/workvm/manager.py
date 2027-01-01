@@ -1437,6 +1437,9 @@ class UnheardStore:
         self.began = time.monotonic()
         """What the process before left failed before this, whatever the wall clock did meanwhile, so every opening and
         start of this process is newer."""
+        self.removed: set[str] = set()
+        """The VMs deleted while a first read runs: it may have fetched their failures already, and takes none. Empty
+        once it ended or failed: a later one leaves out every VM deleted before it (`records.unheard_read`)."""
         self.lock = asyncio.Lock()
         self.saves: set[asyncio.Task[None]] = set()
 
@@ -1458,6 +1461,12 @@ class UnheardStore:
             self.saves.add(task)
             task.add_done_callback(self.saves.discard)
 
+    def remove(self, workvm_id: str) -> None:
+        """The VM was deleted and the memory forgot its failures: the store does too, also when a first read runs."""
+        if self.stored is None and self.lock.locked():  # a first read runs
+            self.removed.add(workvm_id)
+        self.soon()
+
     async def _beside(self) -> None:
         """`save` for `soon`: its time begins only after the write before it, which may have used up its own."""
         async with self.lock:
@@ -1470,7 +1479,10 @@ class UnheardStore:
     async def _follow(self) -> None:
         """Write to the store what differs from the memory; the caller holds the lock."""
         if self.stored is None:
-            self.stored = {**await self._recalled()}
+            try:
+                self.stored = {**await self._recalled()}
+            finally:
+                self.removed.clear()
         stored, wanted = self.stored, self._wanted()
         gone = [key for key in stored if key not in wanted]
         new = {key: one for key, one in wanted.items() if stored.get(key) != one}
@@ -1493,7 +1505,7 @@ class UnheardStore:
         }
 
     async def _recalled(self) -> dict[tuple[str, str], Unheard]:
-        """What the store holds, taken into the memory as well unless that knows better."""
+        """What the store holds, taken into the memory as well unless that knows better or the VM was deleted."""
         now, clock = self.deps.now(), time.monotonic()
         rows = await records.unheard_read(self.deps.db, since=now - timedelta(seconds=UNCLAIMED_SECONDS), until=now)
         found: dict[tuple[str, str], Unheard] = {}
@@ -1501,7 +1513,7 @@ class UnheardStore:
             failed = min(clock - (now - at).total_seconds(), self.began)
             found[workvm_id, kind] = Unheard(message, failed, failed)
             kept, keep = self.kinds[kind]
-            if workvm_id not in kept:
+            if workvm_id not in kept and workvm_id not in self.removed:
                 keep(workvm_id, found[workvm_id, kind])
         return found
 
@@ -4858,7 +4870,7 @@ class WorkVms:
         self.unavailable.discard(vm.id)
         self.volumes.forget(vm.id)
         self.resumes.unheard.pop(vm.id, None)
-        self.reports.soon()
+        self.reports.remove(vm.id)
         self.nothing_unsaved.discard(vm.id)
         self.came_up.discard(vm.id)
         self.began.pop(vm.id, None)
@@ -6772,6 +6784,18 @@ class WorkVms:
             task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
             if task_vm is not None:
                 await self.delete(task_vm, reason=reason)
+
+    async def ending_with(self, session: LocalSession) -> list[WorkVm]:
+        """The VMs the end of `session` deletes (`session_ended`, read only): its session VM, and the task VM when no
+        other session of the task is active. Asked before a resting child is ended for a move of its workgroup VM
+        (`subagents.turns.Turns.release`): a job running in one of them would end with the child."""
+        own = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=session.id)
+        found = [] if own is None else [own]
+        if await records.active_sessions(self.deps.db, session.task_id, except_id=session.id) == 0:
+            task_vm = await records.for_scope(self.deps.db, task_id=session.task_id, session_id=None)
+            if task_vm is not None:
+                found.append(task_vm)
+        return found
 
     async def _cancel_starts(
         self, keys: Sequence[tuple[str, str]], *, reason: str | None = None, given_up: bool = True

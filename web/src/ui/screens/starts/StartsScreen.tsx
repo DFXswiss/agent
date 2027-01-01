@@ -24,8 +24,8 @@
 // The page is the list page of the tree, which the hub answers in one read up to its own bounds: nothing stands below
 // it, so it has no limit of ten entries.
 //
-// Below a creator the tasks stand in up to four groups ("Waiting", "Running", "No agent", "Finished"; `startLines`),
-// each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
+// Below a creator the tasks stand in up to six groups ("Waiting", "Running", "Goes on by itself", "Not known",
+// "No agent", "Finished"; `startLines`), each a row of the same flat list with the shared toggle of a list row (`DisclosureTrigger`): the hub names each
 // task's group, and the ring and word of the row come from the same read (never from a record of the shared store); a
 // creator with a task without a group keeps its tasks ungrouped. Open at first: the person's own card (else the first),
 // "Waiting" and "Running" (else a creator's first group); what the person opens or closes holds by the row's key over

@@ -428,7 +428,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
         if kept:
             result["head_repo_id_kept"] = True  # from the response cache, device-only as well
-    return result if forked is None else {**result, "fork": forked}
+    return result if forked is None else {**result, "fork": forked, "fork_of": str(ctx.params["repo"])}
 
 
 BOUNDARIES_MAX = 4

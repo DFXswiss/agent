@@ -23,7 +23,8 @@ branch. Rules:
   waits for credit, a device or model quota (the record's `need`), which `task.attention` told the owner.
 - `task.attention` (`attention_rule`, KOR-39): to the task owner (while the owner reads the workgroup) when the task's
   attention record entered an occasion of `needs_decision` or `blocked` and still is in it - for `needs_decision/
-  assigned` (a task captured for another person, ADR-351) to that person instead -, once per occasion
+  assigned` (a task captured for another person, ADR-351) and `needs_decision/confirmation` (a send a person must
+  confirm, ADR-4759) to that person instead -, once per occasion
   (`ref` = `<category>:<reason>:<seq>`). What an agent on an open step waits for (the record's `need`, ADR-2911
   decision 5) is an occasion of its own with the need as its reason, told to the owner also while the notice of the
   step itself is unread, as the step is told while a notice of its waiting agent is; the two requests below follow it
@@ -136,6 +137,7 @@ from agent_hub.attention.derive import (
     ASSIGNED,
     BLOCKED,
     MODEL_REFUSED,
+    NAMED_PERSON,
     NEEDS_DECISION,
     OCCASIONS,
     QUESTION_TYPES,
@@ -147,13 +149,16 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.notifications import pings, view
 from agent_hub.push import sender, store
 from agent_hub.sessions.derive import unserved_subagents_sql
-from agent_hub.stream.publish import Audience, publish
+from agent_hub.stream.bus import tell
+from agent_hub.stream.publish import Audience, Published, publish
 from agent_hub.tasks import requests
 from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
 from agent_hub.whiteboards.projection import TASK as TASK_LEVEL
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.notifications")
+FRAME = "notification"
+"""The stream frame of a row (`agent_hub.stream.publish`)."""
 WHITEBOARD, TASK_IDLE, TASK_FAILED = "whiteboard.entry", "task.idle", "task.failed"
 TASK_ATTENTION = "task.attention"
 INVITE_ACCEPTED, ROTATION_REQUIRED = "invite.accepted", "rotation.required"
@@ -472,17 +477,17 @@ def attention_rule(connection: Connection, occasion: Occasion, now: datetime) ->
     if occasion.category == BLOCKED and occasion.task_state == "failed":
         return []
     found = connection.execute(
-        "SELECT a.org_id, a.wg_id, CASE WHEN %(reason)s = %(assigned)s THEN a.ref_id ELSE a.owner_id END,"
+        "SELECT a.org_id, a.wg_id, CASE WHEN %(named)s THEN a.ref_id ELSE a.owner_id END,"
         " a.reason <> %(reason)s FROM hub.task_attention a WHERE a.task_id = %(task)s AND a.category = %(category)s"
         " AND (a.reason = %(reason)s OR a.need = %(reason)s) AND a.seq = %(seq)s",
-        {"assigned": ASSIGNED[1], "reason": occasion.reason, "task": occasion.task_id}
+        {"named": occasion.reason in NAMED_PERSON, "reason": occasion.reason, "task": occasion.task_id}
         | {"category": occasion.category, "seq": occasion.seq},
     ).fetchone()
     if found is None or not _wg_reader(connection, found[1], found[2]):
         return []
     if occasion.reason == ACCESS_MISSING[1]:
         return access_rule(connection, occasion.task_id, now)
-    # the person who must act: the owner, or for a task captured for another person that person (ADR-351); `needed`:
+    # the person who must act: the owner, or the person the record names (`NAMED_PERSON`); `needed`:
     # the agent on an open step waits. The notice of a step and that of its waiting agent say different things, so an
     # unread one holds back only its own kind
     org_id, wg_id, owner_id, needed = found
@@ -828,15 +833,30 @@ def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
         return True
     try:
         with pool.connection() as connection:
-            counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in listed}}
+            counted = _counted(connection, listed)
     except Exception:  # after the commit: a failing announcement never turns the request into an error
         LOG.error("notification frames not sent: the unread count could not be read", exc_info=True)
         return False
-    counted = [replace(notification, unread=counts[notification.recipient_id]) for notification in listed]
     for notification in counted:
-        publish(Audience("user", notification.recipient_id), "notification", notification.frame())
+        publish(Audience("user", notification.recipient_id), FRAME, notification.frame())
     sender.deliver([notification for notification in counted if notification.read_at is None])
     return True
+
+
+def tell_rows(connection: Connection, rows: Iterable[Notification]) -> None:
+    """The frames of `publish_rows`, sent by the transaction that wrote the rows (`agent_hub.stream.bus.tell`): with its
+    commit they reach the browsers at every hub process, also when this one stops right after it, and never without the
+    rows. For a kind without a push variant: nothing goes to the push service here. The count is read in the
+    transaction, so a row another transaction commits at the same moment is missing in it until the next frame or
+    `GET /v1/me`; a count that cannot be read fails the transaction, which its caller does again."""
+    for notification in _counted(connection, list(rows)):
+        tell(connection, Published(Audience("user", notification.recipient_id), FRAME, notification.frame()))
+
+
+def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
+    """The rows with the unread count of their recipients, each read once."""
+    counts = {recipient: store.unread(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    return [replace(notification, unread=counts[notification.recipient_id]) for notification in rows]
 
 
 async def publish_rows_async(context: Any, rows: Iterable[Notification]) -> None:

@@ -269,6 +269,7 @@ def test_an_open_notice_of_the_former_login_holds_no_new_one(keys: Keys) -> None
     keys.hub.clock.advance(331)
     _run(keys)
     assert _unread(keys) == [True]
+    keys.hub.clock.advance(1)  # the renewal comes after the notice; one of the same instant would count as told for it
     _new_version(keys, writer)
     keys.hub.clock.advance(1)
     keys.bill.meter.desk.transition(session, "working", "platform_prompt")

@@ -39,16 +39,15 @@ sweep reads the state of the operations, so it is idempotent and catches up afte
 after the expiries' commit and their frames and signals, without the audit lock (`agent_hub.macbooking.outbox`
 voids the booking of a request the runner ends, in the same outbox item).
 
-Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581): a task with a
-running operation whose stored `idle` or `working` disagrees with `works_sql`. The states follow a device that goes
-away or returns by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline
-time a heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path,
-derives again what it still finds and logs each task it corrected, once and after its commit, as a task that path
-lost (`settle_lagging`). It compares the stored task state alone: a task without a running operation whose session is
-being woken (ADR-4685) changes only its attention record with its device, is not found here and follows by the signal.
-It reads without a lock, one statement that starts from the running operations, and takes the audit
-lock with a try only when it found a task; at most `BATCH` tasks per pass, the rest in the next one, so more than
-`BATCH` such tasks or a held audit lock take several passes.
+Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
+tasks that work, wait or are unknown and of those with a running operation. The states follow a device or the place of
+a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
+heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
+waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
+after its commit, as a task that path lost (`settle_lagging`). It compares the stored task state alone: a resting task
+without a running operation whose session is being woken (ADR-4685) changes only its attention record with its device,
+is not found here and follows by the signal. It reads without a lock, `PAGE` tasks per statement, and takes the audit
+lock with a try only when it found a task, once per `BATCH` tasks; a held lock leaves the rest to the next pass.
 
 The job searches for overdue operations without any lock (`_due`), served by the partial index `operation_unstarted` of
 the operations that wait for their decision or their start and by `operation_executing` of those that execute, and
@@ -88,9 +87,9 @@ from agent_hub.notifications import steps
 from agent_hub.operations import reviews, waiting
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
-from agent_hub.sessions.derive import moded_sql, works_sql
+from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import HUB, settle_all
+from agent_hub.sessions.taskstate import HUB, outdated, settle_all
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -250,61 +249,79 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     return {row[0] for row in found}
 
 
-LAGGING_SQL = (
-    "WITH running AS MATERIALIZED (SELECT DISTINCT o.task_id FROM hub.operation o"
-    " WHERE o.state IN ('accepted', 'executing'))"
-    " SELECT t.id FROM running JOIN hub.task t ON t.id = running.task_id WHERE t.state IN ('idle', 'working')"
-    f" AND {works_sql('t.id')} <> (t.state = 'working') ORDER BY t.id LIMIT %s"
+ACTIVE_SQL = (
+    f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
+    " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
+    f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}) x"
+    " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
-"""The tasks with a running operation whose stored state disagrees with the derivation (`settle_lagging`). The
-statement starts from the running operations, read once by the partial index `operation_task_running`, whose predicate
-names the same literal states, and reaches each of their tasks by its primary key: the materialized part keeps the
-planner from walking every resting task of the hub instead and probing the operations of each
-(`tests/platform/hub/operations/test_task_state_timing.py` holds the plan and measures it)."""
+"""One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
+wait or are unknown (`task_active`), those with a running operation (`operation_task_running`) and those that stand
+still after a refusal the platform continues after, whose wait `model_retry` ends at its time (`task_model_stopped`,
+ADR-4686); the literal states are those of the partial indexes."""
+PAGE = 100
+"""The tasks one read of the comparison derives."""
+
+
+def _lagging(context: Any, now: datetime) -> dict[UUID, bool]:
+    """The tasks whose stored state differs from the derivation (`taskstate.outdated`), read in pages without a
+    lock."""
+    found: dict[UUID, bool] = {}
+    after: UUID | None = None
+    while True:
+        with context.pool.connection() as connection:
+            rows = connection.execute(ACTIVE_SQL, {"after": after, "page": PAGE}).fetchall()
+            tasks = [row[0] for row in rows]
+            if tasks:
+                found.update(outdated(connection, tasks, now))
+        if len(tasks) < PAGE:
+            return found
+        after = tasks[-1]
 
 
 def settle_lagging(context: Any) -> int:
-    """The comparison beside the event path (ADR-4581): derive again the tasks whose stored state no longer follows
-    their running operations. Whether an operation counts depends on the device of its session; the subscriber of
-    `device.presence` and `device.retired` settles those tasks when the device changes
-    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, and a heartbeat that clears an offline time
-    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`). Every such change has its signal, so a
-    task corrected here is one that path lost - a hub process that ended before the work ran, a batch that failed, or
-    a state stored before ADR-4581 -, which is a defect of that path and logged as one (`LAGGING_METRIC`, ADR-4581
-    section 1).
+    """The comparison beside the event path (ADR-4581, ADR-4759): derive again the tasks whose stored state no longer
+    follows their parts. A wait for GitHub or for a continued turn whose known end passed (the runner was away then)
+    has no event and is settled here without a log entry. Every other change has its writer or its signal
+    (`agent_hub.sessions.signals`): a disconnect, a connect, a retirement, a heartbeat that clears an offline time
+    left on the device row (`agent_hub.stream.presence.Heartbeat.returned`) and the place of a test. So a task
+    corrected here for anything but that passed end, also beside one, is one that path lost - a hub process that ended
+    before the work ran, a batch that failed, or a state stored before ADR-4759 -, which is a defect of that path and
+    logged as one (`LAGGING_METRIC`, ADR-4581 section 1).
 
-    The search starts from the running operations and compares the stored task state, so it does not find a task
-    without a running operation whose session on the device is being woken (ADR-4685): the state of such a task does
-    not depend on the device, only its attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and
-    that record follows by the signal alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
+    The search compares the stored task state, so it does not find a resting task without a running operation whose
+    session on the device is being woken (ADR-4685): the state of such a task does not depend on the device, only its
+    attention record does (`blocked/wake_pending` or `blocked/wake_unknown`), and that record follows by the signal
+    alone (`agent_hub.sessions.signals.DEVICE_TASKS`).
 
-    At most `BATCH` tasks a pass, found without a lock and settled under the audit lock, which is only tried: while
-    another transaction holds it, the pass leaves them to the next one and logs nothing. How many it corrected.
+    Found without a lock and settled `BATCH` tasks per transaction under the audit lock, which is only tried: while
+    another transaction holds it, the pass leaves the rest to the next one and logs nothing of it. How many it
+    corrected.
 
     Only a task this pass corrected is logged, once, after its commit and so outside the audit lock: `settle_all`
     reads each task again under the lock of its row, so a task the subscriber settled between the search and the lock
     is no finding, and a corrected task is not found again."""
-    now = context.clock()
-    with context.pool.connection() as connection:
-        lagging = [row[0] for row in connection.execute(LAGGING_SQL, (BATCH,)).fetchall()]
-    if not lagging:
-        return 0
-    effects = Effects()
-    try:
-        with context.pool.connection() as connection, connection.transaction():
-            try_audit_lock(connection)
-            corrected = settle_all(connection, lagging, now, HUB, effects)
-    except AuditHeld:
-        return 0
-    effects.flush()
-    if corrected:
-        LOG.warning(
-            "metric %s tasks=%s: the stored state did not follow a device and the event path lost it, a defect of"
-            " that path (ADR-4581 section 1)",
-            LAGGING_METRIC,
-            ",".join(str(task) for task in corrected),
-        )
-    return len(corrected)
+    lagging = _lagging(context, context.clock())
+    tasks, settled = list(lagging), 0
+    for start in range(0, len(tasks), BATCH):
+        effects = Effects()
+        try:
+            with context.pool.connection() as connection, connection.transaction():
+                try_audit_lock(connection)
+                corrected = settle_all(connection, tasks[start : start + BATCH], context.clock(), HUB, effects)
+        except AuditHeld:
+            break
+        effects.flush()
+        settled += len(corrected)
+        lost = [task for task in corrected if not lagging[task]]
+        if lost:
+            LOG.warning(
+                "metric %s tasks=%s: the stored state did not follow its parts and the event path lost it, a defect of"
+                " that path (ADR-4581 section 1)",
+                LAGGING_METRIC,
+                ",".join(str(task) for task in lost),
+            )
+    return settled
 
 
 def _held() -> None:

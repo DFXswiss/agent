@@ -58,6 +58,15 @@ async def _elsewhere(
         await pipeline.sleep(min(POLL_S, remaining))
 
 
+async def _ended(call: QueryCall, pipeline: Pipeline, op: records.Operation) -> Mapping[str, Any] | None:
+    """The end of an operation this device held as running a moment ago, None while it runs. The hub's answer takes a
+    while, and the operation may end here meanwhile. Then the answer of this device goes first: the hub knows the end
+    from this device, without the content it does not store, or cannot be read."""
+    found = await elsewhere.ended(call, op)
+    local = await pipeline.wait_answer(op.id, 0)
+    return local if local is not None and local["status"] != "pending" else found
+
+
 async def _behind(call: QueryCall, answer: Mapping[str, Any], op: records.Operation) -> dict[str, Any]:
     """The `pending` answer about an own instruction to a subagent that stands still, with `waiting`: what the subagent
     waits for and since when, from the one answer about it (`controller.Subagents.view`). Unchanged when the subagent
@@ -97,7 +106,7 @@ async def get_operation(call: QueryCall) -> QueryOutcome:
             assert local is not None
             answer = local
             if local["status"] == "pending" and not local.get("duplicate_of"):
-                answer = await elsewhere.ended(call, op) or local
+                answer = await _ended(call, pipeline, op) or local
             answer = await _behind(call, answer, op)
         async with common.store(call.context) as (conn, _key):
             # before HOT-33 or ADR-390; `runner_outdated` by the operation's type
