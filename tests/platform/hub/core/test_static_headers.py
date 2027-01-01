@@ -366,7 +366,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # GitHub identities with their free share (06-web.md section 4.0); and the nights without a measuring run with the
     # rows of develop that need a person (ADR-2852); and everything behind the red branches of a repository (ADR-4679);
     # and the platform's alert rules (ADR-4754); and the operations page with its list page (ADR-4753)
-    assert len(SPA_ROUTES) == 228
+    assert len(SPA_ROUTES) == 226
     assert {
         "/platform/alerts",
         "/platform/operations",
