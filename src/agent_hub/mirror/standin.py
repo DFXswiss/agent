@@ -27,9 +27,10 @@ from agent_hub.mirror.lane import Lane
 from agent_hub.mirror.link import Link
 from agent_hub.pulls import reader, reconciler
 
-POOL_MAX = len(LANE_JOBS) + 2
+POOL_MAX = len(LANE_JOBS) + 3
 """The connections of the lanes: one per job, one that owns the read of the pull request the reconciliation reads now
-(`agent_hub.pulls.reader.Reader._owned`), and one for the messages to the other process."""
+(`agent_hub.pulls.reader.Reader._owned`), one that holds the locks of the reconciliations under way
+(`agent_hub.pulls.underway`), and one for the messages to the other process."""
 OPEN_SECONDS = 30.0
 STOP_SECONDS = 10.0
 """How long the hub's stop waits for the running passes, as for those of the job runner."""

@@ -83,6 +83,29 @@ def test_a_lane_never_runs_two_passes_at_once_and_a_halt_waits_for_no_pass() -> 
     assert (work.began, work.ended, work.most) == (1, 1, 1)
 
 
+def test_a_halted_lane_lets_its_job_give_back_what_it_keeps(caplog: pytest.LogCaptureFixture) -> None:
+    """After the last pass and on its thread, at a halt and at the stop; its failure ends no lane."""
+    work = Pass()
+    halts: list[tuple[int, str]] = []
+
+    def halted() -> None:
+        halts.append((work.ended, threading.current_thread().name))
+        raise RuntimeError("the job cannot give it back")
+
+    lane = Lane(Job("test.lane", 3600, work.run, on_halt=halted), None)
+    lane.begin()
+    until(lambda: work.began == 1)
+    lane.halt()
+    assert halts == []  # the pass still runs
+    work.free.set()
+    until(lambda: len(halts) == 1)
+    lane.begin()
+    until(lambda: work.ended == 2)
+    assert lane.stop(10)
+    assert halts == [(1, THREAD_PREFIX + "test.lane"), (2, THREAD_PREFIX + "test.lane")]
+    assert "job test.lane failed at its halt" in caplog.text
+
+
 def test_a_stopped_lane_begins_no_pass_and_one_that_never_began_stops_at_once() -> None:
     runs: list[Any] = []
     lane = Lane(Job("test.lane", 0.01, runs.append), None)

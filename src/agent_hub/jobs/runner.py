@@ -92,6 +92,9 @@ class Job:
     at_start: bool = False
     wakeable: bool = False
     """Whether `wake` begins its next pass before its interval ends (module docstring, "Woken by an event")."""
+    on_halt: Callable[[], object] | None = None
+    """What a lane does once no further pass of the job begins there (`agent_hub.mirror.lane`): give back what the job
+    keeps between its passes. The job runner does not call it."""
 
     def __post_init__(self) -> None:
         if _NAME_RE.fullmatch(self.name) is None:

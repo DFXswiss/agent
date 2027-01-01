@@ -113,7 +113,16 @@ def current() -> Reconciler | None:
 
 def reset() -> None:
     """Forget the reconciler (tests, and a process's stop)."""
+    rest()
     _STATE["reconciler"] = None
+
+
+def rest() -> None:
+    """The lane of the job halted: another process may reconcile from now on, so this one says of no repository any more
+    that it does (`agent_hub.pulls.underway`). A next pass here says it again of what it then still has to read."""
+    found = _STATE["reconciler"]
+    if found is not None:
+        found.under_way.release()
 
 
 def _tie(found: Reconciler) -> None:
@@ -147,9 +156,9 @@ def reconcile(context: Any) -> set[UUID]:
     """One pass of the job `pulls.reconcile` (module docstring); the organizations whose stored answer changed."""
     found = reconciler_of(context)
     found.entries = {entry.key: entry for entry in core_repos.load()}
-    changed = found.loop.run_until_complete(found._pass(context))
+    changed = found.turn(context)
     frames.send(changed)
     return changed
 
 
-JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS)
+JOB = Job(NAME, PASS_SECONDS, reconcile, initial_delay_seconds=PASS_SECONDS, on_halt=rest)
