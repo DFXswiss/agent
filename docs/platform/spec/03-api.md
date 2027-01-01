@@ -7849,6 +7849,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `covers` lists the notes, `id` is the newest of them, `prompt_id` derived from it and the session.
     It takes the room all other kinds leave.
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (a note about a pull request, the end of a watched turn, the sweep, a new or overdue job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep` or `supervision.todos`, an open restart prompt, a new dead-man message).
+    `openpulls.step` and `openpulls.sweep` send it again with each decision that finds a notice of `kind` `pull` on offer and not taken, so one that was kept back for a moment reaches the device when that moment ends (ADR-1517 section 10).
     The device also fetches with the conflict watch's tick (`events.TICK_S`); read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
     Such monitor work does not wait for the grace of a release (§4.6.5): the session moves at once.
