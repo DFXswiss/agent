@@ -730,14 +730,18 @@ CORE_COUNTS: dict[str, tuple[str, ...]] = {
 """The `hub.core_*` tables of hub-wide counts, no pull request table: each with exactly these columns and no foreign
 key, so it names no organization, no repository and no pull request."""
 CORE_BRANCHES = {
-    "core_branch_head": "core_branch",
-    "core_branch_red": "core_branch",
-    "core_branch_red_cause": "core_branch_red",
-    "core_branch_notice": "core_branch_red",
+    "core_branch_head": ("core_branch",),
+    "core_branch_red": ("core_branch",),
+    "core_branch_red_cause": ("core_branch_red",),
+    "core_branch_notice": ("core_branch_red",),
+    "core_branch_repair": ("core_branch_red_cause", "core_repo", "measuring_run"),
+    "core_branch_repair_order": ("core_branch_repair", "task"),
+    "core_branch_repair_owner": ("core_repo",),
 }
-"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`; their notices:
-ADR-4979, `20270101040000_core_branch_notice`) with the one table
-each references: no pull request table. A cause names the numbers of the pull requests merged between two commits."""
+"""The `hub.core_*` tables of the red branches (ADR-4679, migration `20261231070500_core_branch_red`), of their notices
+(ADR-4979, `20270101040000_core_branch_notice`) and of their repairs (ADR-4983, `20270101035000_core_branch_repair`)
+with the tables each references: no pull request table. A cause names the numbers of the pull requests merged between
+two commits."""
 CORE_LISTS = ("core_list", "core_list_row", "core_skip", "core_skip_read")
 """The `hub.core_*` tables of the lists of test runs and response times (ADR-2784, migration
 `20261226090000_core_lists`) and of the tests the code skips (ADR-3234, `20261227094500_core_skips`): no pull request
@@ -884,12 +888,12 @@ def test_no_pull_request_table(ops: Ops) -> None:
     core = ops.desk.rows(HUB_RELATIONS + " AND c.relname LIKE 'core\\_%%'")
     every = sorted((*CORE_PULL_TABLES, *CORE_SETTINGS, *CORE_RECORDS, *CORE_LISTS, *CORE_BRANCHES))
     assert sorted(name for (name,) in core) == sorted((*every, *CORE_COUNTS))
-    for table, target in CORE_BRANCHES.items():
+    for table, targets in CORE_BRANCHES.items():
         assert ops.desk.rows(
             "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
-            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass",
+            " WHERE c.contype = 'f' AND c.conrelid = %s::regclass ORDER BY r.relname",
             f"hub.{table}",
-        ) == [(target,)], table
+        ) == [(target,) for target in targets], table
     listed = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.confrelid"
         " WHERE c.contype = 'f' AND c.conrelid = 'hub.core_list_row'::regclass"
@@ -939,6 +943,7 @@ def test_no_pull_request_table(ops: Ops) -> None:
         | set(CORE_REPO_REFERRERS)
         | set(LINK_PULLS)
         | {"core_list", "core_skip_read"}
+        | {table for table, targets in CORE_BRANCHES.items() if "core_repo" in targets}
     )
     by_pull = ops.desk.rows(
         "SELECT r.relname FROM pg_constraint c JOIN pg_class r ON r.oid = c.conrelid"

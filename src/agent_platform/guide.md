@@ -1659,6 +1659,18 @@ agent-platform repo release-branches show --org <org_id>             # the list,
 agent-platform repo release-branches set --org <org_id> --branch main --branch staging   # org admins; the whole list, --branch per name; --none for an empty one
 ```
 
+**The repair of a red branch** (ADR-4983) is ordered by the hub itself, one per cause and at most three attempts.
+`repo overview` names it as `repair` of each cause: its `state` and `reason`, `since`, `attempt`, and the `task`, `run_id` or `pull` that works on it.
+`ordered` with the reason `waits_for_start` means that its session still waits for a device; that uses up no attempt.
+`measuring` with the reason `waits_for_merge` means that the new results stand in the open pull request `pull`, which a person merges; after an hour a task gets the order.
+`waiting` and `person` say why nobody works on it.
+The tasks the hub creates belong to the owner an admin set for the repository, else to the one behind the newest pull request in question, else to the one behind the newest merged pull request of a task.
+With `no_owner` there is none of them: then an admin names themself.
+
+```sh
+agent-platform repo repair-owner set --org <org_id> --repo <owner/name> --wg <wg_id>   # org admins, only for themselves; --none takes it back
+```
+
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
 For a pull request such a person opened on github.com from an own confirmed account, or that a task of such a person created, neither a protected path, nor the class, nor the author's role holds the merge.
 The reviews as the merge rule asks them, green checks, no conflict, no requested change, the text, the merge method, the workgroup's switch and criteria, a fork, `off` on any link, a draft hold, `waits_for`, an open earlier pull request, the merge freeze, `staging`, `main` and a base outside `auto_merge.bases` still do.

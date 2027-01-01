@@ -18,6 +18,7 @@ When one comes back, the hub brings the heads it took to their end: it follows t
 into the checks (`store.follow`) and writes the check runs. A start somebody gave (`agent_hub.cistart.routes`) wakes
 `cicontrol.plan`, as does a changed pull request (`agent_hub.pulls.told.announce`). While a pull request without a task
 is too young to count as one no task leads, a plan wakes the next one for the moment it does (`store.settles`). A plan
+that left a change out because another pass held the lock of the heads wakes the next one after `TAKEN_S`. A plan
 tells the open pages of a task whose waiting checks changed (`waits.tell`) right after the commit of that change, and
 wakes `cicontrol.statuses` at its end, also at one by a failure: that job takes the lock of the heads, so a wake in
 between could make the plan leave its next change to a later pass. It wakes `cicontrol.statuses` once more
@@ -61,7 +62,7 @@ LINK_FRESH = timedelta(minutes=2)
 """How old a link may grow before a check that still waits for its device gets a new one; GitHub's end after five
 minutes."""
 TAKEN_S = 0.5
-"""How long `follow` waits where another pass changes the heads at this moment."""
+"""How long `follow` and `plan` wait where another pass changes the heads at this moment."""
 Definitions = dict[tuple[str, str], definition.Definition | None]
 
 
@@ -109,6 +110,7 @@ class Pass:
     def __init__(self, context: Any) -> None:
         self.context = context
         self.done = 0
+        self.held_up = False  # whether another pass held the lock of the heads, so a change was left out
         self.queued: set[UUID] = set()  # the heads whose checks came into the queue, or left it with their head
         self.records = context.config.features.enabled(RECORDS_DECIDE)
         with transaction(context.pool) as connection:
@@ -189,15 +191,18 @@ class Pass:
         waiting: Collection[UUID] = (),
         **named: Any,
     ) -> None:
-        """One change in a transaction of its own, None from it says there was nothing to do; nothing while another hub
-        process makes its changes, and nothing once the pull request `of` moved on since this pass read it. A `new` head
-        or start is taken, and a head without a Review 1 let go, only while the hub still leads (`lead.holds`): a
-        device's controller may have come back since this pass began. A failure is logged and never stops the other
-        heads. Once it is committed the pages of the heads `waiting`, whose waiting checks it changed, are told at once:
-        what comes later in the pass may fail."""
+        """One change in a transaction of its own, None from it says there was nothing to do; nothing while another
+        pass makes its changes, which `held_up` keeps, and nothing once the pull request `of` moved on since this pass
+        read it. A `new` head or start is taken, and a head without a Review 1 let go, only while the hub still leads
+        (`lead.holds`): a device's controller may have come back since this pass began. A failure is logged and never
+        stops the other heads. Once it is committed the pages of the heads `waiting`, whose waiting checks it changed,
+        are told at once: what comes later in the pass may fail."""
         try:
             with transaction(self.context.pool) as connection:
-                if not store.locked(connection) or (new and not lead.holds(connection)):
+                if not store.locked(connection):
+                    self.held_up = True
+                    return
+                if new and not lead.holds(connection):
                     return
                 if of is not None and store.pull(connection, self.records, of) != self.pulls.get(of):
                     return
@@ -232,6 +237,8 @@ def plan(context: Any) -> int:
             found.starts()
         found.queue()
     finally:  # also after a failure: what was changed before it is committed
+        if found.held_up:
+            wake(PLAN_JOB, after=TAKEN_S)
         if found.done:
             wake(STATUSES_JOB)
         if found.queued:

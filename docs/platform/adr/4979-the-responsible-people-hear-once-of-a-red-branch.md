@@ -49,9 +49,10 @@ A notice per commit would be no help either, because a red branch gets many comm
 9. **Sending** comes after the commit, by the pass of `pulls.red_branches` that judged the branch.
    It publishes the rows as the frame `notification`, as every other kind does; neither kind is pushed to an installed app.
    The sweep every minute sends what is left and logs a notice nobody had tried as a defect.
-   A notice that was written before a pass began is left to its writer for ten seconds; one that only waited for an earlier notice of its branch is no defect and is not logged.
-   A job takes one notice at a time with `SKIP LOCKED`, commits its try, and leaves a failed one alone for 30 s.
-   It then keeps the row locked from the look whether the try is still its own until the end is written.
+   A pass knows the notices it wrote itself and sends them at once; any other one that nobody tried it leaves for ten seconds (`OWN`, beside `QUEUED` of ADR-4679), because the hub that wrote it does the same.
+   A notice that waited for an earlier one of its branch is sent by the hub that ended the earlier one, so its ten seconds count from then (`free_at`), and it is no defect before they are over.
+   A job takes one notice at a time with `SKIP LOCKED`, commits its try with the time of that moment, and leaves a failed one alone for 30 s.
+   It then keeps the row locked from the look whether the try is still its own until the end is written, and reads the unread counts on that same connection.
    So a hub that was held up neither sends a notice another one took over nor overwrites its end, and a failure at one branch costs no other branch a try.
    After five tries the notice is `failed`, with a second audit row and an error in the log; the row stays in each person's list.
 10. **Audit:** `branch.notice` with the side, the reason (`turned_red`, `cause_joined`, `checks_green`, `undelivered`), the kinds of cause and the number of people, also when that is zero.
@@ -69,8 +70,9 @@ A notice per commit would be no help either, because a red branch gets many comm
 - A notice whose hub stopped before sending it comes with the next sweep of a running hub.
   Two sweeps lie one to two minutes apart, because a pass an event woke begins the wait anew: so it comes about 130 s after it was written at the latest, or about 150 s when its try was counted already.
   Where no other hub runs, it comes with the first pass after the restart, which an event brings at once and the sweep within its first minute and a short offset.
-- A notice that cannot be sent holds back the later ones of its branch until it has failed: five tries one to two minutes apart, so about four to eight minutes.
-- Load, calculated from the code: one statement more per sweep, so one per minute, and one more after each notice that was tried.
+- A notice that cannot be sent holds back the later ones of its branch until it has failed: five tries, in sweeps one to two minutes apart, so about four to eight minutes.
+  Passes that events wake come between them and may try it again after 30 s, so about two minutes at the least.
+- Load, calculated from the code: one statement more per sweep, so one per minute, and two more after each notice that was tried to its end.
   A red phase costs about six statements and one insert per person when it opens, and about five and one count per person to send; its end costs the same.
   No model takes part.
 

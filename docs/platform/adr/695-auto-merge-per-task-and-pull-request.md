@@ -644,6 +644,9 @@ Then the hub orders the merge at once, with the head and the method in the attem
    The answer tells the task (`tell`): `merged` at its head, each refusal with its code, `stopped` after three refusals, and the reason that holds a head whose reviews are clean (a red check, the gate's red verdict, the migration status, a conflict, a review requesting changes, the text, the merge criteria, a protected path, no merge method).
    While a check of the head still runs and none failed (`checks_running`, `red_checks` and `workflow_red` false), the gate holds the head, so `checks` and the gate's verdict are `failure` although nothing is red: neither is told then.
    A required workflow that ended red counts as failed also without a red check of its own (`workflow_red`), and facts of a build that does not say so are told.
+   So does a check that ended skipped or neutral without being a documented skip, and a head whose workflow runs did not read although the lifecycle requires or ignores some: `checks` stays `failure` there whatever the running checks bring.
+   This changes only the notice, no merge condition.
+   No time bounds the silence: while a check never ends, its task is told nothing of `checks` and the gate's verdict.
    A check that fails is told at once, also while others run, and a head still held when nothing runs any more is told as well.
    The device writes that notice and hands it to the link's live session as a notice of the platform; this builds the notice that §10 point 8 listed as open.
 8. **Ready.**
@@ -1109,6 +1112,7 @@ A check of the head is no move and changes only `hub.core_branch.read_at`, so co
 A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed (`handoff._move_unlisted`).
 So a base that was unlisted, pushed and listed again, or listed, pushed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
 Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written.
+A branch listed again always gets a later `listed_at` than before, also where the clocks of the hub's processes show the same time or an earlier one, so no listing looks like the one before (follow-up of #5321).
 While a hub of the version before the numbers runs beside this one (a rolling start), what it writes has no number, so an answer under way is not refused for it.
 A reconciliation that GitHub answered with the branch's present head then writes that head over the older one that hub stored, and is marked.
 One that GitHub answered before a push that hub took sets the head back, and a pull request read before that push keeps its older merge state as current.
