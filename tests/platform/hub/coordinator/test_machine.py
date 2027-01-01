@@ -308,11 +308,12 @@ def test_a_head_only_observed_stays_so_while_nobody_counted_it_and_its_state_can
     for sign in [*signs, {"step": "review_1"}]:
         assert machine.rebuilt({**broken, **sign}, unread, NOW).step == "review_1", sign
     # and so does a review that runs by the facts: no second one is ordered beside it
-    for leads, name in ((False, "helper_busy_since"), (True, "reviewing_since")):
-        runs = replace(unread, leads=leads, helpers_read=True, **{name: NOW - timedelta(minutes=5)})
+    began = NOW - timedelta(minutes=5)
+    busy = replace(unread, helpers_read=True, helper_busy_since=began)
+    for runs in (busy, replace(busy, leads=True, reviewing_since=began)):
         waiting = machine.rebuilt(broken, runs, NOW)
-        assert waiting.step == "review_1", name
-        assert step(runs, waiting, machine.REVIEW_IDLE + timedelta(seconds=1)).order is None, name
+        assert waiting.step == "review_1", runs.leads
+        assert step(runs, waiting, machine.REVIEW_IDLE + timedelta(seconds=1)).order is None, runs.leads
     # and so does a state that does not say which pull request it is of
     assert machine.rebuilt({**broken, "number": None}, unread, NOW).step == "review_1"
 
