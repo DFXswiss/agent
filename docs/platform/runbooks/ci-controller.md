@@ -583,6 +583,7 @@ A check whose Review 1 comment is there but that does not start says why in its 
   Check that `agent-runner` runs and answers; the controller goes on by itself once it does, and every other head keeps being served meanwhile.
   When the first head's `capacity` gets no answer, the checks of the later heads wait in that tick as well (the strict order of ADR-817) and name the same runner reason under `runner`, not `behind`.
 - `queued: waiting for GitHub (quota)` or `queued: waiting for GitHub (<kind>)` (`github`): the head's archive could not be fetched (GitHub's rate limit, or another failure of GitHub by its kind); the next poll fetches it again by itself.
+  `queued: waiting for room on this device's disk (archive)` under the same reason means that the disk of the device did not take the archive (`ci.archive_unwritable` in the log): free room in the spool; every other head goes on meanwhile.
 - `queued: an earlier pull request waits for room first` (`behind`): the strict order of ADR-817 holds the checks of later heads while a check of an earlier head waits for room.
 - `queued: owner of the pull request not known yet` (`owner`): the head has no owner the controller could start it for.
 - `queued: the CI controller cannot write its ledger` (`ledger`): an admin's start past the review rule is written into the ledger before its check starts, and that write failed, so nothing started.
@@ -863,6 +864,7 @@ The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.
   Its `reason` is `new_key` when a member's later start or rerun gave the check a new key, and `restart` when the controller restarted.
   `ci.start_revoked` says that an admin's start past the review rule releases nothing any more, because the pull request left the head, the start is older than what this controller saw of the head, or the hub refused it; the controller ends it `pull_request_left` at the hub.
   When it does so with every such start, the hub or the runner is one from before the age of a start (`age_ms`): deploy the hub first, then the runner with or before the controller.
+  `ci.start_unproven` and `ci.order_unproven` appear once after an upgrade from a controller that kept an admin's start without its workgroup: the start or its waiting order is dropped and starts nothing; the hub lists an open start again, and a start it holds as taken is given again by the admin.
   A single one may also be a start given right before the hub started again, or before the hub's wall clock was set back behind it: the hub then says no age, and the admin gives it again.
   `ci.start_waits` names what a start waits for: `head_not_synced` (the poll does not follow the head: a draft without the label `ci` and without a clean Review 1 record).
   `ci.start_unserved` in the log says that a start names a repository this controller's configuration does not serve.

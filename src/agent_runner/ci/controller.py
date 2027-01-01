@@ -453,6 +453,8 @@ AUDIT_UNSENT_MAX = 1000
 """At most this many audit rows the runner has not taken wait to be sent again (`Controller.unsent`); a new one drops
 the oldest (`ci.audit_dropped`)."""
 ARCHIVE_KEEP_S = 6 * 3600.0
+ARCHIVE_UNWRITABLE = "disk"
+"""`Head.archive_error` of a fetch this device's disk did not take (`Controller._fetched`); no kind of GitHub's."""
 LEFT_KEEP_S = 2 * 3600.0
 """How long the runs of a head or definition the controller left are remembered (`Controller.left_runs`): longer than
 the runner joins an ended check of the same key (`area.KEEP_S`)."""
@@ -613,9 +615,12 @@ def runner_text(op: str, error: Exception) -> str:
 
 def github_text(kind: str | None) -> str:
     """Why a check waits for the head's archive from GitHub (`WAIT_GITHUB`): GitHub's quota (`rate_limited`), another
-    failure of the last fetch by its kind, or no fetch yet."""
+    failure of the last fetch by its kind, or no fetch yet; and where this device's disk did not take the file
+    (`ARCHIVE_UNWRITABLE`), that."""
     if kind == "rate_limited":
         return "waiting for GitHub (quota)"
+    if kind == ARCHIVE_UNWRITABLE:
+        return "waiting for room on this device's disk (archive)"
     return f"waiting for GitHub ({kind or 'archive'})"
 
 
@@ -1382,6 +1387,8 @@ class StartIntent:
             found["served"] = list(self.served)
         if self.poll_only:
             found["poll_only"] = True
+            if self.wg is None:
+                found["core"] = True  # the hub said it judged the workgroup itself (`Controller._intend`)
         return found
 
 
@@ -1401,7 +1408,12 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     origin nothing said (`StartIntent.unsure`) counts as not asked yet: the hub lists the start only while it recorded
     no end of it, and then the start is judged again (`Controller._start_judged`), else it is dropped. A start without a
     name, which an older controller asked `taken` for because it meant every heavy check, is refused (ADR-4552). An
-    admin's start past the review rule is revoked, whatever an older controller wrote of it (`StartIntent`)."""
+    admin's start past the review rule is revoked, whatever an older controller wrote of it (`StartIntent`). A start of
+    ADR-4463 without a workgroup counts only with the word `core`, which `StartIntent.entry` writes where the hub said
+    it judged the workgroup itself: a controller from before the hub's word `outside` wrote an admin's start outside
+    the core repositories that way too, and it would be taken for whoever bears the head's run. Such an entry is left
+    out, whether or not its end was asked: the hub lists an open start again, with its workgroup, and one the hub holds
+    as taken starts nothing."""
     if not isinstance(value, dict):
         return None
     ident, end = value.get("id"), value.get("end")
@@ -1413,14 +1425,16 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
     if not named or (end is not None and end not in START_ENDS):
         return None
     again, past = any(name.startswith(AGAIN) for name in found[3]), value.get("past") is True
-    if (again and past) or ((again or past) and wg is None):
+    polled = value.get("poll_only") is True
+    unproven = polled and value.get("core") is not True  # nothing proves that the hub judged the workgroup
+    if (again and past) or ((again or past or unproven) and wg is None):
         return None  # a rerun and an admin's start past the review rule always name their workgroup
     began = value.get("served")
     names = began if isinstance(began, list) else []
     served = tuple(name for name in names if isinstance(name, str) and NAME.fullmatch(name))
     if past:
         return ident, StartIntent(*found, PULL_LEFT, member=True, wg=wg, past=True, poll_only=True)
-    member, polled = value.get("member") is True, value.get("poll_only") is True
+    member = value.get("member") is True
     intent = StartIntent(*found, end=end, member=member, wg=wg, served=served, poll_only=polled)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
@@ -1447,8 +1461,10 @@ class PollOnly:
         return name.startswith(SERVED) or name in self.orders
 
     def entry(self, key: tuple[str, int]) -> dict[str, Any]:
-        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start."""
-        found = {"repo": key[0], "number": key[1], "sha": self.sha}
+        """The ledger's entry (`poll_only`); `ordered` only where there is one, as in a ledger of an older start.
+        `scoped`: a controller wrote it that compares the workgroup of every start outside the core repositories
+        (`Controller._load_marks`)."""
+        found = {"repo": key[0], "number": key[1], "sha": self.sha, "scoped": True}
         ordered = {"ordered": sorted(self.ordered)} if self.ordered else {}
         return {**found, "orders": sorted(self.orders), "runs": sorted(self.runs), **ordered}
 
@@ -2346,9 +2362,7 @@ class Controller:
         self._load_releases(data.get("past_review", []))
         self._load_opened(data.get("opened", []))
         self._load_bearers(data.get("bearers", []))
-        polled = data.get("poll_only", [])
-        found_polled = [poll_only_of(entry) for entry in (polled if isinstance(polled, list) else [])]
-        self.poll_only.update(dict(item for item in found_polled if item is not None))
+        self._load_marks(data.get("poll_only", []))
         self._load_starts(data.get("starts", []))
         self._load_ended(data.get("ended", []))
         left = data.get("left_ends", [])  # absent while none waits, and in a ledger of an older start
@@ -2478,6 +2492,33 @@ class Controller:
         rows = [[*rule, number] for rule, number in sorted(self.opened.items())]
         return {"opened": rows} if rows else {}
 
+    def _load_marks(self, entries: object) -> None:
+        """What only starts of ADR-4463 asked for (`poll_only`), after the pending orders and `bearers`. An entry
+        without the word `scoped` is of a controller from before the hub's word `outside`: it took an admin's start
+        outside the core repositories without its workgroup, so nothing says for whom such an order waits. An order of
+        it that names no workgroup (`bearers`) is dropped, from the pending orders as well, and starts nothing: the hub
+        holds its start as taken, and a new start orders the check again."""
+        for entry in entries if isinstance(entries, list) else []:
+            found = poll_only_of(entry)
+            if found is None or not isinstance(entry, dict):
+                continue
+            key, kept = found
+            if entry.get("scoped") is not True:
+                sha, named = self.bearers.get(key, ("", {}))
+                proven = {name for name in kept.orders if sha == kept.sha and named.get(name.removeprefix(AGAIN))}
+                unproven = {name for name in kept.orders - proven if not name.startswith(SERVED)}
+                waits, names = self.pending.get(key, ("", set[str]()))
+                if unproven and waits == kept.sha:
+                    left = names - unproven
+                    if any(not name.startswith(SERVED) for name in left):
+                        self.pending[key] = (waits, left)
+                    else:
+                        del self.pending[key]
+                if unproven:
+                    kept.orders -= unproven
+                    self.log(f"ci.order_unproven number={key[1]} checks={len(unproven)}")
+            self.poll_only[key] = kept
+
     def _load_starts(self, starts: object) -> None:
         """The hub's starts whose end the hub had not confirmed when the last start stopped (`_starts`): their end is
         asked again, except a refusal of a start of unknown origin (`start_intent_of`), and an admin's past the review
@@ -2485,6 +2526,8 @@ class Controller:
         and nothing ran. An entry that does not fit, or names a repository no longer served, is left out."""
         for entry in starts if isinstance(starts, list) else []:
             found = start_intent_of(entry)
+            if found is None and isinstance(entry, dict) and entry.get("poll_only") is True and "wg" not in entry:
+                self.log("ci.start_unproven")  # of a controller from before `core` (`start_intent_of`)
             if found is not None and self.config.repository(found[1].repo) is not None:
                 ident, intent = found
                 if intent.past:
@@ -3345,8 +3388,13 @@ class Controller:
             # every context the earlier start posted for an open check: per check, and the own status an older
             # controller posted of a heavy check also with `statuses` = `aggregate` (`Orphan.own`). A status `statuses`
             # no longer names, which the head only went on with (`Orphan.carried`), and such an aggregate end only
-            # where they are nobody else's on the commit (`_beside`), also at every repeat (`Leftover.alone`)
-            carried: set[str] = set() if repository.per_check else set(orphan.carried)
+            # where they are nobody else's on the commit (`_beside`), also at every repeat (`Leftover.alone`). The same
+            # holds for a status `statuses` named when the entry was written and names no longer, changed with this very
+            # restart, where the ledger says who reported on the commit: without that (number 0) it is posted as before,
+            # else the own status of an older controller's heavy check would never end
+            told = 0 not in self.parties.get((repository.key, orphan.sha), {})
+            unnamed = orphan.carried + (orphan.own if told else ())
+            carried: set[str] = set() if repository.per_check else set(unnamed)
             beside = {name for name in carried if self._beside(repository, orphan.number, orphan.sha, name)}
             contexts = [
                 f"agent/{name}"
@@ -3377,8 +3425,11 @@ class Controller:
     async def _end_heavy(self, head: Head) -> None:
         """End what a controller from before ADR-4552 left of the heavy checks of a head now accepted under the same
         definition, before the head takes its own checks back (`_adopt`): a started one is cancelled in the runner, so
-        it keeps no VM, and one that was queued, ran or waited for its retry decision gets the last word `NO_HEAVY`."""
+        it keeps no VM, and one that was queued, ran or waited for its retry decision gets the last word `NO_HEAVY`.
+        A decision that waited under another definition of the base is no heavy check's by that: it ends first, with
+        the word of a changed definition (`NEW_DEFINITION`), as `_prune_ended` ends it."""
         names = frozenset(check.name for check in head.checks)
+        self._end_waiting(head.repository, head.number, head.sha, NEW_DEFINITION, keep=head.version)
         for index, orphan in enumerate(self.orphans):
             same = (orphan.repo.lower(), orphan.number, orphan.sha) == (head.repository.key, head.number, head.sha)
             left = tuple(check for check in orphan.checks if check[0] not in names)
@@ -3914,7 +3965,7 @@ class Controller:
             # the hub judged the workgroup of an admin's start in a core repository itself, as of every member's there
             judged = polled and not rerun and start.get("by_admin") is True and start.get("outside") is False
             scoped = {**record, "id": ident, "names": names, "wg": None if judged else start.get("wg_id")}
-            again = start_intent_of({**scoped, "member": True, "past": past, "poll_only": polled})
+            again = start_intent_of({**scoped, "member": True, "past": past, "poll_only": polled, "core": judged})
             intent = None if again is None or (again[1].wg is None and not judged) else again[1]
             if intent is not None and past:
                 intent.end, intent.since = None, self.clock()
@@ -4795,6 +4846,14 @@ class Controller:
             self.metrics.github["archive"] += 1
             self.log(f"ci.github_failed call=archive error={error.kind}")
             head.archive_error = error.kind  # a queued check of a followed head names it (`_start`)
+            return False
+        except OSError as error:
+            # the disk did not take the file (full, as a rule): this head waits for the next poll, and the poll goes on
+            # with every other head and repository instead of ending here (Review 1 of #4463)
+            with contextlib.suppress(OSError):
+                target.unlink(missing_ok=True)
+            self.log(f"ci.archive_unwritable number={head.number} error={type(error).__name__}")
+            head.archive_error = ARCHIVE_UNWRITABLE
             return False
         head.archive, head.archive_error = target, None
         return True

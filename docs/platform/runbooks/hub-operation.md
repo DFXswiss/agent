@@ -41,6 +41,8 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - **Keep the hub's clock right by slewing, and do not pause its host.**
   The hub says how old an admin's start past the review rule is, and the CI controller tells by it whether the pull request closed after the start (ADR-4463).
   A wall clock set back alone makes no start younger, nor does a suspended Linux host.
+  Bound the slew of the time service at 500 ppm (0.05 %), the kernel's own limit: the controller's margin counts on it (`CLOCK_DRIFT`).
+  chrony slews by up to 83333 ppm (8.3 %) unless `maxslewrate 500` is set in its configuration, and it slews the clock the age is counted by as well (`CLOCK_BOOTTIME`).
   Two cases are not covered: a hypervisor that stops every clock of the guest while the wall clock afterwards is behind by less than the start's true age, and clocks of hub and device that run apart by more than 0.2 %.
   On a system without `CLOCK_BOOTTIME` a suspended host counts like the first one.
   Then a start given before a closure may run its check without the Review 1.

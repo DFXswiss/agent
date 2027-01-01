@@ -9,6 +9,7 @@ counts distinct keys would not see a second execution of the same key."""
 from __future__ import annotations
 
 import asyncio
+import json
 from collections import Counter
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -27,6 +28,7 @@ from .test_controller import DEFINITION, NEW, _statuses
 from .test_controller_elsewhere import URL, LinkingGitHub
 from .test_starts_controller import (
     DRAFT,
+    FIFTH,
     FOURTH,
     KEY,
     MIXED,
@@ -609,6 +611,66 @@ def test_an_admins_start_outside_the_core_repositories_counts_only_for_the_workg
         assert (link.hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
     else:
         assert (link.hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
+
+
+OLDER = {"repo": KEY[0], "number": 7, "sha": SHA}
+"""What a ledger names of the head."""
+
+
+def _upgraded(tmp_path: Path, ledger: dict[str, Any], hub: Hub | None = None) -> tuple[StartsLink, list[str]]:
+    """A controller that starts on `ledger` beside `hub`, whose start `OTHER` is one the hub refused before ADR-4463;
+    the poll follows the draft for an ordinary start that orders nothing."""
+    control, link, _github, clock, logs = _setup(tmp_path, hub)
+    written = {"heads": [], "cancels": {}, "orders": [], "pending": [], **ledger}
+    (tmp_path / "spool" / LEDGER).write_text(json.dumps(written), encoding="utf-8")
+    link.beyond = {OTHER}
+    link.hub.starts[FIFTH] = start(FIFTH, checks=("gone",))
+    _ticks(control, clock, 6)
+    return link, logs
+
+
+@pytest.mark.parametrize("asked", [{}, {"end": "taken"}], ids=["not asked", "taken asked"])
+@pytest.mark.parametrize("proven", [False, True], ids=["an older controller's", "this controller's"])
+def test_a_start_the_ledger_keeps_without_a_workgroup_counts_only_with_the_hubs_word(
+    tmp_path: Path, asked: dict[str, Any], proven: bool
+) -> None:
+    """Review 2 of #4658, a security defect: a controller from before the hub's word `outside` kept an admin's start
+    outside the core repositories without its workgroup. This controller read that entry as one the hub had judged, so
+    the listing that names the workgroup changed nothing and the check ran for whoever bore the head's run.
+
+    Red on the old state: the older controller's entry ended `taken` and started `lint`."""
+    kept = {**OLDER, "id": OTHER, "names": ["lint"], "member": True, "poll_only": True, **asked}
+    hub = Hub()
+    hub.starts[OTHER] = outside_start(OTHER, wg=THIRD, by_admin=True, outside=not proven)
+    link, logs = _upgraded(tmp_path, {"starts": [{**kept, **({"core": True} if proven else {})}]}, hub)
+    if proven:
+        assert (hub.ended[OTHER][0], _started(link)) == ("taken", [(7, SHA, "lint")])
+        assert "ci.start_unproven" not in logs
+    else:
+        assert (hub.ended[OTHER][:2], _started(link)) == (("refused", "other_workgroup"), [])
+        assert logs.count("ci.start_unproven") == 1
+
+
+@pytest.mark.parametrize(
+    ("mark", "bearers", "starts"),
+    [({}, [], False), ({}, [["lint", WG]], True), ({"scoped": True}, [], True)],
+    ids=["an older controller's", "with its workgroup", "this controller's"],
+)
+def test_an_order_the_ledger_keeps_of_such_a_start_waits_only_with_its_workgroup(
+    tmp_path: Path, mark: dict[str, Any], bearers: list[list[str]], starts: bool
+) -> None:
+    """The same defect one step later: the hub had confirmed the start, and its order waited in the ledger without a
+    workgroup. Only this controller's own entry (`scoped`) or a named workgroup lets it start.
+
+    Red on the old state: the older controller's order started `lint`."""
+    ledger: dict[str, Any] = {
+        "pending": [{**OLDER, "names": ["lint"]}],
+        "poll_only": [{**OLDER, "orders": ["lint"], "runs": [], **mark}],
+        "bearers": [[KEY[0], 7, SHA, bearers]] if bearers else [],
+    }
+    link, logs = _upgraded(tmp_path, ledger)
+    assert _started(link) == ([(7, SHA, "lint")] if starts else [])
+    assert ("ci.order_unproven number=7 checks=1" in logs) is (not starts)
 
 
 def test_the_ledger_drops_a_mark_that_does_not_fit() -> None:

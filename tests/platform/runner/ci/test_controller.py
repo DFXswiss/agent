@@ -2884,6 +2884,32 @@ def test_a_check_ordered_again_names_githubs_quota_until_its_archive_is_fetched(
     assert _statuses(github, "agent/unit")[-1] == ("pending", "running")
 
 
+def test_a_disk_that_takes_no_archive_holds_only_that_head(tmp_path: Path) -> None:
+    """Review 1 of #4463: the disk took no more of the archive of one head, the fetch raised `OSError`, and the poll
+    ended there for every pull request and repository after it, on every poll. Now that head waits for the next poll,
+    what the fetch had written is gone, and the pull request listed after it is followed."""
+    control, link, github, _clock, logs = _controller(tmp_path)
+    fetch, full = github.archive, [SHA]
+
+    async def archive(repository: Repository, sha: str, target: Path) -> int:
+        if sha in full:
+            target.write_bytes(b"half")
+            raise OSError(28, "No space left on device")
+        return await fetch(repository, sha, target)
+
+    github.archive = archive  # type: ignore[method-assign]
+    github.open = [Pull(7, SHA, "develop"), Pull(8, NEW, "develop")]
+    _tick(control)
+    assert "ci.archive_unwritable number=7 error=OSError" in logs
+    assert list(control.heads) == [(REPO, 8)]
+    assert {body["head"]["sha"] for body in link.ops("check")} <= {NEW}
+    assert set((tmp_path / "spool").glob("*.tar.gz")) == set(github.archives)
+    full.clear()
+    _tick(control)
+    assert sorted(control.heads) == [(REPO, 7), (REPO, 8)]
+    assert github_text(controller_module.ARCHIVE_UNWRITABLE) == "waiting for room on this device's disk (archive)"
+
+
 def test_the_checks_of_a_later_head_name_the_earlier_one_that_waits_for_room(tmp_path: Path) -> None:
     """ADR-817 strict order: once a check of a head found no room, the checks of a later head wait behind it - their
     status says so (`WAIT_BEHIND`) and `agent_ci_checks_waiting_by_reason{reason="behind"}` counts them."""

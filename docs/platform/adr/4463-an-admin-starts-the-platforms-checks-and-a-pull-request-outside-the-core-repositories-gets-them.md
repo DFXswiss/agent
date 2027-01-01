@@ -418,6 +418,9 @@ This controller reads what the previous one wrote as live in the same way: revok
 A controller from before `outside` compares no workgroup of a start marked `by_admin`, so this hub marks no start outside that way.
 A hub from before `outside` does not say it, so this controller compares the workgroup of every such start.
 An admin's start in a listed repository may then be refused `other_workgroup` until the hub is deployed.
+A controller from before `outside` kept an admin's start outside the core repositories in its ledger without the workgroup.
+This controller takes a start without a workgroup from the ledger only with the word `core`, and a waiting order only from an entry with the word `scoped`, both of which it writes itself.
+Every other one is dropped and starts nothing (`ci.start_unproven`, `ci.order_unproven`): the hub lists an open start again with its workgroup, and one it holds as taken is given again.
 A hub from before `age_ms` does not say the age of a start, and a runner from before it does not relay it.
 This controller then ends every start past the review rule `pull_request_left`.
 So the hub is deployed first, and the runner with this controller or before it.
@@ -462,6 +465,8 @@ It writes `hub.ci_start` and `hub.audit` alone, and no job that reads GitHub pic
     The same holds without a hypervisor on a system without `CLOCK_BOOTTIME` whose host was suspended.
     A wall clock behind the start is noticed; one set back by less than the start's true age is not.
   - The clocks of the hub and of the device run apart by more than the 0.2 % of `CLOCK_DRIFT`.
+    The 0.05 % per clock are the kernel's own slew; a time service may slew faster, chrony by up to 8.3 % unless it is bounded.
+    The runbook of the hub names the bound to set ([hub-operation.md](../runbooks/hub-operation.md)).
 - Where the hub's record cannot tell for 10 minutes what became of a check run asked for, the end goes to the check run before it.
   One GitHub made all the same stays `queued` until the record names it, and is ended then (ADR-4550, amendment, point 1).
 - A status or check run that pull requests share at one commit may stay `pending` after a left retry decision, as before this rule: the decision ended without a report, and nobody else reports there any more.
