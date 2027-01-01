@@ -48,9 +48,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    that stores the events as well (`send_events`, rule 4): no work of the hub's process lies between that lock and the
    answer of the last statement but the audit rows of its events (ADR-1191), which name the seqs. Its items take no
    lock another push waits for, or only behind the audit lock (`_free`): a part with such `REPORTS` takes that lock
-   before its first item that may need it (`audits`, `PushContext.before_report`), so the measurements ahead of it
-   run before the lock the whole hub waits for. An item that names an event before it in the part finds it in
-   `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
+   before its first item that may need it (`audits`, `PushContext.before_report`), and its `usage` and `job_memory`
+   items run before the lock the whole hub waits for, also those behind a report (`_measure_first`): they read and
+   write nothing a report of the part changes, except behind a transition of their own session, where they keep their
+   place. Every item is answered and its rows are left in the order of the queue all the same. A part that runs again
+   with a savepoint per item (rule 3) runs its items in their order. An item that names an event before it in the
+   part finds it in `PushContext.arriving`. The lock order is the one of a registration (`agent_hub.operations.register`):
    organization rows, the audit lock (for `REPORTS`, a rejected item or an event with an audit row of its own), the
    rows of the items, scope heads, the common rows. When it cannot be kept after all - an event is refused or asks
    for a reseal, another call stored one of the events since the checks, a `usage` item wrote the limit of an
@@ -615,8 +618,9 @@ REPORTS_MOST = 16
 statements."""
 USAGE_MOST = 32
 """The most `usage` items of a part with events. Each runs four or five statements of its own, behind the audit lock
-when a report stands before it, so without a bound a push of 249 events and 249 of them ran 1275 statements in one
-part. With it a push stores at most `PARTS` times as many beside its events, whatever the runner sends."""
+when a transition of its session stands before it (`_measure_first`), so without a bound a push of 249 events and 249
+of them ran 1275 statements in one part. With it a push stores at most `PARTS` times as many beside its events,
+whatever the runner sends."""
 
 
 def audits(item: RawItem) -> bool:
@@ -1046,6 +1050,38 @@ class Handled:
     receipts: list[tuple[UUID, int, str, bytes, str, str | None, datetime]] = field(default_factory=list)
 
 
+MEASURED = frozenset({"job_memory", "usage"})
+"""The items `_measure_first` runs ahead of the reports of their part: each names one session and reads of what a report
+may change that session's row alone (`agent_hub.outbox.base.session_facts`: its device, model access and model)."""
+
+
+def _measure_first(
+    push: PushContext, planned: Sequence[Planned], parsed: dict[int, object], phase: EventPhase
+) -> dict[int, ItemContext]:
+    """Rule 2a: the `MEASURED` items of a part that takes the audit lock for its reports, run before it takes it, by
+    `origin_seq`. The whole hub waits for that lock, and a report at the head of a part held it for the up to
+    `USAGE_MOST` `usage` items behind it, four or five statements each. An item behind a `session_transition` of its own
+    session stays in its place, and so does one whose body is refused. Only for a part without savepoints: there a
+    refused item ends the run (`SavepointsFirst`), and the next one takes the items in their order."""
+    found: dict[int, ItemContext] = {}
+    if not (push.bare and push.reports) or push.audited:
+        return found
+    changed: set[str] = set()
+    for entry in planned:
+        kind, seq = entry.item.item_kind, entry.origin_seq
+        if entry.resend or seq in phase.rejected:
+            continue
+        if kind == "session_transition":
+            changed.add(str(entry.item.body.get("session_id")).lower())
+        elif kind in MEASURED and not isinstance(parsed[seq], Unparsed):
+            if str(entry.item.body.get("session_id")).lower() not in changed:
+                item = ItemContext(push=push, origin_seq=seq, item_kind=kind, stored=None)
+                refusal = run_item(item, entry.item, parsed[seq])
+                assert refusal is None  # a refusal of an item that runs statements is `SavepointsFirst` here
+                found[seq] = item
+    return found
+
+
 def _run_items(
     push: PushContext,
     planned: Sequence[Planned],
@@ -1056,10 +1092,12 @@ def _run_items(
     checked: bool,
     unlogged: Collection[int] = (),
 ) -> Handled:
-    """Rule 3: every item up to the stop, in its order. With `checked` (rule 2a) the events are stored later, and their
-    handlers run then (`process`). The items of `unlogged` (rule 3a) get their answer and receipt alone."""
+    """Rule 3: every item up to the stop, in its order, but for those `_measure_first` ran ahead of the lock. With
+    `checked` (rule 2a) the events are stored later, and their handlers run then (`process`). The items of `unlogged`
+    (rule 3a) get their answer and receipt alone."""
     outcome = Outcome(acked_through=last, results=[])
     handled = Handled(outcome)
+    measured = _measure_first(push, planned, parsed, phase)
     for entry in planned:
         seq = entry.origin_seq
         if entry.resend:
@@ -1073,8 +1111,9 @@ def _run_items(
         answer = "ok"
         if refusal is None and seq not in unlogged:
             stored = phase.stored.get(seq)
-            item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
-            if not (checked and entry.item.item_kind == "event"):
+            ran = measured.get(seq)
+            item = ran or ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
+            if ran is None and not (checked and entry.item.item_kind == "event"):
                 if audits(entry.item):
                     push.before_report()
                     push.behind_shared_row()
