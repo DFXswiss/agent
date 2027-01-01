@@ -289,8 +289,9 @@ def test_platform_fleet_series(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_platform_alerts(tool: Tool, hub: HubFake, account: User) -> None:
-    """`platform alerts` prints the rules in the hub's order; a row whose evaluation no longer counts is `unknown`, never
-    `ok`, with the state it had; the hub refuses others than platform admins, and a row without its end is invalid."""
+    """`platform alerts` prints the rules in the hub's order; a row whose evaluation no longer counts is `unknown`,
+    never `ok`, with the state it had; the hub refuses others than platform admins, and a row without its end is
+    invalid."""
     route = ("GET", "/v1/platform/alerts")
     hub.hooks[route] = lambda body, request: (403, {"error": "forbidden"})
     assert tool.run("platform", "alerts")[1]["hub_error"] == "forbidden"

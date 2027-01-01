@@ -43,9 +43,9 @@ Trigger arguments of `hub.keep_row()` (each a comma-separated list, empty for no
    agent: its user, else the session of an orchestrator pairing, live or from its kept delete row) or `invite` (an
    invitation: its org; a platform invitation: `hub`). `hub` is only what a trigger names (a hub-wide table), and a
    trigger names `none` for the rows of a table of the platform alone (`alert_state`);
-1. the columns of the selected ID (`row_history.sel_id`; empty for `hub` and `none`), read from the old row: the old values
-   belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs to
-   its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
+1. the columns of the selected ID (`row_history.sel_id`; empty for `hub` and `none`), read from the old row: the old
+   values belong to the scope the row had; a row that had no owner yet takes the new row's (a confirmed pairing belongs
+   to its new user); a row without any owner is kept as `none`, which no export selects (it belongs to no org and may
    carry a network address or another org's IDs: KONZEPT part D, E-66 (f));
 2. the key columns (`row_history.row_key`);
 3. the excluded columns (secrets): never written;
@@ -531,8 +531,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
             ),
         ),
-        # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since` is
-        # its begin, the time of the history row its end, and the period that runs is the live row. The other states
+        # each period in which an alert rule or one of its series fired (ADR-4754), kept with its end: the old `since`
+        # is its begin, the time of the history row its end, and the period that runs is the live row. The other states
         # say less than their rule's input and are computed again. The rows are the platform's alone and name devices by
         # their ID, so they go into no export
         "alert_state": (

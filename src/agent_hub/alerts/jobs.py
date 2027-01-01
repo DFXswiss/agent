@@ -12,9 +12,9 @@ violation fires by the mere passing of time: for a pending one the job wakes its
 interval does next to nothing, since `alerts.evaluate` is the safety net. A connection change of an active device that
 pass finds `SETTLES` after it happened is one no event told: it is stored, and logged as a defect (`MISSED_METRIC`).
 
-Both jobs write the rows of that rule, one after the other (`ROWS_LOCK`): the short pass never waits for the long one but
-comes back `BUSY_SECONDS` later, and the long one reads the connections after it has the lock, so none stores an older
-connection over a newer one.
+Both jobs write the rows of that rule, one after the other (`ROWS_LOCK`): the short pass never waits for the long one
+but comes back `BUSY_SECONDS` later, and the long one reads the connections after it has the lock, so none stores an
+older connection over a newer one.
 
 After the commit every platform admin gets the frame `platform_alerts` with the times the whole list counts from and
 until (those of its oldest row) and whether the list changed (`changed`): a page reads the list again on a change and
@@ -138,9 +138,7 @@ def _wait(rows: Collection[evaluate.Row], now: datetime) -> None:
 
 def _lost(rows: Collection[evaluate.Row]) -> list[evaluate.Row]:
     """The listed rows of the devices without a connection."""
-    return [
-        row for row in rows if row.rule == rules.DISCONNECTED.id and row.listed and row.labels != evaluate.RULE_ROW
-    ]
+    return [row for row in rows if row.rule == rules.DISCONNECTED.id and row.listed and row.labels != evaluate.RULE_ROW]
 
 
 def _missed(

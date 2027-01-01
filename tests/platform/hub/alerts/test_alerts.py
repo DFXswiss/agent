@@ -331,8 +331,9 @@ def connections(watch: Watch, tmp_path: Path) -> bool:
 def test_a_lost_connection_is_judged_with_its_event(
     watch: Watch, tmp_path: Path, published: publish.MemoryPublisher, woken: list[float]
 ) -> None:
-    """KONZEPT E-105: the pass the event begins judges the rule about the connections alone, tells the admins of a change
-    only, and comes back at the moment a pending one fires; it never claims that the other rules were evaluated."""
+    """KONZEPT E-105: the pass the event begins judges the rule about the connections alone, tells the admins of a
+    change only, and comes back at the moment a pending one fires; it never claims that the other rules were
+    evaluated."""
     reader, device = admin(watch), watch.shared
     assert connections(watch, tmp_path) is False  # the first whole pass begins the list
     assert read(reader) == []
