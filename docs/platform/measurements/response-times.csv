@@ -1915,6 +1915,8 @@ WORK pulls.course,0,0,,500,
 
 WORK pulls.linked_tied,0,0,,500,
 
+WORK pulls.lives,0,0,,500,
+
 WORK pulls.open_history,0,0,,500,
 
 WORK pulls.red_notices,0,0,,500,

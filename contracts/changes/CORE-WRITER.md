@@ -4,7 +4,7 @@ An account that may only read a repository would write through its fork, where t
 The hub now decides which account writes instead, and the device carries the answer out ([decisions/HOT-33.md](../../docs/platform/decisions/HOT-33.md), addendum of 2026-12-31).
 
 Additive contract change (ADR-027 section 3), without a feature switch.
-Hub migration `20270101060000_core_branch_place` adds the table the answer reads the state of a branch from.
+Hub migration `20270101060000_core_branch_place` adds the table the answer reads the state of a branch from, and `20270101150500_core_branch_place_unknown` lets it say that the state is not known.
 
 ## Added
 
@@ -18,8 +18,9 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 ## Hub
 
 - `agent_hub.pulls.device_writer` answers from the database with one statement after the device's view; it writes nothing and asks GitHub nothing.
-- It names the platform's own App in every repository its installation is known to reach, coordinated or not; `installed` is always true and stays for older runners.
-- The hand-off of a delivered push keeps whether the branch is there or deleted (`hub.core_branch_place`), and a task's write counts only until a later deletion.
+- It names the platform's own App in every repository its installation is known to reach, coordinated or not; `installed` is always true, and a runner takes no account without it.
+- The hand-off of a delivered push keeps whether the branch is there or deleted (`hub.core_branch_place`), and a task's write counts only until a later deletion, by GitHub's time of it.
+- A push and a deletion of the same second, or one of them without GitHub's time, leave the place unknown until the next push.
 - It keeps it also when the rest of the hand-off fails and while the repository is not listed; after a push GitHub lists and the hub never stored the kept place counts as unknown.
 
 ## Runner
@@ -27,7 +28,8 @@ Hub migration `20270101060000_core_branch_place` adds the table the answer reads
 - `agent_runner.github.branch_home` asks only when GitHub's answer for the repository says that the acting account may not push.
 - After `fork`, `chosen`, `author` and `no_writer` the acting account goes on as before.
 - After `session`, `unread` and `unknown`, with an older hub (`404`) and with one that cannot answer now, the operation fails visibly (`upstream_error`) and says what is missing; it is never sent to a fork for it, and the device reads nothing at GitHub to close the gap.
-- The raises `PR-4889.json` and `PR-4995.json` (`src/agent_runner/runner_raises/`, the same bytes in `src/agent_hub/runner_raises/`) name what an older runner does not carry out.
+- An account with `installed` false, which the hub of #4889 named without having verified its installation, is refused like `unread`.
+- The raises `PR-4889.json`, `PR-4995.json` and `PR-5185.json` (`src/agent_runner/runner_raises/`, the same bytes in `src/agent_hub/runner_raises/`) name what an older runner does not carry out.
 
 ## Fixtures
 

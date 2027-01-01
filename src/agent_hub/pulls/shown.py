@@ -705,6 +705,20 @@ _BOUND_FIRST: LiteralString = (
 _RESTORE: LiteralString = "SELECT pg_catalog.set_config('lock_timeout', %s, true)"
 
 
+UNCOUNTED = "uncounted"
+"""The key of an entry of `hub.core_pull_counted.repos` that says whether the entry is one of the row's `uncounted`: a
+repository of the setting without a current count. `settle` stores it with the count, so the read that names exactly
+these repositories (`agent_hub.pulls.overview.counts` with `uncounted`) selects stored entries and works out nothing
+(KONZEPT E-101). A repository that stands after the setting's only for the pull requests the platform created has no
+current count either and is none of them. An entry a hub from before stored has no such key and names none, until the
+next pass of `coordinator.next_steps` stores it."""
+
+
+def _uncounted(name: str) -> dict[str, Any]:
+    """The entry of a repository of a setting no pass has settled yet: not counted, and one of `uncounted`."""
+    return {"name": name, "id": None, "current": False, "worked_at": None, UNCOUNTED: True}
+
+
 def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     """The stored state of an organization's first setting until the first pass settled it: no repository is counted.
     False when `FIRST` was left out because another transaction holds the organization's row (below), else True.
@@ -721,7 +735,7 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> bool:
     the save wakes after its commit (`agent_hub.coordinator.nextstore.saved`) settles the organization from the stored
     rows and sends the frame `pulls`, so the page reads the new setting with its counts within one second (CONTRIBUTING
     E-105). The caller's own `lock_timeout` holds again afterwards."""
-    repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
+    repos = [_uncounted(name) for name in names]
     found = connection.execute(_BOUND_FIRST, (f"{FIRST_WAIT_MS}ms",)).fetchone()
     assert found is not None
     try:
@@ -926,7 +940,7 @@ def settle(
     since = now - timedelta(seconds=STALE_SECONDS)
     repos: list[dict[str, Any]] = []
     whole: list[UUID] = []
-    for name, repo, fresh, source, only in present:
+    for place, (name, repo, fresh, source, only) in enumerate(present):
         entry = kept.get(_text(repo), {})
         last = entry.get("worked_at")
         if repo is not None and fresh and repo not in behind:
@@ -937,7 +951,8 @@ def settle(
             current = fresh and entry.get("current") is True and datetime.fromisoformat(entry["worked_at"]) >= since
         one = {"name": name, "id": _text(repo), "current": current, "worked_at": last}
         more = {"covered": True, **({"only_created": True} if only else {})} if source is COVERED else {}
-        repos.append({**one, **more})
+        # one of the setting without a current count: exactly the entries `uncounted` below counts (`UNCOUNTED`)
+        repos.append({**one, **more, UNCOUNTED: place < asked_for and not current})
     counted_now = [repo["id"] for repo in repos if repo["current"] and "only_created" not in repo]
     mine = [repo for _name, repo, _only in own]
     moved = [
@@ -950,7 +965,7 @@ def settle(
         "org": org_id,
         "repos": Jsonb(repos),
         "size": len(repos),
-        "uncounted": sum(1 for repo in repos[:asked_for] if not repo["current"]),
+        "uncounted": sum(1 for repo in repos if repo[UNCOUNTED]),
         "known": bool(counted_now or mine),
         "at": None if behind else now,
     }
@@ -959,8 +974,9 @@ def settle(
 
 
 def _said(repos: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
-    """What the reads answer of the entries: `worked_at` moves with every pass and is no news for a page."""
-    return [(repo["name"], repo["id"], repo["current"]) for repo in repos]
+    """What the reads answer of the entries: `worked_at` moves with every pass and is no news for a page. An entry a
+    hub from before `UNCOUNTED` stored names none, so the first pass after it is news and the pages read again."""
+    return [(repo["name"], repo["id"], repo["current"], repo.get(UNCOUNTED)) for repo in repos]
 
 
 # ---------------------------------------------------------------------------------------------------------- the reads
@@ -1048,7 +1064,7 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     assert row is not None  # the subquery gives one row
     if row[0] is not None:
         return Counted(tuple(row[0]), *row[1:5])
-    repos = tuple({"name": name, "id": None, "current": False, "worked_at": None} for name in row[5] or [])
+    repos = tuple(_uncounted(name) for name in row[5] or [])
     size = 0 if row[6] is None else int(row[6])  # no setting: no repository
     return Counted(repos, size, size, False, None)
 

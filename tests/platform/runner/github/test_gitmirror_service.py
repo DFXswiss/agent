@@ -146,6 +146,14 @@ def requests(bench: Bench, result: str) -> float:
     return bench.service.metrics.value("gitmirror_requests_total", repo=REPO, result=result)
 
 
+def asked(bench: Bench) -> dict[tuple[str, tuple[tuple[str, str], ...]], float]:
+    """Every series of the mirror's counters of fetch requests and of refused tickets, whatever its labels."""
+    metrics = bench.service.metrics
+    names = ("gitmirror_requests_total", "gitmirror_tickets_refused_total")
+    with metrics._lock:
+        return {key: value for key, value in metrics._values.items() if key[0] in names}
+
+
 def test_all_three_operations_read_from_the_running_mirror(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -361,14 +369,11 @@ def test_a_denied_checkout_asks_the_mirror_for_nothing(store_dsn: str, start_git
         assert (denied.state, denied.held_reason) == ("received", "github_access")
         assert r.guest.imports == []
         assert attempts(r) == {}
-        metrics = bench.service.metrics
-        for result in ("hit", "fetched", "miss"):
-            assert metrics.value("gitmirror_requests_total", repo=HIDDEN, result=result) == 0, result
-            assert requests(bench, result) == 0, result
-        for reason in ("ticket_missing", "ticket_expired", "ticket_repo", "ticket_invalid"):
-            assert metrics.value("gitmirror_tickets_refused_total", reason=reason) == 0, reason
+        assert asked(bench) == {}  # whatever label the mirror would count an uncovered repository under
         hub(r, bench)
         assert await checkout(r, sid, github, main) == ("mirror", None)  # the mirror was on offer all the time
+        until(lambda: requests(bench, "hit") == 1, "the counted answer")
+        assert asked(bench) == {("gitmirror_requests_total", (("repo", REPO), ("result", "hit"))): 1}
 
     with mirrored(github, tmp_path) as bench:
         run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))

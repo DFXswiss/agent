@@ -174,7 +174,11 @@ def able(
     ends it, and the device's contact goes on being recorded (`_watched`), so a resume of any length alone keeps it. A
     time that does not run yet starts only in rest, and only there it is asked whether the session is due (`_due`).
     `Order.held` names what keeps the job from a session that is due, only while the hub `leads`; one of the time the
-    hub led is cleared without it."""
+    hub led is cleared without it. It also names the turn of a session that did not take the job within
+    `DELIVERY_BOUND` (`machine.SESSION_BUSY`): one that hangs takes none until `store.hung` ends it, and nothing else
+    says so meanwhile. A job that waits for the end of that turn has a name of its own (`Order.parked`)."""
+    from agent_hub.coordinator import store  # noqa: PLC0415 - it imports this module
+
     _session, state, device, _changed = main
     order = order if leads else replace(order, held=None)
     unable = replace(order, able_since=None, able_seen=None, held=None)
@@ -184,7 +188,9 @@ def able(
     else:
         due = _due(connection, main, order.at, bound)
         if due is None or now <= due - DELIVERY_BOUND:
-            return unable
+            turn = leads and state == store.WORKING and not order.parked
+            late = now - (order.offered or order.at) > DELIVERY_BOUND
+            return replace(unable, held=machine.SESSION_BUSY if turn and late else None)
     held = _held(connection, task, main, order, now, online_seconds=online_seconds, leads=leads, once=once)
     if held is not None:
         return replace(unable, held=held if leads else None)

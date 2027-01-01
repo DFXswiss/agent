@@ -23,9 +23,10 @@ from agent_runner.terminal import attached
 from ..reconcile.rig import Rig
 from ..sessions.kit import PLATFORM
 from ..settle import until
-from .kit import SKit, run
+from .kit import SKit, knows_retry, run
 from .test_restart import instructed
-from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, setup, turn_ends
+from .test_turns import controls, failed_at, full_child, guest, result, settle_turn, turn_ends
+from .test_turns import setup as turns_setup
 
 HOUR = 3600.0
 SCHEDULE = {
@@ -34,6 +35,13 @@ SCHEDULE = {
     "worked_s": 900,
     "pace": {"answer_s": 60, "refused_s": 300},
 }
+
+
+async def setup(env: Any) -> SKit:
+    """The kit with a parent whose guest may read what its waiting child waits for."""
+    found = await turns_setup(env)
+    await knows_retry(found)
+    return found
 
 
 class Scene:

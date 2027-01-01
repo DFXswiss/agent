@@ -9,8 +9,9 @@ browser passes (`PERSON_AUTH`) has exactly one of two entries:
 - `CASES`: a parity case of `route_parity_cases.py` or `route_parity_kept.py`. The person and each of the person's
   agents play the same steps on a fresh hub of their own, and every answer and every stored row is compared. A route
   that takes something its caller signed needs one, since there the hub sees who the author is.
-- `BASELINE`: the generic comparison alone: the same request as the person and as the agent has the same answer. Every
-  route of `CASES` passes it as well.
+- `BASELINE`: the generic comparison alone: the same request as the person and as the agent has the same answer, and the
+  hub keeps the same rows after it, but for the few routes `test_agent_person_parity_routes.ANSWER_ONLY` and `LAST`
+  name. Every route of `CASES` passes it as well, but for the rows of a kept step.
 
 `KEPT` is the one list of what the hub still keeps for the person (ADR-4749 section 4): a defect, not a permission. Its
 cases and routes are strict expected failures, so the pull request that opens a step has to take its row out.
@@ -68,6 +69,13 @@ OWN_SIGN_IN: Mapping[str, str] = {
 LAPTOP = frozenset({"PUT /v1/me/host", "POST /v1/me/host/poll", "POST /v1/me/host/answer"})
 """The routes the person's program on the laptop calls: no browser serves them, so the person acts there through the
 agent the person connected, and the hosted orchestrator is compared with that one."""
+
+CLAIM = "POST /v1/me/orchestration/claim"
+NAMED_CLAIM = f"{CLAIM} by an orchestrator"
+"""The claim on the passes belongs to one of the person's orchestrators, so a browser holds none. A connected agent is
+one of them only when its session gives its name (`agent_hub.orchestration.holder`), the hosted orchestrator always. So
+the connected agent sends the request twice: without a name it is compared with the person, and with one (`NAMED_CLAIM`)
+it is what the hosted orchestrator is compared with."""
 
 Refusal = tuple[int, str]
 """The status and the error code of a refusal."""

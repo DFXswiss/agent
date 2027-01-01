@@ -382,21 +382,22 @@ async def register(
 ) -> None:
     """`POST /v1/sessions/{id}/prompts` with the sender line (a platform line with `IMITATION` when the text holds a
     look-alike, `platform_line`); once more without it for an older guest. `turn` (#2335) only for a guest that knows
-    it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` and `attempt` only with
-    `turn`. A prompt of a hosted orchestrator whose tools are not back in its VM is held (`RunnerError`, the sender
-    tries again) or, once the hold ended, goes with a sentence that names it (`orchestrator.gate.passed`)."""
+    it (`guest_features.CONTINUATION_TURN`), which knows the sender line as well; `again` only with `turn`, `attempt`
+    also without it to a guest of `guest_features.JOBS_ATTEMPT`. A prompt of a hosted orchestrator whose tools are not
+    back in its VM is held (`RunnerError`, the sender tries again) or, once the hold ended, goes with a sentence that
+    names it (`orchestrator.gate.passed`)."""
     if line is not None and line.startswith(PLATFORM):
         line = platform_line(line, text)
     line = await gate.passed(env, session_id, vm_id, prompt_id, line, limit=MAX_LENGTH)
     bound: dict[str, Any] = {} if turn is None else {"turn": turn}
     if again:
         bound["again"] = True
-    if turn is not None and attempt is not None:
+    if attempt is not None:
         bound["attempt"] = attempt
     try:
         await guest.register_prompt(session_id, prompt_id, text, line, **bound)
     except GuestRefused as refused:
-        if line is None or turn is not None or not refused_by_older_guest(refused):
+        if line is None or bound or not refused_by_older_guest(refused):
             raise
         await unsupported(env, vm_id, f"session_id={session_id} event_id={prompt_id} channel=prompt")
         await guest.register_prompt(session_id, prompt_id, text)

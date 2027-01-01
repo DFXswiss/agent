@@ -45,8 +45,9 @@ show, as in S1a.
    delivery, or GitHub's list named none, the hub reads it or may read it, so the refusal settles nothing: that gap
    closes `expired` with the reason it had and stays a loss for every reader (`store.OURS`, amendment of 2027-01-01).
    The same holds for a delivery GitHub lists as refused for its owner the first time a walk sees it: its gap is
-   closed at once, `expired` with the reason `failed`, unless it is of an event the mirror keeps nothing of
-   (`store.UNREAD`, `store.LOST`; second amendment of 2027-01-01).
+   closed at once, `expired` with the reason `failed`, unless it is of an event nothing of the hub reads or a
+   `check_suite` that only asks an App to run (`store.UNREAD`, `store.ASKED`, `store.LOST`; second amendment of
+   2027-01-01, narrowed by #5178).
 3. **The closing.** A gap closes `stored` when its delivery arrives (`store.close_stored`, reading the stored deliveries
    after the hook's cursor in the order they arrived): GitHub does not deliver a failed delivery again by itself, so
    the redelivery of step 5 (or a person's from GitHub's list) brings it, after the last of them the read of its
