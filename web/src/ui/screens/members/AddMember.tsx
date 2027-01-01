@@ -4,14 +4,13 @@
 // dialog's one button "Done"; an admitted account closes the dialog and the page says who is a member now.
 import '../../../core/i18n/lazy/members';
 import { useState } from 'react';
-import type { CreatedInvite } from '../../../core/org/invites';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { Segmented } from '../../calm/Segmented';
 import { useI18n } from '../../i18n';
 import { Dialog } from './Dialog';
 import { type Admitted, AdmitForm } from './AdmitSection';
-import { InviteForm, InviteResult } from './InviteSection';
+import { type Invited, InviteForm, InviteResult } from './InviteSection';
 
 /** The two ways of adding a member. */
 export type AddMode = 'invite' | 'admit';
@@ -28,8 +27,8 @@ export function AddMember(props: {
   const { org, state, directory, onInvited, onAdmitted, onClose } = props;
   const { t } = useI18n();
   const [mode, setMode] = useState<AddMode>('invite');
-  const [created, setCreated] = useState<CreatedInvite | null>(null);
-  if (created !== null) {
+  const [invited, setInvited] = useState<Invited | null>(null);
+  if (invited !== null) {
     return (
       <Dialog
         title={t('members.invite.result.title')}
@@ -38,7 +37,7 @@ export function AddMember(props: {
         dismiss={t('members.invite.done')}
         dismissTestId="members.invite.done"
       >
-        <InviteResult created={created} />
+        <InviteResult org={org} invited={invited} />
       </Dialog>
     );
   }
@@ -58,7 +57,7 @@ export function AddMember(props: {
           state={state}
           directory={directory}
           onCreated={(result) => {
-            setCreated(result);
+            setInvited(result);
             onInvited();
           }}
           onCancel={onClose}

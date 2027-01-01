@@ -4,8 +4,9 @@
 `pending` until the violation has lasted the rule's `for`, then `firing`, in the first evaluation where `for` is zero.
 The rule's own row carries the worst of these states. A list shows (`listed`) the series that are not in order and, for
 a rule without one, the rule's row; `rank` is its place: firing critical, firing warning, pending, no data, in order. A
-series that is in order again keeps its row, unlisted (rule E-66). A rule lists at most `SERIES_MAX` series, those
-already listed first, then the worst; with more, the rule's own row is listed too (`more_series`).
+series that is in order again keeps its row, unlisted; each period in which a row fired is kept once it is over (rule
+E-66, `agent_hub.storage.history`). A rule lists at most `SERIES_MAX` series, those already listed first, then the
+worst; with more, the rule's own row is listed too (`more_series`).
 
 **No data is never in order.** A rule the hub does not evaluate, or whose input is missing or old, is `no_data` with its
 reason, and its series are listed no more. `stale_at` is `STALE_SECONDS` after the evaluation: a reader shows a row that
@@ -168,8 +169,21 @@ def evaluate(
             found.no_data(rule, missing.reason)
         else:
             found.measured(rule, _named(series))
-    gone = [replace(row, listed=False) for row in before.values() if row.listed and row.rule not in known]
-    return [*found.rows, *gone]
+    end = now + timedelta(seconds=STALE_SECONDS)
+    gone = [row for row in before.values() if row.listed and row.rule not in known]
+    return [*found.rows, *(replace(row, listed=False, evaluated_at=now, stale_at=end) for row in gone)]
+
+
+def over(row: Row, now: datetime) -> Row:
+    """The row of a series whose violation ended and that no list shows any more."""
+    return Row(row.rule, row.labels, "ok", 4, False, now, None, None, now, now + timedelta(seconds=STALE_SECONDS))
+
+
+def unknown(catalogue: Iterable[rules.Rule], now: datetime) -> list[Row]:
+    """A row without data for each rule of `catalogue` that was not evaluated yet. It has ended as soon as it is
+    stored, so every reader shows the evaluation as unknown until the first whole one."""
+    rows = evaluate(catalogue, rules.Inputs(None, {}, rules.Devices()), {}, now)
+    return [replace(row, stale_at=now + timedelta(milliseconds=1)) for row in rows]
 
 
 def _named(series: Series) -> dict[Labels, float]:
@@ -188,14 +202,20 @@ def changed(before: Mapping[Key, Row], rows: Collection[Row]) -> bool:
 
 # --- store -----------------------------------------------------------------------------------------------------------
 
+DEVICE_ID = (
+    "CASE WHEN a.labels ->> 'device' ~ '^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$'"
+    " THEN (a.labels ->> 'device')::uuid END"
+)
+"""The device a row `a` of `hub.alert_state` names, for a join: null for a label that is no ID, which fails nothing."""
 LOAD = (
     "SELECT rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at"
     " FROM hub.alert_state WHERE listed OR labels = '{}'"
 )
 STORE = (
     "INSERT INTO hub.alert_state (rule, labels, state, rank, listed, since, value, reason, evaluated_at, stale_at)"
-    " SELECT r, l::jsonb, s, k, i, a, v, w, %s, %s FROM unnest(%s::text[], %s::text[], %s::text[], %s::smallint[],"
-    " %s::boolean[], %s::timestamptz[], %s::float8[], %s::text[]) AS n (r, l, s, k, i, a, v, w)"
+    " SELECT r, l::jsonb, s, k, i, a, v, w, e, t FROM unnest(%s::text[], %s::text[], %s::text[], %s::smallint[],"
+    " %s::boolean[], %s::timestamptz[], %s::float8[], %s::text[], %s::timestamptz[], %s::timestamptz[])"
+    " AS n (r, l, s, k, i, a, v, w, e, t)"
     " ON CONFLICT (rule, labels) DO UPDATE SET state = excluded.state, rank = excluded.rank,"
     " listed = excluded.listed, since = excluded.since, value = excluded.value, reason = excluded.reason,"
     " evaluated_at = excluded.evaluated_at, stale_at = excluded.stale_at"
@@ -208,9 +228,11 @@ def load(connection: Any) -> dict[Key, Row]:
     return {row.key: row for row in found}
 
 
-def store(connection: Any, rows: Collection[Row], now: datetime) -> None:
-    """Write the rows of one evaluation."""
-    columns = [(r.rule, r.labels, r.state, r.rank, r.listed, r.since, r.value, r.reason) for r in rows]
-    connection.execute(
-        STORE, (now, now + timedelta(seconds=STALE_SECONDS), *(list(column) for column in zip(*columns, strict=True)))
-    )
+def store(connection: Any, rows: Collection[Row]) -> None:
+    """Write the rows of one evaluation, each key once."""
+    if rows:
+        columns = [
+            (r.rule, r.labels, r.state, r.rank, r.listed, r.since, r.value, r.reason, r.evaluated_at, r.stale_at)
+            for r in rows
+        ]
+        connection.execute(STORE, [list(column) for column in zip(*columns, strict=True)])

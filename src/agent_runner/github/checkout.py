@@ -20,10 +20,12 @@ does, so `github.commit` finds it whatever case the session writes. The scratch 
 the event loop's thread (HOT-52, `bulkio`). A file whose owner may execute it (git's `100755`) is `0700` in the plain
 tar, so the guest's import keeps that bit (HOT-62).
 
-Result `{repo, commit_sha, dir, files, bytes}` (the guest's counts). The base SHA per (session, repository) that
-`github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it survives restarts
-without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the `modes` of the
-latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the session.
+Result `{repo, commit_sha, dir, files, bytes, source, mirror_fallback?}` (the guest's counts; the last two say whether
+the commit came from the Git mirror or from GitHub, `gitmirror.Reads.result`, ADR-4717). The base SHA per (session,
+repository) that `github.commit` needs when its branch does not exist yet is this stored result (`base_sha`), so it
+survives restarts without a table of its own; so is whether the directory holds git's modes (`modes_kept`, HOT-62): the
+`modes` of the latest succeeded `github.checkout` or `github.merge_base` (with an import) of the repository in the
+session.
 """
 
 from __future__ import annotations
@@ -36,7 +38,7 @@ from typing import Any, BinaryIO, cast
 
 from agent_runner import bulkio, sealfile
 from agent_runner.contexts import gittree
-from agent_runner.github import access, archives, gitobj, merge_prep, objects, ops, snapshot, tarsafe
+from agent_runner.github import access, archives, gitmirror, gitobj, merge_prep, objects, ops, snapshot, tarsafe
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.operations.extensions import (
@@ -187,8 +189,9 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
     sha = ops.text(ctx.data.get("commit_sha"), ops.SHA_RE)
     await bulkio.run(snapshot.sweep, ctx.context)
     scratch = await bulkio.run(snapshot.fresh, ctx.context, ctx.operation.id, ctx.session.task_id)
+    mirror = gitmirror.reads(ctx, github)
     try:
-        imported, (files, executable), found = await _fetch_and_import(ctx, github, repo, sha, scratch)
+        imported, (files, executable), found = await _fetch_and_import(ctx, github, sha, scratch, mirror)
     except snapshot.TooLarge:
         raise OperationFailed("size_exceeded", message=TOO_LARGE) from None
     except tarsafe.UnsafeArchive as error:
@@ -210,15 +213,16 @@ async def checkout(ctx: OperationContext, github: GitHubClient) -> dict[str, Any
         f"runner.github checkout operation_id={ctx.operation.id} files={found.stats.files}"
         f" skipped={found.stats.skipped}"
     )
-    return {"repo": repo, "commit_sha": sha, "dir": target, **imported}
+    return {"repo": repo, "commit_sha": sha, "dir": target, **imported, **mirror.result()}
 
 
 async def _fetch_and_import(
-    ctx: OperationContext, github: GitHubClient, repo: str, sha: str, scratch: Path
+    ctx: OperationContext, github: GitHubClient, sha: str, scratch: Path, mirror: gitmirror.Reads
 ) -> tuple[dict[str, Any], tuple[dict[str, str], frozenset[str]], archives.Archive]:
     """The plain tar of `sha` (`archives.plain`) imported (module docstring); the guest's counts, the files and their
     executable paths, the stats."""
-    found = await archives.plain(github, repo, sha, snapshot.repository(scratch) / "import.tar")
+    repo = str(ctx.params["repo"])
+    found = await archives.plain(github, repo, sha, snapshot.repository(scratch) / "import.tar", mirror=mirror)
     imported = await import_tar(ctx, directory(repo), found.path)
     # a whole-repository walk: in the growing pool (review of HOT-43); blobs in the format of the commit's ID
     files = await bulkio.run(listed, found.path, gitobj.object_format(sha))

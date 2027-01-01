@@ -62,11 +62,6 @@ user)."""
 
 SIGNER = "binds a signed header to the key that signed it: the author must be the signer itself, not its user"
 
-COMMUNITY_STATE = (
-    "the community state of one community identity (ADR-082: the own-identity agent is a community member"
-    " of its own): whether this identity posted and which messages are unread for it - no right is decided"
-)
-
 GITHUB_AUTHOR = (
     "a GitHub user ID of a review comment compared with the GitHub user who opened the pull request, as the A38 guard"
     " selects a review (agent_cli.a38_review); no signed author of the platform and no person of it"
@@ -83,13 +78,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     # `user` is the community identity of the caller (the agent's own ID for its agent, `community.routes`)
     ("agent_hub/community/store.py", "author == user"): SIGNER + " (an identical repeat of a stored message)",
     ("agent_hub/community/store.py", "header['author'] != str(user)"): SIGNER,
-    ("agent_hub/community/store.py", "SQL: SELECT 1 FROM hub.community_message WHERE author_id = %s LIMIT 1"): (
-        COMMUNITY_STATE
-    ),
-    (
-        "agent_hub/community/store.py",
-        "SQL: SELECT count(*) FROM hub.community_message WHERE seq > %s AND author_id <> %s AND deleted_at IS NULL",
-    ): COMMUNITY_STATE,
     # ADR-691 section 3: a run of the platform's own CI belongs to the device that wrote its first `ci.check` event
     (
         "agent_hub/events/store.py",

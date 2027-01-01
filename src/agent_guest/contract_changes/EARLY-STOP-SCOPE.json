@@ -1,0 +1,6 @@
+{
+  "summary": "Beside early_stop_checked the guest names in the session.state idle record of a main session whether the last instruction of a person asked for work or only for an answer, a plan or a stop (early_stop_scope, ADR-4681 section 7), so the hub never takes the answer to a mere question for the end of work an earlier turn left open.",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

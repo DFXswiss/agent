@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the version before shows its agents a waiting task as scheduling, because it does not read task_state, and does not report whether a test runs in its VM"}

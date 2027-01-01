@@ -245,6 +245,10 @@ registration runs in one transaction:
    `pull_page_link` is on and the repository is a listed, coordinated repository of the task's organization
    (`agent_hub.operations.pullpage`), also on a repetition; the device puts that line first in the text it writes.
 
+5e. An accepted `github.checkout`, `github.bundle` or `github.merge_base` of a platform device whose registration names
+   its repository (`git_mirror`, ADR-4717) answers a ticket of the Git mirror for a covered repository. The route adds
+   it after the commit, also on a repetition (`agent_hub.gitmirror.grant`): no statement, no lock held for it.
+
 6. The task's state follows its running operations (`agent_hub.sessions.taskstate.settle`, ADR-4581) and its attention
    record is refreshed (`agent_hub.attention.store`, ADR-076; the last lock of the transaction).
 
@@ -298,6 +302,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import append_events, check_events, recheck_events, send_events
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FINDING_CLASSES, OFF, RECORDS_DECIDE, TASK_TODOS, Switches
 from agent_hub.github import identities
+from agent_hub.gitmirror import grant as git_mirror_grant
 from agent_hub.handling import settings as handling_settings
 from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
@@ -533,6 +538,10 @@ class RegistrationRequest(Strict):
     review_pull: implementer.ReviewPull | None = None
     """For a `subagent.request` that passed the local checks, only from a runner toward a hub of `limits.api` 23: the
     pull request a Review 1 is for, by its tags (ADR-4487, check H4b, `agent_hub.agents.implementer`)."""
+    git_mirror: git_mirror_grant.GitMirrorFacts | None = None
+    """For a `github.checkout`, `github.bundle` or `github.merge_base` that passed the local checks, only from a runner
+    toward a hub of `limits.api` 24 that publishes `limits.git_mirror` true: the repository in plaintext, for which the
+    hub answers a ticket of the Git mirror (ADR-4717, `agent_hub.gitmirror.grant`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -579,6 +588,7 @@ class RegistrationRequest(Strict):
             ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
             (rulesops.FIELD, self.rules_release, frozenset({rulesops.TYPE})),
             ("pull_page", self.pull_page, pullpage.TYPES),
+            (git_mirror_grant.FIELD, self.git_mirror, git_mirror_grant.TYPES),
         ):
             if given is not None and (self.local_check != "passed" or self.type not in types):
                 raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})

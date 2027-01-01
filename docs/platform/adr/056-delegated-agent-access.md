@@ -6,6 +6,8 @@ number of orchestrators per user, a pairing replaces none); §4a and the confirm
 ADR-563 §10.4 and §10.5 (rule E-55, 2026-12-04; built by AUTH-07): a new main orchestrator is confirmed by a fresh
 proof of any sign-in method of the account (passkey, password or access key), never by the delegated agent key alone;
 how many orchestrators a user has follows ADR-432.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 4 and 4a are superseded where they keep creating a passkey, the recovery and the confirmation of a further agent for the person against their own agent with full access.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A1, A4 and A6).
 
 - [KONZEPT](../KONZEPT.md): §1, §4, §5, §8
 - Deviates from DESIGN.md: no

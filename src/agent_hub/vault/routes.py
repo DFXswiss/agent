@@ -48,6 +48,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.mailboxes import store as mailbox_store
 from agent_hub.orgs.routes import parse_id, user_id
+from agent_hub.sessions.effects import Effects
 from agent_hub.vault import hold, store, telegram
 
 router = HubRouter()
@@ -233,7 +234,7 @@ async def put_vm_session(
 @router.post("/v1/device/vault/items/{id}/use", auth="device", right="device:session")
 async def post_use(context: Context, principal: ActiveDevice, id: str, body: UseBody) -> dict[str, Any]:
     device, item_id, now = device_id(principal), _path(id), context.clock()
-    root_key = context.config.platform_root_key
+    root_key, effects = context.config.platform_root_key, Effects()
 
     def work(connection: Any) -> store.Use:
         return store.use(
@@ -246,9 +247,11 @@ async def post_use(context: Context, principal: ActiveDevice, id: str, body: Use
             now=now,
             root_key=root_key,
             operation_id=body.operation_id,
+            effects=effects,
         )
 
     found = await _in_transaction(context, work)
+    effects.flush()
     if found.reason is not None:
         raise HubError("forbidden", detail={"reason": found.reason})
     item = found.item
@@ -305,13 +308,15 @@ async def put_confirmation(
     """`{id}` is the subject of the hold (`agent_hub.vault.hold`): a vault item the caller writes, or an own mailbox
     record for a held `mail.send` (ADR-904 stage S2a)."""
     user, subject_id, now = user_id(principal), _path(id, write=True), context.clock()
-    operation_id = _path(operation)
+    operation_id, effects = _path(operation), Effects()
 
     def work(connection: Any) -> dict[str, Any]:
         if hold.subject_of(connection, subject_id, operation_id) == hold.MAILBOX:
             mailbox_store.own(connection, subject_id, user)
         else:
             store.writable(connection, user, subject_id)
-        return hold.confirm(connection, subject_id, operation_id, user=user, allow=body.allow, now=now)
+        return hold.confirm(connection, subject_id, operation_id, user=user, allow=body.allow, now=now, effects=effects)
 
-    return {"confirmation": await _in_transaction(context, work)}
+    confirmation = await _in_transaction(context, work)
+    effects.flush()
+    return {"confirmation": confirmation}

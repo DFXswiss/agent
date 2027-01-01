@@ -10,32 +10,41 @@
 - `value`: the few figures shown beside the state, stable while nothing changed (no duration, no time of the pass);
 - `measured_at`, `stale_at`: when the state was measured and until when it holds. Both are required for every colour but
   grey (`Item` and the table refuse a row without them);
-- `changed_at`: since when the item has this state and colour, kept by `write`.
+- `changed_at`: since when the item has this state and colour without a gap, kept by `write`: a row that ended before it
+  was measured again begins anew, for nobody knows what was in between.
 
-**Writing.** Every writer calls `write` with all items of the kinds it owns, in its own transaction, and `announce` with
-the result after the commit. `write` puts the rows, removes the owned rows that are not among the items any more, turns
+**Writing.** Every writer takes its `turn` - a transaction that holds the one advisory lock of the writers from before
+its first read -, reads what its items say, calls `write` with all items of the kinds it owns, and `announce` with the
+result after the commit. So no writer stores what it read before another one wrote. An item whose figures were found
+outside the turn (`Item.outside`: the memory of a process, a query at another system) never replaces a newer measurement
+that still holds. `write` puts the rows, removes the owned rows that are not among the items any more, turns
 every expired row of any writer grey - so a writer that stopped leaves no green behind -, and keeps the row `summary`
-(the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). Writers
-follow each other through one advisory lock. A row that says the same as before and would hold less than `RENEW_SECONDS`
-longer stays as it is, so passes that follow each other quickly write and announce nothing new.
+(the number of items per colour) in the same transaction: no request and no client counts (KONZEPT E-101). A row that
+says the same as before and would hold less than `RENEW_SECONDS` longer stays as it is, so passes that follow each other
+quickly write and announce nothing new.
 
-**Reading.** Every reader applies `stale_at`: the stored colour holds only until then. `read` serves a row whose time
-has passed grey and orders it among the grey ones, and the summary not at all, because both speak about data that is old
-by then. That compares a stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no
-state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without asking.
+**Reading.** A colour holds from `measured_at` until `stale_at`, and every writer and reader compares both with the
+clock: a measurement of the future, as after a clock that was set back, says as little about now as an old one. `read`
+serves a row outside that time grey and orders it among the grey ones, and the summary not at all. That compares a
+stored time with the clock, as the fleet does for its stored answer (`outdated`); it derives no state. `stale_at` is
+part of the answer, so a page that stays open turns grey at the same moment without asking. A search (`Search`) selects
+among all stored rows before the limit cuts them. The summary and the items are two statements: the caller reads both
+from one snapshot (`agent_hub.db.snapshot.read`).
 
-**The event.** `announce` sends the content-free frame `platform_operations` to every person with a live platform role
-when the pass wrote anything: an item appeared, left or changed, or its measurement was renewed, which moves its end. So
-an open page learns of both by the event and never asks at an interval (KONZEPT E-105). A pass sends each person at most
-one frame, whatever it wrote; how many passes there are is bounded by the spacing of the jobs
-(`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by `RENEW_SECONDS`.
+**The event.** `announce` sends the content-free frame `platform_operations` to every platform admin, the people who may
+read the page (`agent_hub.platform.fleet.ADMIN_ROLES`), when the pass wrote anything: an item appeared, left or changed,
+or its measurement was renewed, which moves its end. So an open page learns of both by the event and never asks at an
+interval (KONZEPT E-105). A pass sends each person at most one frame, whatever it wrote; how many passes there
+are is bounded by the spacing of the jobs (`agent_hub.ops.SPACING_SECONDS`), and what only renews a row by
+`RENEW_SECONDS`.
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -44,6 +53,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
+from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
 Connection = psycopg.Connection[Any]
@@ -62,8 +72,8 @@ interval of `ops.collect`, so its regular passes renew, and those an event woke 
 WRITE_LOCK = 4753
 """The advisory lock of the writers of `hub.ops_item`, held to the end of their transaction."""
 LISTED_MAX = 500
-_RANK = "CASE WHEN stale_at <= %(now)s THEN 2 ELSE rank END"
-"""The stored rank of the colour, that of grey (2) once the row has expired: it stands where it is shown."""
+_RANK = "CASE WHEN measured_at > %(now)s OR stale_at <= %(now)s THEN 2 ELSE rank END"
+"""The stored rank of the colour, that of grey (2) outside the time the row holds: it stands where it is shown."""
 ORDERS: Mapping[str, str] = {
     "state": f"{_RANK}, kind, lower(name), key",
     "kind": f"kind, {_RANK}, lower(name), key",
@@ -84,6 +94,8 @@ class Item:
     value: Mapping[str, Any] = field(default_factory=dict)
     measured_at: datetime | None = None
     stale_at: datetime | None = None
+    outside: bool = False
+    """Found outside the writer's turn: a newer stored measurement that still holds stays."""
 
     def __post_init__(self) -> None:
         if self.colour not in COLOURS:
@@ -93,8 +105,20 @@ class Item:
             raise ValueError("an item without a measurement and its end is grey")
 
 
+@dataclass(frozen=True)
+class Search:
+    """What a search asks for: the items whose shown texts hold `text`, whatever its case - the name, and of an alert
+    the device and the labels it names -, or whose kind, state or alert rule is among those the client found the text
+    in: the words for them are the client's, in the reader's language."""
+
+    text: str
+    kinds: Sequence[str] = ()
+    states: Sequence[str] = ()
+    rules: Sequence[str] = ()
+
+
 LOCK_SQL = "SELECT pg_catalog.pg_advisory_xact_lock(%s)"
-STORED_SQL = "SELECT key, kind, ref, name, state, colour, value, stale_at FROM hub.ops_item"
+STORED_SQL = "SELECT key, kind, ref, name, state, colour, value, stale_at, measured_at FROM hub.ops_item"
 WRITE_SQL = (
     "INSERT INTO hub.ops_item AS i (key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at)"
     " SELECT n.key, n.kind, n.ref, n.name, n.state, n.colour, n.value, n.measured_at, n.stale_at, %s"
@@ -104,11 +128,23 @@ WRITE_SQL = (
     " ON CONFLICT (key) DO UPDATE SET kind = EXCLUDED.kind, ref = EXCLUDED.ref, name = EXCLUDED.name,"
     " state = EXCLUDED.state, colour = EXCLUDED.colour, value = EXCLUDED.value, measured_at = EXCLUDED.measured_at,"
     " stale_at = EXCLUDED.stale_at, changed_at = CASE WHEN i.state = EXCLUDED.state AND i.colour = EXCLUDED.colour"
+    " AND (i.colour = 'grey' OR (i.measured_at <= EXCLUDED.changed_at AND i.stale_at > EXCLUDED.changed_at))"
     " THEN i.changed_at ELSE EXCLUDED.changed_at END"
 )
 GREY_SQL = "UPDATE hub.ops_item SET colour = 'grey', changed_at = %s WHERE key = ANY(%s)"
 GONE_SQL = "DELETE FROM hub.ops_item WHERE key = ANY(%s)"
-PEOPLE_SQL = "SELECT DISTINCT user_id FROM hub.platform_role WHERE revoked_seq IS NULL ORDER BY user_id"
+PEOPLE_SQL = (
+    "SELECT DISTINCT user_id FROM hub.platform_role WHERE role = ANY(%s) AND revoked_seq IS NULL ORDER BY user_id"
+)
+SEARCH_SQL = (
+    " AND (strpos(lower(name), lower(%(text)s::text)) > 0"
+    " OR strpos(lower(value ->> 'device_name'), lower(%(text)s::text)) > 0"
+    " OR (kind = 'alert' AND EXISTS (SELECT 1 FROM jsonb_each_text(value -> 'labels') l"
+    " WHERE l.key <> 'device' AND strpos(lower(l.value), lower(%(text)s::text)) > 0))"
+    " OR kind = ANY(%(kinds)s::text[]) OR state = ANY(%(states)s::text[])"
+    " OR (kind = 'alert' AND ref = ANY(%(rules)s::text[])))"
+)
+"""The condition of `Search`. The label `device` holds an ID, which no page shows: its name stands beside it."""
 
 
 @dataclass(frozen=True)
@@ -118,6 +154,20 @@ class Written:
     changed: bool
     people: tuple[UUID, ...] = ()
     expires_at: datetime | None = None
+    moved: tuple[Item, ...] = ()
+    """The items of this writer that appeared, left (as they were) or say something else than their row; never a renewed
+    measurement, and never an item that only has its colour again after its row had ended."""
+    kept: frozenset[str] = frozenset()
+    """The keys of the items that were left out because a newer stored measurement still holds (`Item.outside`)."""
+
+
+@contextmanager
+def turn(context: Any) -> Iterator[tuple[Connection, datetime]]:
+    """The turn of a writer (module docstring): its transaction, which holds the lock of the writers, and the time,
+    taken once it holds it. Everything a writer stores it reads in here; what it cannot, it marks (`Item.outside`)."""
+    with context.pool.connection() as connection, connection.transaction():
+        connection.execute(LOCK_SQL, (WRITE_LOCK,))
+        yield connection, context.clock()
 
 
 def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
@@ -138,16 +188,42 @@ def _put(connection: Connection, items: Sequence[Item], now: datetime) -> None:
     )
 
 
-def _holds(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
-    """Whether the stored `row` (`STORED_SQL` without its key) says what `item` says and holds nearly as long."""
-    if row is None or row[:6] != (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value)):
+def holds(measured_at: datetime | None, stale_at: datetime | None, now: datetime) -> bool:
+    """Whether a measurement says something about `now`: it was made, not in the future, and has not ended."""
+    return measured_at is not None and stale_at is not None and measured_at <= now < stale_at
+
+
+def _current(row: tuple[Any, ...], now: datetime) -> bool:
+    """`holds` of a stored `row` (`STORED_SQL` without its key)."""
+    return holds(row[7], row[6], now)
+
+
+def _says(row: tuple[Any, ...], item: Item) -> bool:
+    return bool(row[:6] == (item.kind, item.ref, item.name, item.state, item.colour, dict(item.value)))
+
+
+def _lasts(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
+    """Whether the stored `row` says what `item` says and holds nearly as long."""
+    if row is None or not _says(row, item):
         return False
     end = row[6]
     if item.colour == GREY and end == item.stale_at:  # never measured, or a measurement that has ended for good
         return True
     if end is None or item.stale_at is None:
         return False
-    return bool(end > now and timedelta(0) <= item.stale_at - end < timedelta(seconds=RENEW_SECONDS))
+    return _current(row, now) and timedelta(0) <= item.stale_at - end < timedelta(seconds=RENEW_SECONDS)
+
+
+def _superseded(row: tuple[Any, ...] | None, item: Item, now: datetime) -> bool:
+    """Whether `item` was found outside the turn and before the stored measurement, which still holds."""
+    if not item.outside or row is None or not _current(row, now):
+        return False
+    return item.measured_at is None or item.measured_at < row[7]
+
+
+def _shown(item: Item, now: datetime) -> Item:
+    """The item as it stands now: grey outside the time its measurement holds."""
+    return item if item.colour == GREY or holds(item.measured_at, item.stale_at, now) else replace(item, colour=GREY)
 
 
 def summary_of(colours: Collection[str], ends: Collection[datetime], now: datetime) -> Item:
@@ -164,18 +240,38 @@ def summary_of(colours: Collection[str], ends: Collection[datetime], now: dateti
     )
 
 
+def _moved(
+    stored: Mapping[str, tuple[Any, ...]], items: Sequence[Item], gone: Collection[str], now: datetime
+) -> tuple[Item, ...]:
+    """`Written.moved`. A row that had ended is grey for that alone: the same item in its colour again is no change."""
+
+    def changed(item: Item) -> bool:
+        row = stored.get(item.key)
+        if row is None or _says(row, item):
+            return row is None
+        same = (*row[:4], row[5]) == (item.kind, item.ref, item.name, item.state, dict(item.value))
+        resumed = row[6] is not None and not _current(row, now) and same
+        return not resumed
+
+    left = [Item(key, row[0], row[3], GREY, row[1], row[2]) for key, row in stored.items() if key in gone]
+    return (*(item for item in items if changed(item)), *left)
+
+
 def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns: Collection[str]) -> Written:
-    """Store the items of a writer that owns the kinds `owns` (module docstring), inside the caller's transaction."""
+    """Store the items of a writer that owns the kinds `owns` (module docstring), inside the caller's `turn`."""
     if SUMMARY in owns or any(item.kind not in owns for item in items):
         raise ValueError("a writer stores only items of the kinds it owns")
     connection.execute(LOCK_SQL, (WRITE_LOCK,))
     stored = {row[0]: row[1:] for row in connection.execute(STORED_SQL).fetchall()}
     counted = stored.pop(SUMMARY, None)
+    kept = frozenset(item.key for item in items if _superseded(stored.get(item.key), item, now))
+    items = [_shown(item, now) for item in items if item.key not in kept]
     given = {item.key: item for item in items}
-    gone = [key for key, row in stored.items() if row[0] in owns and key not in given]
+    gone = [key for key, row in stored.items() if row[0] in owns and key not in given and key not in kept]
+    moved = _moved(stored, items, gone, now)
     others = {key: row for key, row in stored.items() if key not in given and key not in gone}
-    expired = [key for key, row in others.items() if row[4] != GREY and row[6] <= now]
-    puts = [item for item in items if not _holds(stored.get(item.key), item, now)]
+    expired = [key for key, row in others.items() if row[4] != GREY and not _current(row, now)]
+    puts = [item for item in items if not _lasts(stored.get(item.key), item, now)]
     renewed = {item.key for item in puts}
     lasting = [row for key, row in others.items() if row[4] != GREY and key not in expired]
     colours = [item.colour for item in items] + [row[4] for row in lasting]
@@ -188,7 +284,7 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     ends += [row[6] for row in lasting]
     if colours:
         summary = summary_of(colours, ends, now)
-        if not _holds(counted, summary, now):
+        if not _lasts(counted, summary, now):
             puts.append(summary)
     elif counted is not None:  # no item, no summary: the page shows its empty state
         gone.append(SUMMARY)
@@ -199,8 +295,8 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
     if puts:
         _put(connection, puts, now)
     changed = bool(gone or expired or puts)
-    people = [row[0] for row in connection.execute(PEOPLE_SQL).fetchall()] if changed else []
-    return Written(changed, tuple(people), min(ends, default=None))
+    people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
+    return Written(changed, tuple(people), min(ends, default=None), moved, kept)
 
 
 def state_of(connection: Connection, key: str) -> str | None:
@@ -218,15 +314,25 @@ def announce(written: Written) -> int:
     return len(written.people)
 
 
-def read(connection: Connection, now: datetime, *, order: str, limit: int) -> dict[str, Any]:
-    """The answer of `GET /v1/platform/operations` (module docstring): the summary and at most `limit` items."""
+def read(
+    connection: Connection, now: datetime, *, order: str, limit: int, search: Search | None = None
+) -> dict[str, Any]:
+    """The answer of `GET /v1/platform/operations` and of its search (module docstring), in the caller's one snapshot:
+    the summary of all items, and at most `limit` of those asked for."""
     found = connection.execute(
-        "SELECT value, measured_at, stale_at FROM hub.ops_item WHERE key = %s AND stale_at > %s", (SUMMARY, now)
+        "SELECT value, measured_at, stale_at FROM hub.ops_item"
+        " WHERE key = %(key)s AND measured_at <= %(now)s AND stale_at > %(now)s",
+        {"key": SUMMARY, "now": now},
     ).fetchone()
+    values: dict[str, Any] = {"summary": SUMMARY, "now": now, "limit": limit + 1}
+    if search is not None:
+        named = {"kinds": list(search.kinds), "states": list(search.states), "rules": list(search.rules)}
+        values |= {"text": search.text, **named}
     rows = connection.execute(
         "SELECT key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at FROM hub.ops_item"
-        f" WHERE key <> %(summary)s ORDER BY {ORDERS[order]} LIMIT %(limit)s",
-        {"summary": SUMMARY, "now": now, "limit": limit + 1},
+        f" WHERE key <> %(summary)s{'' if search is None else SEARCH_SQL}"
+        f" ORDER BY {ORDERS[order]} LIMIT %(limit)s",
+        values,
     ).fetchall()
     summary = None
     if found is not None:
@@ -241,14 +347,13 @@ def read(connection: Connection, now: datetime, *, order: str, limit: int) -> di
 
 def _item(row: tuple[Any, ...], now: datetime) -> dict[str, Any]:
     key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at = row
-    expired = stale_at is not None and stale_at <= now
     return {
         "key": key,
         "kind": kind,
         "ref": ref,
         "name": name,
         "state": state,
-        "colour": GREY if expired else colour,
+        "colour": colour if holds(measured_at, stale_at, now) else GREY,
         "value": value,
         "measured_at": None if measured_at is None else format_time(measured_at),
         "stale_at": None if stale_at is None else format_time(stale_at),
