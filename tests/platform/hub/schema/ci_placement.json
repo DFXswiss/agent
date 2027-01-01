@@ -44,7 +44,14 @@
     "target_id"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["ci_placement_task", "O", ["row", "before", "insert"], "ci_placement_task"]
+  ],
   "notes": {
+    "triggers": [
+      "the task of the head of a check that comes in and has not ended (migrations 20270101185500_ci_placement_task",
+      "and 20270101205000_ci_placement_task_ended)"
+    ],
     "columns": [
       "a CI check the hub placed on a device with room (ML-20, migration 20261222190103_ci_placement)",
       "hub migration 20261230133000_hub_ci_controller: check_id, priority and result of a check of the hub's own queue",
