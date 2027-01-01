@@ -30,7 +30,7 @@ from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db import migrate
 from agent_hub.db.migrate import run_migrate
-from agent_hub.mergepolicy import constraints, engine
+from agent_hub.mergepolicy import constraints, engine, routes
 from agent_hub.mergepolicy import kept as keptstate
 from agent_hub.merging.policy import Pinned
 from agent_hub.pulls import leftovers
@@ -47,6 +47,7 @@ from tests.platform.hub.tasks.support import audit_rows
 
 STALE = (409, {"error": "conflict", "detail": {"reason": "settings_stale"}})
 MISMATCH = (409, {"error": "conflict", "detail": {"reason": "constraints_mismatch"}})
+NOT_OF_EVENT = (409, {"error": "conflict", "detail": {"reason": "constraints_not_of_event"}})
 DEFAULTS = {"passed_verdicts": 0, "verdict_profile": "review", "checks_green": False, "github_approvals": 0}
 
 
@@ -442,9 +443,11 @@ def test_the_digest_of_the_constraints_is_the_one_every_client_builds() -> None:
 def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints: Checkpoints, saved_by: str) -> None:
     """A settings event names the digest of its merge constraints in its signed header, sent through the hub's route
     of the events by the person or by their connected agent. A publication with other constraints than those - weaker
-    ones, or the patterns in another order - sets nothing for the event and is `constraints_mismatch`: no kept row, the
-    state stays `stale` and the merges stay refused `merge_criteria`. The publication with exactly those is kept. Red
-    without the comparison: the first publication, whatever it holds, is kept and judged."""
+    ones, or the patterns in another order - sets nothing for the event and is `constraints_not_of_event`, a reason
+    of its own beside the dispute's `constraints_mismatch`: no kept row, nothing disputed, the state stays `stale`,
+    the merges stay refused `merge_criteria` and the admins are told. The publication with exactly those is kept
+    after it, which no dispute would allow. Red without the comparison: the first publication, whatever it holds, is
+    kept and judged."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
     person = scene_.admin
     pull(checkpoints, 66)
@@ -458,7 +461,8 @@ def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints:
     )
     for other in (body(), body(merge_criteria=STRICT, protected_branches=["release/*", "main"])):
         for publisher in (actor, person):
-            assert publish(checkpoints, {**other, "scope_seq": int(seq), "event_id": ident}, publisher) == MISMATCH
+            assert publish(checkpoints, {**other, "scope_seq": int(seq), "event_id": ident}, publisher) == NOT_OF_EVENT
+    assert constraints.NOT_OF_EVENT in routes.ALARMS
     assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
     assert state(checkpoints) == "stale"
     assert check(checkpoints, pinned) == constraints.CRITERIA
@@ -471,17 +475,19 @@ def test_the_hub_sets_only_the_constraints_the_settings_event_names(checkpoints:
 def test_an_agents_event_that_names_no_constraints_sets_nothing_and_kept_ones_stay(checkpoints: Checkpoints) -> None:
     """A settings event of the person's connected agent without the digest of its constraints, stored before the hub
     asked an agent's event for one (`agent_hub.events.store`, check 6b): no publication sets its row
-    (`not_settings_author`), neither the person's nor the agent's, and the next save that names the digest is kept.
+    (`settings_event_unbound`, a reason of its own: the author is the right one, and the repair is a new save),
+    neither the person's nor the agent's, and the next save that names the digest is kept.
     Constraints the hub kept for such an event before stay as they are: the same publication confirms them, the
     state stays `current` and the merge is judged on them."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
     pull(checkpoints, 67)
     pinned = request(checkpoints, 67)
     agent = stored_agent(checkpoints.outbox.hub, UUID(scene_.writer.id))
-    not_author = (409, {"error": "conflict", "detail": {"reason": constraints.NOT_AUTHOR}})
+    unbound = (409, {"error": "conflict", "detail": {"reason": "settings_event_unbound"}})
     seq, event = settings_event(checkpoints, author=agent.agent_id, kind="agent", ref="")
     for publisher in (None, local_client(checkpoints, scene_.writer.id)):
-        assert publish(checkpoints, body(seq, event), publisher) == not_author
+        assert publish(checkpoints, body(seq, event), publisher) == unbound
+    assert constraints.UNBOUND in routes.ALARMS
     assert desk.rows("SELECT count(*) FROM hub.wg_merge_constraints") == [(0,)]
     assert state(checkpoints) == "stale"
     later, newer = settings_event(checkpoints, author=agent.agent_id, kind="agent")
