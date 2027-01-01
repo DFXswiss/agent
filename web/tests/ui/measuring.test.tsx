@@ -2,7 +2,7 @@
 // against the core test world and a fake hub - the newest runs with state, counts, reason and pull request and the way
 // to every one, the start of one repository and of all with what each gave, the stop, the setting, what a member who is
 // no administrator sees, the search, filters and further pages of the list, the read again and its failure.
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, useRoutes } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -340,6 +340,31 @@ describe('the page of the measuring runs', () => {
     // the hub knows the repository by its alias alone: no address, the number all the same
     expect(unnamed).toHaveTextContent('Pull request #142');
     expect(within(unnamed!).queryByRole('link')).toBeNull();
+  });
+
+  it.each([
+    [
+      'en',
+      'No run can start: the hub could not read the lists of the repository.',
+      'No run can start: the hub refused a list of the repository, because it does not know its form or the list is too long.',
+    ],
+    [
+      'de',
+      'Kein Lauf kann starten: Der Hub konnte die Listen des Repositorys nicht lesen.',
+      'Kein Lauf kann starten: Der Hub hat eine Liste des Repositorys abgelehnt, weil er ihre Form nicht kennt oder sie zu lang ist.',
+    ],
+  ] as const)('says in %s, on both pages, that no run can start without the lists', async (locale, unread, refused) => {
+    const rows = [
+      givenUpRow('hub/1', { tries: 0, reason: 'lists_not_read' }),
+      givenUpRow('hub/2', { tries: 0, reason: 'lists_refused' }),
+    ];
+    for (const page of ['', '/given/all']) {
+      await open(runPage([], { given_up: { total: 2, rows } }), {}, locale, page);
+      const [first, second] = await screen.findAllByTestId('measuring.given');
+      expect(first).toHaveTextContent(unread);
+      expect(second).toHaveTextContent(refused);
+      cleanup();
+    }
   });
 
   it('shows the first rows that need a person, with the reason, and leads to every one', async () => {

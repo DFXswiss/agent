@@ -9,7 +9,8 @@
 - `renew_hours`: how many hours before a row of develop is too old the hub starts a run for it
   (`agent_hub.measuring.renewal`).
 
-The column `given_up` of the table is no setting: the hub keeps the rows there that need a person (`renewal.keep`).
+The columns `given_up` and `given_up_at` of the table are no setting: the hub keeps the rows there that need a person, and
+when it last looked at them (`renewal.keep`).
 
 A change names only what it sets (`write`): the rest keeps its value, also beside another change at the same time.
 """

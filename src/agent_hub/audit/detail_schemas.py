@@ -1537,7 +1537,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": [],
     },
-    "measuring_run.stop": {"properties": {}, "required": []},
+    "measuring_run.stop": {"properties": {"reason": [{"type": "string", "enum": ["night_began"]}]}, "required": []},
     "measuring_setting.set": {
         "properties": {
             "device_cores": [{"type": "integer", "minimum": 1, "maximum": 6}],

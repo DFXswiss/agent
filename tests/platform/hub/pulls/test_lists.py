@@ -18,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.measuring import plan, repositories, store
+from agent_hub.measuring import plan, renewal, repositories, store
 from agent_hub.pulls import graphql, list_entries, lists
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
@@ -436,6 +436,24 @@ def test_an_unchanged_list_is_neither_read_nor_written_again(held: Scene) -> Non
     assert _files(held) == before
     # the history holds only the three files' first `blob_sha`: no row was written twice
     assert held.one("SELECT count(*) FROM hub.row_history WHERE table_name LIKE 'core_list%%'") == (3,)
+
+
+def test_the_rows_that_wait_for_lists_hear_of_every_reconciliation(
+    held: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With whether an ID changed (ADR-2852, `agent_hub.measuring.renewal.seen`)."""
+    told: list[bool] = []
+    monkeypatch.setattr(renewal, "seen", lambda *_given, changed, effects: told.append(changed))
+    held.run()
+    assert told == [True]
+    told.clear()
+    held.run(60)
+    assert told
+    assert not any(told)
+    held.github.repos[NAME].files[("develop", TEST_PATH)] = TEST_HEADER + "b,0,0,,,\n"
+    told.clear()
+    held.run(60)
+    assert told.count(True) == 1
 
 
 def test_a_changed_list_is_read_at_most_every_five_minutes(held: Scene) -> None:

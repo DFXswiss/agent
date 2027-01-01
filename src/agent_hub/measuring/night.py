@@ -11,8 +11,9 @@ repository and night, in every organization that has set the task of its runs.
   A list the hub refused holds the night back until then too, since a push may repair the file; its run ends at once.
 - A run under way holds the night back until it ended. One that was stopped by hand does not start again. From `LAST` on
   the night takes over from a run that only renews a few rows (`agent_hub.measuring.renewal`): it ends that run and
-  measures its rows with all the others, once its own can start (`plan.ready`). A run by hand goes on, and so does a
-  renewal whose pull request the hub is writing.
+  measures its rows with all the others, once its own can start (`plan.ready`); the same transaction writes the audit
+  row `measuring_run.stop` with the reason `night_began`. A run by hand goes on, and so does a renewal whose pull
+  request the hub is writing.
 - Only the hub of `ENVIRONMENT` has a night, so no repository gets two pull requests.
 - A night that passes without a run is kept with its reason (`agent_hub.measuring.nights`), of every organization that
   lists a measured repository. The job does so at any hour, so a hub that was down for the whole window names it later.
@@ -31,6 +32,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from agent_hub import signals
+from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.db.pool import transaction
 from agent_hub.measuring import nights, observed, plan, rules, settings, store
 from agent_hub.stream.publish import hint
@@ -102,6 +104,20 @@ def _start(
     return False, plan.LISTS_NOT_READ if reason == plan.LISTS_REFUSED else reason
 
 
+def _took_over(org_id: UUID, run: UUID, now: datetime) -> AuditRow:
+    """The audit row of a run the night ended: a stop by the hub, with the reason the run ended with."""
+    return AuditRow(
+        at=now,
+        actor_kind="hub",
+        action="measuring_run.stop",
+        result="ok",
+        org_id=org_id,
+        target_kind="measuring_run",
+        target_id=str(run),
+        detail={"reason": rules.NIGHT_BEGAN},
+    )
+
+
 def _starts(
     context: Any, measured: Sequence[tuple[UUID, UUID]], day: date, now: datetime
 ) -> tuple[int, list[tuple[UUID, str]]]:
@@ -114,6 +130,8 @@ def _starts(
         try:
             with transaction(context.pool) as connection:
                 begun, reason = _start(connection, org_id, repo_id, day, now, freed=freed)
+                for run in freed:  # last: it takes the lock of the audit log
+                    append_audit(connection, _took_over(org_id, run, now))
             count += begun
             for run, devices in freed.items():
                 for device in devices:

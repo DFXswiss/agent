@@ -10,18 +10,21 @@
     ["total_vms", "integer"],
     ["total_cores", "integer"],
     ["renew_hours", "integer"],
-    ["given_up", "jsonb"]
+    ["given_up", "jsonb"],
+    ["given_up_at", "timestamp with time zone"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
       "ADR-2852, migration 20261226190000_measuring_placements: what an organization sets for its measuring runs;",
       "the bounds of the VMs and cores since 20261230110000_measuring_capacity_bound,",
-      "`renew_hours`, how long before a row is too old the hub renews it, and `given_up`,",
-      "the rows it starts no further run for as the page shows them, since 20261231184500_measuring_renewal"
+      "since 20261231184500_measuring_renewal `renew_hours`, how long before a row is too old the hub renews it,",
+      "`given_up`, the rows that need a person as the pages show them (their new result waits for its merge, the hub",
+      "starts no further run for them, or it does not hold their lists), and `given_up_at`, when it last looked"
     ],
     "writer": [
-      "an administrator overwrites the setting, the job `measuring.renew` its `given_up`; it is never deleted (E-66)"
+      "an administrator overwrites the setting; the events that change the rows that need a person and the job",
+      "`measuring.renew` overwrite `given_up` and `given_up_at`; the row is never deleted (E-66)"
     ]
   }
 }

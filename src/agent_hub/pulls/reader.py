@@ -676,11 +676,14 @@ class Reader:
         NULL over the branch the hub knows, nor a branch this read saw before over one another reader stored since
         (follow-up of #4589). Whether an answer changed, the open pull requests into a branch found at another head
         (`store.write_branch`), which this reconciliation reads again, and the default branch the row has now, which
-        the reconciliation counts with."""
+        the reconciliation counts with. Rows of the measuring runs that wait for the lists are stored anew in the same
+        transaction (`agent_hub.measuring.renewal.seen`)."""
         from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
+        from agent_hub.measuring import renewal  # noqa: PLC0415 - the measuring runs import the pulls area
 
         if page.guard is not None:
             self.guard_read[repo.id] = now.timestamp()
+        effects = Effects()
         began = self._chain(context, repo, now, ask=ask, page=page, answers=answers, decide=False)
         with transaction(context.pool) as connection:
             store.lock_branches(connection, repo, page.branches)
@@ -710,6 +713,9 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
+            if page.branches:  # last: it holds the row of the setting
+                renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        effects.flush()
         if began:  # GitHub named heads contained in the default branch: proofs measured against them count
             heads.decide_again(repo.id)
         for file in files:
@@ -744,8 +750,8 @@ class Reader:
 
     async def read_lists(self, context: Any, repo: store.Repo, wanted: tuple[lists.Wanted, ...]) -> bool:
         """Read the content of the files `wanted` with one query and write their rows; False when GitHub did not answer
-        the repository (its next reconciliation keeps that read error). A new list of develop stores the rows that need
-        a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
+        the repository (its next reconciliation keeps that read error). A new or refused list of develop stores the rows
+        that need a person anew in the same transaction (`agent_hub.measuring.renewal.keep`)."""
         from agent_hub.dfx_app.results import BASE  # noqa: PLC0415 - the measuring runs import the pulls area
         from agent_hub.measuring import renewal  # noqa: PLC0415 - the same
 
@@ -761,6 +767,7 @@ class Reader:
         answer = await self.app.graphql(query, variables(owner, name, **objects))
         if repository_error(answer) is not None:
             return False
+        effects = Effects()
         for item, found in zip(wanted, parse_lists(answer, len(wanted), folders, production), strict=True):
             if found is None:
                 LOG.warning("pulls.read lists repo=%s %s of %s: no blob", repo.id, item.spec.list, item.spec.branch)
@@ -774,8 +781,10 @@ class Reader:
                 LOG.warning("pulls.read lists repo=%s %s of %s: %s", repo.id, item.spec.list, item.spec.branch, error)
                 with transaction(context.pool) as connection:
                     lists.refuse(connection, repo, item, error.code)
+                    if item.spec.branch == BASE:
+                        renewal.keep(connection, repo.org_id, context.clock(), effects=effects)
+                effects.flush()
                 continue
-            effects = Effects()
             with transaction(context.pool) as connection:
                 now = context.clock()
                 lists.write(connection, repo, item, rows, now)

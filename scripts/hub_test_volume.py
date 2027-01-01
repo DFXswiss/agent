@@ -2635,9 +2635,9 @@ class Seeder:
         ]
         with self.pool.connection() as connection:
             connection.execute(
-                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at, given_up)"
-                " SELECT %s, t.id, 30, t.owner_id, %s, %s FROM hub.task t WHERE t.id = %s",
-                (org.id, at, Jsonb({"total": count, "rows": rows}), task),
+                "INSERT INTO hub.measuring_setting (org_id, task_id, free_percent, set_by, set_at, given_up,"
+                " given_up_at) SELECT %s, t.id, 30, t.owner_id, %s, %s, %s FROM hub.task t WHERE t.id = %s",
+                (org.id, at, Jsonb({"total": count, "rows": rows}), at, task),
             )
 
     def ci_starts(self, org: Org, founder: Actor, count: int) -> None:

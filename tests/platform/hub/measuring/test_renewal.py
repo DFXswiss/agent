@@ -207,16 +207,29 @@ def test_a_row_the_night_could_renew_too_late_is_not_left_to_it(desk: Desk, seed
 
 
 @pytest.mark.parametrize("lead", [4, 24, 48])
-def test_a_row_that_expires_at_any_hour_of_a_day_gets_its_run(desk: Desk, seed: Seed, core: str, lead: int) -> None:
-    """The walk of ADR-2852: from the start of the lead time on the row has a run of its own, within the window of the
-    night that of the night, or, when it has more time than the night needs, it is left to the night. The runs of the
-    hours before failed; they were for other expiries, so they count for nothing."""
+@pytest.mark.parametrize(
+    "begins",
+    [
+        datetime(2026, 12, 30, 21, 20, tzinfo=UTC),
+        datetime(2027, 3, 27, 21, 20, tzinfo=UTC),
+        datetime(2027, 10, 30, 21, 20, tzinfo=UTC),
+    ],
+    ids=["a day", "the clocks go forward", "the clocks go back"],
+)
+def test_a_row_that_expires_at_any_hour_of_a_day_gets_its_run(
+    desk: Desk, seed: Seed, core: str, begins: datetime, lead: int
+) -> None:
+    """The walk of ADR-2852, over the night of a day without and with a change of the clocks: from the start of the lead
+    time on the row has a run of its own, within the window of the night that of the night, or, when it has more time
+    than the night needs, it is left to the night. The runs of the hours before failed; they were for other expiries, so
+    they count for nothing. When the clocks go back, the second hour from two o'clock on belongs to the same night."""
     seed.run(LEADS, {"hours": lead})
+    seed.run("UPDATE hub.core_list_row SET at = %(at)s", {"at": begins})
     nights: set[date | None] = set()
     for hours in range(24):
-        due = RED + hours * HOUR
+        now = begins + hours * HOUR
+        due = now + lead * HOUR
         seed.run(AGED, {"at": due - owner.MAX_AGE, "row": ROW})
-        now = due - lead * HOUR
         clock = now.astimezone(night.ZONE).hour
         assert renewed(desk, now - timedelta(seconds=1)) == 0
         if lead == 48 and (clock >= 14 or clock < night.FROM):
@@ -346,7 +359,15 @@ def test_the_night_takes_over_from_a_renewal_without_costing_a_try(
     assert begun(desk, LATE) == 0  # the night's own run could not be planned
     assert [run[3] for run in runs(desk)] == ["measuring"]
     seed.run("UPDATE hub.core_list SET seen_sha = blob_sha", {})
+    with monkeypatch.context() as patched:
+        patched.setattr(night, "append_audit", broken)
+        assert begun(desk, LATE) == 0  # neither the end of the renewal nor the night without its audit row
+    assert [run[3] for run in runs(desk)] == ["measuring"]
+    audit = "SELECT actor_kind, actor_id, target_id, detail FROM hub.audit WHERE action = 'measuring_run.stop'"
+    assert desk.fleet.rows(audit) == []
     assert begun(desk, LATE) == 1
+    ended = str(runs(desk)[0][0])
+    assert desk.fleet.rows(audit) == [("hub", None, ended, {"reason": rules.NIGHT_BEGAN})]
     found = desk.fleet.rows("SELECT night, state, reason, stopped_by FROM hub.measuring_run ORDER BY created_at")
     assert [tuple(run) for run in found] == [
         (None, "failed", rules.NIGHT_BEGAN, None),
@@ -663,6 +684,83 @@ def test_a_new_list_of_develop_takes_its_rows_off_the_page_at_once(
     assert told(desk, sent) == (1 if branch == "develop" else 0)
 
 
+PUSHED = "UPDATE hub.core_list SET seen_sha = repeat('f', 40) WHERE branch = 'develop' AND list = 'test-results'"
+"""A push changed the list of the test runs, and the hub has not read it yet."""
+
+
+def test_a_refused_list_names_the_rows_no_run_can_renew_at_once(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = tries_failed(desk, seed, 0)
+    seed.run(PUSHED, {})
+    sent.clear()
+    read_list(desk, monkeypatch, now, text=None)
+    assert shown(desk) == [(ROW, plan.LISTS_REFUSED, None)]
+    assert told(desk, sent) == 1
+    assert renewed(desk, now) == 0
+    assert told(desk, sent) == 0
+    read_list(desk, monkeypatch, now)  # a push repaired the file
+    assert shown(desk) == []
+    assert told(desk, sent) == 1
+
+
+def test_lists_that_stay_unread_name_the_rows_no_run_can_renew(desk: Desk, seed: Seed, core: str) -> None:
+    """Not within the time a run waits for its lists: the hub reads them again after every push."""
+    seed.run(PUSHED, {})
+    begins = RED - LEAD
+    assert waiting(desk, begins + plan.LISTS_WITHIN - timedelta(seconds=1)) == []
+    assert waiting(desk, begins + plan.LISTS_WITHIN) == [(ROW, 0, plan.LISTS_NOT_READ, None)]
+    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    assert waiting(desk, begins + plan.LISTS_WITHIN) == []
+
+
+def test_a_row_the_run_under_way_measures_waits_for_no_list(desk: Desk, seed: Seed, core: str) -> None:
+    now = datetime(2026, 12, 30, 1, 0, tzinfo=UTC)
+    assert begun(desk, now) == 1
+    seed.run(PUSHED, {})
+    assert waiting(desk, NOON) == []
+    fail(seed, now + HOUR)
+    assert waiting(desk, NOON) == [(ROW, 0, plan.LISTS_NOT_READ, None)]
+
+
+def test_the_heads_the_reader_follows_name_and_take_off_such_rows(
+    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = tries_failed(desk, seed, 0)
+    seed.run(PUSHED, {})
+    sent.clear()
+
+    def follows(changed: bool) -> int:
+        effects = Effects()
+        with transaction(desk.hub.pool) as connection:
+            renewal.seen(connection, UUID(desk.scene.org), now, changed=changed, effects=effects)
+        effects.flush()
+        return told(desk, sent)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(renewal, "waiting", broken)
+        assert follows(False) == 0  # nothing changed and no row waits for a list: nothing is looked at
+    assert follows(True) == 1
+    assert shown(desk) == [(ROW, plan.LISTS_NOT_READ, None)]
+    seed.run("UPDATE hub.core_list SET blob_sha = seen_sha", {})
+    assert follows(False) == 1
+    assert shown(desk) == []
+
+
+def test_the_history_keeps_the_setting_without_the_rows(desk: Desk, seed: Seed, core: str) -> None:
+    """The rows change with every run and may be many; the lists and the runs they come from keep their own history."""
+    history = "SELECT old_values FROM hub.row_history WHERE table_name = 'measuring_setting' ORDER BY changed_at"
+    now = tries_failed(desk, seed, 3)
+    before = desk.fleet.rows(history)
+    assert renewed(desk, now) == 0
+    assert shown(desk) == [(ROW, "no_room", None)]
+    assert desk.fleet.rows(history) == before
+    setting(desk, listed(desk)["setting"]["task_id"], free=None, renew_hours=4)
+    [kept] = desk.fleet.rows(history)[len(before) :]
+    assert kept[0]["renew_hours"] == settings.RENEW_HOURS
+    assert not {"given_up", "given_up_at"} & kept[0].keys()
+
+
 def test_rows_that_cannot_be_stored_leave_the_list_as_it_was_read(
     desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -752,24 +850,27 @@ def test_a_change_that_is_rolled_back_tells_nothing(
     assert told(desk, sent) == 0
 
 
+@pytest.mark.parametrize("pause", [timedelta(minutes=5), 3 * HOUR], ids=["the next pass", "after an outage"])
 def test_the_job_names_what_no_event_stored(
-    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture
+    desk: Desk, seed: Seed, core: str, caplog: pytest.LogCaptureFixture, pause: timedelta
 ) -> None:
-    """What only the passing of time changed is no defect."""
+    """What only the passing of time changed is no defect, however long ago the hub last looked."""
     text = "no event stored 1 of the rows that wait"
     assert begun(desk, datetime(2026, 12, 30, 1, 0, tzinfo=UTC)) == 1
     finish(desk, datetime(2026, 12, 30, 2, 0, tzinfo=UTC))
     seed.pull(core, 7)
     seed.run(LEADS, {"hours": 4})
-    edge = RED - 4 * HOUR
+    now = RED - 4 * HOUR - timedelta(minutes=1)
     with caplog.at_level("WARNING", logger="agent_hub.measuring"):
-        renewed(desk, edge - timedelta(minutes=1))
+        renewed(desk, now)
         assert shown(desk) == []
-        renewed(desk, edge + timedelta(minutes=4))
+        renewed(desk, now + pause)
         assert shown(desk) == [(ROW, "to_merge", 7)]
         assert text not in caplog.text
-        seed.run("UPDATE hub.core_pull SET state = 'merged', merged_at = %(at)s", {"at": edge})
-        renewed(desk, edge + timedelta(minutes=9))
+        now += 2 * pause
+        merged = {"at": now - timedelta(minutes=1)}
+        seed.run("UPDATE hub.core_pull SET state = 'merged', merged_at = %(at)s", merged)
+        renewed(desk, now)
     assert shown(desk) == []
     assert text in caplog.text
 
@@ -786,9 +887,11 @@ def test_the_page_names_the_rows_given_up_with_the_reason(desk: Desk, seed: Seed
         fail(seed, now - (hours - 0.5) * HOUR, rules.TOO_LATE)
     assert listed(desk)["given_up"]["total"] == 0  # the test ended the runs beside the hub
     assert renewed(desk, now) == 0
-    stored = desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting")
-    assert renewed(desk, now) == 0
-    assert desk.fleet.rows("SELECT given_up, xmin::text FROM hub.measuring_setting") == stored  # nothing written again
+    stored = desk.fleet.rows("SELECT given_up, given_up_at FROM hub.measuring_setting")
+    assert stored[0][1] == now
+    later = now + timedelta(minutes=5)
+    assert renewed(desk, later) == 0  # the same rows: only when the hub looked
+    assert desk.fleet.rows("SELECT given_up, given_up_at FROM hub.measuring_setting") == [(stored[0][0], later)]
     page = listed(desk)
     shown = page["given_up"]
     assert (shown["total"], [one["entry"] for one in shown["rows"]]) == (12, [f"old/{n:02}" for n in range(10)])

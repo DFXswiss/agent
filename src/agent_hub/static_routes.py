@@ -165,7 +165,7 @@ SPA_ROUTES = (
     "/o/{org}/repos",
     "/o/{org}/repos/all",
     # the measuring runs of develop, the list of every one of them, the list of the nights without one and the list of
-    # the rows the hub no longer renews (ADR-2852)
+    # the rows that need a person (ADR-2852)
     "/o/{org}/repos/measuring",
     "/o/{org}/repos/measuring/runs/all",
     "/o/{org}/repos/measuring/nights/all",

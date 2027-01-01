@@ -1,6 +1,6 @@
 // The measuring runs of an organization (ADR-2852): `/o/:org/repos/measuring`, a calm page below the repository
 // overview. The repositories a run can be started for with the setting of the runs, beside them the newest nights without
-// a run when there are some (`measuringNights.tsx`), then the rows of develop the hub no longer renews when there are
+// a run when there are some (`measuringNights.tsx`), then the rows of develop that need a person when there are
 // some (`measuringGivenUp.tsx`), then the newest runs; every run is on the list page the link below them leads to
 // (`AllMeasuringScreen.tsx`). An administrator of the organization starts one or all, stops a run and changes the
 // setting; everyone else reads. The way of the agent tool: `agent-platform measure`.

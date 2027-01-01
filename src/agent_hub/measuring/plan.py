@@ -249,17 +249,29 @@ class Waiting:
     lists: list[str]
 
 
-def held(connection: store.Connection, repo_id: UUID, lists: list[str]) -> str | None:
+def unheld(connection: store.Connection, org_id: UUID, repo: Listed) -> str | None:
+    """Why the hub does not hold what a run of the repository begins with, None when it does: `LISTS_REFUSED`, or
+    `LISTS_NOT_READ` while it does not know the newest head of develop, that of a repository beside it, or their lists.
+    It only looks and takes no lock."""
+    reason = held(connection, repo.id, repo.lists, locks=False)
+    if reason is None and repo.head is not None and _beside(connection, org_id, repo) is not None:
+        return None
+    return LISTS_REFUSED if reason == LISTS_REFUSED else LISTS_NOT_READ
+
+
+def held(connection: store.Connection, repo_id: UUID, lists: list[str], *, locks: bool = True) -> str | None:
     """Whether the hub holds the rows of these lists of a repository: None when it does, else the reason of a run that
     waited for them too long, or one no wait changes: `LISTS_MOVED` and `LISTS_REFUSED`. `lists` lacks a list the hub
     has not read (`_REPOSITORIES`), which is no change of the lists: `LISTS_NOT_READ`.
 
     The reader keeps the blob IDs of the lists with the head they belong to, and the rows of a list with its ID in
     another transaction (`agent_hub.pulls.reader`); both write the row of the list. This transaction holds these rows,
-    so until it ends the IDs and the rows it reads belong together. It skips a row that is held, so it never waits."""
+    so until it ends the IDs and the rows it reads belong together. It skips a row that is held, so it never waits.
+    Without `locks` it holds none, for a caller that plans nothing (`unheld`)."""
     kept = connection.execute(
         "SELECT seen_sha, blob_sha, failed_at IS NOT NULL, list, refused_sha FROM hub.core_list"
-        " WHERE repo_id = %s AND branch = %s AND list = ANY(%s) ORDER BY list FOR SHARE SKIP LOCKED",
+        " WHERE repo_id = %s AND branch = %s AND list = ANY(%s) ORDER BY list"
+        + (" FOR SHARE SKIP LOCKED" if locks else ""),
         (repo_id, BRANCH, list(LISTS)),
     ).fetchall()
     if len(kept) != len(LISTS) or len(lists) != len(LISTS):

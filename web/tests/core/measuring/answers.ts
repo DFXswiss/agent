@@ -34,7 +34,7 @@ export const nightRow = (id: string, over: Json = {}): Json => ({
   ...over,
 });
 
-/** A row of develop the hub starts no further run for. */
+/** A row of develop that needs a person. */
 export const givenUpRow = (entry: string, over: Json = {}): Json => ({
   repo: 'dfxswiss/front-api',
   alias: null,
