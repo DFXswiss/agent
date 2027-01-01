@@ -235,6 +235,7 @@ community_member: community | user_id:uuid joined_at:time last_read_seq:number m
 community_message: community | seq:number id:uuid author_id:uuid epoch:number created_at:time ct_bytes:number
   header:json ct:bytes@ciphertext sig:bytes deleted_at:time deleted_as:code deleted_by:uuid
 community_moderator: community | user_id:uuid granted_at:time
+community_reader: community | reader_id:uuid joined:flag posted:flag last_read_seq:number unread:number
 community_reject: community | wrapper_id:uuid user_id:uuid rejected_at:time
 community_request: community | user_id:uuid id:uuid kem_pub:bytes sig:bytes created_at:time offered_at:time
   epoch:number wrap:bytes@ciphertext wrapped_by:uuid wrap_sig:bytes wrapped_at:time
@@ -470,7 +471,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   turn_failed_at:time turn_finished_at:time answered_at:time context_fact_received_at:time retry_wait_until:time
   retry_wait_at:time requested_by_role:flag@profiles retry_of:uuid active_at:time parent_device_id:uuid
   join_vm_id:code meaning:json checked_turn_seq:number rest_seq:number rest_workspace:code rest_terminal:flag
-  rest_at:time worked_turn_seq:number
+  rest_at:time worked_turn_seq:number terminal_attaches:number rest_attaches:number
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time attempts:number next_at:time gave_up_at:time gave_up_reason:code step_ended_at:time
 step_wake_cursor: notifications | id:number looked_at:time
@@ -747,6 +748,13 @@ core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid ag
   value:number stored_at:time
 core_pull_person_figure: corepulls | id:number org_id:uuid reach:uuid who:code age:code kind:code name:code key:code
   value:number stored_at:time
+pull_life: coveredpulls | repo_id:uuid number:number org_id:uuid created_at:time opened:times closed:times
+  ended_at:time task_id:uuid stored_at:time
+pull_life_repo: coveredpulls | repo_id:uuid org_id:uuid read_at:time due_at:time counted_at:time failure:code
+  failed_at:time github_id:number held_since:time
+pull_course: corepulls | org_id:uuid repos:uuid wgs:uuids reaches:uuids ends_at:time ready:flag built_at:time
+  reads:uuid
+pull_course_line: corepulls | id:number org_id:uuid reach:uuid who:code age:code points:numbers stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code
 core_pull_open_point: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid slot:time open:number
   older_24h:number older_3d:number older_7d:number
@@ -1275,7 +1283,7 @@ wg_merge_constraints: corepulls | wg_id:uuid org_id:uuid scope_seq:number event_
   verdict_profile:code checks_green:flag github_approvals:number separate_duties:flag protected_branches:clear
   published_kind:code published_by:uuid published_at:time disputed_at:time
 wg_merge_constraints_state: corepulls | wg_id:uuid state:code newest_seq:number since:time told_seq:number
-  held_since:time newest_ts:time newest_id:uuid
+  held_since:time newest_ts:time newest_id:uuid held_id:uuid
 work_placement: operations | id:uuid work_start:number session_id:uuid task_id:uuid source:uuid target:uuid cpus:number
   memory_mib:number disk_mib:number state:code reason:code created_at:time expires_at:time accepted_at:time
   started_at:time ended_at:time missing_since:time kept_until:time resumed_at:time scope:code

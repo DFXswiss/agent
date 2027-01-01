@@ -2114,6 +2114,31 @@ def test_a_reason_that_becomes_one_to_tell_while_it_stays_is_told_once(
     assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
 
 
+@pytest.mark.parametrize(
+    ("rules_files", "reason"), [(None, "files_unread"), ("mixed", "rules_mixed"), ("only", "rules_release")]
+)
+def test_a_reason_an_older_runner_has_no_text_for_is_told_once_its_runner_is_updated(
+    checkpoints: Checkpoints, rules_files: str | None, reason: str
+) -> None:
+    """Review 1 of #4973: a runner before `hold.files` drops a waiting reason it has no text for, and the hub marked it
+    told, so the task never learned why its pull request waits. Such a runner gets no notice of it and nothing is marked
+    told; the updated runner's next report hands it over, once."""
+    desk = checkpoints.outbox.desk
+    by_default(checkpoints)
+    held = merge_item(facts(rules_files=rules_files))
+    desk.execute("UPDATE hub.device SET features = %s", ["ready.hub"])
+    for _report in range(2):
+        [older] = full(checkpoints, held)
+        assert (older["reason"], older["tell"]) == (reason, None)
+        assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(None,)]
+    desk.execute("UPDATE hub.device SET features = %s", ["hold.files", "ready.hub"])
+    [updated] = full(checkpoints, held)
+    assert updated["tell"] == {"event": "waiting", "reason": reason, "code": None, "head_key": HEAD}
+    assert desk.rows("SELECT told_key FROM hub.auto_merge_state") == [(f"{hub_key(HEAD)} {reason}",)]
+    assert full(checkpoints, held)[0]["tell"] is None
+    assert [event for event in events(checkpoints) if event[0] == "waiting"] == [("waiting", reason, None)]
+
+
 def test_the_same_reason_is_told_again_only_for_a_new_head(checkpoints: Checkpoints) -> None:
     by_default(checkpoints)
     red = facts(checks="failure")

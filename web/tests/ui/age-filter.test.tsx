@@ -50,27 +50,20 @@ const counts = (age: string) => ({
   counted_at: null,
 });
 
-/** The chart of the fake hub for an age: before the second slot it kept no count by age. */
-function history(age: string) {
-  const aged = age !== '';
+/** The course of the fake hub for the person and the age of the read. */
+function history(age: string, query: URLSearchParams) {
   return {
     slot_seconds: 1800,
-    days: 30,
-    person: null,
-    counts: { wg: null, person: null, age: aged ? age : null },
-    slots: 3,
-    complete: aged ? 2 : 3,
-    gaps: aged ? 1 : 0,
-    absent: aged ? 1 : 0,
-    stale: false,
-    first_at: new Date(START).toISOString(),
-    latest_at: new Date(START + 2 * SLOT).toISOString(),
+    days: Number(query.get('days')),
+    counts: { wg: null, person: query.get('person'), age: query.get('age') },
+    state: 'ready',
+    counted_at: new Date(START + SLOT).toISOString(),
+    failed_since: null,
+    held_since: null,
     points: [
-      { at: new Date(START).toISOString(), open: aged ? null : 3, state: aged ? 'absent' : 'complete' },
-      { at: new Date(START + SLOT).toISOString(), open: OPEN[age], state: 'complete' },
-      { at: new Date(START + 2 * SLOT).toISOString(), open: OPEN[age], state: 'complete' },
+      { at: new Date(START).toISOString(), open: 3 },
+      { at: new Date(START + SLOT).toISOString(), open: OPEN[age] },
     ],
-    ...(aged && { age, age_since: new Date(START + SLOT).toISOString() }),
   };
 }
 
@@ -89,8 +82,10 @@ const linksOf = (t: TaskWorld, age: string, items: readonly unknown[] = []) => (
 /** A setting of one repository, the chart and the figures of the workgroup's links, each answering per age; `items` are
  *  the rows of the workgroup's lists. */
 function scene(t: TaskWorld, items: readonly unknown[] = []) {
-  const on = (path: string, answer: (age: string) => unknown) =>
-    t.client.on(`GET ${path}`, (_body: unknown, target: string) => answer(ageIn(target)));
+  const on = (path: string, answer: (age: string, query: URLSearchParams) => unknown) =>
+    t.client.on(`GET ${path}`, (_body: unknown, target: string) =>
+      answer(ageIn(target), new URL(target, 'https://hub.example').searchParams),
+    );
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
   on(`/v1/orgs/${t.org}/pulls/open-counts`, counts);
   on(`/v1/orgs/${t.org}/pulls/open-list`, (age) => ({
@@ -384,8 +379,8 @@ describe('the age in the core', () => {
       null,
       null,
     ]);
-    expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
-    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p&form=2');
+    expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?form=3&days=7&age=3d');
+    expect(historyTarget('o', 7, 'p', null)).toBe('/v1/orgs/o/pulls/open-history?form=3&days=7&person=p');
     const t = await taskWorld();
     scene(t);
     expect((await loadOpenCounts(t.context, t.org, t.me.id, '7d')).total).toBe(0);
@@ -394,16 +389,10 @@ describe('the age in the core', () => {
     expect(reads(t, '/open-counts').at(-1)!.endsWith('/open-counts')).toBe(true);
     expect((await loadOpenList(t.context, t.org, 'example-org/app', null, null, '3d')).open).toBe(1);
     const read = await loadOpenHistory(t.context, t.org, 30, null, '24h');
-    expect(read.ageSince).toBe(START + SLOT);
-    expect([read.absent, read.gaps]).toEqual([1, 1]);
-    expect(read.points.map((point) => point.state)).toEqual(['absent', 'complete', 'complete']);
-    expect((await loadOpenHistory(t.context, t.org, 30, null)).ageSince).toBeUndefined();
-    // an answer that does not fit the age asked for is refused: no age named, or an absent point without an age
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, () => ({
-      ...history(''),
-      points: [{ at: new Date(START).toISOString(), open: null, state: 'absent' }],
-    }));
+    expect(read.points.map((point) => point.open)).toEqual([3, OPEN['24h']]);
+    // an answer that does not fit the age asked for is refused
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-history`, () => history('', new URLSearchParams({ days: '30' })));
     await expect(loadOpenHistory(t.context, t.org, 30, null, '3d')).rejects.toThrow();
-    await expect(loadOpenHistory(t.context, t.org, 30, null)).rejects.toThrow();
+    await expect(loadOpenHistory(t.context, t.org, 30, null, null)).resolves.toBeDefined();
   });
 });

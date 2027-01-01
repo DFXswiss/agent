@@ -19,7 +19,7 @@ from agent_hub.pulls.covered import created as created_pulls
 from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.autofix.support import without_auto_fix
-from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import DEFAULT_AUTO_MERGE, NOT_CONTRACT, WK, Checkpoints, error, link_pass
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -145,6 +145,9 @@ def test_a_pull_request_leads_to_every_task_and_session(checkpoints: Checkpoints
         later.append((operation, role))
     # the same registration again changes nothing
     assert involve(ops, other, later[-1][0], "commented") == (200, {"replayed": True})
+    status, found = error(scene.reader.browser.get(path(ops)))
+    assert (status, "auto_merge" in found["link"]) == (200, False)  # no pass stored it yet, and the read works none out
+    link_pass(checkpoints)
     status, found = error(scene.reader.browser.get(path(ops)))
     assert status == 200
     assert found["link"] == {

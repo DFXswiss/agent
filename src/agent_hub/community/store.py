@@ -91,22 +91,47 @@ def identity(connection: Connection, user: UUID) -> tuple[bytes, bytes] | None:
     return agent_keys(connection, user) if row is None else (bytes(row[0]), bytes(row[1]))
 
 
-def last_read(connection: Connection, person: list[UUID]) -> int | None:
-    """The read position of a person given by its IDs (`agents.store.person_ids`): the furthest one of its member rows,
-    None when none of the IDs joined."""
+@dataclass(frozen=True)
+class Reader:
+    """The stored figures of a reader (`hub.community_reader`) and the newest `seq`, read in one statement."""
+
+    joined: bool
+    posted: bool
+    last_read_seq: int
+    unread: int
+    head_seq: int
+
+    def figures(self) -> dict[str, Any]:
+        """The figures the answers name (`reader`)."""
+        return {
+            "unread": self.unread,
+            "head_seq": self.head_seq,
+            "last_read_seq": self.last_read_seq,
+            "posted": self.posted,
+        }
+
+
+def stored_reader(connection: Connection, user: UUID) -> Reader:
+    """The reader `user` stands for (`hub.community_person`: the person for the user and for each of its agents with
+    full access, else the principal itself), by the key of its row; without one the row of the nil UUID, which holds
+    the figures of everybody who neither joined nor posted, and zeros before the first message (KONZEPT E-101)."""
     row = connection.execute(
-        "SELECT max(last_read_seq) FROM hub.community_member WHERE user_id = ANY(%s::uuid[])", (person,)
+        "SELECT COALESCE(r.joined, false), COALESCE(r.posted, false), COALESCE(r.last_read_seq, 0),"
+        " COALESCE(r.unread, 0), (SELECT COALESCE(max(seq), 0) FROM hub.community_message)"
+        " FROM (SELECT 1) AS one LEFT JOIN LATERAL (SELECT * FROM hub.community_reader"
+        " WHERE reader_id IN (hub.community_person(%s), %s) ORDER BY reader_id DESC LIMIT 1) AS r ON true",
+        (user, UUID(int=0)),
     ).fetchone()
-    found = cast("tuple[int | None]", row)[0]
-    return None if found is None else int(found)
+    joined, posted, position, unread, head = cast("tuple[bool, bool, int, int, int]", row)
+    return Reader(joined=joined, posted=posted, last_read_seq=int(position), unread=int(unread), head_seq=int(head))
 
 
-def require_member(connection: Connection, user: UUID) -> list[UUID]:
-    """`409 community_not_member` unless the person `user` stands for joined, under any of its IDs; these IDs."""
-    person = person_ids(connection, user)
-    if last_read(connection, person) is None:
+def require_member(connection: Connection, user: UUID) -> Reader:
+    """`409 community_not_member` unless the person `user` stands for joined, under any of its IDs; the reader."""
+    found = stored_reader(connection, user)
+    if not found.joined:
         raise HubError("community_not_member")
-    return person
+    return found
 
 
 PERSON_ROWS = "(user_id = %(user)s OR user_id IN (SELECT id FROM hub.agent WHERE user_id = %(user)s))"
@@ -179,27 +204,9 @@ def reader(connection: Connection, user: UUID) -> dict[str, Any]:
     `PUT /v1/community/read` and `DELETE /v1/community/messages/{id}` (14-community.md section 4.1): the unread
     messages of others after the read position (removed ones never count), the newest `seq`, the read position (0
     before joining) and whether the reader ever posted. The reader is the person: the user and each of its agents with
-    full access get the same figures, whoever of them posted or read; an agent that acts as its session reads alone."""
-    return figures(connection, person_ids(connection, user))
-
-
-def figures(connection: Connection, person: list[UUID]) -> dict[str, Any]:
-    """`reader` of a person given by its IDs."""
-    position = last_read(connection, person) or 0
-    posted = connection.execute(
-        "SELECT 1 FROM hub.community_message WHERE author_id = ANY(%s::uuid[]) LIMIT 1", (person,)
-    ).fetchone()
-    unread = connection.execute(
-        "SELECT count(*) FROM hub.community_message"
-        " WHERE seq > %s AND author_id <> ALL(%s::uuid[]) AND deleted_at IS NULL",
-        (position, person),
-    ).fetchone()
-    return {
-        "unread": int(cast(tuple[int], unread)[0]),
-        "head_seq": head_seq(connection),
-        "last_read_seq": position,
-        "posted": posted is not None,
-    }
+    full access get the same figures, whoever of them posted or read; an agent that acts as its session reads alone.
+    Nothing is counted here: triggers store the figures with every change that moves them."""
+    return stored_reader(connection, user).figures()
 
 
 def actions(deleted: str | None, *, own: bool, moderator: bool, author_moderator: bool) -> list[str]:
@@ -417,11 +424,14 @@ def delete(
     return role, seq
 
 
-def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
+def mark_read(connection: Connection, user: UUID, seq: int) -> tuple[dict[str, Any], UUID | None]:
     """Move the person's read position forward to `seq` (never back, never beyond the newest message); the reader's
-    figures after the move (`figures`). The position is the furthest one of the person's member rows (`last_read`), so
-    one row is written: the principal's own, else the first of the person's."""
-    person = require_member(connection, user)
+    figures after the move (`reader`) and the person to tell when it moved: every open page of the person shows the
+    position, whoever of the person and its agents moved it. None when nothing moved and for the agent of a session,
+    which moves its own position alone. The position is the furthest one of the person's member rows, so one row is
+    written: the principal's own, else the first of the person's."""
+    before = require_member(connection, user)
+    person = person_ids(connection, user)
     connection.execute(
         "UPDATE hub.community_member SET last_read_seq = GREATEST(last_read_seq, LEAST(%s,"
         " (SELECT COALESCE(max(seq), 0) FROM hub.community_message))) WHERE user_id ="
@@ -429,7 +439,9 @@ def mark_read(connection: Connection, user: UUID, seq: int) -> dict[str, Any]:
         " ORDER BY user_id = %s DESC, user_id LIMIT 1)",
         (seq, person, user),
     )
-    return figures(connection, person)
+    after = stored_reader(connection, user)
+    told = after.last_read_seq > before.last_read_seq and person[0] == acting_user(connection, user)
+    return after.figures(), person[0] if told else None
 
 
 BINDING_MUTES = (

@@ -1627,6 +1627,7 @@ def test_every_reason_the_hub_tells_has_a_text() -> None:
         "protected_path",
         "rules_mixed",
         "rules_release",
+        "files_unread",
         "merge_method",
     }
     assert set(automerge.REASON_TEXTS) == told

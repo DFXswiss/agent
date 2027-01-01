@@ -97,8 +97,13 @@ AUTHOR_COLUMNS: Mapping[str, frozenset[str]] = {
 """The same for columns of single tables. A column is named here only when nothing but the shown author follows from it
 (the costs of a task opened by an agent are its person's, `agent_hub.costs.attribution`), so any other table whose
 `created_by` holds the agent is a difference: rules may ask such a column for the person."""
-AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {"pr.rules_release": frozenset({"session_id"})}
-"""The same for the detail of single audit actions: the session of the orchestrator the act came through."""
+AUTHOR_DETAILS: Mapping[str, frozenset[str]] = {
+    "orchestration.lead": frozenset({"holder", "holder_agent"}),
+    "orchestration.watch": frozenset({"holder", "holder_agent"}),
+    "pr.rules_release": frozenset({"session_id"}),
+}
+"""The same for the detail of single audit actions: the session of the orchestrator the act came through, and which of
+the person's orchestrators acted (`holder`, `agent_hub.orchestration.routes`; the person is none of them)."""
 VOLATILE = frozenset({"count_xid", "nonce", "rank", "rank_last", "xact"})
 """Fields that differ between two runs of one caller: random values, transaction IDs, places derived from an ID."""
 OWN_TABLES = frozenset(
@@ -112,6 +117,14 @@ UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
 TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d(:?\d\d)?)?")
 SEALED = re.compile(r"(\\x[0-9a-f]*|[A-Za-z0-9_+/=-]{22,})")
 WORDS = re.compile(r"[a-z_-]+")
+DRAWN = re.compile(
+    r"SHA256:[A-Za-z0-9+/]{43}"
+    r"|(?<=ssh-ed25519 )[A-Za-z0-9+/=]{22,}"
+    r"|(?<=-----BEGIN SSH SIGNATURE-----\n)[A-Za-z0-9+/=\n]+(?=-----END SSH SIGNATURE-----)"
+    r"|(?<=\nnonce )[0-9a-f]{32}"
+)
+"""What a run draws anew inside a longer text: the fingerprint and the body of an SSH key, an SSH signature, and the
+nonce line of a release text."""
 
 
 def plain(value: Any, names: Mapping[str, str]) -> Any:
@@ -137,7 +150,8 @@ def text(value: str, names: Mapping[str, str]) -> Any:
             return plain(json.loads(value), names)
         except ValueError:
             pass
-    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), value)
+    found = DRAWN.sub("<sealed>", value)
+    found = UUID.sub(lambda match: names.get(match.group(0), "<id>"), found)
     found = TIME.sub("<time>", found)
     if found == value and SEALED.fullmatch(value) and not WORDS.fullmatch(value):
         return "<sealed>"
