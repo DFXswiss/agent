@@ -498,12 +498,21 @@ KEPT_IDS: LiteralString = (
 )
 """GitHub's IDs the rows of these names keep now, each row held until the pass's transaction ends: against every
 other writer of the row, and not against the insert of a pull request, which only needs the row to stay (`store.HOLD`),
-so no delivery and no registration of a pull request waits for this pass."""
+so no delivery and no registration of a pull request waits for this pass.
+
+The rows are taken in the order of their names, and they are all the rows the pass goes on to write (`KEEP`), not only
+those whose ID changed: `KEEP` and the job `pulls.covered_created` (`created.KEEP_REPO`) take the rows of their
+batches in that order too, so a pass that held a later name first and then wrote an earlier one could wait for such a
+batch that waited for it."""
 
 
-def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) -> tuple[set[str], set[str]]:
+def _others(
+    connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]], writes: Collection[str] = ()
+) -> tuple[set[str], set[str]]:
     """Of the names of `read` (`_others_read`), looked at again under the rows' lock before the pass writes: those
-    whose row still keeps the ID the pass read, and those whose row keeps a third one.
+    whose row still keeps the ID the pass read, and those whose row keeps a third one. The rows of `writes`, the names
+    the pass goes on to write, are held by the same statement, so every row of the pass is taken in one order
+    (`KEPT_IDS`).
 
     The reader may have written an ID since the pass read the rows (`store.write_listed`) and ended the pull requests
     of the repository before with it. Where it wrote the pass's new ID, nothing is ended a second time: what the new
@@ -513,8 +522,8 @@ def _others(connection: Any, org_id: UUID, read: Mapping[str, tuple[int, int]]) 
     No statement where no ID changed."""
     if not read:
         return set(), set()
-    rows = connection.execute(KEPT_IDS, (org_id, sorted(read))).fetchall()
-    kept = {str(name): None if ident is None else int(ident) for name, ident in rows}
+    rows = connection.execute(KEPT_IDS, (org_id, sorted({*read, *writes}))).fetchall()
+    kept = {str(name): None if ident is None else int(ident) for name, ident in rows if str(name) in read}
     same = {name for name, ident in kept.items() if ident == read[name][0]}
     third = {name for name, ident in kept.items() if ident not in read[name]}
     return same, third
@@ -537,8 +546,9 @@ def settle(connection: Any, cover: Cover, facts: Mapping[str, Any], now: datetim
     known = {name: _with(stored.get(name, Row(name)), facts.get(name)) for name in {*stored, *wanted}}
     ids = _reached_ids(known, cover)
     found = [replace(row, state=_state(row, cover, ids)) for _name, row in sorted(known.items())]
-    others, left = _others(connection, reach.org_id, _others_read(stored, found))
-    changed = [_written(row, now) for row in found if stored.get(row.full_name) != row and row.full_name not in left]
+    differing = [row for row in found if stored.get(row.full_name) != row]
+    others, left = _others(connection, reach.org_id, _others_read(stored, found), [row.full_name for row in differing])
+    changed = [_written(row, now) for row in differing if row.full_name not in left]
     kept: set[str] = set()
     for start in range(0, len(changed), WRITE):
         rows = Jsonb(changed[start : start + WRITE])
