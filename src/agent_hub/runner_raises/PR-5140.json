@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner reads past base in ci_checks, so a check of the hub's own CI queue runs there without the merge base of its head beside it and cannot judge what the change did to a list or a migration."}

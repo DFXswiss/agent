@@ -936,12 +936,13 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
 - Command: `browser handover --session S [--wait N]`
   - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
-- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S]`
+- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
     Every viewer of RFB 3.x is taken (ADR-106 section 4b).
     A viewer whose handshake fails is named on stderr at once; when none was joined, the result says `local` `handshake_failed` and `handshake {step, reason, received?}`, while `local` `not_opened` means that nothing connected.
+    With `--trace` it writes type, size and time of every message of the joined connection to the file (mode 0600), never a content, and names the file under `trace` (ADR-106 section 4c); `invalid_argument` `output_unwritable` before the request when the file cannot be made.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
@@ -1586,7 +1587,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
 size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
-`signing_failed` (ADR-849 §7, `deploy sign`), `browser_failed` (ADR-5285, `browser open` and the commands that operate a browser; `reason` names the cause), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
+`signing_failed` (ADR-849 §7, `deploy sign`), `browser_failed` (ADR-5285, `browser open` and the commands that operate a browser), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
 whose merge constraints are not published, and `wg settings publish`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).

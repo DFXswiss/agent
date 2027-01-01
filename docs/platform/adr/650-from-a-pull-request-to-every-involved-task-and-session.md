@@ -318,6 +318,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   where both rows name one, and not the ID of the pull request: no read it compares names that ID
   (`github.get_pull_request`, `github.list_commits` and `github.list_reviews` answer without it), so the comparison
   could never apply; the follow-up of #4598 left it out rather than widen three answers of the API.
+  Where the session read one of another ID or branch before, a read that does not name that fact (a list of commits or
+  reviews names none) may be of that other pull request, so it does not count as a read of this one; only one that
+  names the same ID or branch does.
   Name and number alone took the new #1 of a repository made anew under the same name for the session's own old #1:
   its adoption was settled without a registration, its link stayed sealed as created, and the merge owner's exemption
   lost the adoption that should deny it.

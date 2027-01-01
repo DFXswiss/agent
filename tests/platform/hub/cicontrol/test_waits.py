@@ -14,6 +14,7 @@ from agent_hub.ciplace import jobs as rounds
 from agent_hub.ciplace import store as places
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
+from agent_hub.pulls.told import JOB as READY_JOB
 from agent_hub.stream import publish
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cicontrol.support import BACKEND, NUMBER, Scene, github, scene
@@ -99,6 +100,7 @@ def test_every_step_that_changes_the_list_tells_the_open_pages_at_once(
     assert new_frames() == []  # and keep it
     round_with(scene, ROOM)
     assert new_frames() == [told] * 2  # each has a device
+    scene.bases()
     jobs.links(scene.context)
     [order, _other] = scene.orders()
     published.clear()
@@ -137,7 +139,7 @@ def test_a_pass_that_fails_later_has_told_what_it_ended(
     assert scene.desk.rows("SELECT state FROM hub.ci_head") == [("ended",)]
     told = {"org_id": str(scene.desk.org), "wg_id": str(scene.desk.wg), "task_id": scene.task}
     assert frames(published, waits.FRAME) == [told]
-    assert woken == [(STATUSES_JOB, 0.0), (STATUSES_JOB, statuses.ROOM_AFTER.total_seconds())]
+    assert woken == [(STATUSES_JOB, 0.0), (READY_JOB, 0.0), (STATUSES_JOB, statuses.ROOM_AFTER.total_seconds())]
 
 
 def test_a_lost_device_gives_its_check_back_to_the_list(scene: Scene, published: publish.MemoryPublisher) -> None:

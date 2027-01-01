@@ -2215,7 +2215,7 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 
 `/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
 (8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly
-that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced); `connect` joins stdin and
+that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced; the clipboard goes only from the viewer to the screen, ADR-106 §4c); `connect` joins stdin and
 stdout with that port (one long-lived process per viewer, the runner carries the bytes through the hub's tunnel);
 `stop` ends the server and removes the password file below `/run/workvm-vnc` (0700); `selftest` checks the packages.
 

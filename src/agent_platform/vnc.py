@@ -1,7 +1,7 @@
 """The screen of a sandbox by VNC when a process needs a human (ADR-106; rule E-39 of the client: "ich
 will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann gibst du mir kurz vnc").
 
-`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S]`:
+`agent-platform vnc (--login REQUEST | --session ID | --task ID | --mac SESSION) [--wait S] [--trace FILE]`:
 
 1. The agent of a person opens the screen for its user (ADR-106 section 3b, the owner's decision of 2026-12-27): after
    the command the screen stands in front of the person, connected. The person does nothing before that. The tool signs
@@ -33,7 +33,9 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    (`authenticate`) and only then tells the viewer that it was accepted; no further local connection is accepted. The
    command returns when the connection ends: the check passed (`ended`), idle, closed by the viewer, or the request's
    time ran out; the result names the device's reason, or the step `waiting` when the device sent none in time.
-6. A tunnel the hub refuses or does not answer is tried again, signed anew (`hubend.steady`), and after that the screen
+6. Only with `--trace` it writes type, size and time of every message of the joined connection to that file, for a
+   diagnosis and never a content (`agent_platform.vnctrace`).
+7. A tunnel the hub refuses or does not answer is tried again, signed anew (`hubend.steady`), and after that the screen
    is asked for once more with a new request (`take_over`). What still fails is `device_request_failed` `not_joined`
    with the hub's status and the device's own word.
 
@@ -77,6 +79,7 @@ from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.hubend import Unjoined, steady
 from agent_platform.sessions import session_row
+from agent_platform.vnctrace import Trace, create
 from agent_platform.wsclient import connect as websocket_connect
 from agent_runner.crypto.encoding import b64u_decode
 from agent_runner.vnc.tunnel import (
@@ -157,14 +160,20 @@ def password_file(password: str) -> bytes:
 
 class Failed(Exception):
     """A local connection whose handshake failed: at which `step` (`version`, `security_type`, `password`), why
-    (`refused` by the tool, `closed` by the viewer, `timeout`) and the version or type that was `received`. At the step
-    `password` nothing received is named: that would be the answer to the challenge."""
+    (`refused` by the tool, `closed` by the viewer, `timeout`, `ended` with the device's stream) and the version or type
+    that was `received`. At the step `password` nothing received is named: that would be the answer to the challenge."""
 
     def __init__(self, step: str, reason: str, received: str | None = None) -> None:
         super().__init__(step, reason)
         self.step = step
         self.reason = reason
         self.received = received
+
+    @property
+    def slight(self) -> bool:
+        """Whether it says little of the viewer: one that only looked (closed by itself, or said no version in time), or
+        one the device's end cut off."""
+        return self.reason in ("closed", "ended") or (self.step, self.reason) == ("version", "timeout")
 
     def result(self) -> dict[str, str]:
         """The field `handshake` of the command's result."""
@@ -275,7 +284,7 @@ class Viewers:
         self.started = False
         """Whether the tool started a viewer itself; without one the person may need the whole time for another try."""
         self.failure: Failed | None = None
-        """The failed handshake the result names: the newest, but one a viewer only closed never hides another."""
+        """The failed handshake the result names: the newest, but a `slight` one never hides another."""
         self.deadline = 0.0
         self.limit: asyncio.Timeout | None = None
 
@@ -284,6 +293,9 @@ class Viewers:
         return int(self.server.sockets[0].getsockname()[1])
 
     async def _arrive(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if self.chosen.done():  # accepted before the listening ended, but its turn comes after `stop`
+            await close_writer(writer)
+            return
         viewer = Viewer(reader, writer)
         self.waiting.add(viewer)
         self._set_limit()
@@ -305,7 +317,7 @@ class Viewers:
 
     def note(self, failure: Failed) -> None:
         """Say a failed handshake on stderr and keep it for the result."""
-        if self.failure is None or self.failure.reason == "closed" or failure.reason != "closed":
+        if self.failure is None or self.failure.slight or not failure.slight:
             self.failure = failure
         received = "" if failure.received is None else f", received {failure.received}"
         print(
@@ -315,28 +327,36 @@ class Viewers:
             flush=True,
         )
 
+    def unfinished(self, reason: str) -> None:
+        """Say every handshake that is still open when the wait ends without a `chosen` connection."""
+        if not self.chosen.done():
+            for viewer in self.waiting:
+                self.note(Failed(viewer.step, reason))
+
     def _set_limit(self) -> None:
-        """How long `join` still waits: to its deadline, but only `retry_seconds` after the viewer the tool started
-        failed for a reason another try of it would meet again, unless a handshake is open. A viewer that closed the
-        connection itself may have only looked and come back, so that shortens nothing."""
+        """How long `join` still waits: to its deadline, but only `retry_seconds` after the tool refused the viewer it
+        started, which another try of it would meet again, unless a handshake is open. A connection that closed by
+        itself or said no version may have only looked before the real one, so that shortens nothing."""
         if self.limit is None or self.limit.expired():
             return
         when = self.deadline
-        if self.started and not self.waiting and self.failure is not None and self.failure.reason != "closed":
+        if self.started and not self.waiting and self.failure is not None and self.failure.reason == "refused":
             when = min(when, asyncio.get_running_loop().time() + self.retry_seconds)
         self.limit.reschedule(when)
 
     async def join(self, device: DeviceStream, seconds: float) -> Viewer:
         """The `chosen` connection, while `device` is held (`DeviceStream.hold`); `TimeoutError` when none is chosen in
-        time. The listening ends with it."""
+        time. The listening ends with it, and a handshake still open then is named (`unfinished`)."""
         self.deadline = asyncio.get_running_loop().time() + seconds
         try:
             async with asyncio.timeout_at(self.deadline) as self.limit:
                 self._set_limit()
                 return await device.hold(self.chosen)
         except TimeoutError:
-            for viewer in self.waiting:
-                self.note(Failed(viewer.step, "timeout"))
+            self.unfinished("timeout")
+            raise
+        except (Refused, SocketClosed, TunnelBroken):
+            self.unfinished("ended")
             raise
         finally:
             self.limit = None
@@ -513,13 +533,15 @@ async def bridge(
     accept_seconds: float = ACCEPT_SECONDS,
     pair_seconds: float = PAIR_SECONDS,
     retry_seconds: float = RETRY_SECONDS,
+    trace: Trace | None = None,
 ) -> tuple[str, Failed | None]:
     """Listen on the loopback, open the viewer, join the hub's tunnel at once (the device waits there while the viewer
     starts) and join the connection that answers the one-time password with it (module docstring point
     5). Why it ended locally: `unpaired` (the device did not join), `not_opened` (nothing connected in time),
     `handshake_failed` (something connected, but no connection answered the password), `refused` (the device's VNC
     server did not accept the tool's handshake, or its stream ended or did not open before or during it), or the end of
-    `splice`; with it the failed handshake of a local connection (`Viewers.failure`) when none was joined."""
+    `splice`; with it the failed handshake of a local connection (`Viewers.failure`) when none was joined. `trace`
+    notes the messages of the joined connection (`agent_platform.vnctrace`)."""
     viewers = Viewers(lambda viewer: admit(viewer, password), retry_seconds=retry_seconds)
     port = await viewers.listen()
     try:
@@ -528,6 +550,8 @@ async def bridge(
         _tell(port, password, started)
         async with connect(url, dict(headers)) as socket:
             if not await _paired(socket, pair_seconds):
+                viewers.unfinished("ended")
+                viewers.stop()
                 return "unpaired", viewers.failure
             device = DeviceStream(socket, Tunnel(key, request_id, CLIENT))
             try:
@@ -542,8 +566,7 @@ async def bridge(
                 except (Refused, SocketClosed, TunnelBroken, TimeoutError):
                     viewer.refuse(UNREACHABLE)  # the viewer's answer was right; the device's screen is the cause
                     return "refused", None
-                viewer.writer.write(ACCEPTED + device.buffer)
-                return await splice(viewer.reader, viewer.writer, socket, device.tunnel), None
+                return await _spliced(viewer, device, trace), None
             finally:
                 device.stop()
     finally:
@@ -605,10 +628,23 @@ async def _answered(
             viewers.note(failure)
             viewer.refuse()
             return "password", failure
-        viewer.writer.write(ACCEPTED + device.buffer)
-        return await splice(viewer.reader, viewer.writer, device.socket, device.tunnel), None
+        return await _spliced(viewer, device), None
     finally:
         await viewers.close()
+
+
+async def _spliced(viewer: Viewer, device: DeviceStream, trace: Trace | None = None) -> str:
+    """Accept the viewer and join it with the device until one side ends (`splice`), with `trace` its messages noted."""
+    viewer.writer.write(ACCEPTED + device.buffer)
+    if trace is None:
+        return await splice(viewer.reader, viewer.writer, device.socket, device.tunnel)
+    reader, writer = trace.join(viewer.reader, viewer.writer, device.buffer)
+    local = "broken"
+    try:
+        local = await splice(reader, writer, device.socket, device.tunnel)
+        return local
+    finally:
+        trace.end(local)
 
 
 async def join(
@@ -678,6 +714,7 @@ def connect_offered(
     *,
     opener: Callable[..., str | None],
     connect: Connect,
+    trace: Trace | None = None,
 ) -> tuple[str, Failed | None]:
     """Bridge the offered connection (step `vnc`) and return why it ended locally (`bridge`); `opener` is `open_viewer`
     or its double and gets the one-time password. `device_request_failed` `not_joined` when the hub took the tool's end
@@ -689,7 +726,9 @@ def connect_offered(
     key, password = b64u_decode(offered["key"], 32), offered["password"]
     start = partial(opener, password=password)
     try:
-        return asyncio.run(bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect))
+        return asyncio.run(
+            bridge(url, headers, key, prepared["id"], password, opener=start, connect=connect, trace=trace)
+        )
     except Unjoined as error:
         ended = wait(account, prepared, REASON_SECONDS, FINAL)  # the device's word, when it ended the request itself
         raise PlatformError(
@@ -712,19 +751,18 @@ def take_over(
     opener: Callable[..., str | None] | None = None,
     connect: Connect | None = None,
     org: str | None = None,
-    again: bool = True,
+    trace: Trace | None = None,
 ) -> dict[str, Any]:
     """`screen_of`; once more with a new request when the hub did not take the tool's end of the first one
     (`not_joined`), for example because the device had ended that request."""
+    asked = partial(screen_of, seconds=seconds, opener=opener, connect=connect, org=org, trace=trace)
     try:
-        return screen_of(account, kind, target, device, keys, seconds=seconds, opener=opener, connect=connect, org=org)
+        return asked(account, kind, target, device, keys)
     except PlatformError as error:
-        if not again or error.fields.get("reason") != NOT_JOINED:
+        if error.fields.get("reason") != NOT_JOINED:
             raise
     print("agent-platform: the screen could not be joined; asking for it once more", file=sys.stderr)
-    return take_over(
-        account, kind, target, device, keys, seconds=seconds, opener=opener, connect=connect, org=org, again=False
-    )
+    return asked(account, kind, target, device, keys)
 
 
 def screen_of(
@@ -738,10 +776,12 @@ def screen_of(
     opener: Callable[..., str | None] | None = None,
     connect: Connect | None = None,
     org: str | None = None,
+    trace: Trace | None = None,
 ) -> dict[str, Any]:
     """Ask the device for the screen, bridge it until it ends and read the device's reason (module docstring); `org`:
-    the login of that organization's subscription (`request`). A device answers `forbidden` only while its runner is
-    older than ADR-106 section 3b and gives no agent a screen: `no_device` `device_outdated`."""
+    the login of that organization's subscription (`request`); `trace`: as in `bridge`. A device answers
+    `forbidden` only while its runner is older than ADR-106 section 3b and gives no agent a screen: `no_device`
+    `device_outdated`."""
     prepared = request(account, device, keys, kind, target, org=org)
     found = wait(account, prepared, seconds, STEPS)
     if found == {"step": "failed", "code": "forbidden"}:
@@ -749,7 +789,9 @@ def screen_of(
     if found["step"] != "vnc":
         return finish(prepared, found)
     joined = connect or websocket_connect
-    local, failure = connect_offered(account, prepared, found, opener=opener or open_viewer, connect=joined)
+    local, failure = connect_offered(
+        account, prepared, found, opener=opener or open_viewer, connect=joined, trace=trace
+    )
     after = wait(account, prepared, seconds, FINAL)
     # without a final response in time the newest one is still the offer, whose key and password are no result
     ended = finish(prepared, after if after["step"] in FINAL else {"step": "waiting"})
@@ -806,7 +848,15 @@ def command(account: Account, args: Any, context: Context) -> dict[str, Any]:
     keys = device_keys(account, device) if org is None else org_device_keys(account, org, device)
     if keys is None:
         raise PlatformError("no_device", reason="device_not_assigned")
-    return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
+    path = getattr(args, "trace", None)
+    if path is None:
+        return take_over(account, kind, target, device, keys, seconds=args.wait, org=org)
+    descriptor = create(path)
+    try:
+        traced = take_over(account, kind, target, device, keys, seconds=args.wait, org=org, trace=Trace(descriptor))
+    finally:
+        os.close(descriptor)
+    return {**traced, "trace": path}
 
 
 def register(tree: Tree) -> None:
@@ -827,3 +877,8 @@ def register(tree: Tree) -> None:
     sub.add_argument("--task", help="the newest open platform browser of this task's sessions")
     sub.add_argument("--mac", help="a session whose dedicated Mac's screen to take over (ADR-325)")
     sub.add_argument("--wait", type=int, default=DEFAULT_WAIT_S, help="seconds to wait for the device (1-600)")
+    sub.add_argument(
+        "--trace",
+        metavar="FILE",
+        help="for a diagnosis: write type, size and time of every message of the connection to FILE, never its content",
+    )
