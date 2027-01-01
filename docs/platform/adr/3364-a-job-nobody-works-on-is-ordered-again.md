@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-27), on the owner's order of that day that no open pull request may rest.
 It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) section 3 (the steps `conflict`, `fixing` and `asked`) and [ADR-2911](2911-sessions-ask-nothing-open-steps-for-a-person.md) decision 9 (the job `ask`).
 Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: the job `fix_checks` for the rows of the heavy runs is ordered again only while the head waits for these rows alone (decisions 2 and 3).
+Amended on 2026-12-31 by [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 8: only work of this pull request holds the repeat of its job (decision 1 and the consequences).
+Amended on 2026-12-31 by [ADR-4718](4718-every-round-of-a-pull-request-counts.md): a job ordered again is named from the third time on, with its count.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -25,9 +27,10 @@ Amended on 2026-12-30 by [ADR-3478](3478-review-1-then-the-light-checks-then-the
 ## Decision
 
 1. **Nobody works on it** means: the session's turn ended, and no subagent, operation or check run of this pull request runs.
-   Only a push tells the hub which pull request a session writes, so until then it ties a running fix to an earlier one, or to none.
-   Other work of the task therefore holds the job too, while it goes on and for 15 minutes after its end: a subagent without the profile `review`, an operation, whenever it began (not one of a subagent with that profile), and the last turn of the session while the job is the newest one the task got.
-   A job given within 15 minutes of the newest one counts as the newest too ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
+   Only a push tells the hub which pull request a session writes, so before its first push the hub ties a fix to the job that began it.
+   Since ADR-4700 this work counts as work of the job's pull request too: the running turn that got the job, and a subagent without the profile `review` that was started for the job, with its operations, while they go on and for 15 minutes after their end.
+   Work of another pull request never holds the job, and work the hub can tie to none holds it no longer than the growing time of decision 2, which is at least 15 minutes.
+   Until then any such work of the task held the job, for up to 6 hours.
    It holds only this repeat; a review or the first job of another pull request does not wait for it.
 2. A delivered job `conflict`, `fix_review`, `fix_checks` or `ask` whose head did not change is then ordered again as a new job.
    One job is an exception since [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9: `fix_checks` for the rows of the heavy runs is not ordered again while a light check of the head runs or is red, or the verdict on the rows does not read.
@@ -67,8 +70,8 @@ There is no feature switch of its own: the rule holds wherever the hub leads the
 
 - A pull request whose session cannot solve it costs one turn of its session every two hours until it is merged, closed or solved.
   The owner's order wants that instead of a silent end.
-- In a task whose subagents always work on something, or whose session always has an operation running, a job its session dropped comes again only after 6 hours.
-  A second job beside a running fix would be worse.
+- In a task whose subagents always work on something, or whose session always has an operation running, a job its session dropped came again only after 6 hours.
+  Since ADR-4700 it comes again after 15 minutes there too; only a fix the hub knows to be one of this job holds it for up to 6 hours.
 - The driver's pass reads one statement more for a task that has review subagents (the task's links by the index `core_pull_task_task`), outside every request.
 - No table, column, route or audit field changes.
 

@@ -2,7 +2,6 @@
   "source": "web/src/ui/task-tabs/details/TaskModel.tsx",
   "why": "A task without a pinned family is one of the first provider.",
   "found": {
-    "provider": 1,
-    "value": 1
+    "provider": 1
   }
 }

@@ -456,10 +456,18 @@ def test_a_failed_work_vm_start_counts_for_the_device_of_the_operation(two: Desk
 
 
 def given_up(
-    desk: Desk, session: str, target: str, *, state: str = "cancelled", reason: str | None = None, started: bool = True
+    desk: Desk,
+    session: str,
+    target: str,
+    *,
+    state: str = "cancelled",
+    reason: str | None = None,
+    started: bool = True,
+    lasted: float = 0,
 ) -> None:
     """A placement of a VM of the session on `target` that the hub made now, that started now unless `started` is
-    False, and that ended now in `state` with `reason` (None: the word of a VM its source gave up)."""
+    False, and that ended `lasted` seconds later in `state` with `reason` (None: the word of a VM its source gave
+    up)."""
     now = desk.hub.clock()
     ticket = new_id().replace("-", "")[-16:]
     desk.execute(
@@ -473,13 +481,14 @@ def given_up(
     desk.execute(
         "INSERT INTO hub.work_placement (id, work_start, session_id, task_id, source, target, cpus, memory_mib,"
         " disk_mib, state, reason, created_at, expires_at, started_at, ended_at) SELECT %s, w.seq, s.id, s.task_id,"
-        " s.device_id, %s, 1, 2048, 15360, %s, %s, %s, %s, %s::timestamptz, %s FROM hub.work_start w"
+        " s.device_id, %s, 1, 2048, 15360, %s, %s, %s, %s, %s::timestamptz,"
+        " %s::timestamptz + make_interval(secs => %s) FROM hub.work_start w"
         " JOIN hub.session s ON s.id = w.session_id WHERE w.ticket = %s",
         new_id(),
         target,
         state,
         health.GIVEN_UP if reason is None else reason,
-        *(now, now, now if started else None, now),
+        *(now, now, now if started else None, now, lasted),
         ticket,
     )
 
@@ -495,12 +504,14 @@ def unanswered(
     state: str = "cancelled",
     reason: str | None = None,
     started: bool = True,
+    waited: float = 5,
+    lasted: float = 0,
 ) -> None:
-    """An operation of the session that failed with `code`, and a placement of its VM on `target` that started and
-    ended while the operation ran (`given_up`)."""
+    """An operation of the session that failed with `code` 20 seconds after its VM started, and a placement of that VM
+    on `target` that started `waited` seconds after the request and ended `lasted` seconds later (`given_up`)."""
     found = operation(desk, task, session, kind, "failed")
-    desk.hub.clock.advance(5)
-    given_up(desk, session, target, state=state, reason=reason, started=started)
+    desk.hub.clock.advance(waited)
+    given_up(desk, session, target, state=state, reason=reason, started=started, lasted=lasted)
     desk.hub.clock.advance(20)
     desk.execute(
         "UPDATE hub.operation SET error_code = %s, finished_at = %s WHERE id = %s", code, desk.hub.clock(), found
@@ -575,6 +586,21 @@ def test_a_placed_vm_given_up_for_another_cause_does_not_count(two: Desk) -> Non
     two.hub.clock.advance(5)
     given_up(two, session, target)
     assert counts(two) == {}
+    # the probe reads the session's requests of `REQUEST_SPAN_SECONDS` before the start: one made just inside counts,
+    # one made before that is no start that was still under way
+    unanswered(two, task, session, target, waited=health.REQUEST_SPAN_SECONDS + 1)
+    assert counts(two) == {}
+    # a VM that started while an unrelated start was failing and lived on after it: given up long after the request
+    # had ended, it is not the VM of that start (the source ends that one before it answers)
+    unanswered(two, task, session, target, lasted=20 + health.GIVEN_UP_WITHIN_SECONDS + 1)
+    assert counts(two) == {}
+    unanswered(two, task, session, target, waited=health.REQUEST_SPAN_SECONDS - 1)
+    assert counts(two) == {target: 1}
+    # a VM whose end the hub took late, still within `GIVEN_UP_WITHIN_SECONDS` of the request's end, counts
+    task2, session2 = started_now(two)
+    target2 = other(two, str(two.session(session2)["device_id"])).id
+    unanswered(two, task2, session2, target2, lasted=20 + health.GIVEN_UP_WITHIN_SECONDS - 1)
+    assert sum(counts(two).values()) == 2
 
 
 def test_a_session_whose_start_and_work_vm_failed_counts_once(two: Desk) -> None:
