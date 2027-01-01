@@ -8,8 +8,10 @@ workgroup's own switches decide whether the hub acts, never what a head is, so t
 
 - `agree`: both say the same. On the stage `feature` that is exact: the legacy reason is `not_eligible` exactly when
   the assessment's authorization is `person_order`, else it is the assessment's first failing rule (None for
-  `merge`), and the wishes to mark ready and to start the light checks are equal. Without facts both name no merge:
-  the verdict is `unknown` and the legacy reason one of the reasons without facts.
+  `merge`), and the wishes to mark ready and to start the light checks are equal. While the changed files of the head
+  are not known, auto-merge names a rule of `conditions.BY_FILES` `files_unread` (ADR-4767): the same hold by its true
+  name. Without facts both name no merge: the verdict is `unknown` and the legacy reason one of the reasons without
+  facts.
 - `explained`: the two differ in a way the catalogue `EXPLAINED` names with its record - only where the assessment is
   the stricter or the same in effect (it never merges where the legacy decision refuses).
 - `unexplained`: every other difference, and every case in which the assessment would merge a head the legacy
@@ -25,6 +27,8 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from agent_hub.automerge.conditions import (
+    BY_FILES,
+    FILES_UNREAD,
     NOT_ADMIN,
     Conditions,
     Facts,
@@ -104,7 +108,8 @@ def expected_reason(assessment: Assessment) -> str | None:
     """The legacy reason the assessment of a `feature` head implies (module docstring, `agree`)."""
     if assessment.authorization == "person_order":
         return "not_eligible" if assessment.provenance.get("from_admin") is True else NOT_ADMIN
-    return assessment.first_failing
+    unread = any(rule.code == "rules_mixed" and rule.outcome == "unknown" for rule in assessment.rules)
+    return FILES_UNREAD if unread and assessment.first_failing in BY_FILES else assessment.first_failing
 
 
 def _explained(assessment: Assessment, legacy: Legacy) -> str | None:

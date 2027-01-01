@@ -5734,5 +5734,6 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "rows_open": rows != "success",  # Ready's alone, so no part of the key
             "rows_unread": rows == "pending",  # shown only, so no part of the key
             "light_open": light_open(found.facts),  # shown only, so no part of the key
+            "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
         }
     )

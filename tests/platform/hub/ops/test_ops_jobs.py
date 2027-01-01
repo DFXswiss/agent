@@ -20,7 +20,8 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
-from agent_hub.alerts import rules
+from agent_hub.alerts import inputs, rules
+from agent_hub.alerts import jobs as alert_jobs
 from agent_hub.alerts.evaluate import STALE_SECONDS
 from agent_hub.config import LokiLogin
 from agent_hub.crypto.encoding import format_time
@@ -36,6 +37,7 @@ from agent_hub.models import candidate_rows, pending
 from agent_hub.ops import ALERTS_JOB, COLLECT_JOB, SOURCES_JOB, SPACING_SECONDS, collect, jobs, store
 from agent_hub.ops import alerts as alert_lines
 from agent_hub.ops import signals as ops_signals
+from agent_hub.ops.alerts import COLOURS
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
 from agent_hub.ops.watch import LOST
 from agent_hub.outbox.handlers_metrics import REACHABLE
@@ -44,6 +46,7 @@ from agent_hub.storage import textfile
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.usage.outbox import REPORTED
 from tests.platform.hub.alerts.test_alerts import FAILING, USED, VOLUME, connections, evaluate, figures
+from tests.platform.hub.alerts.test_alerts import context as alert_context
 from tests.platform.hub.conftest import HubHarness
 from tests.platform.hub.device.support import new_device
 from tests.platform.hub.loki.support import PASSWORD, URL, USER, LogStore, streams_body
@@ -792,6 +795,48 @@ def test_an_alert_of_an_ended_evaluation_is_only_the_last_known(watch: Watch) ->
     assert alerts(watch) == [("alert", VOLUME, "firing", GREY)]
     jobs.store_alerts(context)
     assert alerts(watch) == [("alert", VOLUME, "firing", GREY), ("alerts", None, "unknown", GREY)]
+
+
+@pytest.mark.parametrize("pass_of", [alert_jobs.run, alert_jobs.run_connections])
+@pytest.mark.parametrize("ahead", [0.5, -0.5])
+def test_an_alert_is_shown_at_once_when_postgresql_has_another_time(
+    watch: Watch,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    woken: list[tuple[str, float]],
+    *,
+    ahead: float,
+    pass_of: Any,
+) -> None:
+    """An evaluation has PostgreSQL's time, half a second ahead of the hub's or behind it, and its commit wakes the job:
+    the alert has its colour from this pass on, and the evaluation is not unknown."""
+    monkeypatch.setitem(textfile.LATEST, "text", "")  # the figures belong to the process
+    monkeypatch.setattr(inputs, "clock", lambda connection: watch.now() + timedelta(seconds=ahead))
+    lost = rules.DISCONNECTED
+    watch.desk.online(watch.shared)
+    figures(watch, f"{USED} 0.4")
+    alert_jobs.run(alert_context(watch, tmp_path))
+    watch.desk.offline(watch.shared)
+    watch.hub.clock.advance(lost.for_seconds + 1)
+    figures(watch, f"{USED} 0.4")
+    woken.clear()
+    assert pass_of(alert_context(watch, tmp_path)) is True
+    assert woken == [(ALERTS_JOB, 0.0)]
+    jobs.store_alerts(context_of(watch.hub))
+    found = {line[1]: line[2:] for line in alerts(watch)}
+    assert found[lost.id] == ("firing", COLOURS[lost.severity])
+    if pass_of is alert_jobs.run:  # the other one renews no evaluation of the other rules
+        assert found.get(None, ("none",))[0] != "unknown"
+
+
+def test_an_evaluation_dated_after_the_clock_is_no_old_one(watch: Watch) -> None:
+    """Its age only says whether it is too old: it counts as made now, however far ahead its clock is."""
+    judged(watch)
+    later = "UPDATE hub.alert_state SET evaluated_at = evaluated_at + d, stale_at = stale_at + d"
+    watch.desk.execute(later + " FROM make_interval(hours => 1) AS d WHERE rule = %s", GROWTH)
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "ok", GREEN)]
+    assert read(watch.hub)["items"][0]["measured_at"] == format_time(watch.now())
 
 
 def test_every_evaluation_wakes_their_job(

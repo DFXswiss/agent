@@ -95,7 +95,9 @@ PER_PASS = 5
 LOOKED = 200
 """The tasks whose driver states a pass reads at most (`due`, `agent_hub.coordinator.scope.due`): finding what a state
 lacks reads its whole JSON, so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks
-are looked at within 150 seconds, well inside `machine.CARRY_WAIT`."""
+take five passes, at the earliest 150 seconds with one every `PASS_SECONDS`, where `machine.CARRY_WAIT` is ten minutes.
+That is the time to look at them alone: a pass judges `PER_PASS` tasks at most, so many that lack a judgement at once
+take longer, and the machine goes on without one after that wait."""
 PASS_SECONDS = 30.0
 TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 """Failures that record nothing: the next pass reads again (module docstring, "Judged")."""

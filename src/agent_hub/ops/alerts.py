@@ -10,9 +10,9 @@ is judged here.
 - `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". Only the rules the hub
   measures (`Rule.measure`) decide it, each by its own row, and it is as old as the oldest of these rows: one rule
   evaluated again never makes the others look current. It is green `ok` only while the row of every measured rule
-  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows has ended and while
-  there is none. It is grey `not_judged` while they hold and a measured rule has no row yet or a listed one
-  that is `no_data`, for whatever reason - its figures were too old, it has no series or no history
+  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows has ended, and while there is
+  none. It is grey `not_judged` while they hold and a measured rule has no row yet or a
+  listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no history
   yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many
   measured rules that are (`not_judged`, `rules`). A rule whose missing series means that all is well is stored as in
   order by the evaluation itself (`agent_hub.alerts.rules`) and is none of them. While an alert fires and every
@@ -21,7 +21,10 @@ is judged here.
   `no_data` here for good. It decides nothing about the line, and the line does not hide it: `value.elsewhere` is the
   number of these rules in every state of the line. It is a note, no state.
 
-An alert whose evaluation has ended stays as the last known one, in grey."""
+An alert whose evaluation has ended stays as the last known one, in grey.
+
+The age of an evaluation only answers whether it is too old. It has PostgreSQL's time, and this job runs right after
+it: one dated after the time of this pass is fresh and counts as made now."""
 
 from __future__ import annotations
 
@@ -94,16 +97,15 @@ def items(connection: Connection, now: datetime) -> list[Item]:
     more = {first.get(row[0]) for row in rows if row[2] == rules.MORE_SERIES}
     found = []
     for key, (name, labels, _reason, since, evaluated_at, stale_at, device) in series:
-        rule = _BY_ID[name]
+        rule, made_at = _BY_ID[name], min(evaluated_at, now)
         value: dict[str, Any] = {"since": format_time(since), "labels": labels, "device_name": device}
         if key in more:
             value["more"] = True
         colour = COLOURS[rule.severity] if holds(stale_at, now) else GREY
-        found.append(
-            Item(key, ALERT, FIRING, colour, name, rule.title, value, measured_at=evaluated_at, stale_at=stale_at)
-        )
+        found.append(Item(key, ALERT, FIRING, colour, name, rule.title, value, measured_at=made_at, stale_at=stale_at))
     own = [row for row in states if row[0] in MEASURED and not row[1]]  # the rules' own rows, which have no label
     judged = {row[0] for row in own} - {row[0] for row in states if row[2] and row[3] == NO_DATA}
-    oldest, end = (min((row[n] for row in own), default=None) for n in (6, 7))
+    oldest = min((min(row[6], now) for row in own), default=None)
+    end = min((row[7] for row in own), default=None)
     line = evaluation_item(oldest, end, len(MEASURED - judged), bool(rows), now)
     return found if line is None else [*found, line]
