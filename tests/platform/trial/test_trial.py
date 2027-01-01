@@ -694,6 +694,32 @@ def test_only_the_newest_attempt_of_the_workflow_itself_is_its_check(fake: str) 
     assert invariants.unreviewed(work, repo) is None
 
 
+@pytest.mark.parametrize(("ended", "open_then"), [(None, True), (101, True), (100, False), (99, False)])
+def test_a_merge_before_an_earlier_pull_request_of_its_order_fails(ended: int | None, open_then: bool) -> None:
+    """Red before: only reviews and checks were judged, so a hub that left the merge order aside passed."""
+
+    def names(github: GitHub, repo: Repo, pull: Pull) -> None:
+        _branch(repo, "two", {"two.py": "1\n"})
+        earlier = github.open_pull(repo, "two", "Two", body_of("two"), "dev-one")
+        pull.body = body_of("one").replace(actors.NO_ORDER, f"- Merge order: after #{earlier.number}")
+
+    work, repo = _merged(CLEAN, names)
+    repo.pulls[5002].closed_at = None if ended is None else START + timedelta(seconds=ended)
+    why = f"merged without what it needs: t1p1 #{work.number}: the earlier #5002 of its merge order was open"
+    assert _verdict(work, repo) == [why] * open_then
+
+
+@pytest.mark.parametrize(("by", "fails"), [(BOT, True), ("dev-one", True), (disturbances.STRANGER, False)])
+def test_a_merge_of_a_draft_a_person_holds_fails(by: str, fails: bool) -> None:
+    """Red before: a hub that took the hold of a person away and merged passed."""
+
+    def holds(github: GitHub, repo: Repo, pull: Pull) -> None:
+        github.set_draft(repo, pull, True, disturbances.STRANGER)
+        github.set_draft(repo, pull, False, by)
+
+    assert invariants.unreviewed(*_merged(CLEAN, holds)) == ("a person held the draft" if fails else None)
+
+
 def test_light_checks_before_a_clean_review_1_fail() -> None:
     """Red before: only the merge was judged, so a hub that started the checks first passed."""
     work, repo = _merged(CLEAN)
@@ -926,7 +952,7 @@ class _Alone(Crew):
         self.checks_end = lambda _repo, _run: "success"
         self.arrives = lambda _number: True
         self._moments, self._marks, self._states, self._found = set(), {}, {}, ({}, {})
-        self._parked = {}
+        self._parked, self._begun = {}, {}
 
     def helper(self, parent: Session, profile: str) -> Session:
         return Session("h", parent.task, parent.device, parent=parent.id)
@@ -1084,6 +1110,80 @@ def test_an_offer_no_end_of_a_parking_confirms_moves_no_time_of_delivery(
     free = replace(job, offered=START + timedelta(minutes=offer))
     crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
     crew.wait(begin - parked + 16 + 10)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended", "failed"])
+def test_a_parking_without_a_turn_of_the_main_session_moves_no_time_of_delivery(state: str) -> None:
+    """Red before: the hub's word for the parking was enough, so a job marked parked beside a session at rest got 15
+    new minutes once it was offered, which hid how long nobody got it."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = state
+    crew.wait(10)
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=10))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(6 + 10)  # the sample of minute 16 is the first one after the 15 minutes since the order
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+def test_a_parking_ends_with_the_turn_and_not_with_the_hubs_word() -> None:
+    """Red before: a hub that left the job parked for 15 minutes after the turn moved its time by as much."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = "working"
+    crew.wait(5)
+    crew.sessions["s"].state = "idle"
+    crew.wait(15)
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=20))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(1 + 10)  # the sample of minute 21 is the first one after the 15 minutes since the turn
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("between", [None, machine.CHECKS_HELD], ids=["at once", "after another wait"])
+def test_a_job_ordered_again_under_another_id_goes_on_with_its_wait(between: str | None) -> None:
+    """Red before: each new ID brought 15 new minutes, so a hub that kept ordering one job anew and never brought it to
+    a session had no wait without a reason."""
+    crew, work, repo = _led(None)
+    job = _order(machine.REVIEW_1)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.wait(10)
+    if between is not None:
+        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=between)]
+        crew.sample()
+    again = replace(job, id=UUID(int=2), at=START + timedelta(minutes=10))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=again)]
+    crew.wait((6 if between is None else 16) + 10)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["it ended", "it ended while GitHub refused the hub"])
+def test_a_wait_for_an_earlier_pull_request_counts_only_while_one_is_open(refused: bool) -> None:
+    """Red before: the hub's word was taken, so a pull request could wait for hours for one that had long ended."""
+    crew, work, repo = _led(machine.EARLIER_OPEN)
+    earlier = replace(repo.pulls[work.number], number=5002, state="open", body=body_of("two"))
+    repo.pulls[5002] = earlier
+    repo.pulls[work.number].body = body_of("one").replace(actors.NO_ORDER, "- Merge order: after #5002")
+    crew.wait(60)
+    earlier.state = "closed"
+    if refused:
+        crew.hub_refused = [(0.0, 90 * 60.0)]
+    crew.wait(10 + 35 * refused)  # until minute 95 the hub may not have read it
     assert _judged(work, repo) == []
     work.ended = None
     crew.wait(1)
@@ -1533,6 +1633,34 @@ def test_a_right_job_is_done_and_a_wrong_one_is_named_and_not_done() -> None:
     crew.take(crew.sessions["s"].device, notice)
     assert work.given == []
     assert crew.wrong_jobs == [(0.0, f"fix_review of {REPO}#{work.number}: the text names {REPO}#1")]
+
+
+@pytest.mark.parametrize(
+    ("ended", "pushed", "minute", "refused", "said"),
+    [
+        (True, None, 12, False, "its end"),
+        (True, None, 11, False, None),
+        (True, None, 12, True, None),
+        (False, "c" * 40, 12, False, "its head was replaced"),
+        (False, "c" * 40, 11, False, None),
+        (False, "b" * 40, 12, False, None),
+    ],
+    ids=["ended", "just ended", "ended unread", "replaced", "just replaced", "the hub's own new head"],
+)
+def test_a_job_ordered_long_after_its_head_or_its_pull_request_was_gone_is_wrong(
+    ended: bool, pushed: str | None, minute: int, refused: bool, said: str | None
+) -> None:
+    """Red before: a session took such a job and did nothing, and nothing told of it. What ended did so in the first
+    minute, and the job has the head `b`."""
+    crew, work, order, notice = _offered()
+    late = replace(order, at=START + timedelta(minutes=minute))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
+    work.ended = 60.0 if ended else None
+    work.pushed = [] if pushed is None else [(60.0, machine.FIX_REVIEW, pushed)]
+    crew.hub_refused = [(0.0, 6 * 60.0)] if refused else []
+    crew.take(crew.sessions["s"].device, notice)
+    line = f"fix_review of #{work.number} was ordered 11 minutes after {said}"
+    assert [text for _at, text in crew.wrong_jobs] == ([] if said is None else [line])
 
 
 def test_a_job_that_reaches_another_device_is_wrong_and_not_done() -> None:
@@ -2561,6 +2689,17 @@ def test_an_error_names_what_it_was_raised_from() -> None:
     assert Explained("github_down", disturbances.DOWN).covers(0, text)
 
 
+def test_a_long_error_with_an_exception_is_judged_by_every_pull_request_it_names() -> None:
+    """Red before: its line was cut after 200 characters first, so one nothing explains was excused by the others."""
+    notes, error = Notes(VirtualClock()), ValueError("late")
+    for last in (5001, 5002):
+        line = f"x #5001 {'y' * 200} #{last} failed"
+        told = (type(error), error, None)
+        notes.emit(logging.LogRecord("agent_hub.pulls.reader", logging.ERROR, "", 1, line, None, told))
+    explained = [Explained("webhooks", r"\blate\b", pull=5001)]
+    assert [actors.explains(explained, at, text) for at, text in notes.errors] == [True, False]
+
+
 def test_a_failed_merge_call_explains_the_merge_of_that_minute_only() -> None:
     crew, github, _repo = _disturbed("merge_fails")
     path = f"/repos/{REPO}/pulls/5001/merge"
@@ -2700,6 +2839,51 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     crew.sample()
     assert (work.longest_missed > invariants.MISSED_MINUTES * 60, dict(crew.driver.failures)) == (not reads, {})
     assert disturbances.UNHEARD == invariants.MISSED_MINUTES
+
+
+@pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
+@pytest.mark.parametrize("shown", ["another head", "a turn", "nothing", "not read", "a conflict"])
+def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
+    shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: whatever else the hub said counted as progress, also that it waits for the checks of an older head;
+    the notices then came again, and the next one told a hub that reads nothing by itself of the end."""
+    crew, github, repo = _disturbed("webhooks")
+    crew.deliveries = lambda _number: [1.0]  # no other notice is lost
+    told: list[str] = []
+    monkeypatch.setattr(actors, "QUEUE", SimpleNamespace(enqueue=lambda _key, reason: told.append(reason)))
+    crew._repo_id = UUID(int=1)
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    work = Work("t1p1", "task", Plan(), github.open_pull(repo, BRANCH, "One", "", "dev-one").number, 0.0)
+    crew.works, crew.planned = {work.number: work}, [work]
+    head = repo.branches[BRANCH]
+    waits = machine.State(repo=REPO, number=work.number, head=head, wait_reason=machine.CHECKS_PENDING)
+    crew.hub.kept["task"] = [waits]
+    github.end_run(repo, github.start_run(repo, STATIC, BRANCH, "workflow_dispatch", work.number), "success")
+    github.on_run = crew.run_started
+    run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
+    crew.driver.run(3600, lambda: run.status == "completed")
+    lost = crew.driver.clock.elapsed()
+    conflict = machine.Order(UUID(int=1), machine.CONFLICT, head, crew.driver.clock())
+    crew.hub.kept["task"] = [
+        {
+            "another head": replace(waits, head="b" * 40),
+            "a turn": replace(waits, wait_reason=machine.TURN_OPEN),
+            "nothing": replace(waits, wait_reason=None),
+            "not read": replace(waits, wait_reason="read_failed"),
+            "a conflict": replace(waits, wait_reason=None, order=conflict),
+        }[shown]
+    ]
+    crew.driver.run(lost + 3 * 60, lambda: False)
+    crew.webhook(repo, work.number, "check")
+    crew.driver.run(lost + 5 * 60, lambda: False)
+    effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
+    assert (told, crew.effects[effect], crew.arrives(work.number)) == ([], 0, False)
+    review = machine.Order(UUID(int=2), machine.REVIEW_2, head, crew.driver.clock(), run=2)
+    after = replace(waits, wait_reason=None, order=review) if job else replace(waits, wait_reason=machine.READY_PENDING)
+    crew.hub.kept["task"] = [after]
+    crew.driver.run(lost + 7 * 60, lambda: False)
+    assert (crew.effects[effect], crew.arrives(work.number), dict(crew.driver.failures)) == (1, True, {})
 
 
 @pytest.mark.parametrize(
