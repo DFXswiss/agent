@@ -139,7 +139,9 @@ def _ended(worker: BaseProcess, *, at_once: bool) -> None:
 
 
 def _apart(path: Path, wants: list[str], seconds: float) -> None:
-    """`check_file` in a process of its own, waited for at most `seconds` in the calling thread (module docstring)."""
+    """`check_file` in a process of its own, waited for in the calling thread until `seconds` after this call began,
+    the start of the process included (module docstring)."""
+    deadline = time.monotonic() + seconds
     context = multiprocessing.get_context("spawn")
     verdict, sent = context.Pipe(duplex=False)
     worker = context.Process(target=_worked, args=(path, wants, seconds, sent), daemon=True)
@@ -147,7 +149,7 @@ def _apart(path: Path, wants: list[str], seconds: float) -> None:
     try:
         worker.start()
         sent.close()  # only the process holds the sending end now: its death ends the wait below
-        if not verdict.poll(seconds):
+        if not verdict.poll(max(deadline - time.monotonic(), 0.0)):
             raise TimeoutError
         try:
             error = verdict.recv()
