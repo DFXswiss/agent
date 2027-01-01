@@ -435,6 +435,44 @@ def test_a_deadlock_inside_the_pipeline_runs_the_push_once_more(
     assert outbox.position() == 2
 
 
+def test_an_item_found_at_fault_before_the_turn_is_refused_in_it_without_a_run_of_its_handlers(
+    outbox: Outbox, sent: Sent
+) -> None:
+    """Rule 2d: the push goes on in its turn with what the part's runs before found."""
+    _good, full = _full(outbox)
+    sent.runs.clear()
+    answers: list[Any] = []
+    pushing = threading.Thread(target=lambda: answers.append(outbox.statuses(outbox.usage(3, full, requests=6))))
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        pushing.start()
+        until_waiting(outbox.hub.pool, what="the push in its turn (for the audit lock)")
+    pushing.join(30)
+    assert answers == [[(3, "rejected", "request_invalid")]]
+    assert sent.runs == [WHOLE, (1, (3,)), (1, (3,))]
+    assert _requests(outbox, full) == FULL
+
+
+def test_a_part_runs_again_after_a_deadlock_once_also_across_the_turn(
+    outbox: Outbox, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = [outbox.usage(1, outbox.session()[1]), outbox.usage(2, new_id())]
+    calls: list[bool] = []
+
+    def run(*args: Any, **kwargs: Any) -> Any:
+        calls.append(kwargs["turn"])
+        if len(calls) in (1, 3):
+            raise psycopg.errors.DeadlockDetected("a deadlock")
+        return process.process(*args, **kwargs)
+
+    monkeypatch.setattr(routes, "process", run)
+    with outbox.hub.pool.connection() as other, other.transaction():
+        other.execute(HOLD_AUDIT, (AUDIT_LOCK,))
+        assert outbox.push(*items).status_code == 503
+    assert calls == [False, False, True]  # the deadlock, the refused item behind the held lock, the second deadlock
+    assert outbox.position() == 0
+
+
 def test_any_other_failure_inside_the_pipeline_fails_the_push_and_stores_nothing(
     outbox: Outbox, sent: Sent, monkeypatch: pytest.MonkeyPatch
 ) -> None:
