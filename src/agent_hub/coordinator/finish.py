@@ -40,7 +40,7 @@ from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
-from agent_hub.merging.requests import OPEN_LINK, off_at
+from agent_hub.merging.requests import OPEN_LINK, off_at, settings_of
 from agent_hub.pulls.unchanged import known
 
 from . import machine, store
@@ -75,15 +75,16 @@ _SET = (
     + orders.COVERING.format(link="l", task="lt")
     + " IS NOT NULL), t.wg_id, p.org_id,"
     " EXISTS (SELECT 1 FROM hub.merge_freeze z WHERE z.org_id = p.org_id AND z.frozen),"
-    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM hub.pr_link_auto_merge q"
-    " WHERE q.repo_id = p.repo_id AND q.number = p.number AND q.setting <> 'off'),"
+    " (SELECT COALESCE(jsonb_agg(q.conditions), '[]'::jsonb) FROM "
+    + settings_of("p.repo_id", "p.number")
+    + " q WHERE q.setting <> 'off'),"
     " COALESCE((SELECT g.github_approvals FROM hub.wg_merge_constraints g WHERE g.wg_id = t.wg_id), 0)"
     " FROM hub.core_pull p, hub.task t WHERE p.repo_id = %s AND p.number = %s AND t.id = %s"
 )
 """Whether a person set a link of the pull request `off`, whether the task's workgroup has a merge account
 (`automerge.store.Link.blocker`), whether a person's merge order covers it, the workgroup and the organization, whether
 its merges are frozen (`merging.freeze.frozen`), the conditions of every link of the pull request
-(`pr_link_auto_merge_by_pull`) and the approvals the workgroup's merge constraints ask for."""
+(`merging.requests.settings_of`) and the approvals the workgroup's merge constraints ask for."""
 _CHECKS = (
     "SELECT c.kind, c.name, c.status, c.conclusion FROM hub.core_pull p LEFT JOIN hub.core_pull_facts f"
     " ON f.repo_id = p.repo_id AND f.number = p.number JOIN hub.core_check c ON c.repo_id = p.repo_id"

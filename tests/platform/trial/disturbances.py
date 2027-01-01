@@ -22,7 +22,7 @@ import httpx
 from agent_hub.coordinator import machine
 from tests.platform.trial.actors import NO_ORDER, READ_AGAIN, Crew, Explained, Plan, Session, Task, Work, body_of
 from tests.platform.trial.driver import IN_PASS
-from tests.platform.trial.github import DEFAULT, OUTSIDE, Repo, Run, Write
+from tests.platform.trial.github import DEFAULT, JOBS, OUTSIDE, Repo, Run, Write
 
 MINUTE = 60.0
 MOVES_EVERY = 7 * MINUTE
@@ -495,18 +495,25 @@ class _Unheard:
     done: bool = False
 
 
-def _awaited(crew: Crew, work: Work) -> bool:
-    """Whether the hub says that it waits for the checks of `work`."""
+def _awaited(crew: Crew, work: Work, head: str) -> bool:
+    """Whether the hub says that it waits for the checks of `work` at `head`; what it says of another head says nothing
+    of this one."""
     return any(
-        state.number == work.number and state.wait_reason == machine.CHECKS_PENDING for state in crew.states(work.task)
+        (state.number, state.head, state.wait_reason) == (work.number, head, machine.CHECKS_PENDING)
+        for state in crew.states(work.task)
     )
 
 
 def _is_final(crew: Crew, run: Run, work: Work) -> bool:
-    """Whether the end of `run` is the last one the head of `work` waits for."""
-    others = [one for one in crew.repo.runs.values() if one.sha == run.sha and one is not run]
+    """Whether the end of `run` is the last one the head of `work` waits for: the newest run of every other light
+    workflow (`github.JOBS`) passed at that head, so one that was not started yet still waits."""
     head = crew.repo.head_of(crew.repo.pulls[work.number])
-    return run.file == LAST_LIGHT and run.sha == head and all(one.status == "completed" for one in others)
+    if run.file != LAST_LIGHT or run.sha != head:
+        return False
+    others = [one for one in crew.repo.runs.values() if one.sha == head and one is not run]
+    newest = {one.file: one.conclusion for one in others if not one.moved}
+    passed = all(newest.get(file) == "success" for file in JOBS if file != LAST_LIGHT)
+    return passed and all(one.status == "completed" for one in others)
 
 
 def _unheard_check(crew: Crew) -> None:
@@ -518,7 +525,7 @@ def _unheard_check(crew: Crew) -> None:
     def ends(repo: Repo, run: Run) -> str:
         conclusion, work = before(repo, run), crew.works.get(run.pull or 0)
         fits = work is not None and work.open and conclusion == "success" and found.work is None and not found.done
-        if work is not None and fits and _is_final(crew, run, work) and _awaited(crew, work):
+        if work is not None and fits and _is_final(crew, run, work) and _awaited(crew, work, run.sha):
             found.work, found.head, found.at = work, run.sha, crew.driver.clock.elapsed()
             _unheard(crew, work.number)
             crew.note(work, "no notice of the end of its final check arrives")
@@ -530,7 +537,7 @@ def _unheard_check(crew: Crew) -> None:
         if work is None:
             return
         same = work.open and crew.repo.head_of(crew.repo.pulls[work.number]) == found.head
-        waits = same and _awaited(crew, work)
+        waits = same and _awaited(crew, work, found.head)
         long = crew.driver.clock.elapsed() - found.at > UNHEARD * MINUTE
         if same and not found.done and (long or not waits):
             found.done = True
