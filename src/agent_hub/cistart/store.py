@@ -645,8 +645,10 @@ def _borne(connection: Connection, user: UUID, org: UUID, found: Pull, *, rerun:
     only from a device's word of the creating session. Without one the row's task is its guess, and where the controller
     charges another workgroup neither a start there nor one in the guessed workgroup would ever run: an admin of the
     organization then names the workgroup, and the controller compares it as every start there (ADR-4463 point 2). The
-    right is asked for itself, since `by_admin` is false for an admin who also writes in the workgroup. Never for the
-    operation of a session (`session`), which has its task's workgroup alone."""
+    right is asked for itself, since `_writable` says `by_admin` false for an admin who also writes in the workgroup;
+    `create` stores such a start as the role's alone all the same, so it is no duplicate for the start of the workgroup
+    that bears the checks (`OPEN_HEAD`). Never for the operation of a session (`session`), which has its task's
+    workgroup alone."""
     if found.linked or (rerun and found.release and not found.led):
         return True
     return not (session or found.creator_known) and rights.can(connection, user, rights.ORG_ADMIN, org_id=org)
@@ -696,6 +698,10 @@ def create(
         if by is not None:
             raise HubError("not_found")
         raise refuse(*_not_here(connection, user, org, found, {"org": org, "repo": name, "number": number}))
+    if not (found.linked or (rerun and found.release and not found.led)):
+        # only the role of the organization let it pass (`_borne`), also where the admin writes in the workgroup: it is
+        # stored and audited so, and never makes the start of the workgroup that bears the checks a duplicate
+        by_admin = True
     if found.state != "open":
         raise refuse("not_open")
     if found.head_sha != head_sha:

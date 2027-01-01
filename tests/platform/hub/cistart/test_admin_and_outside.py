@@ -8,7 +8,8 @@ outside the core repositories, through the routes on a real PostgreSQL:
   and the audit marks a start given that way;
 - a pull request in a repository the organization does not list is judged by its row of `hub.pull_record_pull`;
 - each start there is given in the workgroup whose session created the pull request, which bears its checks, and in
-  another one refused `other_workgroup`; where the hub knows no creation, in the workgroup of the row's task;
+  another one refused `other_workgroup`; where the hub knows no creation, in the workgroup of the row's task, or in the
+  one an admin of the organization names, whose start is the role's alone;
 - a pull request the hub keeps is never `404`: the refusal names what is wrong;
 - the device reads a start the hub refused before ADR-4463 in `past_review` or `poll_only` alone, a start that waits for
   the controller to follow its head says so, and one whose pull request the controller saw leave has ended for good;
@@ -472,8 +473,8 @@ def test_a_start_outside_is_given_in_the_workgroup_that_bears_the_checks(checkpo
 
 
 def test_a_row_without_a_creation_is_started_in_the_workgroup_of_its_task(checkpoints: Checkpoints) -> None:
-    """The hub knows no creating session: the task the row names decides, so a workable workgroup always exists. A name
-    a member gave the link by hand proves no creation (`agent_hub.automerge.admins`)."""
+    """The hub knows no creating session: the task the row names decides for a member, which is the hub's guess of who
+    bears the checks. A name a member gave the link by hand proves no creation (`agent_hub.automerge.admins`)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     elsewhere = _elsewhere(checkpoints)
     row = outside(checkpoints, 551, reviewed=True)
@@ -501,6 +502,15 @@ def test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation(checkpoint
     assert status == 200, made
     [item] = device_open(checkpoints)[1]["poll_only"]
     assert (item["id"], item["wg_id"], item["outside"]) == (made["id"], str(scene.wg), True)
+    # Review 2 of #5095: the admin also writes in the workgroup they named, and the start was stored as a member's, so
+    # it made the start of the workgroup that bears the checks a duplicate for an hour. It is the role's alone: stored
+    # and audited so, and the workgroup the hub takes for the bearer starts beside it
+    assert desk.rows("SELECT by_admin FROM hub.ci_start") == [(True,)]
+    marked = "SELECT detail->>'by_admin' FROM hub.audit WHERE action = %s AND detail->>'event' = 'requested'"
+    assert desk.rows(marked, store.AUDIT) == [("true",)]
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", str(scene.wg), row)
+    status, beside = ask(checkpoints, scene.writer, 552, repo=OUTSIDE, checks=["ci"])
+    assert status == 200, beside
     outside(checkpoints, 553, reviewed=True, created=elsewhere)
     assert ask(checkpoints, scene.admin, 553, repo=OUTSIDE) == _refusal("other_workgroup", wg_id=elsewhere)
 

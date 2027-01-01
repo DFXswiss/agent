@@ -42,6 +42,7 @@ The hub does not know which repositories a controller serves.
    Where the hub knows no creation it takes the workgroup of the row's task, so a member always has one to name.
    That is a guess: the controller may charge the run to another workgroup, and then neither a start there nor one in the guessed workgroup would run.
    So while no creation is known, an admin of the organization gives the start in the workgroup they name, and the controller compares it like every start there.
+   That start is stored as given by the role alone (`by_admin`), also where the admin writes in that workgroup, so it is no duplicate for the start of the workgroup that bears the checks.
    A session's operation never does, and a known creation decides for an admin as for everybody.
 3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
    The controller compares it with the one that bears the head's run and ends another one `other_workgroup`, whoever gave the start.
