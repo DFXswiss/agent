@@ -471,9 +471,13 @@ def test_an_item_that_grows_old_while_it_is_asked_for_is_done(harness: Harness, 
     run(body)
 
 
+@pytest.mark.parametrize("foreign", [False, True], ids=["late-push", "foreign"])
 @pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
-def test_an_undivided_item_that_grows_old_while_it_is_asked_for_is_done(harness: Harness, restarted: bool) -> None:
-    """The first tick met the combined item of a late push. That is no conflict of the combined item either."""
+def test_an_undivided_item_that_grows_old_while_it_is_asked_for_is_done(
+    harness: Harness, restarted: bool, foreign: bool
+) -> None:
+    """The first tick met the combined item of a late push. That is no conflict of the combined item either. A foreign
+    item there cannot be told from it any more: the documents name this runtime as uncharged."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -486,7 +490,8 @@ def test_an_undivided_item_that_grows_old_while_it_is_asked_for_is_done(harness:
             env.hub.takes_ticks = False
             assert await env.sync.pusher.push_once() == PushOutcome(more=True)  # refused and divided
             env.hub.takes_ticks = True
-            items = [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(bodies, 1)]
+            had = [bodies[1]] * 2 if foreign else bodies
+            items = [{"origin_seq": n, "item_kind": kind, "body": of} for n, (kind, of) in enumerate(had, 1)]
             assert env.hub.outbox({"items": items, "needs": ["ticks"]})[0] == 200
             env.hub.takes_ticks = False
             await env.sync.pusher.push_once()
@@ -497,26 +502,77 @@ def test_an_undivided_item_that_grows_old_while_it_is_asked_for_is_done(harness:
             if restarted:
                 restart(env)
             await env.sync.pusher.drain()
-            assert charged() == expected(sent)
+            assert charged() == ([] if foreign else expected(sent))
+            assert "runner.sync runtime_taken origin_seq=1 as=old\n" in env.log()
             assert await state(env) == (2, None)
 
     run(body)
 
 
-def test_answers_that_take_seconds_still_decide(harness: Harness) -> None:
+def answers_take(env: Env, seconds: float) -> None:
+    """Every answer of the hub, also the one with its position, takes this long."""
+    route = env.hub.route
+
+    def slow(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+        pass_time(env, seconds)
+        return route(method, target, body)
+
+    env.hub.route = slow  # type: ignore[method-assign]
+
+
+@pytest.mark.parametrize(("seconds", "asked"), [(4.0, 3), (6.0, 12), (30.0, 12)], ids=["4-s", "6-s", "30-s"])
+@pytest.mark.parametrize("foreign", [True, False], ids=["foreign", "only-the-answer-lost"])
+def test_slow_answers_decide_in_the_end(harness: Harness, foreign: bool, seconds: float, asked: int) -> None:
+    """Up to half of the 10 s per answer three of them decide, above it twelve. The asking always ends."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            if foreign:
+                sent = await behind_two_lost(env)
+                charged = book(env)
+            else:
+                await adopt(env)
+                charged = book(env)
+                sent = combined_runtime(session_id=uuid())
+                await env.enqueue("runtime", sent)
+                await env.enqueue("metrics", METRICS)
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+            answers_take(env, seconds)
+            for _ in range(asked + 4):
+                await env.sync.pusher.push_once()
+            assert charged() == expected(sent)
+            # the last answer needs no further question; a hub that has the item is asked until one is `replayed`
+            questions = env.log().count("runner.sync runtime_asked ")
+            assert questions in ((asked - 1,) if foreign else (asked - 1, asked))
+            assert (await state(env))[1] is None
+            assert ("conflict_recovered" in env.log()) == foreign
+
+    run(body)
+
+
+@pytest.mark.parametrize("broken", ["failed-request", "pause"])
+def test_a_hub_that_may_have_been_away_is_asked_from_the_beginning(harness: Harness, broken: str) -> None:
+    """Ten slow answers agreed. Then a request fails, or the host sleeps: the hub may have been restored since."""
+
     async def body() -> None:
         async with harness.env() as env:
             sent = await behind_two_lost(env)
             charged = book(env)
-            push = env.hub.outbox
-
-            def slow(body: Any) -> tuple[int, dict[str, Any]]:
-                pass_time(env, 4.0)
-                return push(body)
-
-            env.hub.outbox = slow  # type: ignore[method-assign]
-            for _ in range(8):
+            answers_take(env, 6.0)
+            for _ in range(11):
                 await env.sync.pusher.push_once()
+            if broken == "pause":
+                pass_time(env, RESTORE_S)
+            else:
+                env.hub.tamper = [LOST]
+                with pytest.raises(HubTransportError):
+                    await env.sync.pusher.push_once()
+            for _ in range(9):
+                await env.sync.pusher.push_once()
+            assert "conflict_recovered" not in env.log()
+            await env.sync.pusher.drain()
             assert charged() == expected(sent)
             assert "runner.alert outbox_conflict_recovered pushed=1 hub=3 lost=2\n" in env.log()
 
@@ -661,10 +717,13 @@ def test_a_receipt_a_restored_hub_has_again_does_not_settle_the_item(harness: Ha
 def test_the_item_asked_for_is_the_first_after_the_position(harness: Harness) -> None:
     async def body() -> None:
         async with harness.env() as env, env.pool.connection() as conn:
-            # the second as an earlier state of the program stored it
-            for stored, met in (("2", True), ("2 again", True), ("2 suspected", False)):
-                await outbox.set_state(conn, outbox.ASKED, stored)
+            # the version before stored more words, and splits what it reads into a number and one of them
+            for word, met in (("first", True), ("again", True), ("check", True), ("back", False)):
+                await outbox.set_state(conn, outbox.ASKED, f"2 {word}")
                 assert (await outbox.asked(conn, 1), await outbox.asked(conn, 2)) == ((2, met), None)
+            for met, word in ((True, "first"), (False, "back")):
+                await outbox.set_asked(conn, 2, met)
+                assert await outbox.get_state(conn, outbox.ASKED) == f"2 {word}"
 
     run(body)
 

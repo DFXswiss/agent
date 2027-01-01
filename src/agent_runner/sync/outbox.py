@@ -88,9 +88,11 @@ PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
 ASKED = "outbox_asked"
-"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq>`, with ` suspected` behind
-it while that item met no conflict (`asked`)."""
-SUSPECTED = "suspected"
+"""The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> first` when that item met a
+conflict, else `<origin_seq> back` (`asked`)."""
+MET, UNMET = "first", "back"
+"""The words behind the number. The version before stored its question there: gone back to, it reads `first` as a
+conflict that is open, and after `back` it takes `replayed` as the acknowledgement, as this one does."""
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
@@ -460,16 +462,16 @@ async def pushed_origin_seq(conn: AsyncConnection[Any]) -> int | None:
 async def asked(conn: AsyncConnection[Any], pushed: int) -> tuple[int, bool] | None:
     """The number of the item an earlier process asked for (`agent_runner.sync.push`) and whether it met a conflict,
     None when that is settled: it holds only while the item is the first one after `pushed`, which moves past it with
-    every answer that settles it. An earlier state of the program stored a conflict's question behind the number."""
+    every answer that settles it. The version before stored more words, each for a conflict."""
     value = await get_state(conn, ASKED)
     if value is None:
         return None
     number, _, word = value.partition(" ")
-    return (int(number), word != SUSPECTED) if int(number) == pushed + 1 else None
+    return (int(number), word != UNMET) if int(number) == pushed + 1 else None
 
 
 async def set_asked(conn: AsyncConnection[Any], origin_seq: int, met: bool) -> None:
-    await set_state(conn, ASKED, str(origin_seq) if met else f"{origin_seq} {SUSPECTED}")
+    await set_state(conn, ASKED, f"{origin_seq} {MET if met else UNMET}")
 
 
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
