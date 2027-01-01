@@ -67,6 +67,59 @@ def test_static_is_required_like_check(static_workflow: str | None, static_run: 
     assert refused(workflows, runs) == code
 
 
+@pytest.mark.parametrize("conclusion", ["failure", None], ids=["failed", "running"])
+@pytest.mark.parametrize("ident", [None, 0, -1, "7", True])
+def test_a_run_without_an_id_is_never_hidden_by_a_newer_green_one(ident: Any, conclusion: str | None) -> None:
+    """Of the two workflow runs of the same second, and of the two check runs of one name. Red before for both: the one
+    without an ID in form sorted as the oldest."""
+    code, green = "light_pending" if conclusion is None else "light_failed", wf(STATIC, "success", 2)
+    status = "in_progress" if conclusion is None else "completed"
+    item = {"id": ident, "path": STATIC, "status": status, "conclusion": conclusion}
+    odd = light.workflow_run_of({**item, "created_at": "2026-12-21T13:00:02Z"})
+    runs = [*CHECK_GREEN[1], cr("static", "success", 12)]
+    assert refused([*CHECK_GREEN[0], green], runs) == ""
+    for flows in ([odd, green], [green, odd]):
+        assert refused([*CHECK_GREEN[0], *flows], runs) == code
+    unnamed = {**cr("static", conclusion, 0), "id": ident, "external_id": "0123456789ab"}
+    for listed in ([unnamed, *runs], [*runs, unnamed]):
+        assert refused([*CHECK_GREEN[0], green], listed) == code
+
+
+def test_a_green_check_run_without_an_id_hides_no_failed_one() -> None:
+    runs = [*CHECK_GREEN[1], {**cr("static", "success", 0), "id": None}, cr("static", "failure", 12)]
+    assert refused([*CHECK_GREEN[0], wf(STATIC, "success", 2)], runs) == "light_failed"
+
+
+def test_an_unplaced_check_run_counts_under_every_definition() -> None:
+    """A red run without an ID holds the gate of agent CI too, also where it names an earlier definition."""
+    raw = json.dumps({"checks": [{"name": "lint", "command": "x", "cpus": 4, "kind": "light"}]}).encode()
+    app, login = {"app": {"slug": "dfx-agent"}}, "dfx-agent[bot]"
+    green = {**cr("agent/lint", "success", 5), **app, "external_id": gate.version_of(raw)}
+    for stamp in (gate.version_of(raw), "0123456789ab"):
+        odd = {**cr("agent/lint", "failure", 0), **app, "id": None, "external_id": stamp}
+        assert gate.refusal([], [], gate.app_runs_of([green]), login, raw) is None
+        for listed in ([green, odd], [odd, green]):
+            found = gate.app_runs_of([*listed])
+            assert gate.refusal([], [], found, login, raw) == gate.GATE.format(state="failure")
+
+
+@pytest.mark.parametrize("created", [None, "", "2026", "9999", 5])
+def test_a_run_without_a_time_in_form_is_judged_beside_the_newest(created: Any) -> None:
+    """Nothing orders such a run. Red before: it counted as the oldest, or, with a text that sorts last, as the newest
+    one and hid a failed one."""
+
+    def undated(conclusion: str, ident: int) -> dict[str, Any]:
+        item = {"id": ident, "path": STATIC, "status": "completed", "conclusion": conclusion, "created_at": created}
+        return light.workflow_run_of(item)
+
+    for first, second in (("failure", "success"), ("success", "failure"), ("failure", "failure")):
+        flows = [undated(first, 1), wf(STATIC, second, 2)]
+        for listed in (flows, flows[::-1]):
+            assert checks.workflows_state((STATIC,), listed) == "failure"
+    assert checks.workflows_state((STATIC,), [undated("success", 1), wf(STATIC, "success", 2)]) == "success"
+    assert checks.workflows_state((STATIC,), [undated("success", 1)]) == "success"  # the only one needs no order
+
+
 def test_check_stays_required() -> None:
     workflows = [wf(STATIC, "success", 2)]
     runs = [cr("static", "success", 12)]

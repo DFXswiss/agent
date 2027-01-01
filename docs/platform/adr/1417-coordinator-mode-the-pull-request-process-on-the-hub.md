@@ -75,8 +75,8 @@ David May, an owner of this repository, decided on 2026-12-16 (quoted from the t
 
 ### 2. Where it runs: only on the hub
 
-- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides every task with the mode on once a minute, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
-  It takes at most 500 tasks a pass, each pass going on after the last task of the one before, so none starves.
+- The job `coordinator.sweep` of the hub (`agent_hub.coordinator.jobs`) decides the tasks with the mode on, at most 500 in a pass, 60 seconds after its last pass ended, each task in a transaction of its own, so no request waits behind it longer than one decision (ADR-1191 section 3).
+  With more than 500 tasks each pass goes on after the last task of the one before, and a new process starts at the first one.
   Amended on 2026-12-27 ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)): the tasks of a pull request that changed are decided right after the hub built its facts, without waiting for that minute.
 - It reads only the hub's own tables (section "Context"); it calls no device and reads nothing on GitHub itself.
 - It keeps its state in `hub.task_mode.driver_state` of the task's mode row: the step, the pull request, the head, the round counter, the tries of a review run, the time the step began, whether the head got its closing comment, and the current job.
@@ -191,7 +191,7 @@ The session does not decide the next step; it ends its turn after each job.
   (David May, 21.12.2026).
   - **Credential.**
     The hub makes them with DFX Agent's App on the merge executor's credential path (ADR-1660 section 7): the hub's shared credential provider of that App, here its role `coordinator` and operation `pull.comment` (`pull_requests` write, `metadata` read, a comment or an added label) for exactly the pull request's repository.
-    The merge executor itself sends only the merge ([E-93](../KONZEPT.md#e-93) point 7); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
+    The merge executor itself sends only the merge and, before it, the merge of the base into the checked head ([E-93](../KONZEPT.md#e-93) point 7, [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4); these writes are the work of the hub's coordination executor, the job `coordinator.writes` (`agent_hub.coordinator.writes`).
     Like the merge writer it writes only for the task's organization and only in its scope ([ADR-1778](1778-github-access-is-the-organizations-decision.md)), the scope the merge executor reads and refreshes, so it reads nothing at GitHub itself ([E-93](../KONZEPT.md#e-93)).
     Outside that scope a write is refused `not_found`; while it is not known, the hub makes none of these writes and the jobs stay as section 5 describes them.
   - **What it writes.**
@@ -206,7 +206,7 @@ The session does not decide the next step; it ends its turn after each job.
     A scoped Review 1 ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)) names its scope in its record, so the session posts it as before.
   - **Ready** comes with the open pull request #1939 (WP-29b): there the hub decides and writes the session's `github.update_pull_request` with `draft: false` and auto-merge's Ready of a finished draft.
     Until it is merged, the closing job keeps the session's Ready step of section 5.
-    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711 the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
+    Amended on 2026-12-31: #1939 is merged since 2026-12-23 ([ADR-1939](1939-the-hub-decides-and-writes-ready.md)), and since #4711, while the hub leads and its closing record alone counts, the closing job comes only where Ready is left to its session ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md) point 7).
   - **Review comments.**
     The reviewer's text and verdict are sealed for the hub (`agent_hub.operations.reviews`) and the hub keeps no text ([E-67](../KONZEPT.md#e-67));
     so the review comment the hub posts is the A38 record of a run without any defect, built from facts.
@@ -549,7 +549,7 @@ Test (a) of task #2633 on DFXswiss/agent#2204 and test (c) (2026-12-23) showed t
 ## Addendum 2026-12-24: The hub leads every pull request
 
 The owner's order of 2026-12-24: the hub itself leads every pull request from publishing to merge, and no person and no orchestrator asks for a step.
-The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, nobody started the checks, and the pull request stood still for hours.
+The example of the fault is DFXswiss/agent#2488: after a clean Review 1 its session repaired to-dos instead of ordering Review 2, its light checks had not been started, and the pull request stood still for hours.
 The machine of this ADR is extended; there is no second one.
 Everything below holds only where the hub leads: since 2026-12-28 for the tasks and pull requests of a workgroup whose setting `hub_leads` is on (addendum "Whether the hub leads is a setting of the workgroup"), before that while the switch `hub_leads_pulls` was on; off, every decision is the one of the sections above.
 
@@ -668,6 +668,7 @@ At 20:24:19 seventeen pull requests stood at `merge_unknown` and five at `change
   Since 2026-12-31 the alert rule `agent-hub-coordinator-standstill` fires once the count of the late starts, or of the waits with the reason `silent`, stays above 0 for 5 minutes.
   It reads the count of each cause and no single pull request, so one that ends while another begins keeps it above 0.
   The hub counts both from its kept states (`agent_hub.coordinator.standstill`) for its textfile, so a restart forgets none.
+  A kept state counts only while the hub leads the workgroup of its task (`hubleads.on`), so switching the leading off ends the count at once, although the mode of the task stays on.
   One is enough, because the hub counted 15 or 2 minutes before it names either; the 5 minutes leave out what its next passes still repair.
   Whether the light checks of a head started is decided from the check runs and statuses GitHub delivers to the hub (`hub.core_check`, and `hub.gh_workflow_run` for the file of a run), so a throttled reader or another status on the head does not hide that they are missing.
   The workflow of a delivered run without a name is the one of its check suite in the mirror (`hub.gh_check_run`); until that is known the run claims nothing, so checks that run are not called late (`store.Delivered`).
@@ -885,10 +886,20 @@ This amends the addendum "The hub leads every pull request": what it says for th
   So is a new head whose changed files are not counted yet: it waits for the count as every new head does.
   What reads by itself stays: the rounds and their total (ADR-4718), and for the same head its carried reviews, its scope, the hub's own writes, its closing step, its age in the queue for the heavy runs and the time it waited for a red base.
   A job `closing` no session got is lost with the state, so the head does not count as closed and the job comes again.
-  Where the hub posts the closing comment itself and that write does not read, the job stays lost, because a second comment could follow.
+  Where the hub posts the closing comment itself, the job comes again only with the kept write of that comment for the head; where that write does not read or is missing, the job stays lost, because a second comment could follow.
+  A closing comment the hub recorded stays the hub's also while it cannot write, so the session is not told to post it as well.
+  What belongs to the head stays only where the state names the same repository, number and head, because two pull requests may have one head.
+  A state without a readable repository or number passes on neither its reviews nor its scope nor its writes.
+  It may still be of this pull request, so a review of its head counts as one that may be running, and none is ordered twice.
+  A head it calls closed then still gets no second closing job, unless the hub's closing record alone counts, which no comment can repeat.
+  A job `write_back` no session got comes again as well: its write counts as not given back yet.
   A pull request that was closed meanwhile becomes `closed`, and one the task no longer has is dropped.
   A hand-back is given once more, because nothing else continues that pull request; while it waits for another job it stays given up and its failures stay counted.
   Known limit: a session may get a job to fix the head or its conflict a second time.
+- **A malformed key.**
+  A state kept in `others` under a key that names no pull request (`store.pull_of`) costs that entry alone.
+  It is counted and shown like a state that cannot be read, stays as it is stored for the same 15 minutes, and is dropped then.
+  Its pull request, if it is still open, is decided as one the hub sees for the first time.
 - **Counting and showing.**
   The driver state keeps under `failed` the failures in a row per pull request, with the class of the error, since when, and for a state that cannot be read since when that is so (`unreadable_since`), never the error's text, which may hold data.
   From the third on, the next step of the pull request is `step_failed` with that class, and one audit row `task.mode_driver` with that reason is written.
@@ -902,6 +913,7 @@ This amends the addendum "The hub leads every pull request": what it says for th
   An outage of the database is no failure of a task: it is logged and counted on none.
 - **Other readers of the states.**
   The list of the jobs, the report of a delivery, the next steps of the open pull requests, the carry-over and the scope of a review leave out a state they cannot read and go on with the others.
+  When the judgement of a carry-over or the scope of a review cannot be kept for one task, the reader's pass logs it with the task's ID and goes on with the next task (`failing.apart`); an outage of the database ends the pass.
   A report of a delivery that names the job of an unreadable state is answered `503`, so the device sends it again.
   What it says of the other jobs is kept at once: such a job would otherwise stay listed, now without the unreadable one, and be handed over a second time as another prompt.
 - **Limits.**
@@ -938,5 +950,5 @@ One line each, for separate tasks after the comparison with established systems:
 - **The driver of ADR-840 on the device**: refused by E-76 and E-88.
 - **A new table for the machine's state**: `hub.task_mode.driver_state` exists for exactly this, with its history; a table of its own would add a migration and nothing else.
 - **The hub writes on GitHub with the read-only App of ADR-1137**: it cannot write; the hub writes with DFX Agent's one App through its shared credential provider (D-1 for merges, settled on 2026-12-19, extended to the process writes on 2026-12-21, section 6).
-- **The merge executor's writer makes the process writes too** (2026-12-21): refused, because the merge executor sends only the approved merge of the checked head ([E-93](../KONZEPT.md#e-93) point 7); the coordination executor writes them on the same credential path.
+- **The merge executor's writer makes the process writes too** (2026-12-21): refused, because the merge executor sends only the approved merge of the checked head and the merge of the base into it ([E-93](../KONZEPT.md#e-93) point 7); the coordination executor writes them on the same credential path.
 - **The hub posts the reviewer's own text** (2026-12-21): refused, because the text reaches the hub only in the sealed parameters of the reviewer's operations and the hub keeps no text (E-67); the hub posts the record of a clean run from its facts instead (section 6).

@@ -55,7 +55,8 @@ FOLD_PASS_S = 5.0
 """How long a pass goes on beginning steps while reports are left (`fold_due`): the job runner sees the pass end, and a
 stop of the process waits for no more than the step that runs then."""
 FOLD: turns.Turns[str] = turns.Turns(FOLD_JOB)
-"""How often the fold's step was refused a lock in a row: its next wait is longer (`agent_hub.jobs.turns`)."""
+"""How often the fold's step was refused a lock since no report was left: its next wait is longer
+(`agent_hub.jobs.turns`)."""
 
 
 def fold_reports(context: Any, wait_ms: int | None = None) -> int:
@@ -69,17 +70,22 @@ def fold_reports(context: Any, wait_ms: int | None = None) -> int:
 
 def fold_due(context: Any, *, timer: Callable[[], float] = time.monotonic) -> int:
     """One pass of `github_budgets.fold` (module docstring): steps until no report is left, `FOLD_PASS_S` are over or
-    `turns.REFUSALS` steps found a lock held; the reports it folded."""
+    its steps found a lock held too often or too long (`turns.Round.over`); the reports it folded."""
     total = 0
     until = timer() + FOLD_PASS_S
     with FOLD.round() as found:
-        while found.refusals < turns.REFUSALS:
+        while not found.over:
             before = found.refusals
             folded = 0
-            with found.step(FOLD_JOB) as wait_ms:
+            with found.step(FOLD_JOB, repeats=True) as wait_ms:
                 folded = fold_reports(context, wait_ms)
             total += folded
-            if found.refusals == before and (folded == 0 or timer() >= until):
+            if found.refusals > before:
+                continue
+            if folded == 0:
+                found.done(FOLD_JOB)
+                break
+            if timer() >= until:
                 break
     return total
 

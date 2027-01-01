@@ -1,5 +1,5 @@
 """ADR-1191 sections 1 and 6 for V17 (`docs/platform/hub-call-inventory.md`): `POST /v1/device/pr-watch` answers every
-single report within 100 ms when each report decides and writes many links, at the volume of
+single report within the maximum when each report decides and writes many links, at the volume of
 `tests/platform/hub/automerge/reasons_timing.py` (its module docstring).
 
 `FINISHED` of the report's 50 candidates are finished (passing kept facts of their current head, pull requests open
@@ -8,7 +8,7 @@ are removed, so every measured report decides all of them anew and writes `FINIS
 rows `pr.auto_merge` in its one transaction (the scene of Review 2 of #1938).
 
 Each call is measured by the timer around the hub app's whole ASGI stack (`reasons_timing.measure`): `WARM` calls first,
-then `CALLS`, every one below 100 ms (ADR-1191 section 1, no percentile); the hub's own check of every statement
+then `CALLS`, every one below the maximum (ADR-1191 section 1, no percentile); the hub's own check of every statement
 (`hub.statement`) holds the report's statements, its COMMIT included. Marked `timing`: it runs only in a measuring
 run (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -41,7 +41,7 @@ FORGET = "DELETE FROM hub.auto_merge_state WHERE wg_id = %s AND tag = ANY(%s)"
 
 
 @pytest.mark.timing
-def test_the_report_that_decides_many_links_stays_below_100_ms(
+def test_the_report_that_decides_many_links_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,

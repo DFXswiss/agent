@@ -1,3 +1,3 @@
 | Method | Path | Auth | Kind | State |
 |---|---|---|---|---|
-| POST | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | violation [V-PR3143-c](../V-PR3143-c.md) |
+| POST | `/v1/workgroups/{wg}/deploy-targets` | browser | plain | holds [M-PR4525](../M-PR4525.md) |

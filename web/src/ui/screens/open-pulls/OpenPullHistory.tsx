@@ -1,9 +1,9 @@
-// The chart at the top of the Pull Requests page (ADR-1516 section 8): how many pull requests were open at each time -
+// The chart at the top of the Pull Requests page while the one page is off (ADR-1516 sections 8 and 16; the one page
+// shows none until its past counts what the page's filter says): how many pull requests were open at each time -
 // an absolute stock, never creations, merges or net changes - in the repositories of the organization's overview setting,
 // from the hub's own snapshots (`GET /v1/orgs/{org}/pulls/open-history`, `core/repos/openHistory.ts`).
 //
-// - Everyone, or with a chosen person (the responsible-person filter of the page, `filters.ts`: on the one page the
-//   reader's own pull requests by default) the hub's figures of that person within the chosen workgroup. The page
+// - Everyone, or with a chosen person (the responsible-person filter of the page, `filters.ts`) the hub's figures of that person within the chosen workgroup. The page
 //   attributes nothing itself: no GitHub author and no person of today.
 // - The title and the legend name what the points count - the person, the workgroup and the age - as the hub's answer
 //   names it (`counts`), never as the page asked for it.
@@ -50,7 +50,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useUnits } from '../monitoring/units';
 import { AGE_CHOICES } from '../../../core/pulls/age';
-import { namedPerson } from '../../../core/pulls/filters';
+import { isGroup, namedPerson } from '../../../core/pulls/filters';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useAgeChoice, usePersonChoice, useWgChoice } from './filters';
@@ -69,7 +69,8 @@ function daysOf(id: string): HistoryDays {
 }
 
 /** The person of the reads for a choice: an ID, or `mine` for the reader (the hub reads it as the caller, so the chart
- *  waits for nothing); null for everyone, also for any other value (the hub would refuse it). */
+ *  waits for nothing); null for everyone, also for any other value (the hub would refuse it). The two groups without a
+ *  person have no history: `OpenPullHistory` shows nothing for them. */
 export const personOf = (choice: string): string | null => namedPerson(choice) || null;
 
 /** A label of the value axis: whole pull requests only, so the axis names no fraction between two counts and no
@@ -88,14 +89,8 @@ interface HistoryRead {
 }
 
 /** The history of `org` for the window and the person (in the workgroup of the address), one read at a time; an older
- *  answer is dropped. With `ready` false (the page does not know yet whether the workgroup exists) nothing is read. */
-export function useOpenHistory(
-  org: string,
-  days: HistoryDays,
-  person: string | null,
-  age: string | null,
-  ready = true,
-): HistoryRead {
+ *  answer is dropped. */
+export function useOpenHistory(org: string, days: HistoryDays, person: string | null, age: string | null): HistoryRead {
   const { app } = useAppEnv();
   const chosen = useWgChoice();
   const wg = person === null ? null : chosen;
@@ -109,7 +104,6 @@ export function useOpenHistory(
   const seq = useRef(0);
   const alive = useRef(true);
   const read = useCallback(() => {
-    if (!ready) return;
     seq.current += 1;
     const mine = seq.current;
     loadOpenHistory(app.tasks, org, days, person, age, wg).then(
@@ -121,7 +115,7 @@ export function useOpenHistory(
           setState({ key, answer: null, readAt: null, error: sendErrorCode(failure) });
       },
     );
-  }, [app, org, days, person, age, wg, key, ready]);
+  }, [app, org, days, person, age, wg, key]);
   useEffect(() => {
     alive.current = true;
     read();
@@ -156,15 +150,22 @@ function useScopeWords(org: string): (counts: HistoryScope | undefined) => reado
   };
 }
 
-/** The chart with its states (module comment); `ready` as of `useOpenHistory`. */
-export function OpenPullHistory({ org, ready = true }: { readonly org: string; readonly ready?: boolean }) {
+/** The chart of the chosen person or of everyone; nothing for a choice the hub keeps no history of (`isGroup`), never the
+ *  course of everyone under it. */
+export function OpenPullHistory({ org }: { readonly org: string }) {
+  const { choice } = usePersonChoice();
+  return isGroup(choice) ? null : <History org={org} />;
+}
+
+/** The chart with its states (module comment). */
+function History({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const [range, setRange] = useQueryParam(HISTORY_KEY);
   const days = daysOf(range);
   const person = personOf(usePersonChoice().choice);
   const { age } = useAgeChoice();
-  const read = useOpenHistory(org, days, person, age, ready);
+  const read = useOpenHistory(org, days, person, age);
   const answer = read.answer;
   const data = useMemo(() => (answer === null ? null : historyChartData(answer)), [answer]);
   const readAt = read.readAt ?? 0;

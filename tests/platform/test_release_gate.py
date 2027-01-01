@@ -360,7 +360,7 @@ def heavy_passed() -> dict[str, Any]:
 
 def response_passed() -> dict[str, Any]:
     """The check of the endpoints' measurements passed."""
-    message = "All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+    message = "All 3 routes measured within 72 h, 0 ignored; 0 over maximum"
     return {"code": 0, "verdict": {"verdict": "passed", "message": message}}
 
 
@@ -1159,7 +1159,7 @@ def test_a_head_that_cannot_be_read_is_pending(tmp_path: Path) -> None:
 
 
 def test_a_missing_or_old_measurement_holds_the_gate(tmp_path: Path) -> None:
-    text = "Response times: 0 over 100 ms; 0 ignored, 1 not measured, 2 too old; oldest 2026-12-01T00:00Z"
+    text = "Response times: 0 over maximum; 0 ignored, 1 not measured, 2 too old; oldest 2026-12-01T00:00Z"
     red = {"code": 1, "verdict": {"verdict": "failed", "message": text}, "report": "# Response-time check: not passed"}
     run = run_release_gate(tmp_path, response=red)
     assert run.final(RESPONSE_CONTEXT) == "failure"
@@ -1183,7 +1183,7 @@ def test_the_green_gate_shows_the_counts_of_both_lists_and_no_time(tmp_path: Pat
     run = run_release_gate(tmp_path)
     assert run.description() == (
         "All 5 heavy test runs passed within 72 h, 0 ignored; "
-        "All 3 routes measured within 72 h, 0 ignored; 0 over 100 ms"
+        "All 3 routes measured within 72 h, 0 ignored; 0 over maximum"
     )
     assert run.link() == RUN_URL
 
@@ -1191,7 +1191,7 @@ def test_the_green_gate_shows_the_counts_of_both_lists_and_no_time(tmp_path: Pat
 def test_the_longest_green_text_of_both_lists_fits_a_status() -> None:
     """GitHub takes 140 characters, and what the gate cuts off could be the count of the ignored rows."""
     heavy = "999 of 999 heavy test runs passed within 72 h, 999 ignored"
-    response = "9999 of 9999 routes measured within 72 h, 9999 ignored; 9999 over 100 ms"
+    response = "9999 of 9999 routes measured within 72 h, 9999 ignored; 9999 over maximum"
     assert len(f"{heavy}; {response}") <= 140
 
 
@@ -1501,9 +1501,9 @@ def sparse_checkout(into: Path) -> Path:
 @pytest.mark.parametrize(
     ("row", "state", "text"),
     [
-        (f"3.0,{in_hours(-1)}", "success", "All 1 routes measured within 72 h, 0 ignored; 0 over 100 ms"),
-        (f"3.0,{in_hours(-73)}", "failure", "Response times: 0 over 100 ms; 0 ignored, 1 too old; "),
-        (f"0,0,{in_hours(2)}", "success", "0 of 1 routes measured within 72 h, 1 ignored; 0 over 100 ms"),
+        (f"3.0,{in_hours(-1)},", "success", "All 1 routes measured within 72 h, 0 ignored; 0 over maximum"),
+        (f"3.0,{in_hours(-73)},", "failure", "Response times: 0 over maximum; 0 ignored, 1 too old; "),
+        (f"0,0,{in_hours(2)}", "success", "0 of 1 routes measured within 72 h, 1 ignored; 0 over maximum"),
     ],
     ids=["fresh", "too-old", "ignored"],
 )
@@ -1517,7 +1517,7 @@ def test_the_gate_with_both_real_checks_from_its_own_checkout(tmp_path: Path, ro
     source.write(f"{response_check.times.ROUTES}/GET_a.md", table)
     source.write(
         "docs/platform/measurements/response-times.csv",
-        f"endpoint,duration_ms,measured_at,ignored_until\nGET /a,{row}\n",
+        f"endpoint,duration_ms,measured_at,ignored_until,max_ms,max_reason\nGET /a,{row},500,\n",
     )
     head = source.commit()
     runs, jobs = green_runs(head)

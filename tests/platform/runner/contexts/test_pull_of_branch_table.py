@@ -1334,7 +1334,7 @@ HISTORIES = 300
 repository."""
 SKEW = 30
 """The seconds by which pushes are drawn on purpose before and after an opening or a recovery: the allowance of the
-two clocks of `github.pulls.OWN_SKEW_S`."""
+two clocks of `operations.creations.OWN_SKEW_S`."""
 LATE = 2400
 """The seconds of a history; a pull request open at its end has `LATE` as its end."""
 OWN = TASK

@@ -279,6 +279,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the reads of the opened VMs, which render nothing; the rows are the WindowedList of the page',
   },
+  'src/ui/screens/devices/StorageWarning.tsx': {
+    count: 1,
+    reason:
+      'the causes that hold stopped VMs on one device: the closed set of eight reasons of the contract (STORAGE-NOTICE, ' +
+      '`vm_upgrade_hold`), each named once with its number of VMs',
+  },
   'src/ui/browser/BrowserTab.tsx': {
     count: 1,
     reason: 'the three bandwidth choices (closed list)',
@@ -626,6 +632,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: "the columns of one row of a list page as its cells (the closed set of the card's table)",
   },
+  'src/ui/merges/MergeAfter.tsx': {
+    count: 1,
+    reason:
+      'the card "Merge after Review 1" per organisation the user belongs to that keeps the pull request (a handful, ' +
+      'ADR-1153)',
+  },
   'src/ui/merges/ConditionTree.tsx': {
     count: 2,
     reason:
@@ -691,6 +703,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/open-pulls/FormerLists.tsx': {
     count: 1,
     reason: 'the links to the other lists an older address named (at most the two of the closed set TITLES)',
+  },
+  'src/ui/screens/open-pulls/PersonBars.tsx': {
+    count: 1,
+    reason:
+      'the bars of one chart, one per responsible person with an open pull request (the members of one organization): a ' +
+      'cut would make their sum another number than the total above them (ADR-1516 section 16)',
   },
   'src/ui/screens/pulls/parts.tsx': {
     count: 1,

@@ -1,7 +1,7 @@
 """U-HUB-audit (list, timing; ADR-1191, V49.PR3723 of docs/platform/hub-call-inventory): every single request of
-`GET /v1/orgs/{org}/audit` and of the other reads of the commands `audit` and `org skills show` answers within 100 ms at
-the hub, and so does every statement the hub runs for them. The combinations of an admin's filter `target` are measured
-in `tests/platform/hub/merging/test_merge_managers_timing.py`, a member's lists with it here.
+`GET /v1/orgs/{org}/audit` and of the other reads of the commands `audit` and `org skills show` answers within the
+maximum at the hub, and so does every statement the hub runs for them. The combinations of an admin's filter `target`
+are measured in `tests/platform/hub/merging/test_merge_managers_timing.py`, a member's lists with it here.
 
 **Volume** (`audit_rows`): `ROWS` audit rows, `PRODUCTION_ROWS` with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`, in 75
 days. The newest 3 percent belong to one other organization, a tenth of the rest to 200 others and everything else to
@@ -57,7 +57,7 @@ import pytest
 import agent_hub
 from agent_hub.audit import walk
 from agent_hub.crypto.encoding import format_time
-from agent_hub.http import limits, timing
+from agent_hub.http import limits, maximum, timing
 from tests.platform.hub import server_waits, statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
@@ -65,7 +65,7 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
 
-BOUND = 0.1
+BOUND = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1: every request and every statement, each single one."""
 ROWS, PRODUCTION_ROWS = 2_000_000, 12_500_000
 PRODUCTION = os.environ.get("AGENT_HUB_AUDIT_TIMING_VOLUME") == "production"
@@ -458,10 +458,10 @@ class Bench:
         """The time and the statements of each request of the running case."""
         counted = timing.TIMINGS.statement
 
-        def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+        def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
             ended = time.perf_counter()
             self.spent.append(Statement(owner, shape.text[:60], seconds, ended, _connection(sys._getframe(1))))
-            counted(owner, shape, seconds)
+            counted(owner, shape, seconds, *limit)
 
         monkeypatch.setattr(timing.TIMINGS, "statement", statement)
 
@@ -533,15 +533,17 @@ class Bench:
 
 def test_a_slow_request_is_told_with_its_statements_commit_and_waits() -> None:
     route = "GET /v1/orgs/{org}/audit"
+    commit = 1.1 * BOUND * 1000
     spent = (
         Statement(route, "SELECT seq", 0.02, 1.02),
-        Statement(route, "COMMIT", 0.11, 1.14),
+        Statement(route, "COMMIT", 1.1 * BOUND, 1.14),
         Statement("job audit.counts", "SELECT fold", 0.05, 1.15),
     )
-    assert Slow("a member", 0.15, spent, (None,)).text().splitlines() == [
-        "slow a member: over 100 ms, since the request took 150.0 ms and a statement took 110.0 ms",
-        "  request 150.0 ms: 20.0 in statements, 110.0 in COMMIT, 20.0 outside; 2 statements",
-        f"  statement 110.0 ms {route} COMMIT",
+    assert Slow("a member", 1.1 * BOUND + 0.04, spent, (None,)).text().splitlines() == [
+        f"slow a member: over {BOUND * 1000:.0f} ms, since the request took {commit + 40:.1f} ms and a statement took"
+        f" {commit:.1f} ms",
+        f"  request {commit + 40:.1f} ms: 20.0 in statements, {commit:.1f} in COMMIT, 20.0 outside; 2 statements",
+        f"  statement {commit:.1f} ms {route} COMMIT",
         "  statement 50.0 ms job audit.counts SELECT fold",
         f"  statement 20.0 ms {route} SELECT seq",
         "  waits not known",
@@ -568,7 +570,7 @@ def test_a_request_over_the_bound_is_kept_with_its_connections_and_waits(
 
 @pytest.mark.timing
 @pytest.mark.timeout(4800 if PRODUCTION else 1200)
-def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
+def test_every_request_and_statement_of_the_audit_list_stays_within_the_maximum(
     volume: Volume, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, "hub.audit", *COUNTS, "hub.event", "hub.task", "hub.session", "hub.wg", "hub.wg_access")

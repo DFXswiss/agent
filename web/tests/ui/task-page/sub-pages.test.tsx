@@ -23,13 +23,13 @@ afterEach(() => vi.restoreAllMocks());
 const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
 const time = { original: null, remaining: null, spent: 0 };
 
-function mountPage(t: WorkWorld, page: 'watchers' | 'worklogs') {
+function mountPage(t: WorkWorld, page: 'watchers' | 'worklogs', search = '') {
   const router = createMemoryRouter(
     [
       { path: '/o/:org/t/:task/watchers', element: <WatchersScreen /> },
       { path: '/o/:org/t/:task/worklogs', element: <WorkLogsScreen /> },
     ],
-    { initialEntries: [`/o/${t.org}/t/${TASK}/${page}`] },
+    { initialEntries: [`/o/${t.org}/t/${TASK}/${page}${search}`] },
   );
   render(
     <AppEnvProvider value={{ app: t.app, credentials: {} as never, origin: 'https://agent.test' }}>
@@ -309,6 +309,43 @@ describe('the full list of the work logs', () => {
     await waitFor(() => expect(shown()).toEqual([id(1), id(2)]));
   });
 
+  it.each([
+    ['first on an older hub, which answers the newest first', true, [3, 2], [9, 3, 2], [9, 3, 2, 1]],
+    ['last where the hub takes the order', false, [1, 2], [1, 2, 9], [1, 2, 3, 9]],
+  ])(
+    'puts a correction %s, for the address with the oldest first, also after scrolling',
+    async (_name, older, ...steps) => {
+      const { t } = await world();
+      const [first, corrected, whole] = steps.map((step) => step.map(id));
+      const log = (n: number) => logs(t, n, 1)[0]!;
+      // the short list reads on by itself: its second page comes only once the correction stands
+      let further!: () => void;
+      const corrects = new Promise<void>((resolve) => (further = resolve));
+      t.client.on(`GET /v1/tasks/${TASK}/worklogs`, async (_body, target) => {
+        if (older && target.includes('sort=')) throw new HubError('request_invalid', 400);
+        if (!target.includes('before='))
+          return { worklogs: older ? [log(3), log(2)] : [log(1), log(2)], next_before: 'c1', time };
+        await corrects;
+        return { worklogs: [log(older ? 1 : 3)], next_before: null, time };
+      });
+      t.client.on(`POST /v1/tasks/${TASK}/worklogs`, () => ({
+        worklog: { ...log(9), created_at: '2026-12-15T10:00:00.000Z', replaces_id: id(2) },
+        time,
+      }));
+      mountPage(t, 'worklogs', '?sort=oldest');
+      const shown = () => screen.getAllByTestId('task.worklogs.item').map((row) => row.dataset.worklogRow);
+      await waitFor(() => expect(shown()).toEqual(first));
+      chooseLogAction(document.querySelector<HTMLElement>(`[data-worklog="${id(2)}"]`)!, 'correct');
+      fireEvent.click(await screen.findByTestId('task.time.correct.form.save'));
+      await waitFor(() => expect(shown()).toEqual(corrected));
+      toEnd('task.worklogs.page.rows');
+      readOn('task.worklogs.page.rows');
+      await act(async () => further());
+      await waitFor(() => expect(shown()).toEqual(whole));
+      expect(document.querySelector(`[data-worklog="${id(2)}"]`)).toHaveAttribute('data-state', 'replaced');
+    },
+  );
+
   it('searches the person, the duration and the opened note of each log', async () => {
     const { t } = await world();
     putSealed(t.store, t.wg, [sealed(t.wg, 1, 'task.worklog', id(1), { note: 'Paired with Bob' })]);
@@ -540,13 +577,15 @@ describe('the pages of a list with a row put in while further pages are not read
     c2: { items: [{ id: 'e' }, { id: 'new' }], next: null },
   };
   const load = async (before: string | null) => pages[before ?? 'first']!;
+  const loadOldest = async (before: string | null) => ({ ...(await load(before)), atEnd: true });
   const NEW: Row = { id: 'new', state: 'here' };
+  const added = (rows: readonly Row[], atEnd: boolean) => (atEnd ? [...rows, NEW] : [NEW, ...rows]);
 
   it('keeps the row last while older pages come before it, and takes its place from the page that holds it', async () => {
-    const { result } = renderHook(() => useOrderedPages(load, keyOf));
+    const { result } = renderHook(() => useOrderedPages(loadOldest, keyOf));
     const ids = () => result.current.pages.items.map(keyOf);
     await waitFor(() => expect(ids()).toEqual(['a', 'b']));
-    act(() => result.current.change((rows) => [...rows, NEW], true));
+    act(() => result.current.change(added));
     expect(ids()).toEqual(['a', 'b', 'new']);
     act(() => result.current.readOn());
     await waitFor(() => expect(ids()).toEqual(['a', 'b', 'c', 'd', 'new']));
@@ -560,9 +599,9 @@ describe('the pages of a list with a row put in while further pages are not read
     const { result } = renderHook(() => useOrderedPages(load, keyOf));
     const ids = () => result.current.pages.items.map(keyOf);
     await waitFor(() => expect(ids()).toEqual(['a', 'b']));
-    act(() => result.current.change((rows) => [{ id: 'z' }, ...rows]));
+    act(() => result.current.change(added));
     act(() => result.current.readOn());
-    await waitFor(() => expect(ids()).toEqual(['z', 'a', 'b', 'c', 'd']));
+    await waitFor(() => expect(ids()).toEqual(['new', 'a', 'b', 'c', 'd']));
   });
 });
 

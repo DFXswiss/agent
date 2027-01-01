@@ -39,14 +39,13 @@ def unwaited() -> Iterator[None]:
 
 @contextmanager
 def held() -> Iterator[None]:
-    """The scheduler's worker (both of its threads) held until the block ends: what a request leaves for it is not done
+    """The scheduler's worker (all of its threads) held until the block ends: what a request leaves for it is not done
     yet; then it runs and is drained (`agent_hub.scheduler.signals.wait`). The test client does not wait for it
     meanwhile (`SCHEDULER_HELD`)."""
     from agent_hub.scheduler import signals as scheduler_signals  # noqa: PLC0415 - imported with the app's areas
 
     gate = threading.Event()
-    lanes = (scheduler_signals._PLACING, scheduler_signals._WRITING)
-    blockers = [lane.worker.submit(gate.wait) for lane in lanes]
+    blockers = [lane.worker.submit(gate.wait) for lane in scheduler_signals.LANES]
     SCHEDULER_HELD.set()
     try:
         yield

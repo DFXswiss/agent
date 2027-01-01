@@ -46,7 +46,7 @@ def switches() -> Switches | None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
-def test_the_early_poll_of_a_suspended_session_answers_within_100_ms_at_production_volume(
+def test_the_early_poll_of_a_suspended_session_answers_within_the_maximum_at_production_volume(
     world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))

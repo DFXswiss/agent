@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.volume import overrun
 from tests.platform.hub.volume.test_fields_subtasks_at_volume import Steps
@@ -59,18 +59,18 @@ def test_in_a_measuring_run_every_overrun_fails_the_test_once_at_its_end(
 def test_a_slow_step_of_the_follow_job_of_fast_statements_fails_a_measuring_run(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """`workitems.follow`: a step of 150 ms whose statements each took 10 ms is an overrun like any other
+    """`workitems.follow`: a step over the maximum whose statements each took 10 ms is an overrun like any other
     (`Steps.over`), reported outside a measuring run and judged in one; steps within the bound are none."""
-    slow = Steps(5, seconds=[0.02, 0.15], statements=[3, 3], longest_statement=0.01)
-    fast = Steps(5, seconds=[0.02, 0.09], statements=[3, 3], longest_statement=0.01)
+    slow = Steps(5, seconds=[0.02, 1.5 * maximum.DEFAULT_SECONDS], statements=[3, 3], longest_statement=0.01)
+    fast = Steps(5, seconds=[0.02, 0.9 * maximum.DEFAULT_SECONDS], statements=[3, 3], longest_statement=0.01)
     assert (slow.over, fast.over) == (True, False)
     over = [each.line() for each in (slow, fast) if each.over]
     monkeypatch.setattr(statement_budget, "JUDGES", False)
     with overrun.judged():
         follow_judge([], over)
-    assert "1 over 100 ms" in capsys.readouterr().out
+    assert "1 over the maximum" in capsys.readouterr().out
     monkeypatch.setattr(statement_budget, "JUDGES", True)
-    named = r"job steps with 5 sub-tasks: 2 steps.*1 over 100 ms"
+    named = r"job steps with 5 sub-tasks: 2 steps.*1 over the maximum"
     with pytest.raises(pytest.fail.Exception, match=named), overrun.judged():
         follow_judge([], over)
 

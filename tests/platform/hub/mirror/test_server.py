@@ -30,7 +30,8 @@ from agent_hub.clock import system_clock
 from agent_hub.config import ConfigError, HubConfig
 from agent_hub.deliveryledger import ledger
 from agent_hub.dfx_app import jobs as app_jobs
-from agent_hub.dfx_app import shared
+from agent_hub.dfx_app import shared, socket_key
+from agent_hub.http import timing
 from agent_hub.jobs import Job, check_jobs
 from agent_hub.mirror import LANE_JOBS, duty, server, standin
 from agent_hub.mirror.server import EXIT_STUCK, Mirror
@@ -39,7 +40,7 @@ from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.core.test_cli import free_port
 from tests.platform.hub.ghmirror.support import Sent, double, pull, stored
-from tests.platform.hub.mirror.support import Runs, until
+from tests.platform.hub.mirror.support import Runs, started, until
 
 ALL = frozenset(LANE_JOBS)
 
@@ -61,7 +62,7 @@ def as_found() -> Iterator[None]:
     for number, handler in handlers.items():
         signal.signal(number, handler)
     sys.setswitchinterval(interval)
-    server._Verified.at = None
+    server._Verified.at = server._Verified.failed_at = None
     shared.configure(None)
     settings.unbind()
 
@@ -175,8 +176,8 @@ def test_the_start_names_a_wrong_configuration_a_missing_database_and_a_taken_ad
 
 
 def test_the_process_keeps_its_own_word_of_the_one_app(monkeypatch: pytest.MonkeyPatch) -> None:
-    """It verifies at once, again after a refusal, and then only once the last word grows old: 480 s, less than the
-    provider keeps it."""
+    """It verifies at once and then only once the last word grows old: 480 s, less than the provider keeps it. After a
+    failure it waits as long as the hub's own job, 300 s, so a refused App is asked for 12 times an hour at most."""
     asked_at: list[float] = []
     now = [100.0]
     ready = [False]
@@ -193,15 +194,44 @@ def test_the_process_keeps_its_own_word_of_the_one_app(monkeypatch: pytest.Monke
         now[0] = at
         return server.keep_verified(None, timer=lambda: now[0])
 
-    assert look(100)  # refused
+    assert server.VERIFY_RETRY_SECONDS == app_jobs.INTERVAL_SECONDS == 300
+    assert [at for at in range(100, 3700, 20) if look(at)] == list(range(100, 3700, 300))  # refused for an hour
+    assert len(asked_at) == 12
     ready[0] = True
-    assert look(120)
-    assert not look(140)
-    assert not look(120 + server.VERIFY_AGAIN_SECONDS - 1)
-    assert look(120 + server.VERIFY_AGAIN_SECONDS)
-    ready[0] = False  # refused since: asked again at the next look
-    assert look(120 + server.VERIFY_AGAIN_SECONDS + 20)
-    assert len(asked_at) == 4
+    assert look(3700)
+    assert not look(3720)
+    assert not look(3700 + server.VERIFY_AGAIN_SECONDS - 1)
+    assert look(4180)
+    ready[0] = False  # refused since: asked again at the next look, and then after the wait
+    assert look(4200)
+    assert not look(4220)
+    assert look(4500)
+    assert asked_at[12:] == [3700, 4180, 4200, 4500]
+
+
+def test_a_process_whose_app_is_refused_later_gives_the_jobs_back_and_holds_no_token_source(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    allowed = threading.Event()
+    allowed.set()
+    monkeypatch.setattr(server, "ready", lambda _config: allowed.is_set())
+    runs = Runs()
+    socket_key.stop()  # of an earlier start in this process
+    mirror = Mirror(hub_config, jobs=noted(runs, "mirror"))
+    assert not socket_key._STOPPING.is_set()
+    assert mirror.context.github_tokens is None  # it merges nothing
+    hub = duty.Duty(duty.HUB, runs.lanes("hub"), hub_config.database.connect_kwargs())
+    mirror.start()
+    try:
+        until(lambda: mirror.duty.held == ALL)
+        with started(hub):
+            allowed.clear()
+            until(lambda: hub.held == ALL)
+            until(lambda: mirror.health()[1]["status"] == "waiting")
+            assert mirror.health()[0] == 200
+    finally:
+        assert mirror.stop()
+        socket_key.resume()
 
 
 def test_a_process_that_cannot_read_github_never_takes_the_jobs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,16 +252,89 @@ def test_its_textfile_lies_beside_the_hub_s_with_a_label_of_its_own(hub_config: 
     assert not server.write_textfile(SimpleNamespace(config=hub_config))
     config = SimpleNamespace(textfile_dir=tmp_path, features=hub_config.features, github_app=None, dfx_app=None)
     context = SimpleNamespace(config=config)
+    timings = timing.Timings()
     with pytest.MonkeyPatch.context() as patched:
         patched.setattr(ledger, "current_hooks", lambda _config: frozenset())
+        patched.setattr(timing, "TIMINGS", timings)
+        with (
+            timing.attributed("ghmirror.project"),
+            psycopg.connect(**hub_config.database.connect_kwargs(), cursor_factory=timing.TimedCursor) as connection,
+        ):
+            connection.execute("SELECT 4799")
         assert server.write_textfile(context)
-    text = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+        text = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+        assert server.write_textfile(context)
+        later = (tmp_path / "agent_hub_mirror.prom").read_text(encoding="utf-8")
+    # the statements of a lane job by its name, as in the hub's file; the longest one is that of the interval
+    named = 'process="mirror",owner="job ghmirror.project",statement="'
+    assert f"\nagent_hub_statements_total{{{named}" in text
+    [longest] = [line for line in text.splitlines() if line.startswith("agent_hub_statement_duration_seconds_max{")]
+    assert named in longest
+    assert float(longest.rsplit(" ", 1)[1]) > 0
+    [after] = [line for line in later.splitlines() if line.startswith("agent_hub_statement_duration_seconds_max{")]
+    assert float(after.rsplit(" ", 1)[1]) == 0
+    assert '\nagent_hub_statement_info{process="mirror",statement="' in text
+    assert "agent_hub_request" not in text
     assert "\nagent_hub_mirror_textfile_timestamp_seconds " in text
     samples = [line for line in text.splitlines() if not line.startswith("#")]
     assert all('{process="mirror"' in line for line in samples[1:])
     assert server.labelled("# HELP a_total x") == "# HELP a_total x"
     assert server.labelled('a_total{b="c d"} 3') == 'a_total{process="mirror",b="c d"} 3'
     assert server.labelled("a_total 3") == 'a_total{process="mirror"} 3'
+
+
+def test_only_the_process_that_works_writes_the_textfile_while_two_overlap(
+    hub_config: HubConfig, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A release: the new process starts on standby beside the old one, and takes over when that one stops. The file
+    holds the old one's counters until then and the new one's afterwards, never those of the process without a duty."""
+    runs = Runs()
+    first, second = (Mirror(hub_config, jobs=noted(runs, name)) for name in ("first", "second"))
+    names = {id(first.context): "first", id(second.context): "second"}
+    file = tmp_path / server.FILE_NAME
+
+    def write(context: Any) -> bool:
+        file.write_text(names[id(context)], encoding="utf-8")
+        return True
+
+    monkeypatch.setattr(server, "write_textfile", write)
+    assert not first.textfile(first.context)  # no duty yet
+    first.start()
+    try:
+        until(lambda: first.duty.held == ALL)
+        assert first.textfile(first.context)
+        second.start()
+        until(lambda: second.duty.present)
+        assert not second.textfile(second.context)
+        assert file.read_text(encoding="utf-8") == "first"
+    finally:
+        first.stop()
+        try:
+            until(lambda: second.duty.held == ALL)
+            assert second.textfile(second.context)
+            assert not first.textfile(first.context)
+            assert file.read_text(encoding="utf-8") == "second"
+        finally:
+            second.stop()
+
+
+def test_the_app_is_verified_only_after_the_others_named_the_quota(
+    hub_config: HubConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    learned: list[bool] = []
+    mirror = Mirror(hub_config, jobs=[])
+
+    def verified(_context: Any) -> bool:
+        learned.append(mirror.link.learned.is_set())
+        return True
+
+    monkeypatch.setattr(server, "keep_verified", verified)
+    mirror.start()
+    try:
+        until(lambda: learned)
+    finally:
+        mirror.stop()
+    assert learned[0]
 
 
 # --- as a real process ---

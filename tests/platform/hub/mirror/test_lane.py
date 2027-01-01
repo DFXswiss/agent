@@ -50,6 +50,28 @@ def test_a_lane_runs_its_job_again_and_again_with_the_context_until_it_is_halted
     assert set(contexts) == {"context"}
 
 
+def test_the_job_hears_of_each_time_its_lane_takes_it_before_the_next_pass() -> None:
+    """Another process may have run the job since the last pass here (`Job.on_duty`)."""
+    events: list[str] = []
+    job = Job("test.lane", 0.01, lambda _context: events.append("pass"), on_duty=lambda: events.append("taken"))
+    lane = Lane(job, None)
+
+    def goes_on(seen: int) -> None:
+        until(lambda: len(events) > seen + 2)
+
+    for taken in (1, 2):
+        lane.begin()
+        lane.begin()  # it has the job already
+        goes_on(len(events))
+        lane.halt()
+        until(lambda: not lane.busy)
+        assert events.count("taken") == taken
+    assert events[:2] == ["taken", "pass"]
+    assert lane.stop(10)
+    lane.begin()
+    assert events.count("taken") == 2
+
+
 def test_a_failed_pass_is_logged_and_the_next_one_runs(caplog: pytest.LogCaptureFixture) -> None:
     runs: list[int] = []
 
@@ -81,6 +103,29 @@ def test_a_lane_never_runs_two_passes_at_once_and_a_halt_waits_for_no_pass() -> 
     work.free.set()
     assert lane.stop(10)
     assert (work.began, work.ended, work.most) == (1, 1, 1)
+
+
+def test_a_halted_lane_lets_its_job_give_back_what_it_keeps(caplog: pytest.LogCaptureFixture) -> None:
+    """After the last pass and on its thread, at a halt and at the stop; its failure ends no lane."""
+    work = Pass()
+    halts: list[tuple[int, str]] = []
+
+    def halted() -> None:
+        halts.append((work.ended, threading.current_thread().name))
+        raise RuntimeError("the job cannot give it back")
+
+    lane = Lane(Job("test.lane", 3600, work.run, on_halt=halted), None)
+    lane.begin()
+    until(lambda: work.began == 1)
+    lane.halt()
+    assert halts == []  # the pass still runs
+    work.free.set()
+    until(lambda: len(halts) == 1)
+    lane.begin()
+    until(lambda: work.ended == 2)
+    assert lane.stop(10)
+    assert halts == [(1, THREAD_PREFIX + "test.lane"), (2, THREAD_PREFIX + "test.lane")]
+    assert "job test.lane failed at its halt" in caplog.text
 
 
 def test_a_stopped_lane_begins_no_pass_and_one_that_never_began_stops_at_once() -> None:

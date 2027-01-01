@@ -1,5 +1,5 @@
 """U-HUB-subscriptions (timing, rule E-87, ADR-1191 sections 2 and 6; PR-3381): what a person reads of the own
-subscriptions of both providers answers within 100 ms for every single call, and so does every statement, while the
+subscriptions of both providers answers within the maximum for every single call, and so does every statement, while the
 person holds as many as the contract takes: `MAX_SUBSCRIPTIONS` of the first provider, as many further ones of the
 second and its primary one, 401 records. An organization's one list is measured at the same number by
 `test_org_program_manage_timing.py`.
@@ -100,7 +100,7 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
     quiet(migrated_db, *(f"hub.{table}" for table in tables))
 
 
-def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
+def test_a_persons_subscriptions_of_both_providers_answer_within_the_maximum(
     desk: Any, owner: Any, migrated_db: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     studio = _studio(desk)

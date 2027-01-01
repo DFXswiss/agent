@@ -29,6 +29,9 @@ of 2026-12-26), never a constant of the code.
   (`FACT`, part of `agent_hub.automerge.holds.FACTS`), so a change counts with the next decision, the merge executor's
   own included, without a deploy or a new build of the facts. The fact is the base Review 2 follows into, else null: a
   pull request retargeted since is never decided by the rule of its old base (`selfmerge.review2_after`).
+- **A release of one pull request or one task** (ADR-1153, amendment of 2026-12-30, `agent_hub.automerge.mergereleases`)
+  says for that pull request alone, or for every pull request of that task, what `review1` says here for all. `FACT`
+  answers for the release and the setting together, so whatever reads the fact follows both.
 - **Nothing else is loosened.** The setting lifts the condition `review2` alone (`conditions.Conditions.review2_after`),
   and only for a Review 2 that is not there yet: a merge blocker recorded at the head holds
   (`conditions.review2_holds`). Conflicts, checks, protected paths, holds, the freeze and a link's `off` stay, and
@@ -90,21 +93,56 @@ KEY = "review2_after"
 _WHOSE: LiteralString = "(mr.pulls = 'all' OR " + owners.ADMIN_OR_OWNER + ")"
 """Whether the rule `mr` holds for the pull request `p`: a rule for all, or for admins and the pull request is an
 admin's or an owner's (`agent_hub.automerge.owners`)."""
+PULL_RELEASE: LiteralString = (
+    "FROM hub.core_pull_merge_release pm WHERE pm.repo_id = p.repo_id AND pm.number = p.number AND pm.released"
+)
+"""The standing release of the pull request `p` itself (`agent_hub.automerge.mergereleases`), by the primary key."""
+TASK_RELEASE: LiteralString = (
+    "FROM hub.core_pull_task lt JOIN hub.task_merge_release tm ON tm.task_id = lt.task_id AND tm.org_id = p.org_id"
+    " AND tm.released WHERE lt.repo_id = p.repo_id AND lt.number = p.number AND lt.source = 'operation'"
+    " AND lt.role IN " + owners.WRITES
+)
+"""The standing releases of the tasks of the pull request `p`: one range of `core_pull_task_pull`, each task by the
+primary key. A task counts only by a verified link, an operation of its own that wrote to the pull request
+(`owners.WRITES`): a row of a title is a guess, and a task that read, commented or reviewed does not own the pull
+request."""
+RELEASABLE: LiteralString = "(NOT p.release AND lower(p.base) NOT IN ('staging', 'main'))"
+"""The pull request `p` may be released, as it is now: never a release pull request, never one into a base of
+`REFUSED_BASES`. Judged with every decision, so one retargeted there since waits for both reviews again."""
+RELEASED: LiteralString = (
+    "("
+    + RELEASABLE
+    + " AND (EXISTS (SELECT 1 "
+    + PULL_RELEASE
+    + ") OR EXISTS (SELECT 1 "
+    + TASK_RELEASE
+    + " OFFSET 0)))"
+)
+"""An admin released the pull request `p` or a task of it: it merges after a clean Review 1 whatever the rule of its
+repository says. `OFFSET 0` keeps PostgreSQL from answering it by hashing every task link. `p` needs its `org_id`,
+`repo_id`, `number`, `base` and `release`."""
 FACT: LiteralString = (
-    "(SELECT mr.base FROM hub.core_repo rr JOIN hub.core_merge_rule mr ON mr.org_id = rr.org_id"
-    " AND mr.repo = lower(rr.full_name) AND mr.base = p.base WHERE rr.id = p.repo_id AND rr.unlisted_at IS NULL"
-    " AND rr.coordinated AND mr.merge_after = 'review1' AND " + _WHOSE + ")"
+    "(SELECT p.base FROM hub.core_repo rr WHERE rr.id = p.repo_id AND rr.unlisted_at IS NULL AND rr.coordinated"
+    " AND (EXISTS (SELECT 1 FROM hub.core_merge_rule mr WHERE mr.org_id = rr.org_id"
+    " AND mr.repo = lower(rr.full_name) AND mr.base = p.base AND mr.merge_after = 'review1' AND "
+    + _WHOSE
+    + ") OR "
+    + RELEASED
+    + "))"
 )
-"""The base of the pull request `p` (its row of `hub.core_pull`) while Review 2 follows its merge by the setting, else
-null: the repository and the rule by their primary keys, and only for a rule for admins the pull request's creation; a
-pull request of a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`) is an admin's here,
-also one the person opened from their own account without a task."""
+"""The base of the pull request `p` (its row of `hub.core_pull`) while Review 2 follows its merge, else null: by the
+release of the pull request, by that of its task, or by the setting of the repository and base. A release says one thing
+only, so their order (`mergereleases.LEVELS`) names the reason and never changes the answer. The repository and the rule
+are read by their primary keys, and only for a rule for admins the pull request's creation; a pull request of a person
+whose pull requests the hub merges at once (`agent_hub.automerge.owners`) is an admin's here, also one the person opened
+from their own account without a task. The releases are asked only where no rule holds."""
 NAMED: LiteralString = (
-    "COALESCE((r.org_id, lower(r.full_name), p.base) IN (SELECT mr.org_id, mr.repo, mr.base"
-    " FROM hub.core_merge_rule mr WHERE mr.merge_after = 'review1'), false)"
+    "(COALESCE((r.org_id, lower(r.full_name), p.base) IN (SELECT mr.org_id, mr.repo, mr.base"
+    " FROM hub.core_merge_rule mr WHERE mr.merge_after = 'review1'), false) OR " + RELEASED + ")"
 )
-"""Whether a rule names Review 1 for the repository `r` and the base of `p`, whoever's pull request it is: the few rules
-are read once per statement, for the order of the facts builds alone (`hubfacts._RENEWABLE`), never for a decision."""
+"""Whether a rule names Review 1 for the repository `r` and the base of `p`, whoever's pull request it is, or a release
+does (`RELEASED`): the few rules are read once per statement, for the order of the facts builds alone
+(`hubfacts._RENEWABLE`), never for a decision."""
 _FOR_ALL: LiteralString = (
     "SELECT mr.repo, mr.base FROM hub.core_merge_rule mr JOIN hub.core_repo r ON r.org_id = mr.org_id"
     " AND r.full_name = mr.repo AND r.unlisted_at IS NULL AND r.coordinated WHERE mr.org_id = %s"
