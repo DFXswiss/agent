@@ -714,6 +714,9 @@
           "$ref": "#/$defs/frame_org"
         },
         {
+          "$ref": "#/$defs/frame_merge_constraints"
+        },
+        {
           "$ref": "#/$defs/frame_platform_alerts"
         },
         {
@@ -927,6 +930,40 @@
       ],
       "additionalProperties": false
     },
+    "data_merge_constraints": {
+      "type": "object",
+      "description": "the state of the merge constraints the hub keeps of the workgroup changed (ADR-1316 D-7: a settings event taken, a publication that set or disputed them): the client reads GET /v1/workgroups/{wg}/merge-constraints again",
+      "properties": {
+        "org_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org_id",
+        "wg_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_merge_constraints": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "merge_constraints"
+        },
+        "data": {
+          "$ref": "#/$defs/data_merge_constraints"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "data_ci_waits": {
       "type": "object",
       "description": "the checks of the task that wait for a device changed (CI-WAITS): reload GET /v1/tasks/{task}/ci-runs",
@@ -967,7 +1004,7 @@
     },
     "data_pulls": {
       "type": "object",
-      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended (ADR-2852)",
+      "description": "the stored pull requests of the organization's core repositories changed (ADR-1137 section 7): the hub's reader wrote a change; with measuring true only the standstill of a measuring run began or ended, or the rows of the measuring runs that need a person changed (ADR-2852)",
       "properties": {
         "org_id": {
           "$ref": "../../common.json#/$defs/uuid"

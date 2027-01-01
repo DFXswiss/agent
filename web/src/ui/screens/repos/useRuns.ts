@@ -1,9 +1,9 @@
 // The measuring runs as their pages show them: the newest page, read again on the live frame that a standstill began or
-// ended (`store/slices/repos.ts`), every `REFRESH_MS` while the page is visible, after a reconnect and after a change of
-// the page itself. The list of every run reads the pages after it as the reader scrolls, and an older one again that
-// shows a run under way; the landing page reads the newest page and no other (06-web.md section 12.3c, C3). The hub
-// sends no live frame for the counts of a run, which move with every VM. A failed read leaves what is shown and names
-// its code; an answer of a read a newer one replaced is dropped.
+// ended or that other rows need a person (`store/slices/repos.ts`), every `REFRESH_MS` while the page is visible, after a
+// reconnect and after a change of the page itself. The list of every run reads the pages after it as the reader scrolls,
+// and an older one again that shows a run under way; the landing page reads the newest page and no other (06-web.md
+// section 12.3c, C3). The hub sends no live frame for the counts of a run, which move with every VM. A failed read
+// leaves what is shown and names its code; an answer of a read a newer one replaced is dropped.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { extended, loadRuns, refreshed, rereadRuns, type RunPage, type Setting } from '../../../core/measuring/runs';
 import { sendErrorCode } from '../../../core/tasks/send';
@@ -30,7 +30,7 @@ export interface Runs {
  *  organization. */
 export function useRuns(org: string, all: boolean): Runs {
   const { app } = useAppEnv();
-  const standstills = useStore((state) => state.repos.measuring[org] ?? 0, app.store);
+  const told = useStore((state) => state.repos.measuring[org] ?? 0, app.store);
   const [page, setPage] = useState<RunPage | null>(null);
   const [code, setCode] = useState<string | null>(null);
   const [more, setMore] = useState<Runs['more']>('idle');
@@ -61,7 +61,7 @@ export function useRuns(org: string, all: boolean): Runs {
     return () => {
       newest.current += 1;
     };
-  }, [reload, standstills]);
+  }, [reload, told]);
   useFreshReload(app.store, reload, REFRESH_MS);
 
   const before = page?.next ?? null;

@@ -61,6 +61,7 @@ from agent_hub import features
 from agent_hub.automerge import asked, mergereleases
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake
+from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, overview, shown
 from agent_hub.pulls.covered import created as covered_created
 from agent_hub.pulls.covered import store as covered_store
@@ -77,7 +78,7 @@ ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
 """Before the next try where another hub holds the lock: longer than one page of it takes, and outside a transaction."""
-OPEN: LiteralString = "SELECT id, org_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
+OPEN: LiteralString = "SELECT id, org_id, repo_id, number FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = (
     "SELECT o.org_id FROM hub.core_pull_overview o UNION SELECT r.org_id FROM hub.covered_repo r ORDER BY org_id"
 )
@@ -261,13 +262,27 @@ def settle_between(context: Any, orgs: Collection[UUID]) -> tuple[list[UUID], li
     return held, failed
 
 
+def store_now(context: Any, pulls: Mapping[UUID, UUID]) -> None:
+    """Work out and store the next step of these open pull requests of the core repositories now, between two passes:
+    `pulls` are the organization of each, by its ID. The guard of open pull requests decides on it right after an event
+    (`agent_hub.openpulls.jobs.step_noted`). A page another hub writes or that fails keeps its rows until the next
+    pass; the figures settle with that pass as well."""
+    listed = list(pulls.items())
+    for start in range(0, len(listed), PAGE):
+        found, _worked = _page(context, dict(listed[start : start + PAGE]))
+        frames.send(found.values())
+
+
 def run_job(context: Any) -> int:
-    """One pass of the job (module docstring); the number of pull requests of which something changed."""
+    """One pass of the job (module docstring); the number of pull requests of which something changed. The guard of open
+    pull requests is told of each of the core repositories (`agent_hub.openpulls.noted`)."""
     with transaction(context.pool) as connection:
-        pulls = connection.execute(OPEN).fetchall()
+        rows = connection.execute(OPEN).fetchall()
         orgs = [row[0] for row in connection.execute(ORGS).fetchall()]
         old = context.clock() - timedelta(seconds=shown.AGE_SECONDS)
         due = connection.execute(shown.DUE, {"old": old, "limit": COVERED_MAX}).fetchall()
+    pulls = [(row[0], row[1]) for row in rows]
+    keys = {row[0]: (row[2], row[3]) for row in rows}
     changed: set[UUID] = set()
     worked: defaultdict[UUID, set[UUID]] = defaultdict(set)
     for source, listed in ((shown.CORE, pulls), (shown.COVERED, due)):
@@ -275,6 +290,7 @@ def run_job(context: Any) -> int:
             page = dict(listed[start : start + PAGE])
             found, done = _page(context, page, source)
             frames.counted(found.values())
+            noted.note_pulls(keys[pull] for pull in found if pull in keys)
             changed |= set(found)
             for pull in done if source is shown.CORE else ():
                 worked[page[pull]].add(pull)

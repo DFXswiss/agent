@@ -1649,15 +1649,22 @@ While a check of a pull request or a `test.run` waits for a device, no measuring
 Half of the VMs in all, 4 of 8, are the exception, so that a run goes on whatever waits: they still take a device nothing waits for first.
 A device something waits for gets one of them only while no measuring VM is there and none ended there within the last 60 seconds.
 An org admin starts and stops it by hand; while one runs for a repository, a second start joins it and says so (`joined`).
+Between the nights the hub starts a run by itself for the rows of develop that would be too old within the next hours (`--renew-hours`, 24 at first, 4 to 48), so that no row turns develop red only because time passed; it ends in a pull request like any other run.
+A person merges that pull request: until then `measure list` names each such row in `given_up` with the reason `to_merge`, the pull request (`number`) and the time by which it has to be merged (`due_at`).
+A row gets three such runs at most; then `given_up` names it with the reason of the last one, and no further run starts for it by itself.
+Two more reasons name rows no run can renew because the hub does not hold develop's lists: `lists_refused`, when it refused one, and `lists_not_read`, when it could not read them for 15 minutes.
+One answer holds ten rows of `given_up`; `next_given_from` is the place of the next ones, null after the last.
 First an org admin names the task its VMs belong to and are billed to, and the share of each device they leave free for other work; without it no run starts (`no_task`), at night neither, and `measure list` says so in `note`.
 
 ```sh
 agent-platform measure setting --org <org_id> --task <task_id> [--free 30]   # org admins; the task needs a main session
 agent-platform measure setting --org <org_id> --task <task_id> --device-vms 2 --device-cores 4 --total-vms 8 --total-cores 24   # the bounds; what is not named stays, the free share as well
+agent-platform measure setting --org <org_id> --task <task_id> --renew-hours 12   # how many hours before a row of develop is too old the hub renews it
 agent-platform measure start --org <org_id> [--repo <owner/name>]     # org admins; without --repo every measured repository
 agent-platform measure list --org <org_id> [--before <run_id>]        # the newest runs with state and counts, `stands` (`since`, `at` when the hub noticed, `reason` as of then) for one that makes no progress, and what can be measured
 agent-platform measure list --org <org_id> --nights-before <night_id> # its `nights`: the nights without a run, each with its `reason`; the next ten
 agent-platform measure list --org <org_id> --nights-sort oldest       # the nights without a run, the oldest first; every further page (`--nights-before`) needs the same `--nights-sort`
+agent-platform measure list --org <org_id> --given-from <place>      # the next ten rows of `given_up`, from the `next_given_from` of the page before
 agent-platform measure stop --org <org_id> <run_id>                   # org admins; the results it has stay; 409 while it writes its pull request
 ```
 
@@ -2021,6 +2028,7 @@ agent-platform wg support revoke --wg <wg_id>                   # ends the relea
 agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
+agent-platform wg settings publish --wg <wg_id>                  # the stored settings' merge constraints to the hub again
 agent-platform wg agent-default show --wg <wg_id>                # program, family and access new tasks take (ADR-1027)
 agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude --access subscription  # admins
 agent-platform profile list --wg <wg_id>                         # roles and own profiles (voluntary restrictions)
@@ -2032,6 +2040,12 @@ agent-platform repos list --wg <wg_id>
 agent-platform repos allow --wg <wg_id> --repo owner/name        # an empty list allows every repository
 agent-platform repos disallow --wg <wg_id> --repo owner/name
 ```
+
+A change of the workgroup settings (`wg settings` with an option, `repos allow`, `repos disallow`) is two steps: the sealed settings are stored, then their merge constraints are published to the hub, which merges nothing for the workgroup until it holds those of the newest settings.
+The command succeeds only when both are done.
+When only the first is, it fails with `constraints_unpublished`: `seq` names the stored settings event, `reason` says why, and `next` names the step, mostly `wg settings publish`, which makes no new settings event.
+`repos allow` and `repos disallow` that change nothing (`changed` false) fail the same way unless the hub confirms the constraints of the stored settings as `current`; the reason `state_unconfirmed` means that the hub did not say (`cause`).
+`wg settings --wg <wg_id>` shows the hub's state in `merge_constraints.state`: `current`, `stale` (those of the newest save are missing), `disputed` (save the settings again) or `unpublished` (nothing was ever saved or published); null when the hub does not say.
 
 **Devices**
 

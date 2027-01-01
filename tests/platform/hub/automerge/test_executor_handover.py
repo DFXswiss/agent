@@ -28,6 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR, Switches
 from agent_hub.mergepolicy import constraints as wg_constraints
 from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.mergepolicy.kept import told
 from agent_hub.merging import executor, policy
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.merging import requests as merge_requests
@@ -1095,21 +1096,22 @@ def test_a_stale_read_marks_a_request_once(checkpoints: Checkpoints) -> None:
 
 
 @pytest.mark.parametrize(
-    "workgroup",
+    ("workgroup", "cause"),
     [
-        {"verdicts": 1},  # passed verdicts, which the hub never counts (`merge_verdicts_unread`)
-        {"separate": True},  # separate duties, which the hub cannot show (`separate_duties_unread`)
-        {"disputed": True},  # a dispute of the same settings event (`merge_criteria`)
-        None,  # nothing kept for the workgroup
-        "stale",  # kept for an older settings event than the newest
+        ({"verdicts": 1}, None),  # passed verdicts, which the hub never counts (`merge_verdicts_unread`)
+        ({"separate": True}, None),  # separate duties, which the hub cannot show (`separate_duties_unread`)
+        ({"disputed": True}, "disputed"),  # a dispute of the same settings event (`merge_criteria`)
+        (None, "unpublished"),  # nothing kept for the workgroup
+        ("stale", "stale"),  # kept for an older settings event than the newest
     ],
 )
 def test_a_workgroup_the_executor_cannot_judge_waits_constraints_unjudged(
-    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workgroup: Any
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, workgroup: Any, cause: str | None
 ) -> None:
     """ADR-1316 D-7: the hand-over is decided per link. A workgroup whose own constraints the executor would refuse
     whatever the head is never handed over: it waits `constraints_unjudged` (WP-29a: no device order), and the
-    report read the workgroups once (`Prefetched.judged`)."""
+    report read the workgroups once (`Prefetched.judged`). The link and its audit row name why the hub keeps no current
+    constraints; settings that leave the merge to a person name no cause."""
     ready(checkpoints)
     core_repo(checkpoints, keep=workgroup is not None)
     desk = checkpoints.outbox.desk
@@ -1141,6 +1143,13 @@ def test_a_workgroup_the_executor_cannot_judge_waits_constraints_unjudged(
     assert desk.rows("SELECT 1 FROM hub.merge_request") == []
     assert assignment(checkpoints)["attempt"] is None
     assert [entry.judged for entry in seen] == [{str(desk.wg): False}]
+    assert shown(checkpoints).get("detail") == (None if cause is None else told(cause))
+    assert events(checkpoints)[-1] == ("waiting", "constraints_unjudged", cause)
+    # the same wait again writes nothing and keeps its cause
+    written = events(checkpoints)
+    assert decided(checkpoints, merge_item(facts()))[0]["reason"] == "constraints_unjudged"
+    assert events(checkpoints) == written
+    assert shown(checkpoints).get("detail") == (None if cause is None else told(cause))
 
 
 @pytest.mark.parametrize("change", [{"disputed": True}, {"verdicts": 1}, {"separate": True}])

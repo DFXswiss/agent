@@ -74,7 +74,9 @@ def creation_counts(row: LiteralString) -> LiteralString:
     the hub received late, or within `CREATION_SKEW` before GitHub created the replacement, is taken for the creation
     of the replacement; and an old pull request the same login opened in the same second as the replacement passes both
     comparisons while `hub.core_repo.github_id` is stale, so its ID proves the old creation for the replacement
-    (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The reader keeps no
+    (follow-up of #4777, to-do 206: the logins close it for pull requests of different authors). The next read of the
+    repository ends only that proof by the ID: until a delivery of the replacement is projected no mirror's row of the
+    number is found, so the times decide and still count the old creation of the same login. The reader keeps no
     immutable ID of the present pull request or of the repository at its read that the mirror's row could be compared
     with (`hub.core_pull.node_id` is GitHub's node ID, which the mirror does not keep), so closing the rest needs a
     new column and a change of the reader."""

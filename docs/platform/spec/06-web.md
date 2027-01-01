@@ -388,6 +388,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/measuring/nights/all`
   - Screen: every night without a measuring run of a measured repository, the newest or the oldest first, with search and the filters repository and reason (§5.5b, ADR-2852)
   - Right: org:member
+- Route: `/o/:org/repos/measuring/given/all`
+  - Screen: every row of develop that needs a person before it is too old, the first that is too old first, with search and the filters repository and kind (§5.5b, ADR-2852)
+  - Right: org:member
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
@@ -4037,6 +4040,12 @@ Beside the repositories, on the phone below them, stand the three newest nights 
 "Show all nights without a run" leads to their list page `/o/:org/repos/measuring/nights/all`, with the search and the filters repository and reason over the nights read so far.
 Its orders are the newest first and the oldest first, both the hub's over every night, and each brings its own further pages (`nights_sort`, 03-api.md §4.22); a hub from before the second one offers none to choose.
 The page states no number of the nights, because the hub names none ([E-101](../KONZEPT.md#e-101)).
+Below them stand the values of develop that wait for a person (`given_up`), only while there are some: the three that are too old first, each with its list and its repository.
+One whose new value waits for its merge has the link to the pull request and the deadline of the merge, also once that has passed; one the hub starts no further run for has the time from which it is too old, the number of tries and why the last one failed, or that no run can start because the hub refused a list of the repository or could not read them.
+The card and the list page read these rows again on the live frame `pulls` with `measuring` and after the live channel reconnected.
+The times are relative, and a click or tap shows the exact one.
+"Show all {n}" with the total of the hub leads to their list page `/o/:org/repos/measuring/given/all`, with the search, the filters repository and kind and the orders too old first and repository, all over the rows read so far; the next ten come while scrolling.
+A run of the hub between the nights says that it renews values soon too old, and the line of the setting names how many hours before that the hub measures a value again.
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 
@@ -4678,6 +4687,7 @@ The page states no number of the nights, because the hub names none ([E-101](../
 - `model.access_none` (2026-12-14, to the admins of an organization once per outage): "No subscription of X is usable until 21:40 – sessions on them wait", the release in the user's zone, opening the organization's home.
   Without a known release it reads "No subscription of X is usable for an unknown time – sessions on them wait".
   It is pushed to the installed app with the variant `no_access` ("No subscription of your organization is usable right now.", `sw.js`).
+- `workgroup.merge_constraints` (ADR-1316 D-7, to the admins of the organization, at most once per workgroup and settings event): the hub cannot merge for workgroup X because the merge rules of its newest settings were not published (`stale`) or two publications differ (`disputed`), opening the settings of the workgroup, where the page offers the repair.
 - `measuring.standstill` (ADR-2852, to the assignee, else the owner, of the task the measuring runs belong to, once per standstill): "A measuring run of X makes no progress – its page says since when and why", opening the page of the measuring runs; not pushed.
 
 ### 6.3 Direct messages (`/o/:org/messages`, ADR-1050)

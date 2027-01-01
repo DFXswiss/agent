@@ -989,7 +989,7 @@ RA-07 gives all of them the filter of the reach.
 | `GET /orgs/{org}/merge-rules` | `automerge/routes.py:158` | rules, and the names of all coordinated repositories | Row |
 | `GET /orgs/{org}/pr-intents` | `merging/routes.py:328` | repository, number, head, planned step | Row |
 | `GET /orgs/{org}/release-reviews` | `release/routes.py:112` | releases with number, head and review state | Row, Task |
-| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones | Row |
+| `GET /orgs/{org}/measuring-runs` | `measuring/routes.py:137` | repository, head, number, list of measured ones, names of the rows that need a person | Row |
 | `GET /orgs/{org}/workflow-runs` | `workflowruns/routes.py:98` | workflows, runs, branches | Row |
 | `GET /orgs/{org}/workflow-run-requests/{request}` | `workflowruns/routes.py:85` | repository, workflow, branch, result | Row |
 

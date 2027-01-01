@@ -88,12 +88,18 @@ class Scene:
             (ORG, self.repo, TEST, entry, OLD, answer, until or None),
         )
 
-    def run(self, *results: tuple[store.Report, str | None, str | None], open_rows: Sequence[str] = ()) -> UUID:
+    def run(
+        self,
+        *results: tuple[store.Report, str | None, str | None],
+        open_rows: Sequence[str] = (),
+        renews: bool = False,
+    ) -> UUID:
         """A run with these results, each with the line it changed in its list, up to the wait for its pull request;
-        `open_rows` are test runs its VM did not finish."""
+        `open_rows` are test runs its VM did not finish, and `renews` a run of rows that were about to be too old."""
         self.now += timedelta(hours=1)
         rows = [(report.list, report.entry) for report, _was, _becomes in results]
         cause: dict[str, Any] = {"night": date(2026, 12, 27)} if self.now.hour == 2 else {"person": PERSON}
+        cause = {} if renews else cause
         begun = store.start(
             self.connection,
             org_id=ORG,
@@ -541,6 +547,15 @@ def test_the_refresh_keeps_the_rows_of_the_earlier_runs(scene: Scene) -> None:
     assert scene.publish() == 0
     assert ran("green", AT, "pass") in scene.github.branch().files[TESTS]
     assert scene.state(run)[3] == scene.github.refs[BRANCH]
+
+
+def test_runs_of_a_few_rows_push_no_row_of_a_whole_run_out(scene: Scene) -> None:
+    scene.run(result("green", "pass", "fail"))
+    assert scene.publish() == 1
+    for _again in range(publish.RUNS + 1):
+        scene.run(result("open", "pass", "pass"), renews=True)
+        assert scene.publish() == 1
+    assert ran("green", AT, "pass") in scene.github.branch().files[TESTS]
 
 
 @pytest.mark.parametrize("stops", [f"PATCH git/refs/heads/{BRANCH}", "PATCH pulls/7"])

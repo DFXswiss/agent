@@ -401,9 +401,9 @@ def test_a_repeated_record_of_a_repository_that_left_changes_nothing(desk: Desk,
 def test_the_runs_start_before_what_is_kept_is_written(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:
     whole, calls = night._start, list[str]()
 
-    def started(*said: Any) -> tuple[bool, str | None]:
+    def started(*said: Any, **named: Any) -> tuple[bool, str | None]:
         calls.append("start")
-        return whole(*said)
+        return whole(*said, **named)
 
     monkeypatch.setattr(night, "_start", started)
     with unrecorded(monkeypatch, calls):
