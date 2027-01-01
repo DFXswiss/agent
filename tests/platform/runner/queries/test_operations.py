@@ -224,9 +224,10 @@ def test_an_operation_that_ends_while_the_hub_is_asked_is_answered_from_this_dev
 
     async def body(k: RKit) -> None:
         sid = await k.session(1)
+        await k.pull()  # the device began the workgroup's scope, so the hub's named event is read without a wait for it
         op_id = await _received(k, sid, "github.comment")
         result = {"comment_id": 1, "url": "https://x.example/1"}
-        final = {"operation_id": op_id, "status": "succeeded", "result": result}
+        final ={"operation_id": op_id, "status": "succeeded", "result": result}
         hub_answer = elsewhere.ended
 
         async def ended(call: Any, op: Any) -> dict[str, Any] | None:
