@@ -150,7 +150,7 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
   The newest early stop of the task's main sessions counts, and one of these settles it:
   - a later turn whose end the guest checked without a finding, while the last instruction of a person asked for work (`session.turn_checked {scope: work}`, `hub.session.worked_turn_seq`): a continuation of the hub or a person's order to go on; a later session of the task counts as well;
   - the hub's decision that the end was `legitimate`, or that the session has rules of its own for when it rests;
-  - a close of the task: who opens it again asks for something new.
+  - a close of the task after the stopped turn ended, also when the hub received the case later: who opens it again asks for something new.
 - What settles none: the answer to a mere question, a plan or a stop (`scope: only`), a turn of the platform after it, a turn whose end nobody checked, and a report of an older guest or runner that names no scope.
   A person who asks for the state after an early stop has not said that the work is done.
 - So the task never waits without a reason and an end: its record names the early stop, or `blocked/end_unchecked` where nobody checked the last turn, and a person's order to go on, the agent's own report or a close of the task ends it.
@@ -159,7 +159,8 @@ The guest finds such an end ([ADR-2194](2194-sessions-work-their-task-through-to
 - A case of the last turn the hub gave up (`limit`, `no_progress`, `no_person`) gives that record at once, since no continuation can come.
 - A case the hub decided as `legitimate`, or for a session with its own rules of rest, gives no such record.
 - Neither the delivered result nor the rule of the ended pull requests closes a task with that record's cause.
-  The agent's own report still does: with it, the agent named the end.
+  The agent's own report still does when the agent made it after the stopped turn, whatever the scope of its turn: with it, the agent named the end of the work that stop left open.
+  A report made before or in the stopped turn does not close a task with that record.
 - The absence of a case proves nothing by itself: the session may have started without the rule, the guest's process may have started again, the report named an ambiguous time, or the switch `work_through` is off.
   That switch is on in every environment (`agent_hub/features.json`), and it exists per environment only, so no organization can switch it off.
   The guest therefore says for each turn that it applied the rule and found nothing (`session.turn_checked {rule, scope}`), and the hub keeps the turn end that report proves (`hub.session.checked_turn_seq`).
@@ -217,7 +218,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | Model quota, the urgency rule | every rule | the quota's reset or the end of the hold; no limit here |
 | A silent device | every rule | the return of the device; a retired one never returns, so a person closes the task |
 | A question, an approval, a refused operation or another record that needs a person | delivered result, ended pull requests | the person; no limit |
-| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests | a later turn checked as the end of work, or the check's decision that the end was legitimate (section 7); no limit |
+| `ended_early`: a turn stopped before its work was finished, and nothing settled that since | delivered result, ended pull requests, an own report made before that turn ended | a later turn checked as the end of work, or the check's decision that the end was legitimate (section 7); no limit |
 | `end_unchecked`: nobody checked the end of the turn | the delivered result; the ended pull requests only with an earlier early stop that is not settled | the next checked turn, with such an early stop one that was checked as the end of work; no limit |
 | `wake_pending`, `wake_unknown`: the hub wakes the agent for the end of a step (ADR-4685) | delivered result, ended pull requests | the next turn, or the hub, which gives the wake up after the times below the table |
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |

@@ -68,10 +68,10 @@ A task whose agent the hub is waking for the end of a step, or could not wake fo
 attention record names that (`WAKE_RECORDS`, ADR-4685). A finding from the attention record carries the record's
 beginning as `since`.
 
-Nor is a resting task whose end the hub cannot prove (ADR-4681 section 9): its last turn stopped early (`ended_early`),
-nobody checked that turn's end (`end_unchecked`), or closing the task may lose something (`result_unread`,
-`pull_missing`, `terminal_open`, `files_unsaved`, `files_unknown`). Each is the finding of its own name (`STANDING`), so
-diagnose and the page name the same cause.
+Nor is a resting task whose end the hub cannot prove (ADR-4681 section 9): a turn of it stopped early and nothing
+settled that since (`ended_early`), nobody checked the end of its last turn (`end_unchecked`), or closing the task may
+lose something (`result_unread`, `pull_missing`, `terminal_open`, `files_unsaved`, `files_unknown`). Each is the finding
+of its own name (`STANDING`), so diagnose and the page name the same cause.
 """
 
 from __future__ import annotations

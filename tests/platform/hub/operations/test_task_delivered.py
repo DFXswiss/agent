@@ -19,6 +19,7 @@ import psycopg
 import pytest
 
 from agent_hub import signals
+from agent_hub.attention import jobs as attention_jobs
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.contexts import jobs
@@ -111,13 +112,16 @@ def _turn(
     reason: str | None = None,
     proven: bool = True,
     scope: str | None = "work",
+    report: bool = False,
 ) -> datetime:
     """A turn of the session, with an answer and a checked end (`proven`, with `scope`) unless said otherwise; when it
-    ended."""
+    ended. `report`: in it the agent reports its task done."""
     ops.desk.transition(session, "working")
     ops.hub.clock.advance(20)
     if answer:
         _says(ops, session)
+    if report:
+        ops.finish(ops.decide(session, completion.COMPLETE_TYPE)[0])
     ops.hub.clock.advance(1)
     ops.desk.transition(session, "idle", reason)
     ended: datetime = ops.hub.clock()
@@ -237,8 +241,9 @@ def test_a_task_reopened_after_its_last_merge_closes_after_its_next_turn(ops: Op
 # ------------------------------------------------------------------------------------------ what keeps a task open
 
 
-def _early_stop(ops: Ops, task: str, session: str, *decisions: str) -> None:
-    """The early-stop check found the session's last turn end, and its final decision when named."""
+def _early_stop(ops: Ops, task: str, session: str, *decisions: str, turn_at: datetime | None = None) -> None:
+    """The early-stop check found the session's last turn end, and its final decision when named; `turn_at`: when that
+    turn ended, for a case the hub receives later."""
     [(seq,)] = ops.desk.rows(
         "SELECT max(seq) FROM hub.session_transition WHERE session_id = %s AND state = 'idle'", session
     )
@@ -247,7 +252,7 @@ def _early_stop(ops: Ops, task: str, session: str, *decisions: str) -> None:
     ops.desk.execute(
         "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause,"
         " turn_at, turn_seq, device_id, at) VALUES (%s, %s, %s, %s, %s, %s, 'found', 1, 'question', %s, %s, %s, %s)",
-        *(case, case, *who, now, seq, ops.device.id, now),
+        *(case, case, *who, turn_at or now, seq, ops.device.id, now),
     )
     for decision in decisions:
         ops.desk.execute(
@@ -701,6 +706,86 @@ def test_a_later_turn_nobody_checked_settles_no_early_stop(ops: Ops, merged: boo
     assert audit_rows(ops.desk, "task.close") == []
 
 
+def _opened(ops: Ops, task: str, session: str) -> None:
+    """The task opened a pull request."""
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        *(ops.desk.wg, TAG, task, session, ops.hub.clock()),
+    )
+
+
+def _merge_told(ops: Ops, task: str) -> completion.Verdict:
+    """That pull request is merged, and the rule of the ended pull requests decides as for a device's report; then the
+    minute job checks the agent's own report again."""
+    now = ops.hub.clock()
+    ops.desk.execute(
+        "UPDATE hub.pr_link SET outcome = 'merged', outcome_at = %s, outcome_seen_at = %s WHERE task_id = %s",
+        *(now, now, task),
+    )
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        verdict = completion.complete_if_done(connection, UUID(task), now, Effects())
+    assert _record(ops, task)[:2] == ("blocked", "ended_early")
+    attention_jobs.recheck(ops.hub.app.state.hub)
+    return verdict
+
+
+@pytest.mark.parametrize("scope", ["only", None])
+def test_a_report_after_an_early_stop_closes_the_task_once_its_pull_request_ended(ops: Ops, scope: str | None) -> None:
+    """Red before: the merge came after the quiet time, so the record was `blocked/ended_early` for the stop of the
+    earlier turn, and the report was never booked: the task stayed open for good."""
+    task, session = _asked(ops)
+    _undecided(ops, task, session)
+    _prompt(ops, task)
+    _opened(ops, task, session)
+    _turn(ops, session, scope=scope, report=True)
+    assert _state(ops, task)[0] == "idle"
+    _wait(ops, QUIET + 60)
+    assert _merge_told(ops, task) == completion.Verdict(completion.OPEN, completion.AGENT)
+    assert _state(ops, task) == ("closed", "completed", "agent")
+    [close] = audit_rows(ops.desk, "task.close")
+    assert close[3]["reason"] == completion.AGENT_REASON
+
+
+@pytest.mark.parametrize("later", [False, True])
+def test_a_report_no_later_than_the_early_stop_does_not_close_the_task(ops: Ops, later: bool) -> None:
+    """The report was made in the turn that stopped early, or in the one before it (`later`)."""
+    task, session = _asked(ops)
+    _opened(ops, task, session)
+    _turn(ops, session, report=True)
+    if later:
+        ops.hub.clock.advance(1)
+        _turn(ops, session)
+    _early_stop(ops, task, session)
+    _wait(ops, QUIET + 60)
+    assert _merge_told(ops, task) == completion.Verdict(completion.OPEN, completion.AGENT)
+    assert _pass(ops) == 0
+    assert _state(ops, task)[0] == "idle"
+    assert audit_rows(ops.desk, "task.close") == []
+
+
+def _close(ops: Ops, task: str) -> None:
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        row = taskstate.lock_task(connection, UUID(task))
+        assert row is not None
+        taskstate.close_task(connection, row, ops.hub.clock(), taskstate.HUB, Effects())
+
+
+def test_a_case_the_hub_receives_after_the_close_holds_no_reopened_task(ops: Ops) -> None:
+    """Red before: the close was compared with the time the hub received the case, not with the end of its turn."""
+    task, session = _asked(ops)
+    ended = _turn(ops, session)
+    ops.hub.clock.advance(1)
+    ops.desk.transition(session, "stopped")
+    _close(ops, task)
+    ops.hub.clock.advance(60)
+    _early_stop(ops, task, session, turn_at=ended)
+    _prompt(ops, task)
+    _turn(ops, _successor(ops, task), scope="only")
+    _wait(ops)
+    assert _pass(ops) == 1
+    assert _closed(ops, task)
+
+
 @pytest.mark.parametrize("closed", [False, True])
 def test_an_early_stop_holds_the_task_in_its_next_session_until_a_close(ops: Ops, closed: bool) -> None:
     """The case of an ended main session counts on in the next one. A close of the task settles it: who opens the task
@@ -710,10 +795,7 @@ def test_an_early_stop_holds_the_task_in_its_next_session_until_a_close(ops: Ops
     ops.hub.clock.advance(1)
     ops.desk.transition(session, "stopped")
     if closed:
-        with ops.hub.pool.connection() as connection, connection.transaction():
-            row = taskstate.lock_task(connection, UUID(task))
-            assert row is not None
-            taskstate.close_task(connection, row, ops.hub.clock(), taskstate.HUB, Effects())
+        _close(ops, task)
     _prompt(ops, task)
     newest = _successor(ops, task)
     assert newest != session
@@ -1446,7 +1528,7 @@ def test_a_failing_close_of_ended_pull_requests_stops_neither_rule(
 # ------------------------------------------------------------------------------------------ the statements
 
 
-@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL", "_WAITS"])
+@pytest.mark.parametrize("statement", ["_TURN", "_OPEN_PULL", "_WAITS", "_AFTER_STOP"])
 def test_the_rule_reads_the_events_and_links_of_its_task_alone(
     ops: Ops, owner: psycopg.Connection[Any], statement: str
 ) -> None:
@@ -1460,6 +1542,8 @@ def test_the_rule_reads_the_events_and_links_of_its_task_alone(
     }
     if statement == "_WAITS":
         text, parameters = completion._WAITS, ([UUID(uuid7())], ops.hub.clock())
+    elif statement == "_AFTER_STOP":
+        text, parameters = completion._AFTER_STOP, (str(uuid7()),)
     else:
         text = getattr(delivered, statement)
     with owner.transaction():

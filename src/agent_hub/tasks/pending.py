@@ -153,10 +153,10 @@ def waits_sql(task: str) -> str:
 def ended_early_sql(task: str) -> str:
     """SQL, a boolean: the newest early stop of the task is not settled (module docstring), whatever turns followed.
 
-    `pe` is the newest case of the newest main session that has one, each read in the order of the unique index
-    `early_stop_event_turn`; its decision is a lookup by the case, and the end of the work that settles it stands on
-    the row of its session or of a later main session of the task. The task's newest `closed` is read by the primary
-    key of `hub.task_transition`."""
+    `pe` is the newest case (`_newest_case_sql`); its decision is a lookup by the case, and the end of the work that
+    settles it stands on the row of its session or of a later main session of the task. The task's newest `closed` is
+    read by the primary key of `hub.task_transition` and compared with the end of the stopped turn, not with the time
+    the hub received the case: a case reported late is none of what was asked after the close."""
     return (
         "COALESCE((SELECT (SELECT true FROM hub.early_stop_event pf WHERE pf.case_id = pe.case_id"
         f" AND pf.event = 'final' AND pf.reason IN ({_SETTLED}) LIMIT 1) IS NULL"
@@ -164,12 +164,26 @@ def ended_early_sql(task: str) -> str:
         " AND (pw.created_at, pw.id) >= (pe.created_at, pe.id)"
         " AND pw.worked_turn_seq > CASE WHEN pw.id = pe.id THEN pe.turn_seq ELSE 0 END"
         " ORDER BY pw.created_at DESC, pw.id DESC LIMIT 1) IS NULL"
-        f" AND COALESCE((SELECT pl.at < pe.at FROM hub.task_transition pl WHERE pl.task_id = {task}"
+        f" AND COALESCE((SELECT pl.at < pe.turn_at FROM hub.task_transition pl WHERE pl.task_id = {task}"
         " AND pl.state = 'closed' ORDER BY pl.seq DESC LIMIT 1), true)"
-        " FROM (SELECT pm.id, pm.created_at, pc.case_id, pc.turn_seq, pc.at FROM hub.session pm"
-        " CROSS JOIN LATERAL (SELECT pk.id AS case_id, pk.turn_seq, pk.at FROM hub.early_stop_event pk"
+        f" FROM {_newest_case_sql(task)} pe), false)"
+    )
+
+
+def stopped_at_sql(task: str) -> str:
+    """SQL, a time or NULL: when the turn of the task's newest early stop ended, by the clock of its device, as the
+    requests of the session's operations are timed; settled or not."""
+    return f"(SELECT pe.turn_at FROM {_newest_case_sql(task)} pe)"
+
+
+def _newest_case_sql(task: str) -> str:
+    """SQL, one row or none: the newest case of the newest main session that has one, each read in the order of an
+    index (the cases by `early_stop_event_turn`)."""
+    return (
+        "(SELECT pm.id, pm.created_at, pc.case_id, pc.turn_seq, pc.turn_at FROM hub.session pm"
+        " CROSS JOIN LATERAL (SELECT pk.id AS case_id, pk.turn_seq, pk.turn_at FROM hub.early_stop_event pk"
         " WHERE pk.session_id = pm.id AND pk.event = 'found' ORDER BY pk.turn_seq DESC LIMIT 1) pc"
-        f" WHERE pm.task_id = {task} AND pm.depth = 0 ORDER BY pm.created_at DESC, pm.id DESC LIMIT 1) pe), false)"
+        f" WHERE pm.task_id = {task} AND pm.depth = 0 ORDER BY pm.created_at DESC, pm.id DESC LIMIT 1)"
     )
 
 

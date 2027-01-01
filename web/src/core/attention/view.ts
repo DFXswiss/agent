@@ -70,8 +70,7 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     'wake_pending',
     'wake_unknown',
     // the computer of the agent's session does not take the platform's reminder of an open pull request (ADR-1517
-    // section 10): whether the agent still works is unknown; the "since" line reads "Unknown for" and counts from the
-    // beginning of the computer's silence
+    // section 10): whether the agent still works is unknown; the "since" line names how long the computer is silent
     'pulls_unheard',
     // the platform continues a turn a refusal of the model provider ended at a time (FIX-02): nothing works until then
     // (KONZEPT E-106), so it is no "In progress"
