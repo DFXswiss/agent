@@ -2,9 +2,10 @@
 
 The subscriptions and the API keys of the first and of the second agent program take part in one choice, by the rules
 of the access decision (`agent_hub.models.access`, ADR-818): the creator's access preference and crossing rules decide
-which accesses count, the selection figure of the subscriptions decides among them, and the task takes the program of
-the access that wins. What a task keeps is the program, the family and the access kind (`agent_hub.agents.pinning`);
-which subscription a session runs on is the access decision's, made anew for every session.
+which accesses count, [KONZEPT E-73](docs/platform/KONZEPT.md#e-73) decides among the subscriptions, and the task takes
+the program of the access that wins. What a task keeps is the program, the family and the access kind
+(`agent_hub.agents.pinning`); which subscription a session runs on is the access decision's, made anew for every
+session.
 
 - **Who asks**: `agent_hub.agents.defaults` for a new task that names no combination in a workgroup without an
   admin-set default (`decide`), also one a session captures (`agent_hub.tasks.requests`), and the registration of a
@@ -38,12 +39,12 @@ which subscription a session runs on is the access decision's, made anew for eve
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
   Each is judged by the limits the hub keeps, its newest reading and its need of a login (`_judged`), like the access
-  decision judges it. The free one with the highest selection figure wins, then the fewest placements, then the ID
-  (`access.choose`); one without a reading comes after every measured one, whatever its program. An own free one yields
-  to one of the organization only when that has the higher figure (`access.outranks`) and the owner allows the crossing
-  (`fallback_own_to_dfx`, `access.barred`): without it the organization's subscriptions do not serve an owner who has an
-  own subscription, opened by a device or not; one its provider refused or that needs a login is none they have, also
-  where no device opens it. A further record of the own sessions is an own one only on a device that takes such records
+  decision judges it. Among the free ones the rule of KONZEPT E-73 decides, whatever their program (`access.choose`,
+  with the sessions `agent_hub.models.assigned` counts). An own free one yields to one of the organization only when
+  that one ranks higher (`access.outranks`) and the owner allows the crossing (`fallback_own_to_dfx`,
+  `access.barred`): without it the organization's subscriptions do not serve an owner who has an own subscription,
+  opened by a device or not; one its provider refused or that needs a login is none they have, also where no device
+  opens it. A further record of the own sessions is an own one only on a device that takes such records
   (`shared.TAKES_OWN`), as the walk has it, and bars the organization's there alone. A used-up one is passed over for a
   free one of either program; when none is free, the one released first decides, one with an unknown release after every
   known one, then an own one that cannot serve now.
@@ -55,19 +56,18 @@ which subscription a session runs on is the access decision's, made anew for eve
   the second program never runs the creator's default, and without a named model it runs its family's default by name
   (`programs.session_model`), so a refusal of that one counts. A used-up subscription is free again at its own release,
   whatever model it refuses.
-- **Choices that wait** (`_pending`): a task the hub chose a program for keeps the key of the access that won
-  (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the choice
-  counts it there as one placement; from its first order on the placements count it, so neither its retries nor a
-  placement that ended counts twice. A captured task without a session waits for nobody and does not count. The
-  choices of tasks that start now are made one after the other (`CHOICE_LOCK`), each until its task is stored, so
-  simultaneous creations see each other. A subagent only reads them: its registration holds the audit lock, which a
-  creation takes after this one. The choice made again after a start without an access (`agent_hub.sessions.rechoice`)
-  only reads them for the same reason: it is made under its task's lock, which holds the audit lock and so makes those
-  choices one after the other. It misses only a creation that chose and did not store its task yet, so at worst equal
-  accesses get their tasks unevenly.
+- **Choices that wait** (`assigned.WAITING`): a task the hub chose a program for keeps the key of the access that won
+  (`hub.task_combination.access_key`). Until its first session is placed no order names that access, so the task counts
+  there by that key; from its first order on its sessions count by their orders, so it never counts twice. A captured
+  task without a session waits for nobody and does not count. The choices of tasks that start now are made one after
+  the other (`CHOICE_LOCK`), each until its task is stored, so simultaneous creations see each other. A subagent only
+  reads them: its registration holds the audit lock, which a creation takes after this one. The choice made again after
+  a start without an access (`agent_hub.sessions.rechoice`) only reads them for the same reason: it is made under its
+  task's lock, which holds the audit lock and so makes those choices one after the other. It misses only a creation
+  that chose and did not store its task yet, so at worst equal accesses get their tasks unevenly.
 - **The API keys** (`_api_key`): an own key of either program counts alike; of two the one with fewer live sessions.
-- **A tie favours no program**: equal figures, release times or numbers of sessions go to the fewest placements, then to
-  the smallest ID of the record, which names no program.
+- **A tie favours no program**: it goes by the rest of the order (`access.order_key`), which ends with the ID of the
+  record and names no program; of two own API keys with equal sessions the smaller ID wins.
 - **A program counts only where it can run**: an access of the second program takes part only while a device of the
   workgroup runs that program and opens the record (`_devices`, `credentials.eligibility.owners_by_device`): an online
   one, or - while no device of the workgroup is online - any. The same holds for an access of the first program, whose
@@ -116,7 +116,7 @@ from agent_hub.device.features import OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_REC
 from agent_hub.features import TASK_HANDLING
 from agent_hub.handling import settings as handling_settings
 from agent_hub.log.platform import PlatformState
-from agent_hub.models import access, candidate_rows, limits, quotas
+from agent_hub.models import access, assigned, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
 from agent_hub.subscriptions import opening, shared, verdict
@@ -164,21 +164,11 @@ OWN_LIVE = (
     + limits.PROGRAM_JOIN
     + " WHERE s.state NOT IN ('stopped', 'failed') AND s.owner_id = %(user)s AND a.applied AND a.key IS NULL GROUP BY 1"
 )
-"""The live sessions of an owner on each own access, by the key of its limits (`limits.LIMIT_KEY`): the order of an own
-access names no key, so `access.placements` counts none of them."""
+"""The live sessions of an owner on each own access, by the key of its limits (`limits.LIMIT_KEY`), read for the own API
+keys alone (`_api_key`): the sessions of a subscription are counted by `agent_hub.models.assigned`."""
 CHOICE_LOCK = 742180114
 """The advisory lock a creation that starts its task holds from its choice to its commit (module docstring). It is taken
 before every lock of `append_events` and before the audit lock, and by nobody who holds one of them."""
-PENDING = (
-    "SELECT c.access_key, count(DISTINCT c.task_id) FROM hub.session s"
-    " JOIN hub.task_combination c ON c.task_id = s.task_id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND s.device_id IS NULL AND s.depth = 0"
-    " AND c.access_key = ANY(%s::text[]) AND NOT EXISTS (SELECT 1 FROM hub.session o"
-    " JOIN hub.session_access a ON a.session_id = o.id WHERE o.task_id = s.task_id) GROUP BY c.access_key"
-)
-"""The tasks that wait for their first placement, by the access their program was chosen for (`_pending`): read from the
-partial index `session_live`. A task any session of which ever had an order is none of them."""
-
 
 DEVICES = (
     "SELECT d.id::text, ARRAY(SELECT f FROM unnest(d.features) f WHERE f = ANY(%(features)s::text[])),"
@@ -393,7 +383,8 @@ class Choice:
     needs: str | None = None
     """The feature of `Device.opens` the access that won needs of its device (`Access.needs`)."""
     key: str | None = None
-    """The key the limits of the access that won are kept under (`_pending`); None when nothing was compared."""
+    """The key the limits of the access that won are kept under (`assigned.WAITING`); None when nothing was
+    compared."""
     devices: frozenset[str] = frozenset()
     """The devices a session on the access that won can run on, also while it is not free."""
     ended: bool = False
@@ -682,7 +673,8 @@ def _api_key(connection: Connection, asked: Asked, keys: Mapping[str, UUID]) -> 
     _in_turn(connection, asked)
     names = {program: limits.own_api_key(asked.user, KEY_FAMILY[program]) for program in keys}
     live = _own_live(connection, asked.user)
-    pending = _pending(connection, list(names.values()))
+    # after the live ones: a task placed between the two reads is in neither, never in both
+    pending = assigned.waiting(connection, list(names.values()))
 
     def order(program: str) -> tuple[int, str]:
         return live.get(names[program], 0) + pending.get(names[program], 0), str(keys[program])
@@ -694,13 +686,6 @@ def _in_turn(connection: Connection, asked: Asked) -> None:
     """The choice of a task that starts now waits for those before it and sees their tasks (`CHOICE_LOCK`)."""
     if asked.starts:
         connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (CHOICE_LOCK,))
-
-
-def _pending(connection: Connection, keys: Sequence[str]) -> dict[str, int]:
-    """How many tasks wait for their first placement whose program the hub chose for each of the accesses `keys`
-    (module docstring). Read after every read of the placements (`access.placements`, `access.counted`, `_own_live`): a
-    task placed between the two is in neither, never in both."""
-    return {row[0]: int(row[1]) for row in connection.execute(PENDING, (list(keys),)).fetchall()}
 
 
 def _models(connection: Connection, asked: Asked, facts: Facts) -> dict[str, str | None]:
@@ -1001,24 +986,19 @@ def _judged(
 def _ranked(
     connection: Connection, asked: Asked, drafts: Sequence[Draft], models: Mapping[str, str | None]
 ) -> list[Judged]:
-    """The candidates of the choice with their programs (`access._ranked_steps`): a free one on probation waits for the
-    next try, every other free one has its selection figure for the model of `models` and its placements with the
-    choices that wait for one (`_pending`); each under what a tie goes by."""
+    """The candidates of the choice with their programs, with what the choice of KONZEPT E-73 compares: a free one on
+    probation waits for the next try, every other free one has its free quota for the model of `models` and the sessions
+    that count for it (`agent_hub.models.assigned`); each under what a tie goes by."""
     if not drafts:
         return []
     now, keys = asked.now, [draft.key for draft in drafts]
     unproven = limits.probation(connection, keys, now)
-    live = access.placements(connection, NOBODY, keys, unproven)
-    mine = _own_live(connection, asked.user) if any(draft.source == access.OWN for draft in drafts) else {}
-    # for each draft both times its placements may count from: which one is known only after the waiting tasks are read
-    wanted = [(draft.key, at) for draft in drafts for at in (None, draft.read_at)]
-    counts = access.counted(connection, NOBODY, live, wanted)
-    pending = _pending(connection, keys)
+    used = assigned.sessions(connection, NOBODY, keys, unproven, now)
     fable = {program for program, model in models.items() if model and quotas.model_family(model) == quotas.FABLE}
     judged = []
     for draft in drafts:
-        reason, until, tried = draft.reason, draft.until, live[draft.key].tried
-        if draft.key in unproven and draft.key in pending:
+        reason, until, tried = draft.reason, draft.until, used[draft.key].tried
+        if draft.key in unproven and used[draft.key].waiting:
             tried = now  # a choice that waits for it is its next try
         if reason is None and tried is not None and tried + limits.PROBATION_SPACING > now:
             reason, until = limits.DEFERRED, tried + limits.PROBATION_SPACING
@@ -1028,17 +1008,7 @@ def _ranked(
     return [
         Judged(
             draft.program,
-            access.Candidate(
-                draft.name,
-                draft.source,
-                reason,
-                free,
-                at,
-                # the order of a marked record names no key (`OWN_LIVE`), every other one names its record's ID
-                (counts[(draft.key, at)] if draft.key == draft.name else mine.get(draft.key, 0))
-                + pending.get(draft.key, 0),
-                until,
-            ),
+            access.Candidate(draft.name, draft.source, reason, free, at, used[draft.key].count, until),
             draft.devices,
         )
         for draft, reason, until, free, at in judged

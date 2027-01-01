@@ -29,6 +29,15 @@ the pull request rows), so it never holds the locks of a link while it waits for
 the key share of its task's row by then (the foreign key), which no writer of the task waits for
 (`agent_hub.sessions.taskstate.ROW_LOCK`).
 
+**A release pull request** (`register_release`, `release` true; ADR-4675, the runner's op `release`): the CI controller
+of the device opened it by a release rule, so no operation created it. The session is the one of the repository's fixed
+task, `role` is `created`, `pull` names it with its head, and `operation_id` is an ID the device derives; one that names
+an operation is refused (`400` at `/operation_id`). The hub keeps its state (`agent_hub.pulls.covered.created.keep`) and
+audits `pr.involved`, but writes no row here, no name of the tag (`hub.pr_link_pull`), no row of
+`hub.pull_record_pull`, no link and no task link: the merge, auto-merge, the review records and the start of checks read
+those as the work of a task's operation (`agent_hub.automerge.admins.OUTSIDE`, `agent_hub.cistart.store.PULL_OUTSIDE`),
+and no task works on a release pull request. One the hub keeps already is `replayed`.
+
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
 The task must lie in the workgroup (`400` at `/task_id`) and the epoch be the workgroup's current one (`400
@@ -68,7 +77,8 @@ from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.models.names import label_sql
 from agent_hub.pulls import linked, tasks
-from agent_hub.records import contained, outside
+from agent_hub.pulls.covered import created
+from agent_hub.records import contained, outside, outside_hold
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import obligations
 
@@ -164,6 +174,56 @@ def _audit(
     )
 
 
+def _session(connection: Connection, view: DeviceView, device: UUID, session_id: str, epoch: int) -> store.SessionRow:
+    """The device's session of a registration, whose workgroup has the epoch (`400` at `/epoch` otherwise)."""
+    session = store.own_session(connection, view, device, session_id, main=False)
+    known = connection.execute(
+        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
+    ).fetchone()
+    if known is None:
+        raise _invalid("/epoch")
+    return session
+
+
+def register_release(
+    connection: Connection,
+    view: DeviceView,
+    device: UUID,
+    *,
+    session_id: str,
+    operation_id: str,
+    epoch: int,
+    tag: str,
+    pull: tuple[str, int],
+    head: str,
+    now: datetime,
+    home: str | None,
+) -> bool:
+    """Keep the state of the release pull request `pull` at `head` the device's CI controller opened (module docstring);
+    True when the hub keeps it already. `home` is the organization the hub's reader reads for."""
+    session = _session(connection, view, device, session_id, epoch)
+    if connection.execute("SELECT 1 FROM hub.operation WHERE id = %s", (operation_id,)).fetchone() is not None:
+        raise _invalid("/operation_id")
+    # the audit lock first, as in `register`: no writer of the rows of `created` takes it while it holds one of them
+    connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    if not created.keep(connection, session.org_id, pull, head, now=now, home=home):
+        recorder.unchanged()
+        return True
+    _audit(
+        connection,
+        at=now,
+        actor=("device", device),
+        org_wg=(session.org_id, session.wg_id),
+        task_id=session.task_id,
+        tag=tag,
+        epoch=epoch,
+        role="created",
+        session_id=session.session_id,
+        device_id=device,
+    )
+    return False
+
+
 def register(
     connection: Connection,
     view: DeviceView,
@@ -202,12 +262,7 @@ def register(
     pull request of a creation or adoption (absent from an older device), is kept with the task link
     (`tasks.link_operation`), so a later incarnation of the repository does not inherit the creation by that ID, apart
     from the gaps the addendum of 2026-12-31 to ADR-695 names."""
-    session = store.own_session(connection, view, device, session_id, main=False)
-    known = connection.execute(
-        "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
-    ).fetchone()
-    if known is None:
-        raise _invalid("/epoch")
+    session = _session(connection, view, device, session_id, epoch)
     operation = connection.execute(
         "SELECT session_id, type, state, COALESCE(finished_at, created_at) FROM hub.operation WHERE id = %s",
         (operation_id,),
@@ -257,6 +312,8 @@ def register(
             now=now,
             pull_id=pull_id,
         )
+        if head is not None and effects is not None:
+            outside_hold.tell(connection, effects)  # a new head ends the hold of the one before
     _audit(
         connection,
         at=now,

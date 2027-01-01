@@ -14,7 +14,7 @@ import os
 import re
 import resource
 import signal
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -2747,19 +2747,59 @@ def test_a_missed_answer_about_review_1_is_asked_again_on_the_next_tick(tmp_path
 
 
 def test_a_tick_waits_for_one_missed_answer_and_every_pull_request_has_its_turn(tmp_path: Path) -> None:
-    control, link, github, _clock, _logs = _hanging(tmp_path)
-    link.records = True
-    first, second = "3" * 40, "4" * 40
-    link.pulls = {3: PR_OWNER, 4: PR_OWNER}
-    github.open = [Pull(3, first, "develop", draft=True), Pull(4, second, "develop", draft=True)]
-    link.hang["review"] = None
-    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
-    link.hang["review"] = {first}  # the runner answers for the second alone
+    """An owner the runner does not name again ends the tick's round and goes behind the others."""
+    control, link = _missing(tmp_path, [3, 4])
+    link.hang = {"pull": None}
+    asked = len(link.ops("pull"))
     _advance_within(control)
+    assert len(link.ops("pull")) == asked + 1
     assert list(control.missed) == [(REPO, 4), (REPO, 3)]
+    link.hang.clear()
     _advance_within(control)
-    assert (REPO, 4) in control.heads
-    assert list(control.missed) == [(REPO, 3)]
+    assert list(control.heads) == [(REPO, 4), (REPO, 3)]
+    assert control.missed == {}
+
+
+def _missing(tmp_path: Path, numbers: Sequence[int]) -> tuple[Controller, HangingLink]:
+    """A controller whose poll got no answer about the Review 1 of the drafts `numbers`, and its link."""
+    control, link, github, _clock, _logs = _hanging(tmp_path)
+    link.records, link.hang["review"] = True, None
+    link.pulls = dict.fromkeys(numbers, PR_OWNER)
+    github.open = [Pull(number, f"{number:x}" * 40, "develop", draft=True) for number in numbers]
+    asyncio.run(asyncio.wait_for(control.poll(), 2.0))
+    assert list(control.missed) == [(REPO, number) for number in numbers]
+    return control, link
+
+
+def test_drafts_without_an_answer_keep_no_reviewed_head_waiting(tmp_path: Path) -> None:
+    """Red before: each draft that got no answer again ended the tick's round, so a reviewed head behind several of
+    them waited one tick for each."""
+    control, link = _missing(tmp_path, [1, 2, 3, 4, 5])
+    link.hang["review"] = {f"{number}" * 40 for number in (1, 2, 3, 4)}
+    _advance_within(control)
+    assert list(control.heads) == [(REPO, 5)]
+    assert list(control.missed) == [(REPO, number) for number in (1, 2, 3, 4)]
+
+
+def test_a_round_of_missed_pull_requests_ends_after_a_tick(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: once the runner answered again, one tick took every missed pull request in a row, however long that
+    took, while no check was started or followed."""
+    control, link = _missing(tmp_path, [1, 2, 3, 4])
+    link.hang.clear()
+    now, real = [control.clock()], control._pull
+    control.clock = lambda: now[0]
+
+    async def slow(*args: Any) -> None:
+        await real(*args)
+        now[0] += TICK_S * 0.6
+
+    monkeypatch.setattr(control, "_pull", slow)
+    asyncio.run(control._ask_missed())
+    assert list(control.heads) == [(REPO, 1), (REPO, 2)]
+    assert list(control.missed) == [(REPO, 3), (REPO, 4)]
+    asyncio.run(control._ask_missed())
+    assert list(control.heads) == [(REPO, number) for number in (1, 2, 3, 4)]
+    assert (control.missed, control.foreseen, control.asking_missed) == ({}, {}, False)
 
 
 def test_an_answer_that_no_review_counts_or_an_older_runner_is_not_asked_again_by_the_tick(tmp_path: Path) -> None:

@@ -10,9 +10,12 @@ mirror process or in the lane of the hub that stands in for it (`agent_hub.mirro
 - **One quota**: it reads under the reader's rate guard. The client of the one App has the guard of its provider in
   either process; a client of the reader App takes the guard of the hub's reader where that one runs in the same process
   (`_tie`). Between two processes the guards tell each other every reading and hold (`agent_hub.mirror.quota`).
-- **No read twice**: a pull request it finds waits `FOUND_WAIT_SECONDS` before it is read, and is not read at all when
-  the hub's reader read it meanwhile for the event of the same change (`Reader._answered`). In the other direction the
-  hub's reader leaves a queued pull request this job read after its event.
+- **Read at once, and once**: a pull request it finds is read in the same pass, unless the hub's reader reads it at that
+  moment for the event of the same change; then it comes back in the next pass and is done when that read wrote what
+  GitHub listed (`Reader._owned`, `Reader._answered`). In the other direction the hub's reader leaves a queued pull
+  request this job read after its event.
+- **A change without an event is a defect**: what it reads and no delivery had brought is logged as lost by the event
+  path (`Reader._recovered`).
 - **The repositories the installation reaches** come from the database in the mirror process (`scope_kept`): the hub
   keeps GitHub's answer in `hub.installation_reach` (`agent_hub.pulls.linked`), so a second process asks GitHub for that
   list only while the kept answer is older than `REACH_SECONDS` seconds. GitHub's token exchange still refuses a
@@ -36,9 +39,6 @@ from agent_hub.pulls.queue import DirtyQueue
 
 NAME = "pulls.reconcile"
 PASS_SECONDS = 1.0
-FOUND_WAIT_SECONDS = 2.0
-"""How long a pull request the reconciliation found waits for the read of its event: the hub's reader takes what an
-event queued within a second."""
 REACH_SECONDS = 900
 """How old the kept answer of GitHub on the installation's repositories may be (`scope_kept`): the job `pulls.linked`
 asks again after 300 seconds and runs every minute, so an older one means that it does not keep the answer now."""
@@ -134,7 +134,6 @@ def reconciler_of(context: Any) -> Reconciler:
             github_access.scope_of(context),
             queue=DirtyQueue(),
             beside=True,
-            found_wait=FOUND_WAIT_SECONDS,
         )
         found.kept_scope = _KEPT_SCOPE[0]
         _STATE["reconciler"] = found
