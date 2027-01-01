@@ -1,7 +1,13 @@
 """Writing one step of an operation: the `operation_transition` row and the audit row `operation.<state>`.
 
 Both the registration (`agent_hub.operations.register`) and the expiry job (`agent_hub.operations.jobs`) record their
-steps here; the outbox base handler (HUB-10) writes the steps the runner reports in the same form. Audit details are
+steps here; the outbox base handler (HUB-10) writes the steps the runner reports in the same form.
+
+An operation leaves one audit row, not one per step (ADR-063 section 4, amendment of 2027-01-01): the row of its end
+(`FINISHED_STATES`), which names when it was accepted and started (`end_detail`), or the row of the decision that
+refused it. `operation.executing` is not written any more, and `operation.accepted` only where the registration decided
+something a repetition is answered with again (`carries`). Every step stays in `hub.operation_transition` with its
+time, and `hub.operation` keeps `decided_at`, `started_at` and `finished_at`. Audit details are
 metadata only (`contracts/audit/operation.<state>.json`): type, error code, the original of a duplicate and the
 runner's local check (registration only), the GitHub identity the operation acts with and the human who triggered it
 (ADR-078 section 6; null when the registration named none). The audit `result` follows the decision: `rejected`,
@@ -22,6 +28,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.crypto.encoding import format_time
 from agent_hub.github import identities
 
 Connection = psycopg.Connection[Any]
@@ -44,6 +51,19 @@ class OperationRef:
     type: str
     github_identity: UUID | None = None
     triggered_by: UUID | None = None
+    accepted_at: datetime | None = None
+    """When the hub accepted it (`hub.operation.decided_at`); only the row of its end names it."""
+    started_at: datetime | None = None
+    """When its execution was reported (`hub.operation.started_at`); only the row of its end names it."""
+
+
+def end_detail(accepted_at: datetime | None, started_at: datetime | None) -> dict[str, str | None]:
+    """The audit detail fields `accepted_at` and `started_at` of the one row an operation leaves, the row of its end
+    (module docstring); null where the operation was never accepted or its start was never reported."""
+    return {
+        "accepted_at": None if accepted_at is None else format_time(accepted_at),
+        "started_at": None if started_at is None else format_time(started_at),
+    }
 
 
 def identity_detail(github_identity: UUID | None, triggered_by: UUID | None) -> dict[str, str | None]:
@@ -73,6 +93,26 @@ def add_transition(
         "INSERT INTO hub.operation_transition (operation_id, seq, state, error_code, at, by_id) VALUES (%s,"
         " (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.operation_transition WHERE operation_id = %s), %s, %s, %s, %s)",
         (operation, operation, state, error_code, at, by_id),
+    )
+
+
+def carries(
+    state: str,
+    *,
+    record: str | None,
+    record_notes: Mapping[str, str] | None,
+    task_todo: str | None,
+    task_todo_refused: bool | None,
+    review_ended: bool,
+) -> bool:
+    """Whether the decision of a registration leaves an audit row: a refusal and a duplicate always, an acceptance only
+    when its row keeps more than the operation itself - what the check of a record decided, the digest and the outcome
+    of a to-do's work, the end of a review comment. A repetition reads those again (`register.REPLAY_AUDIT`)."""
+    return (
+        state != "accepted"
+        or review_ended
+        or bool(record_notes)
+        or any(value is not None for value in (record, task_todo, task_todo_refused))
     )
 
 
@@ -128,6 +168,7 @@ def audit_step(
                 **({} if task_todo is None else {"task_todo": task_todo}),
                 **({} if task_todo_refused is None else {"task_todo_refused": task_todo_refused}),
                 **({"review_ended": True} if review_ended else {}),
+                **(end_detail(operation.accepted_at, operation.started_at) if state in FINISHED_STATES else {}),
             },
             on_behalf_of=on_behalf_of,
         ),
