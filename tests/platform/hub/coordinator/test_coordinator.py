@@ -2328,8 +2328,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
         return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"facts": RUNNING, "failure": None}
-    assert asked == []
+    assert (run(None), asked) == ({"facts": RUNNING, "failure": None}, [])
     every = ops.hub.app.state.hub.config.features
     # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
     switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})

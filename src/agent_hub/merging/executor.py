@@ -1552,7 +1552,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
     point 2), `_wait_based` put it back to `queued` with its mark, and without a writer no pass ended it."""
     if not basetake.applies(row):
         return None
-    found:basetake.Found | None = None
+    found: basetake.Found | None = None
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
@@ -2091,7 +2091,10 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
                 basetake.free(connection, pull, now)
                 claimed = _running(connection, row, now)
                 ended = _conclude(connection, claimed, "refused", str(reason), now)
-            _proven(pool, clock, claimed, ended)
+            try:
+                _proven(pool, clock, claimed, ended)
+            finally:  # its end is committed, whatever the proof says
+                requests.note_ended(pool, claimed[ID])
         except Exception:  # one request's failure never stops the pass; what was not committed waits as before
             LOG.exception("merging.execute overdue request failed")
             continue

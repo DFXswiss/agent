@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.automerge import basestate
 from agent_hub.automerge.rules import checks as check_rules
+from agent_hub.coordinator import noted
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import basetake, basewait, executor, policy, requests, signals
 from agent_hub.merging.github_writer import SCOPE_UNKNOWN, WriterError
@@ -1644,6 +1645,20 @@ def test_a_wait_that_ran_out_ends_only_once_no_request_of_its_base_runs(world_: 
     running(world_.checkpoints, other, timedelta(seconds=-1))
     world_.step()
     assert _ended(world_, ident) == ("refused", basetake.OCCUPIED)
+
+
+def test_the_end_of_a_wait_that_ran_out_is_noted_for_the_coordinators_step(
+    world_: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-3487 point 5, also where no pass claims the request. Red before: the step waited for its sweep."""
+    notes = noted.Noted()
+    monkeypatch.setattr(noted, "NOTED", notes)
+    ident = _waiting(world_, basetake.BUSY)
+    _freeze(world_)
+    notes.take()
+    world_.step(basetake.HELD_SECONDS + STEP)
+    assert _ended(world_, ident) == ("refused", basetake.OCCUPIED)
+    assert notes.take()[0] == [(UUID(repo_id(world_.checkpoints)), 1)]
 
 
 def test_a_request_that_waits_for_something_else_by_now_is_not_ended(
