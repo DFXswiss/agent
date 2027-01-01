@@ -247,8 +247,8 @@ def test_a_failed_task_says_again_that_its_wakes_are_used_up(
     """Red before: once a person had the next step, the record said it no more, and nothing looked at the failed task
     again when an agent had the next step once more."""
     scene, lack = _idle(ops), [MERGE[1]]
-    _built(ops, scene)  # an open link, without which no lack is read
     at = _failed_limit(ops, scene)
+    _built(ops, scene)  # an open link, without which no lack is read
 
     def lacks(_connection: Any, tasks: Any, *_args: Any, **_named: Any) -> Any:
         return lambda: dict.fromkeys(tasks, lack[0])
