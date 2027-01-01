@@ -420,12 +420,13 @@ def _branch_order(writer: psycopg.Connection[Any], repo: UUID, now: datetime) ->
     assert known is not None
     assert known[:2] == counted[:2]
     assert known[2] > counted[2]
-    mark, names = pulls_moves.newest(writer, repo), [f"release/{n}" for n in range(1, BRANCHES + 1)]
+    names = [f"release/{n}" for n in range(1, BRANCHES + 1)]
+    # the first call of each is the one measured: none before it may warm the statement (Review 2 of #5265)
+    mark = _from_the_first("the newest move", lambda: pulls_moves.newest(writer, repo))
     assert mark == BRANCHES
-    _each_call("the newest move", lambda: pulls_moves.newest(writer, repo))
-    _each_call("the number of a move", lambda: pulls_moves.move(writer, repo, ORG, BRANCH, now))
-    assert pulls_moves.since(writer, repo, names, mark) == {BRANCH}
-    _each_call("the branches that moved since", lambda: pulls_moves.since(writer, repo, names, mark))
+    _from_the_first("the number of a move", lambda: pulls_moves.move(writer, repo, ORG, BRANCH, now))
+    moved = _from_the_first("the branches that moved since", lambda: pulls_moves.since(writer, repo, names, mark))
+    assert moved == {BRANCH}
     answer = Branch(BRANCH, "b" * 40, None, ())
 
     def refused() -> None:

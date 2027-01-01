@@ -311,6 +311,7 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
      The reconciliation notes the number before its first page too.
      Where a listed branch moved since and the page names another head than the row or none, the page may be the one of before: the row keeps its head, the branch is read again, its lists of that page are not kept and the reconciliation is not marked (`store.BranchWritten.older`, #4838).
      The number replaces the comparison of the branch's head, last push, chain and count of delivered pushes that #4838 and its follow-up made for this, because it also tells a branch that two reads moved away and back.
+     It also replaces the times a branch was listed and unlisted, which #5195, #5265 and #5321 added to that comparison: they stood for a push to an unlisted branch, which has its own number here.
    - **A reopened or retargeted pull request.**
      A push outdates the open pull requests into the branch alone, so nothing marked the state of one that was closed or stood on another base.
      A reopen therefore makes the merge state not current, as a new head or base does, and an answer `UNKNOWN` keeps the last state current only for a pull request that was open on the same base before.

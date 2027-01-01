@@ -821,6 +821,40 @@ def test_a_branch_unlisted_and_pushed_before_the_write_refuses_the_older_answer(
     assert _marks(scene)[1] == marked, "the reconciliation of an older answer was marked"
 
 
+@pytest.mark.parametrize("pushed", [False, True], ids=["not pushed", "a push without a number"])
+def test_a_branch_unlisted_at_the_write_without_a_numbered_push_is_right_once_it_is_listed_again(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, pushed: bool
+) -> None:
+    """#5265 refused each answer for a branch that is unlisted at the write. Here only a push does: without one the
+    answer names the branch's head and is written. A push that got no number, because a relay of the version before took
+    it, is not seen; the head of before the push stands on a branch nobody reads, and the first reconciliation after
+    the branch is listed again writes the pushed one, with the merge state of an answer after it (ADR-695)."""
+    scene.run()
+    repo, branches = scene.repo(), scene.github.repos[NAME].branches
+    others = [name for name in repo.branches if name != "develop"]
+    head = "SELECT head_sha FROM hub.core_branch WHERE repo_id = %s AND name = 'develop'"
+    branches["develop"] = FakeBranch(ANCESTOR, "SUCCESS", [check_run("lint", 1)])
+    scene.clock.advance(60)
+
+    def unlisted() -> None:
+        _list_develop(scene, repo, *others)
+        if pushed:
+            branches["develop"] = FakeBranch(PUSHED, "SUCCESS", [check_run("lint", 1)])
+            with monkeypatch.context() as relay:
+                relay.setattr(handoff, "moves", SimpleNamespace(move=lambda *_given: None))
+                hand(scene, push_to("develop", ANCESTOR, PUSHED))
+
+    with monkeypatch.context() as patch:
+        meanwhile(scene, patch, unlisted)
+        scene.reader.loop.run_until_complete(scene.reader.reconcile(scene.context, repo))
+    assert scene.one(head, repo.id) == (ANCESTOR,)
+    assert scene.pull(11, "mergeable_current") == (False,), "a merge state stands on the head before"
+    _list_develop(scene, repo, *others, "develop")
+    scene.run(60)
+    assert scene.one(head, repo.id) == (PUSHED if pushed else ANCESTOR,)
+    assert scene.pull(11, STATE) == ("clean", True, False)
+
+
 def _list_core(scene: Scene, *entries: CoreRepo) -> None:
     """The organization's list names the repositories `entries` from now on."""
     scene.clock.advance(1)

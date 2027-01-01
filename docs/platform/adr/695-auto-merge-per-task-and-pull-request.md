@@ -1112,7 +1112,10 @@ When it moved between the read's request and the write - a delivered push, also 
 A check of the head is no move and changes only `hub.core_branch.read_at`, so continuous checks refuse no reconciliation, also after a push whose delivery is late or lost (Review 2 of #4838).
 A push is numbered whether the hub lists the branch or not, and also while the repository itself is not listed (`handoff._move_unlisted`).
 So a base that was unlisted, pushed and listed again, or listed, pushed and unlisted again, while GitHub was asked counts as moved without a comparison of when it was listed (follow-up of #5195).
-Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written.
+A branch that is unlisted when the answer is written takes no older head either once it was pushed: that push has its number too (follow-up of #5265).
+Listing or unlisting alone moves no branch and gives no number: without a push in between the answer is still the one of the branch's head, and it is written, also to a branch that is unlisted by then.
+A push to an unlisted branch that got no number, because its delivery was lost or a hub of the version before took it, is not seen at that write: the branch is listed again with the head of the answer, and the first reconciliation after that reads it as it is.
+Until then no row could name the pushed head, whether the answer was written or not, so no time of the list is compared for it.
 A branch listed again always gets a later `listed_at` than before, also where the clocks of the hub's processes show the same time or an earlier one, so no listing looks like the one before (follow-up of #5321).
 While a hub of the version before the numbers runs beside this one (a rolling start), what it writes has no number, so an answer under way is not refused for it.
 A reconciliation that GitHub answered with the branch's present head then writes that head over the older one that hub stored, and is marked.

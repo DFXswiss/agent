@@ -397,7 +397,8 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
                 (new_id(now), org_id, repo_id, name, now),
             )
         elif found[1] is not None:
-            # always later than before, so `store.tips` tells each listing apart, also on a clock that stands still
+            # always later than before, so no listing looks like the one before, also on a clock that stands still; no
+            # answer of GitHub is judged by it: a push in between has its number (`agent_hub.pulls.moves`)
             connection.execute(
                 "UPDATE hub.core_branch SET listed_at = GREATEST(%s, listed_at + interval '1 microsecond'),"
                 " unlisted_at = NULL WHERE id = %s",
