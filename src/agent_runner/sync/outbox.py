@@ -34,8 +34,8 @@ row versions keep of the task.
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `outbox_asked` (the question of the push loop about the first item after that position,
 `asked`; removed when the hub lost items),
-`sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator clears it), `outbox_numbering` (counted up by every renumbering that moved an item,
-`position`).
+`sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
+clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
 After a store wipe the numbering must continue at the hub's `last_origin_seq + 1`. Until `pushed_origin_seq` is known
 the push loop sends nothing; `adopt_hub_position(conn, last_origin_seq)` (called with the value of
