@@ -1,19 +1,23 @@
 """U-HUB-storage (swap): `hub.event` is rewritten beside the running hub and exchanged with a short lock. No event is
-lost or changed, and a run that cannot finish leaves the table as it was (`agent_hub.storage.swap`, ADR-111 section 1).
+lost or changed but those the retention may remove at once, which are booked like its own; a run that cannot finish
+leaves the table as it was (`agent_hub.storage.swap`, ADR-111 section 1).
 """
 
 from __future__ import annotations
 
 import io
 import json
+import operator
 import os
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
+from functools import reduce
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -21,7 +25,8 @@ import pytest
 from agent_hub.cli import main
 from agent_hub.storage import cli, swap
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.storage.support import Store
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.storage.support import WG, Store
 
 ROWS = "SELECT scope_id, scope_seq, id, kind, ct, sig, received_at FROM {}.event ORDER BY 1, 2"
 
@@ -106,7 +111,10 @@ def test_the_swap_keeps_every_event_while_the_hub_appends_and_removes(store: Sto
     assert added
     assert store.seqs(session, "session.output") == added
     assert not set(store.seqs(session, "session.hook")) & set(hooks[: len(added)])
-    assert store.count("event") == 40 + len(added) + len(store.seqs(session, "session.hook"))
+    assert store.count("event") == 40 + len(added)
+    # each expired event is booked once, by the retention or by the swap
+    assert store.seqs(session, "session.hook") == []
+    assert store.pruned() == (len(hooks), xor(hooks), 100 * len(hooks))
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         assert swap.describe(owner, "hub") == built
         # the rows of the exchanged table that nothing removed since are the same ones
@@ -125,6 +133,56 @@ def test_the_swap_keeps_every_event_while_the_hub_appends_and_removes(store: Sto
         pytest.raises(psycopg.errors.RaiseException, match="append-only"),
     ):
         owner.execute("DELETE FROM hub.event")
+
+
+def xor(seqs: list[int]) -> int:
+    return reduce(operator.xor, seqs, 0)
+
+
+def test_only_what_the_retention_may_remove_is_left_out(store: Store, migrated_db: HubDatabase) -> None:
+    session, other = store.session(), UUID(new_id())
+    old = store.now() - timedelta(days=400)
+    kept = [
+        store.event(session, "session.output", received_at=old),
+        store.event(session, "session.hook"),  # not old enough
+        store.event(session, "operation.params", received_at=old),  # its operation is not known
+    ]
+    first = [store.event(session, "session.hook", received_at=old) for _ in range(2)]
+    store.execute("SELECT * FROM hub.prune_expired_events(1, %s)", store.now())  # the swap adds to what is booked
+    second = [store.event(session, "session.hook", received_at=old, scope=other, size=7) for _ in range(3)]
+    store.event(session, "session.hook", received_at=old, scope=other, covered=False)  # the audit has not counted it
+    before = store.count("event")
+    with run_of(migrated_db, pages=1) as run:
+        swap.swap(run)
+        assert owner_sees(migrated_db, "SELECT count(*) FROM event_swap_old.event") == before
+        swap.drop_old(run)
+    steps = {line["step"]: line for line in lines(run)}
+    assert (steps["rows"]["rows"], steps["rows"]["left_out"], steps["swapped"]["left_out"]) == (4, 4, 4)
+    assert sorted(row[1] for row in rows(store) if row[0] == WG) == kept
+    assert [row[1] for row in rows(store) if row[0] == other] == [4]
+    assert store.pruned() == (2, xor(first), 200)
+    assert store.pruned(other) == (3, xor(second), 21)
+    # nothing is left for the retention, so nothing is booked twice
+    store.execute("SELECT * FROM hub.prune_expired_events(100, %s)", store.now())
+    assert store.pruned() == (2, xor(first), 200)
+
+
+def test_the_rule_for_the_contents_of_operations_is_asked_where_it_exists(
+    store: Store, migrated_db: HubDatabase
+) -> None:
+    session = store.session()
+    old = store.now() - timedelta(days=400)
+    ended = store.event(session, "operation.params", received_at=old)
+    open_one = store.event(session, "operation.result", received_at=old)
+    with run_of(migrated_db) as run:
+        run.worker.execute(
+            "CREATE OR REPLACE FUNCTION hub.operation_event_expired(p_kind text, p_ref text, p_received_at timestamptz)"
+            " RETURNS boolean LANGUAGE sql STABLE AS"
+            " $$ SELECT p_kind = 'operation.params' AND p_received_at < now() - interval '14 days' $$"
+        )
+        swap.swap(run)
+    assert [row[1] for row in rows(store)] == [open_one]
+    assert store.pruned() == (1, ended, 100)
 
 
 def test_the_old_table_stays_until_it_is_dropped(store: Store, migrated_db: HubDatabase) -> None:
@@ -197,6 +255,10 @@ def test_a_busy_table_is_left_alone(
     [
         "DELETE FROM event_swap_new.event WHERE scope_seq = 2",
         "UPDATE event_swap_new.event SET ct = 'x' WHERE scope_seq = 2",
+        # left out although no rule names it
+        "WITH gone AS (DELETE FROM event_swap_new.event WHERE scope_seq = 2 RETURNING scope_id, scope_seq, size),"
+        " noted AS (INSERT INTO event_swap_new.left_sum SELECT scope_id, 1, scope_seq, size FROM gone)"
+        " INSERT INTO event_swap_new.left_out SELECT * FROM gone",
     ],
 )
 def test_a_copy_that_differs_is_never_exchanged(store: Store, migrated_db: HubDatabase, damage: str) -> None:
@@ -207,6 +269,18 @@ def test_a_copy_that_differs_is_never_exchanged(store: Store, migrated_db: HubDa
         with pytest.raises(swap.SwapError, match="1 rows of the copy differ"):
             swap.swap(run)
     untouched(store, migrated_db, before)
+
+
+def test_wrong_sums_of_the_rows_left_out_are_never_booked(store: Store, migrated_db: HubDatabase) -> None:
+    filled(store, 5)
+    store.event(store.session(), "session.hook", received_at=store.now() - timedelta(days=400))
+    before = rows(store)
+    with run_of(migrated_db) as run:
+        run.sleep = doing(run, "UPDATE event_swap_new.left_sum SET bytes = bytes + 1")
+        with pytest.raises(swap.SwapError, match="sums of the rows left out are wrong in 1 scopes"):
+            swap.swap(run)
+    untouched(store, migrated_db, before)
+    assert store.pruned() is None
 
 
 def test_an_attempt_ends_when_the_log_outruns_the_lock(

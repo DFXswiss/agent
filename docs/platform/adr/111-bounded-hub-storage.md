@@ -150,6 +150,7 @@ deleted, E-66).
 - **The event table without the long lock.**
   `hub.event` holds tens of GB, so its `VACUUM FULL` would stop the hub for most of an hour.
   `agent-hub storage-swap` writes the fresh copy beside the running hub, compares every row and exchanges the two tables with a short lock ([runbook](../runbooks/hub-storage.md) section 4).
+  Events the retention may remove at once are not copied but booked in `hub.event_pruned`, so the command does in one pass what the retention would do in many and leaves no space to reclaim again.
   It needs no server extension, because the rows of `hub.event` are never updated: a trigger that notes the keys of appended and deleted rows is enough to keep the copy complete.
   The exchange moves both tables between schemas, so the names of the table, its indexes, its constraints and its triggers stay.
   It waits for snapshots older than the copy, because a `REPEATABLE READ` transaction would miss rows in the new table.

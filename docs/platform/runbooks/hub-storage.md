@@ -330,10 +330,12 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --abort      # remove what a
 ```
 
 - It writes the same fresh copy as `VACUUM FULL`, but the hub reads and appends meanwhile (`agent_hub.storage.swap`).
-  No event is left out: the copy holds every row of `hub.event`.
+- **Left out of the copy** are the events the retention may remove at once: those its rules in the database name as expired and the audit job has counted ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+  The command has no rule of its own, and it books these events in `hub.event_pruned` like the retention does.
+  `rows` and `swapped` name their number as `left_out`; the exchanged table still holds them until `--drop-old`, which removes them for good.
 - The table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
   A lock that is not granted within `--lock-timeout-ms` (default 200) is given up and asked for again a second later, up to `--attempts` times (default 60).
-- Before the exchange every row of the copy is compared with its row in `hub.event`; a difference ends the run and leaves `hub.event` as it was.
+- Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
 - **Room:** up to the size of `hub.event` with its indexes, until `--drop-old`.
   With `AGENT_HUB_DATA_VOLUME_DIR` set the command refuses to start unless that and 10 GiB are free.
 - **Start it after the nightly backup and run `--drop-old` before the next one**: a dump of the whole database holds the second copy too.
