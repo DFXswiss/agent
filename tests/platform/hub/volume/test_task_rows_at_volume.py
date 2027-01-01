@@ -69,7 +69,8 @@ fail it in every run.
 Heavy (it builds millions of rows): it runs only where `-m volume` names it (`tests/platform/conftest.py`,
 `deselect_volume`). `AGENT_HUB_TASK_ROWS_TASKS`, `AGENT_HUB_TASK_ROWS_HISTORY`, `AGENT_HUB_TASK_ROWS_WARM` and
 `AGENT_HUB_TASK_ROWS_PAD` change the scene and the cells for a shorter local run. Its figures are in the additions
-`<entry>.PR4793.md`, `<entry>.PR4857.md` and `<entry>.PR4992.md` to the entries of its routes in `docs/platform/hub-call-inventory/`."""
+`<entry>.PR4793.md`, `<entry>.PR4857.md` and `<entry>.PR4992.md` to the entries of its routes in
+`docs/platform/hub-call-inventory/`."""
 
 from __future__ import annotations
 
