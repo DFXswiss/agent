@@ -202,7 +202,7 @@ def test_a_run_without_an_id_neither_hides_another_one_nor_is_hidden(
 ) -> None:
     """Red before for the first two: the run without an ID sorted as the oldest, so a newer green one hid it."""
     odd = {"name": "check", "status": unnamed[0], "conclusion": unnamed[1], "id": None}
-    runs = [odd, {"name": "check", "status": "completed", "conclusion": named, "id": 2}]
+    runs: list[dict[str, Any]] = [odd, {"name": "check", "status": "completed", "conclusion": named, "id": 2}]
     for listed in (runs, runs[::-1]):
         assert inputs.gate_state(("check",), listed, []) == state
 
