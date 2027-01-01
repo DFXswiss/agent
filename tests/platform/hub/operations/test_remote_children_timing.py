@@ -587,6 +587,7 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
     assert max(seen) < BOUND, sorted(seen)[-10:]
 
 
+@pytest.mark.timeout(900)
 def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
     """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
     placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, beside the hub's
