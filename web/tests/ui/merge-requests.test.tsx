@@ -366,13 +366,24 @@ describe('merge by the hub', () => {
     }
   });
 
-  it('follows the next frame after one whose every read failed', async () => {
+  it.each([
+    ['failed', new HubError('unavailable', 503)],
+    // whoever looks at this error fails as well, so the read itself ends in an error and not in words on the card
+    [
+      'ended in an error nobody handled',
+      new Proxy(new Error('unreadable'), {
+        getPrototypeOf: () => {
+          throw new Error('unreadable');
+        },
+      }),
+    ],
+  ])('follows the next frame after one whose every read %s', async (_name, failure) => {
     const t = await taskWorld();
     serveEmpty(t);
     let up = true;
     let reads = 0;
     const served = (answer: () => unknown) => () => {
-      if (!up) throw new HubError('unavailable', 503);
+      if (!up) throw failure;
       return answer();
     };
     t.client.on(pullPath(t), () => {
