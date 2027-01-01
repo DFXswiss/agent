@@ -3,7 +3,8 @@ run whose results are entered (`writer`), with a text from a template (`text`). 
 
 A run belongs to the open pull request of the branch, when there is one: that then holds the changed rows of every run
 it was written for, the newest sound one per row (`changes`), so a night that did not finish a row does not take back
-the result of the night before. Only the newest `RUNS` count: an older result no longer serves a release (72 hours).
+the result of the night before. Only the newest `RUNS` count: an older result no longer serves a release (72 hours). A
+run that renews a few rows before they are too old (`agent_hub.measuring.renewal`) comes beside them.
 
 The hub reads its rows and keeps the end each in a transaction of its own, and asks GitHub outside of every transaction
 (ADR-1191 section 3). A pass that fails is repeated by the next one; `GIVE_UP` after its last VM a run fails with the
@@ -51,6 +52,7 @@ from agent_hub.dfx_app.results import BASE
 from agent_hub.http import maximum
 from agent_hub.measuring import night, rules, store, text, writer
 from agent_hub.pulls import lists
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.measuring")
 GIVE_UP = timedelta(hours=6)
@@ -91,9 +93,13 @@ both places); its head is then that commit or still the one before it. All of it
 is what the central synchronization read, so a pull request somebody pointed at another branch is not refreshed. A text
 of another commit than the run's is none: an earlier version of the hub keeps none."""
 _OF_PULL = (
-    "SELECT id FROM hub.measuring_run WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s"
-    " ORDER BY created_at DESC, id DESC LIMIT %s"
+    "SELECT id FROM (SELECT id, created_at, count(*) FILTER (WHERE num_nonnulls(night, started_by) = 1)"
+    " OVER (ORDER BY created_at DESC, id DESC) AS whole FROM hub.measuring_run"
+    " WHERE org_id = %s AND repo_id = %s AND number = %s AND id <> %s) m WHERE whole <= %s"
+    " ORDER BY created_at DESC, id DESC"
 )
+"""The earlier runs of a pull request. One of a few rows (`agent_hub.measuring.renewal`) counts for nothing here, so it
+never pushes the rows of a whole one out."""
 _HELD = "l.state, l.at, l.duration, l.result, l.ignored_until, l.ignored_unreadable, l.maximum"
 _DEVELOP = (
     " LEFT JOIN hub.core_list_row l ON l.repo_id = %s AND l.branch = %s AND l.list = r.list AND l.entry = r.entry"
@@ -105,6 +111,15 @@ _CHANGES = (
     f" FROM hub.measuring_row r JOIN hub.measuring_run m ON m.id = r.run_id{_DEVELOP}"
     " WHERE r.run_id = ANY(%s) AND r.was IS NOT NULL"
     " ORDER BY r.list, r.entry, m.created_at DESC, m.id DESC"
+)
+_CARRIED = (
+    f"SELECT r.list, r.entry, r.was, r.becomes, r.verdict, r.milliseconds, m.created_at,"
+    f" CASE WHEN p.state IS DISTINCT FROM 'merged' THEN m.number END, {_HELD}"
+    " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id AND r.was IS NOT NULL AND r.at > %s"
+    f" JOIN unnest(%s::text[], %s::text[]) AS d(list, entry) ON d.list = r.list AND d.entry = r.entry{_DEVELOP}"
+    " LEFT JOIN hub.core_pull p ON p.repo_id = m.repo_id AND p.number = m.number"
+    " WHERE m.org_id = %s AND m.repo_id = %s AND m.state = 'done' AND CASE WHEN p.number IS NULL THEN m.ended_at > %s"
+    " WHEN p.state = 'open' THEN p.base = 'develop' ELSE p.merged_at > %s END"
 )
 _ROWS = (
     "SELECT r.list, r.entry, r.verdict, r.milliseconds, r.was, r.becomes, COALESCE(j.state = 'done', false),"
@@ -352,6 +367,28 @@ def changes(connection: Connection, run: Run, number: int | None) -> tuple[dict[
     return found, earlier
 
 
+def carried(
+    connection: Connection,
+    org_id: UUID,
+    repo_id: UUID,
+    entries: Collection[Entry],
+    *,
+    since: datetime,
+    merged: datetime,
+) -> dict[Entry, int | None]:
+    """Those of these rows whose result from after `since` stands in an open pull request of a measuring run, with its
+    number, or only in one that was merged after `merged`, whose rows the hub may not have read yet, with None. A pull
+    request the hub does not know yet counts as open while its run ended after `merged`. A line that stays out (`sound`)
+    carries nothing."""
+    names, rows = [name for name, _entry in entries], [entry for _name, entry in entries]
+    asked = (since, names, rows, repo_id, BASE, org_id, repo_id, merged, merged)
+    found: dict[Entry, int | None] = {}
+    for name, entry, was, becomes, verdict, milliseconds, begun, number, *held in connection.execute(_CARRIED, asked):
+        if sound(store.Change(name, entry, was, becomes), verdict, milliseconds, _develop(entry, held), begun):
+            found[name, entry] = number or found.get((name, entry))
+    return found
+
+
 def _repository(run: Run) -> writer.Repository:
     if run.full_name is None:
         raise writer.NotWritten("repository_unknown")
@@ -465,10 +502,14 @@ def _ends(context: Any, run: Run, code: str, now: datetime) -> bool:
 
 
 def publish_waiting(context: Any) -> int:
-    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended."""
+    """One pass of the job `measuring.publish` (module docstring); the number of runs that ended. The transaction that
+    ends one stores the rows that need a person anew (`renewal.keep`)."""
+    from agent_hub.measuring import renewal  # noqa: PLC0415 - the renewal asks this module what a pull request carries
+
     with transaction(context.pool) as connection:
         found = [Run(*row) for row in connection.execute(_RUNS, (rules.PUBLISHING,)).fetchall()]
     count = 0
+    effects = Effects()
     for run in found:
         try:
             written = _publish(context, run)
@@ -483,6 +524,8 @@ def publish_waiting(context: Any) -> int:
                 count += store.published(
                     connection, run.id, written.commit, written.number, now, text=written.text, again=now + AGAIN
                 )
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
             LOG.info("measuring.publish run=%s pr=%d commit=%s", run.id, written.number, written.commit)
             continue
@@ -492,6 +535,8 @@ def publish_waiting(context: Any) -> int:
             with transaction(context.pool) as connection:
                 reason = code if code == writer.NOTHING_CHANGED else _reason(code)
                 count += store.unpublished(connection, run.id, reason, now)
+                renewal.keep(connection, run.org_id, now, effects=effects)
+            effects.flush()
             signals.emit(rules.MOVED, run_id=run.id)
     _refresh_conflicts(context)
     return count

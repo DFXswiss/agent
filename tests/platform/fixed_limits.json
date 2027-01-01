@@ -1465,6 +1465,7 @@
    "AGENTS_MAX": "integer"
   },
   "src/agent_hub/openpulls/jobs.py": {
+   "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
@@ -4815,6 +4816,8 @@
    "/properties/runs/maxItems": "answer"
   },
   "contracts/api/measuring-runs.response.json": {
+   "/properties/given_up/properties/rows/items/properties/number/anyOf/0/maximum": "integer",
+   "/properties/given_up/properties/rows/maxItems": "answer",
    "/properties/nights/maxItems": "page",
    "/properties/repositories/maxItems": "answer",
    "/properties/runs/items/properties/number/anyOf/0/maximum": "integer",
@@ -4822,6 +4825,7 @@
    "/properties/setting/anyOf/0/properties/device_cores/maximum": "setting",
    "/properties/setting/anyOf/0/properties/device_vms/maximum": "setting",
    "/properties/setting/anyOf/0/properties/free_percent/maximum": "setting",
+   "/properties/setting/anyOf/0/properties/renew_hours/maximum": "setting",
    "/properties/setting/anyOf/0/properties/total_cores/maximum": "setting",
    "/properties/setting/anyOf/0/properties/total_vms/maximum": "setting"
   },
@@ -4829,6 +4833,7 @@
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },
@@ -4836,6 +4841,7 @@
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },
@@ -6477,10 +6483,14 @@
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"
   },
+  "contracts/audit/measuring_run.start.json": {
+   "/properties/rows/maximum": "integer"
+  },
   "contracts/audit/measuring_setting.set.json": {
    "/properties/device_cores/maximum": "setting",
    "/properties/device_vms/maximum": "setting",
    "/properties/free_percent/maximum": "setting",
+   "/properties/renew_hours/maximum": "setting",
    "/properties/total_cores/maximum": "setting",
    "/properties/total_vms/maximum": "setting"
   },

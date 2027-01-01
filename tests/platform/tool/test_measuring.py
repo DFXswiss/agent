@@ -70,6 +70,28 @@ def test_list_shows_the_nights_without_a_run(tool: Tool, hub: HubFake, org: str)
     assert tool.run("measure", "list", "--org", org, "--nights-before", "x")[1]["argument"] == "nights_before"
 
 
+def test_list_shows_the_rows_that_need_a_person(tool: Tool, hub: HubFake, org: str) -> None:
+    row = {"repo": "invented-org/core", "alias": None, "list": "test-results", "due_at": "2027-01-14T00:20:48.000Z"}
+    left = {**row, "entry": "repository/contracts", "tries": 3, "reason": "no_room", "number": None}
+    to_merge = {**row, "entry": "repository/rules", "tries": 0, "reason": "to_merge", "number": 42}
+    given_up = {"total": 2, "rows": [left, to_merge]}
+    page: dict[str, Any] = {"runs": [], "next_before": None, "repositories": []}
+    asked = answer(hub, "GET", ROUTE, {**page, "given_up": given_up, "next_given_from": 10})
+    code, shown = tool.run("measure", "list", "--org", org)
+    assert (code, shown["given_up"], shown["next_given_from"]) == (0, given_up, 10)
+    assert tool.run("measure", "list", "--org", org, "--given-from", "10")[0] == 0
+    assert [query for _body, query in asked] == [{}, {"given_from": "10"}]
+    for place in ("0", "1000000"):
+        assert tool.run("measure", "list", "--org", org, "--given-from", place)[1]["argument"] == "given-from"
+    assert len(asked) == 2
+
+
+def test_list_names_no_row_given_up_of_a_hub_from_before_them(tool: Tool, hub: HubFake, org: str) -> None:
+    answer(hub, "GET", ROUTE, {"runs": [], "next_before": None, "repositories": []})
+    code, shown = tool.run("measure", "list", "--org", org)
+    assert (code, shown["given_up"]) == (0, {"total": 0, "rows": []})
+
+
 @pytest.mark.parametrize(
     ("page", "said"),
     [
@@ -110,7 +132,7 @@ def test_setting_names_the_task_and_the_free_share(tool: Tool, hub: HubFake, org
 
 
 def test_setting_names_the_bounds_that_were_given(tool: Tool, hub: HubFake, org: str) -> None:
-    bounds = {"device_vms": 1, "device_cores": 2, "total_vms": 4, "total_cores": 16}
+    bounds = {"device_vms": 1, "device_cores": 2, "total_vms": 4, "total_cores": 16, "renew_hours": 24}
     kept = {"task_id": RUN, "free_percent": 30, **bounds}
     asked = answer(hub, "PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/measuring-setting", kept)
     base = ("measure", "setting", "--org", org, "--task", RUN)
@@ -120,6 +142,7 @@ def test_setting_names_the_bounds_that_were_given(tool: Tool, hub: HubFake, org:
     assert tool.run(*base, "--total-cores", "64")[0] == 0
     assert [body for body, _query in asked] == [{"task_id": RUN, **bounds}, {"task_id": RUN, "total_cores": 64}]
     refused = {"device-vms": (0, 5), "device-cores": (0, 7), "total-vms": (0, 33), "total-cores": (15, 65)}
+    refused["renew-hours"] = (3, 49)
     for option, values in refused.items():
         for value in values:
             assert tool.run(*base, f"--{option}", str(value))[1]["argument"] == option

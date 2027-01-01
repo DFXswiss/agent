@@ -83,7 +83,7 @@ Status: Accepted (2026-11-22)
     - `context_start_failure` → **contexts**: checkpoints whose restored start failed.
     - `pr_link_state`, `pr_link_figure`, `pr_link_task_total` → **contexts**: the stored state, age class and person of each linked pull request, the figures of a workgroup's links and the number of links of a task's list (contracts/changes/PULLS-LINK-STATES.md).
     - `pr_link_outcome_booking`, `pr_link_outcome_compare`, `pr_link_outcome_compare_cycle`, `pr_link_outcome_compare_day`, `pr_link_outcome_report_day` → **contexts**: the outcome of the pull requests a session is linked to, as the hub books it and compares it (ADR-1316).
-    - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free (ADR-2852).
+    - `measuring_setting` → **measuring**: per organization, the task that pays for the measuring VMs and the share of a device's VM memory they leave free, and the names of the test runs and endpoints that need a person before they are too old, with the reason and the pull request (ADR-2852).
     - `measuring_night` → **measuring**: per measured repository and night, whether it passed without a measuring run and the reason (ADR-2852).
     - `gh_*` → **webhooks**: the mirror the hub derives from the deliveries it keeps in the clear (ADR-2032).
     - `ops_source`, `ops_report` → **opssources**: the registered hub environments and live tests with the newest result of each (ADR-4755).
