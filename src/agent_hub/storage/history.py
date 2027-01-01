@@ -955,6 +955,12 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # 20261222193000_pr_link_pull): a new list is kept, an answer or failed ask that moves only its times is not
         "installation_reach": (Kept(ORG, ("org_id",), bumped=("read_at", "failed_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the red branches (ADR-4679, 20261231070500_core_branch_red): the judge writes only what changed
+        "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
+        "core_branch_red": (Kept(ORG, ("id",)),),
+        "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the row for every organization has none and is kept as `none`
+        "core_branch_rule": (Kept(ORG, ("id",), events="UPDATE"),),
         # the lists of test runs and response times (ADR-2784, 20261226090000_core_lists): only a changed file or row is
         # written
         "core_list": (Kept(ORG, ("repo_id", "branch", "list"), bumped=("asked_at",)),),
@@ -1729,6 +1735,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, how far the job reports.project read the audit chain (ADR-906 section 7), written by its first"
             " step and moved by its steps, put back to seq 0 with the marker reset_at by agent-hub reports-reset;"
             " derived from hub.audit; not exported, so a restored hub projects again",
+        ),
+        "step_wake_cursor": (
+            "cursor",
+            "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
+            " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
+            " back an hour",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

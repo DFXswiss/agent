@@ -373,6 +373,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
     - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
+- Route: `/o/:org/repos/:owner/:name/branches`
+  - Screen: every red check, row of the lists and pull request in question behind the red branches of one repository, with search, two orders and the filters branch, cause and kind (§5.5b, ADR-4679)
+  - Right: org:member
 - Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
   - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first five pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
@@ -3957,7 +3960,7 @@ The central repository overview, a page of the category "Tasks" for every member
 retired `repo_overview`).
 The landing page reads `GET /v1/orgs/{org}/pulls/summary` and opens with two summary figures that no column shows - the
 repositories blocked by a red `develop` or `staging` and the superseded pull requests, both the hub's -, the note of
-every repository whose `develop` or `staging` is red (it blocks every merge there), the note of a reader that does not
+every repository whose `develop` or `staging` is red (it holds no merge), the note of a reader that does not
 read ("not configured" without the hub's GitHub App, "throttled until <time>" while GitHub holds it back), how many open
 pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
 drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
@@ -3975,6 +3978,13 @@ where the hub names one) with the filters class, author and "without task", whic
 The filter `counted` (`counted_as`) lists exactly the pull requests a count of the overview page of the GitHub owner
 counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
 nor is the number of open ones in the facts, which leaves the ignored ones out.
+A red branch names its causes in a word each below its ring in the table, and the page of the repository has the card "State of the branches" ([ADR-4679](../adr/4679-the-hub-names-a-red-branch-with-its-cause.md)).
+The card shows each branch the hub judged with its state and since when, and for a red one each cause with its reason, the first red commit, the last commit without it and the pull requests in question.
+Where the hub does not know a commit or the pull requests, or no commit brought the cause, the card says so.
+Each branch shows one state everywhere, the hub's last verdict, so a red branch stays red while a new commit is still being checked; only a branch without a verdict shows the checks of its newest commit.
+The card names at most ten red checks, rows and pull requests of each cause.
+With more, "Show all {n}" with the hub's number leads to the list page `/o/:org/repos/:owner/:name/branches`, narrowed to that branch, cause and kind; it reads the summary of this one repository with `evidence=all`.
+Where the hub counts more rows than it keeps by name, the list page says how many it names.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
 The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
 The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
@@ -5079,6 +5089,10 @@ all still shown, in these places:
   Below the name and the model a row says "Differs from the other devices" / "Weicht von den anderen Geräten ab" for a device the hub names a `feature_difference` for (rule E-78, contracts/changes/FEATURE-DIFFERENCE.md), followed by the features it has more and those it lacks: "only here: ci.checks · missing here: vnc" / "nur hier: ci.checks · fehlt hier: vnc".
   That is no state and no reason of one: it describes the device, so it stands with its name, never beside its one state.
   The page compares no devices; without the field, or with a malformed one, it shows nothing.
+  Below it a row says what fills the device's disk, from the hub's `storage_notice` (contracts/changes/STORAGE-NOTICE.md): "Disk too full for another VM" / "Speicher zu voll für eine weitere VM", or "Disk too full for the next image build" / "Speicher zu voll für den nächsten Image-Bau" where the hub names that need, with the free and the needed space,
+  and "Stopped VMs held for long" / "Gestoppte VMs lange festgehalten" with their number and size.
+  The page of the device also names each cause with its number of VMs and since when the oldest holds; the causes it does not know stand together as "Another reason" / "Anderer Grund".
+  This is no state either; without the field, or with a malformed one, the page shows nothing.
   **One figure of the free capacity**: the column "Free capacity" / "Freie Kapazität" shows the hub's `load_use.free_pct` as one percentage with one bar, "38% free" / "38 % frei", the bar the free part; the resource that binds (`load_use.binding`: CPU, memory or disk) and the time of the measurement are the hint of the cell.
   The bar warns from 20 % free down, the limit of the meter (§12.3a) read from the free side; at 0 % it is empty and the figure itself is red, grey once it is the last report.
   No row states the use: every percentage of a device on these pages is what is free of it.

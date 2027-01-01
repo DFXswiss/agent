@@ -479,6 +479,19 @@ A lost delivery is judged only by the hook of the hub whose signing held when Gi
   `hub.core_default_since` counts a gap of every reason since `20261230180000_core_default_gap_any_reason`, so there it still counts for its own repository.
 - A delivery taken in by a read of its content no longer moves `accepted_at` when GitHub lists it accepted: another receiver answered it, which proves nothing of this hub's secret.
 
+Amended on 2027-01-01 (#4959), after the second review of #4715, in two points.
+
+- A refusal for the owner settles only what the hub does not read.
+  An open gap whose later attempt or whose content is refused with `403` closes `settled` with the reason `owner` only where the mirror holds no row of the repository it names (`hub.gh_repo`, `store.OURS`), or where it names none.
+  Where the mirror holds that repository a delivery of it was stored before, so the hub reads it and the refusal came from a binding that was missing then or from a hook that did not speak for it.
+  That gap closes `expired` with the reason it had while open, counts as lost for every reader, and after the read of its content the pull reader reads its repository once more.
+  Before, it took the reason `owner`, which the readers of `ghmirror/losses.py` leave out, so a lost failed check could hide behind a newer pass of its name.
+  A gap listed with `403` on its first attempt is settled at once as before.
+- A gap closes when its delivery is stored, and the projector writes what it says only afterwards.
+  A build that waited for the projector through the deliveries stored when it began therefore also waits for a stored delivery a gap of its repository, or of no named one, was listed for (`mirrored.ARRIVING`), at most `hubfacts.PROJECTED_S`, and asks GitHub after that.
+  Before, such a build found the gap closed and answered the lists of an unchanged head from the mirror without the delivery that had just arrived.
+  The statement reads at most 200 stored deliveries after the projector's position by the primary key and probes the gaps' unique index once per webhook for each.
+
 The migration `20261231101500_github_delivery_gap_reason` lets the hub's writer update the column `reason` too; without it no open gap could take the reason of a later refusal.
 The webhook of an organization has the same endpoint, `GET /orgs/{org}/hooks/{hook_id}/deliveries/{delivery_id}`, but the hub holds no credential for it (O-3), so it is left out, as its list and its redelivery are.
 O-10 stays open: a delivery above the size bound is still refused, also from GitHub's record.

@@ -22,6 +22,7 @@ from agent_runner.operations.pipeline import (
     HOLD_S,
     SESSION_ENDED_MESSAGE,
     Pipeline,
+    keys_stored,
     pipeline_for,
 )
 from agent_runner.sessions import records as session_records
@@ -340,6 +341,10 @@ def test_a_stored_github_credential_wakes_the_pipeline(rig: Rig, tmp_path: Path)
         assert not built.trigger.is_set()
         await cache._stored(env.context, OWNER, "github")
         assert built.trigger.is_set()
+        built.trigger.clear()
+        keys_stored(env.context)  # a key that may open one
+        assert built.trigger.is_set()
+        keys_stored(object())  # a daemon without a pipeline: nothing to wake
 
         async def broken(_owner: str, _kind: str) -> None:
             raise RuntimeError("listener")
