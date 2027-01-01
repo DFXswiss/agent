@@ -139,7 +139,7 @@ HOLDING = frozenset({"throttled", "rate_limited"})
 ANSWERED = frozenset({"MERGEABLE", "CONFLICTING"})
 TRIES = 3
 """The answers that may leave out a superseding run before no more are asked for it alone (`Reader._judged`)."""
-OWN ="SELECT pg_try_advisory_lock(hashtextextended('core_pull_read:' || %s::text, 0))"
+OWN = "SELECT pg_try_advisory_lock(hashtextextended('core_pull_read:' || %s::text, 0))"
 DISOWN = "SELECT pg_advisory_unlock(hashtextextended('core_pull_read:' || %s::text, 0))"
 """The ownership of the read of one pull request beside another reader (`Reader._owned`): a session lock on a
 connection of the pool, so it ends with the read, or with the process."""
