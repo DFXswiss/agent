@@ -6123,10 +6123,14 @@ Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (lab
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
-- Method and path: `GET /v1/orgs/{org}/pulls/summary?show&repo&sort&limit`
+- Method and path: `GET /v1/orgs/{org}/pulls/summary?show&repo&sort&limit&evidence`
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
-  - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests; `blocked` a red `develop` or `staging`.
+  - Answer: `{repos:[{id, repo, alias, github_id, private, default_branch, listed_at, read_at, read_error, reader:{state, reconcile_seconds, reset_at}, branches:[{name, head_sha, ci, ci_counts, read_at, light}], blocked, counts:{open, draft, conflict, red, merge_ready, superseded, release, open_issues}, ignored}], totals, blocked, ignored}` (read resource `org.pulls_summary`)
+  - The listed core repositories in the order they were listed; `open` counts the counted open pull requests, `draft`, `conflict`, `red`, `superseded` the counted ones of that class, `merge_ready` the counted ones ready to merge, `release` the open release pull requests.
+    `blocked` is a red `develop` or `staging`: by the hub's verdict (`light`), by the CI only while there is none **(ADR-4679)**.
+  - `light` of a branch is the hub's stored verdict **(ADR-4679)**: null until there is one, else `{state, since, red}` with `state` `green` or `red`; it stays while the checks of a newer head run, which `ci` shows.
+    `red` is null for a green branch, else `{since, checks, checks_total, causes:[{kind, reason, since, entries, entries_total, first_red_sha, last_good_sha, unjudged, pulls, pulls_total, pulls_unnamed}]}`; the request computes none of it (contracts/changes/ADR-4679.md).
+    `checks`, `entries` and `pulls` hold their first 10; `evidence=all` answers every one the hub keeps, at most 200 each.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
   - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
     `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).
@@ -7669,6 +7673,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once and its `refused` to the marks in `covers`, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
     An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`, `covers` that does not begin with `id` `400`; a repeat of a delivered one answers `delivered`.
     A prompt of which no job is a current job of a session the device runs is `404`, `covers` without `id` `400`; a job of `covers` that is no longer current changes nothing beside the others; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
+    The same `503` answers a `delivered` that names a job whose state the hub cannot read (ADR-1417, addendum "One failing pull request stops no other"): what it says of the other jobs is kept already, and the device sends the whole report again.
     The current jobs of a task are those of its newest and of every other open pull request of it (ADR-1417, addendum "Every open pull request").
     `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
     A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.

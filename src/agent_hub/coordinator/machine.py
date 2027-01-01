@@ -80,9 +80,9 @@ green. Stale facts prove no end: they only hide the job from the device (`hidden
 its starts, so all its waits go on. The state names the read reason of those facts meanwhile, as `checks` does. Facts
 that stay stale for `CHECKS_WAIT` (`State.hidden_since`) end the job like a wait for the checks: `ask` (`_hiding`).
 Missing rows never come before Review 1 or the fix of its findings (`_ends_wait`). A Review 2 that has its job keeps it.
-Three heads do not wait, because nothing would end the wait: a fork's whose light checks nobody started; one whose
-checks are held without a red or running one (`checks_held`), unless its rows are open; and, by review comments, a
-draft that gets its label `ci` only with the job `review_2`.
+Three heads do not wait, because nothing would end the wait: a fork's of which at least one
+required light workflow still has no run; one whose checks are held without a red or running one (`checks_held`),
+unless its rows are open; and, by review comments, a draft that gets its label `ci` only with the job `review_2`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -471,8 +471,9 @@ that waits for a person (`Facts.held`); `ready_pending`, `merge_pending` - a fin
 merged yet; `change_unread` - the reader has not counted the head's changed files;
 `carry_pending` - the judgement of a carry-over or the scope; `review2_unread` - the model of the head's Review 2 is not
 read; `silent` - no reason for `SILENT_AFTER`, an error; `person_merge` - a finished head only a person makes Ready or
-merges (`PERSON_HOLDS`), or in `checks` a fork's head whose light checks nobody started within `LIGHT_WAIT`
-(`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an open pull request;
+merges (`PERSON_HOLDS`), or in `checks` a fork's head of which at least one required light workflow
+still has no run after `LIGHT_WAIT` (`_fork_ends`); `earlier_open` - a finished head whose line `Merge order` names an
+open pull request;
 `heavy_queue` - another pull request of the task has the job for the rows of its heavy runs; `base_red` - every red
 check of the head is red at the tip of its base as well; `rounds_pause` - the growing time before the next Review 1 of a
 pull request with many rounds (`_paused`)."""
@@ -1699,12 +1700,18 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
     (as `_withdrawn`). Where the hub writes the closing comment, it comes again only when that write of this head was
     taken over, which keeps the hub from a second one (`_recorded`); without it - unreadable, empty or missing - the
     head stays closed. So does one whose state does not say which pull request it is of, unless the hub's closing record
-    alone counts (`Facts.records_decide`): then no comment can come twice. Without facts it is the start."""
+    alone counts (`Facts.records_decide`): then no comment can come twice.
+
+    A head without a change is observed: no review is ordered for it (`_without_change`), so none is waited for. So is
+    a head other than the one `value` names, or one it names for another pull request, while its changed files are not
+    counted: no job was given for it. A state that does not say which pull request it is of may be of this one, so a
+    review of its head may run. Without facts it is the start."""
     if facts is None:
         return State()
     head = value.get("head") == facts.head
     same = head and (value.get("repo"), value.get("number")) == (facts.repo, facts.number)
-    closes = same or (head and not facts.records_decide and not _names_another(value, facts))
+    maybe = head and not _names_another(value, facts)  # `same`, or a state that does not say of which one it is
+    closes = same or (maybe and not facts.records_decide)
     empty = State(repo=facts.repo, number=facts.number, head=facts.head, since=now).json(now)
     kept: dict[str, Any] = {}
     for key in (*_REBUILT, *(_REBUILT_OF_HEAD if same else ())):
@@ -1736,10 +1743,25 @@ def rebuilt(value: Mapping[str, Any], facts: Facts | None, now: datetime) -> Sta
         lit=same and value.get("lit") is True and not unnamed,
         tries=1,
     )
+    if facts.unchanged or not (maybe or facts.change_read):
+        return replace(state, step=OBSERVE, tries=0)
     first = _carried(facts, state, 1)
-    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited
-    second = first is not None and first.result == NO_DEFECT and not _light_open(facts, state, {1: first, 2: None})
+    if first is None or first.result != NO_DEFECT:
+        return replace(state, step=REVIEW_1)
+    # Review 2 may run only where the machine could have ordered it: Review 1 is clean and no light check is awaited -
+    # or was awaited then, though one runs again now. A review older than the result of the Review 1 the head counts, a
+    # carried one too, is that run itself
+    runs = _of_run(replace(facts, review1=first), 2, facts.reviewing_since) is not None
+    given = runs or (maybe and _second_given(value))
+    second = given or not _light_open(facts, state, {1: first, 2: None})
     return replace(state, step=REVIEW_2 if second else REVIEW_1)
+
+
+def _second_given(value: Mapping[str, Any]) -> bool:
+    """Whether the unreadable state `value` says anywhere that Review 2 of its head was ordered (`rebuilt`)."""
+    order = value.get("order")
+    kind = order.get("kind") if isinstance(order, Mapping) else None
+    return REVIEW_2 in (value.get("step"), kind) or value.get("running") == 2
 
 
 def runs_of(value: object) -> Runs:
@@ -3283,12 +3305,12 @@ def closed_carried(facts: Facts, state: State) -> tuple[str | None, str | None] 
 
 
 def _checking(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head whose light
-    checks nobody started (module docstring, "A branch in a fork"). A delivered job `fix_checks` of the head stays its
-    job meanwhile, so the same red check gives no second one; after that limit its own wait goes on (`_unpushed`). While
-    the hub leads, that wait would offer the job for the rows again at a head whose light checks are not green
-    (`_rows_over`), so the head waits for its checks instead, and the limit counts once per head (`_checks_end`): a head
-    that comes back to this step after it asks at once."""
+    """The wait for the checks of the head, at most `CHECKS_WAIT`; none of that limit on a fork's head of
+    which at least one required light workflow still has no run (module docstring, "A branch in a fork"). A delivered
+    job `fix_checks` of the head stays its job meanwhile, so the same red check gives no second one; after that
+    limit its own wait goes on (`_unpushed`). While the hub leads, that wait would offer the job for the rows again at a
+    head whose light checks are not green (`_rows_over`), so the head waits for its checks instead, and
+    the limit counts once per head (`_checks_end`): a head that comes back to this step after it asks at once."""
     if state.step == FIXING and state.order is not None and state.order.kind == FIX_CHECKS:
         if now - _began(state) <= CHECKS_WAIT:
             return _waiting(state, facts.wait, _checked_until(facts, state, now))
