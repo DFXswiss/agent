@@ -1,0 +1,72 @@
+"""The first check of a head outside the core repositories, as a webhook delivery of GitHub names it
+(docs/platform/pull-request-records.md, "The hub acts outside the core repositories").
+
+The hub keeps no checks of such a repository: its own read says whether the head has any (`outside_read`). While that
+read names none, the page may say that the hub merges nothing without a check (`outside_merge.UNCHECKED`), and a
+delivery is what ends that first (KONZEPT E-105). So the hand-off of a `check_run` or `status` delivery
+(`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none (`NAMED`, without a lock, in the
+transaction of the feed), and hands them to the job `records.outside_follow` after its commit (`Told`). The job writes
+each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A delivery a stopped hub did not
+write is made up for by the next read, which the schedule of `outside_read` makes anyway.
+
+A `check_suite` alone is no check: GitHub opens one for every App at each push, also where nothing runs.
+"""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Collection, Sequence
+from typing import Any, LiteralString
+from uuid import UUID
+
+from agent_hub.records import outside_hold
+
+EVENTS = frozenset({"check_run", "status"})
+"""The deliveries that name a check of a head."""
+NAMED: LiteralString = (
+    "SELECT id, head_sha FROM hub.pull_record_pull WHERE org_id = ANY(%(orgs)s) AND repo = %(repo)s"
+    " AND head_sha = %(head)s AND state = 'open' AND (facts ->> 'checks') = 'none' ORDER BY id"
+)
+"""The open pull requests of a repository at a head for which the hub's last read names no check (one range of
+`pull_record_pull_head` per organization)."""
+
+Row = tuple[UUID, str]
+"""A row of `hub.pull_record_pull` and the head the check is of."""
+
+
+def named(connection: Any, orgs: Sequence[UUID], repo: str, head: str) -> list[Row]:
+    """The rows a delivery of a check at `head` of `repo` brings up to date (`NAMED`)."""
+    if not orgs:
+        return []
+    found = connection.execute(NAMED, {"orgs": list(orgs), "repo": repo, "head": head}).fetchall()
+    return [(row_id, str(sha)) for row_id, sha in found]
+
+
+class Told:
+    """The rows the job still has to bring up to date, in this process alone: each once, however many checks of its
+    head arrive."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._rows: set[Row] = set()
+
+    def add(self, rows: Collection[Row]) -> None:
+        with self._lock:
+            self._rows.update(rows)
+
+    def take(self) -> list[Row]:
+        """The rows told since the last call."""
+        with self._lock:
+            rows, self._rows = self._rows, set()
+        return sorted(rows)
+
+
+TOLD = Told()
+"""The rows of the hub process."""
+
+
+def tell(rows: Collection[Row]) -> None:
+    """Let the job bring `rows` up to date now, after the commit of the delivery."""
+    if rows:
+        TOLD.add(rows)
+        outside_hold.wake()
