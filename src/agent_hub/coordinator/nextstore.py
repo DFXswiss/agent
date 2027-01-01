@@ -6,10 +6,13 @@ Every `INTERVAL_SECONDS` it works out what happens next on each open pull reques
 (`agent_hub.pulls.every`), in one row with the facts the list and the figures of the page take
 (`agent_hub.pulls.shown`). `hub.core_pull_next`, where the release before stored it, is no longer written or read: a
 hub of that release still writes it during a deployment, and its answer must never stand beside newer facts. At its
-end it settles the figures of each organization with an overview setting. The request reads those rows and works out
-nothing. The answer changes with the coordinator's state, the sessions, the operations, the checks and the merge
-requests of a pull request, and with the time alone (a wait whose bound passed), so a pass looks at all of them instead
-of following each write.
+end it settles the figures of each organization with an overview setting. Beside them it stores by which level Review 2
+follows the merge of each (`hub.core_pull_merge_after`, ADR-1153, `agent_hub.automerge.mergereleases.store`), only as a
+safety net: the job `automerge.merge_after` stores that at once after each event that changes it
+(`agent_hub.automerge.asked`), and a change this pass finds that no event asked for is logged as a defect of that path
+(KONZEPT E-105). The request reads those rows and works out nothing. The answer changes with the
+coordinator's state, the sessions, the operations, the checks and the merge requests of a pull request, and with the
+time alone (a wait whose bound passed), so a pass looks at all of them instead of following each write.
 
 A pass goes through the pull requests in pages of `PAGE`, each in a transaction of its own, so it holds nothing a
 request needs for longer than one page (ADR-1191 section 3). The transaction is `REPEATABLE READ`, so the facts and the
@@ -50,6 +53,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import features
+from agent_hub.automerge import asked, mergereleases
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.pulls import frames, overview, shown
@@ -86,9 +90,10 @@ request that was worked out, changed or not (`shown.settle`)."""
 
 
 def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, records: bool) -> Kept:
-    """Work out and store the answers and the facts of `pulls` as they stand at `now`; one that is no longer open is not
-    worked out. `records` is the switch `records_decide` (`review_source.params`). The caller holds the lock of their
-    organizations and gives one snapshot (`_written`)."""
+    """Work out and store the answers and the facts of `pulls` as they stand at `now`, and by which level Review 2
+    follows the merge of each (`mergereleases.store`); one that is no longer open is not worked out. `records` is the
+    switch `records_decide` (`review_source.params`). The caller holds the lock of their organizations and gives one
+    snapshot (`_written`)."""
     facts = shown.facts(connection, pulls, records=records, now=now)
     found = nextstep.read(connection, facts, now)
     steps = {
@@ -106,7 +111,16 @@ def keep(connection: Connection, pulls: Sequence[UUID], now: datetime, *, record
         )
         for ident, item in facts.items()
     }
-    return shown.store(connection, facts, steps, now), set(facts)
+    changed = shown.store(connection, facts, steps, now)
+    lost = mergereleases.store(connection, sorted(facts), now)
+    if lost and asked.ASKED.idle():
+        LOG.warning(
+            "the merge level of %d pull requests changed and no event asked for it, a defect of the event path"
+            " (agent_hub.automerge.asked): first %s",
+            len(lost),
+            min(lost),
+        )
+    return {**changed, **lost}, set(facts)
 
 
 def keep_covered(connection: Connection, pulls: Sequence[UUID], now: datetime) -> Kept:
@@ -153,6 +167,11 @@ def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection
             if isinstance(error, shown.Contended):
                 _pause()  # nothing is held meanwhile, neither a lock nor a connection
     raise AssertionError  # every attempt returned or raised
+
+
+def written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection], T]) -> T:
+    """`_written` for the other writer of these figures (`agent_hub.coordinator.readers`)."""
+    return _written(context, orgs, work)
 
 
 def _page(context: Any, pulls: Mapping[UUID, UUID], source: shown.Source = shown.CORE) -> Kept:

@@ -251,12 +251,14 @@ class Approval:
 
 @dataclass(frozen=True)
 class Approved:
-    """The outcome of `approve`: the answer, or the refusal to raise after the caller committed; and the device request
-    this approval released, whose device the route tells after the commit."""
+    """The outcome of `approve`: the answer, or the refusal to raise after the caller committed; the device request
+    this approval released, whose device the route tells after the commit; and the merge requests its order ended
+    (`requests.Act`), which the route notes after the commit (`requests.note_ended`)."""
 
     answer: dict[str, Any] | None = None
     refusal: HubError | None = None
     released: RequestRow | None = None
+    ended: tuple[UUID, ...] = ()
 
 
 def _audit(
@@ -558,9 +560,11 @@ def _order(
     scope: Scope,
     admitted: personal.Admitted | None,
     request: RequestRow | None,
+    ended: list[UUID],
 ) -> tuple[Any, ...]:
     """The merge order of the approval that completes the count (module docstring), in the caller's transaction;
-    an order given again is keyed by the refused merge request it follows."""
+    an order given again is keyed by the refused merge request it follows. `ended` collects the merge requests the
+    order ends (`Approved.ended`)."""
     key = release.request_id[:48] if row[7] is None else cast(UUID, row[7]).hex
     if admitted is not None:
         merge = personal.order(
@@ -572,6 +576,7 @@ def _order(
             slot=cast(UUID, row[0]),
             key=f"release-{key}",
             request=None if request is None else request.id,
+            ended=ended,
         )
     else:
         merge = requests.insert_release(
@@ -712,6 +717,7 @@ def approve(
     exception.same(connection, row[0], 0 if renews else len(given), excepted)
     count = len({item[1] for item in given if _counts(item[1], item[5])} | {fingerprint})
     orders = count >= gate.REQUIRED  # else the request stays open: another allowlisted key may still approve
+    ended: list[UUID] = []
     # every audit row of the approval is kept back (`held`) until the order took its row locks: the global audit lock
     # comes last, as in the settlements, which lock a merge request's row and then audit (follow-up of #4452, point 2
     # of the second analysis: the rollout held the audit lock from its first row and then waited for that row)
@@ -746,9 +752,11 @@ def approve(
         )
         _audit(connection, row, "approved", user=user, now=now, count=count, fingerprint=fingerprint)
         if orders:
-            row = _order(connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released)
+            row = _order(
+                connection, row, release, grant=grant, scope=scope, admitted=admitted, request=released, ended=ended
+            )
             if released is not None and body.review is not None:
                 review.keep(connection, row, released, now)
             by = review.APP if admitted is None else review.PERSON
             _audit(connection, row, "ordered", user=user, now=now, count=count, fingerprint=fingerprint, written_by=by)
-    return Approved(_views(connection, [row], now)[0], released=released)
+    return Approved(_views(connection, [row], now)[0], released=released, ended=tuple(ended))

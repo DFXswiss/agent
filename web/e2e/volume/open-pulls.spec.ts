@@ -1,8 +1,8 @@
 // Volume gate (ADR-086 §4): the open pull request overview of the volume org and its setting (ADR-1516), since the
 // owner's decision of 2026-12-19 the landing page of the one entry "Pull Requests". The seed gives the volume org a
 // setting of the most repositories it may hold (`pull_overview` of `scripts/hub_test_volume.py`), and the lane runs no
-// GitHub reader, so most repositories are uncounted: the landing page with the chart of the open pull requests over time
-// at its top (its one exception to C6 and C14, ADR-1516 section 8, ADR-796 section 10), the sub-page with the whole
+// GitHub reader, so most repositories are uncounted: the landing page with its bars per responsible person (ADR-1516
+// section 16), which add up to its total and span their card at every width, the sub-page with the whole
 // table, the open pull requests of the first repository (the core repository, whose read the seed keeps current: more
 // than one page), the former addresses that lead there and the setting page with the long list, beside the org's
 // membership, workgroups and devices at volume.
@@ -12,6 +12,7 @@
 // `/o/:org/pulls/open` (`list:open-pulls.every`, `list:open-pulls.every.release`).
 // The tests run in this order in the project's one worker.
 import { expect } from '@playwright/test';
+import { layoutProblems } from '../helpers/layout-checks.ts';
 import { orgPath, test } from './fixtures.ts';
 import { openView, type ViewSpec } from './views.ts';
 
@@ -47,6 +48,9 @@ const all: Pick<ViewSpec, 'primary' | 'ready'> = {
   ready: (page) => page.getByTestId('open-pulls.all.row').first(),
 };
 
+/** The finding on the bell of the header alone (`ui/shell/bell/Bell.tsx`), which is no part of these pages. */
+const BELL = 'label-content-name-mismatch (serious): .max-md\\:hidden';
+
 test('route:/o/:org/pulls', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/pulls',
@@ -60,6 +64,31 @@ test('route:/o/:org/pulls', async ({ volume }, info) => {
   await expect(releases).toHaveAttribute('data-count', '2');
   await expect(page.getByTestId('pulls.every.row')).toHaveCount(0);
   await expect(page.getByTestId('pulls.item')).toHaveCount(0);
+  // the bars add up to the one total: those linked to the big task, and the two release pull requests without a task
+  const bars = page.getByTestId('pulls.one.bar');
+  await expect(bars).toHaveCount(2);
+  await expect(bars.last()).toHaveAttribute('data-person', 'none');
+  const counts = await bars.evaluateAll((all) => all.map((bar) => Number((bar as HTMLElement).dataset.count)));
+  expect(counts[1]).toBe(2);
+  await expect(page.getByTestId('pulls.one.total')).toHaveAttribute('data-count', String(counts[0]! + counts[1]!));
+  // on a phone, a tablet and a desktop the bars span their card, each with its number inside it (ADR-3757)
+  const before = page.viewportSize()!;
+  for (const width of [360, 735, 1280]) {
+    await page.setViewportSize({ width, height: before.height });
+    await expect(async () => {
+      const card = (await page.getByTestId('pulls.one.bars').boundingBox())!;
+      for (const box of await Promise.all([bars.first().boundingBox(), bars.last().boundingBox()])) {
+        expect(Math.abs(box!.x - card.x - (card.x + card.width - box!.x - box!.width))).toBeLessThanOrEqual(2);
+        expect(box!.width).toBeGreaterThan(card.width - 48);
+      }
+      const number = (await bars.first().locator('.tabular-nums').boundingBox())!;
+      expect(number.x + number.width).toBeLessThanOrEqual(card.x + card.width);
+    }).toPass();
+    // the bell of the header alone is left out: with this seed it shows "99+" and names the exact number
+    const found = await layoutProblems(page);
+    expect(found.filter((problem) => problem !== BELL)).toEqual([]);
+  }
+  await page.setViewportSize(before);
 });
 
 test('route:/o/:org/pulls/open', async ({ volume }, info) => {

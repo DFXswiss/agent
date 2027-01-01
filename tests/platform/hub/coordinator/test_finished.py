@@ -462,6 +462,28 @@ def test_a_merge_request_that_starts_late_takes_back_the_job_no_session_got(ops:
     assert _jobs(ops) == []
 
 
+def test_stale_facts_move_the_time_a_merge_request_takes_back_the_job(ops: Ops) -> None:
+    """Review of #4844. Red before: the six hours ran on while the facts were stale and the job waited."""
+    now = store.in_ms(_now(ops))
+    task, _session_id, repo = linked(ops)
+    _sweep(ops, now)
+    assert _sweep(ops, now + 61 * MINUTE) == 1
+    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = %s", now - 60 * MINUTE)  # by the clock of the passes
+    _sweep(ops, now + 70 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.waiting, state.stale_since) == ("asked", True, now + 70 * MINUTE)
+    build(ops, repo)
+    _sweep(ops, now + 100 * MINUTE)
+    state = _state(ops, task)
+    assert state.order is not None
+    assert (state.order.hub_since, state.stale_since) == (now + 30 * MINUTE, None)
+    request(ops, "queued", None, now + 101 * MINUTE)
+    _sweep(ops, now + 101 * MINUTE)
+    state = _state(ops, task)
+    assert (state.step, state.order, state.wait_reason) == ("done", None, "merge_pending")
+    assert state.wait_until == now + 30 * MINUTE + machine.CHECKS_WAIT
+
+
 def test_stale_facts_use_up_nothing_of_the_hubs_hour(ops: Ops) -> None:
     """Red on the old state: the head went to `checks`, and the first fresh pass ordered `not_merged`."""
     now = _now(ops)

@@ -35,7 +35,12 @@ from agent_hub.operations import readying
 from agent_hub.prflow import live, plan
 from tests.platform.hub.automerge.support import NUMBER, creation, sha_of
 from tests.platform.hub.automerge.test_decision import HEAD, NEW_HEAD, OTHER_FACTS, facts, setting
-from tests.platform.hub.automerge.test_executor_handover import Outage, outlast, request_of
+from tests.platform.hub.automerge.test_executor_handover import (
+    Outage,
+    cancelled_at_the_last_read,
+    outlast,
+    request_of,
+)
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, requests
 from tests.platform.hub.automerge.test_merge_orders import admin_session_agent, owner
 from tests.platform.hub.automerge.test_selfmerge import (
@@ -447,10 +452,12 @@ def test_a_change_between_the_hand_over_and_the_write_holds_the_request(checkpoi
 
 
 def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
-    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT`: the present pull
-    request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as one read of the repository
-    stores both, or - `earlier` before it - an older pull request of the same number, from before the repository was
-    replaced under the same name, which the mirror keeps under the old GitHub ID until the next read."""
+    """The mirror's row of the number under the repository's GitHub ID 9001, authored by `ACCOUNT` (login `the-owner`):
+    the present pull request, which GitHub created at the reader's time (`hub.core_pull.created_at`), as the projection
+    of its delivery writes it (`agent_hub.ghmirror.projector`; a read of the repository writes no mirror row), or -
+    `earlier` before it - an older pull request of the same number, from before the repository was replaced under the
+    same name, which the mirror keeps under the old GitHub ID until the next successful read of the repository moves
+    `hub.core_repo.github_id`."""
     repo, _number = pull_of(checkpoints)
     checkpoints.outbox.desk.execute(
         "INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login,"
@@ -470,14 +477,21 @@ def mirrored(checkpoints: Checkpoints, *, earlier: timedelta | None) -> None:
 
 
 def authored(
-    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], case: str, *, earlier: timedelta | None = None
+    checkpoints: Checkpoints,
+    owner_role: psycopg.Connection[Any],
+    case: str,
+    *,
+    earlier: timedelta | None = None,
+    login: str = "The-Owner",
 ) -> None:
     """The pull request's author on GitHub is the account `ACCOUNT`, which the admin named it confirmed as their own
     (`case`): `confirmed`, `unconfirmed`, `shared` (another person confirmed it too) or `members task` (a member's task
     created the pull request through the owner's account). In every case but `members task` no task created it. With
-    `earlier` the mirror's row is the older pull request of the number (`mirrored`)."""
+    `earlier` the mirror's row is the older pull request of the number (`mirrored`). The reader's row names `login` as
+    the author (`hub.core_pull.author`): the mirror's login in another case, unless a test names another one."""
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.id
-    repo, _number = pull_of(checkpoints)
+    repo, number = pull_of(checkpoints)
+    desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s AND number = %s", login, str(repo), number)
     if case == "members task":
         members(checkpoints)
     else:
@@ -527,6 +541,26 @@ def test_the_author_of_an_older_pull_request_of_the_number_counts_for_nobody(
     authored(checkpoints, owner_role, "confirmed", earlier=earlier)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
+
+
+@pytest.mark.parametrize(
+    ("login", "merged"),
+    [("somebody-else", 0), ("THE-OWNER", 1)],
+    ids=["another-login", "the-same-login-in-another-case"],
+)
+def test_an_older_pull_request_of_the_number_opened_in_the_same_second_counts_only_by_the_same_login(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], login: str, merged: int
+) -> None:
+    """Follow-up of #4777 (to-do 208): the repository was replaced under the same name, and somebody else opened the
+    present pull request of the number in the same second as the old one, which the mirror still holds under the old
+    GitHub ID with the owner's confirmed account as its author. GitHub's creation times have whole seconds, so the old
+    row passes the comparison of the times; the reader's row names the present author (`hub.core_pull.author`), so the
+    old row counts only where it names the same login, compared without case (red on develop at 12dfc55b for another
+    login: the old author made the present pull request the owner's and the hub merged it)."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed", login=login)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
 
 
 @pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])
@@ -670,6 +704,29 @@ def test_a_write_and_reads_that_failed_use_up_none_of_the_head(checkpoints: Chec
         assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
         assert outlast(checkpoints, judge, writer) == ("failed", "read_failed", executor.MAX_ATTEMPTS)
     assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS + 2
+
+
+def test_a_cancel_during_the_last_answered_read_stops_the_head(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4825, without a link: two requests of the head ended counted, and the third one is cancelled while
+    its last read runs (`cancelled_at_the_last_read`). Red before: it ended `read_failed`, which counts nothing, and
+    the next pass asked for the cancelled head again."""
+    judge, writer = Engine(), Outage(answer="unclear")
+    policy.configure(assessor=judge)
+    switched(checkpoints, facts(**PROTECTED))
+    named(checkpoints, creator(checkpoints))
+    unlink(checkpoints)
+    for attempt in range(1, store.MAX_REFUSALS + 1):
+        again()
+        assert hub_pass(checkpoints) == 1
+        assert ("owner", key_of(attempt), "queued") in owner_requests(checkpoints)
+        if attempt < store.MAX_REFUSALS:
+            ended(checkpoints, "failed", "attempts_exhausted")
+    cancelled_at_the_last_read(checkpoints, judge, writer)
+    on_line(checkpoints)  # the reader went on meanwhile: its answers and facts are fresh
+    finished(checkpoints, facts(**PROTECTED))
+    again()
+    assert hub_pass(checkpoints) == 0
+    assert len(owner_requests(checkpoints)) == store.MAX_REFUSALS
 
 
 @pytest.mark.parametrize("reason", ["policy_changed", "assessment_unavailable", "assessment_failed", "switch_off"])

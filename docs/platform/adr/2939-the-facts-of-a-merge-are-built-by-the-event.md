@@ -141,7 +141,7 @@ In the same 24 minutes it sent 1,016 counted comparisons and 1,214 counted reads
      Amended on 2026-12-31 (#4715): an open gap that names another repository holds no build any more; one that names this repository or none does, until it is closed.
      Before, any open gap of any repository stopped the mirror for every pull request, so 71 gaps of five repositories the hub does not read stopped it for days.
      A gap whose content no hook of the hub is proven for ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)) is one of those: it holds its own repository until it expires, and then counts as a lost delivery.
-     Amended on 2027-01-01 (#4959): a gap whose delivery arrived holds the build until the projector wrote that delivery, also when it was stored after the build began, and a gap refused for its owner stays a lost delivery where the mirror holds its repository.
+     Amended on 2027-01-01 (#4959, #4976): a gap whose delivery arrived holds the build until the projector wrote that delivery, also when it was stored after the build began, and a gap refused for its owner stays a lost delivery where the mirror holds its repository or where it names none.
      More than `ledger.MAX_MISSING` open gaps, a webhook not compared in time, a failed list and a due import still hold every repository;
    - the reader read the repository without an error at most 120 seconds ago, and its row and the mirror's name the same state, draft, head, base and checks;
    - comments, reviews, draft events, the workflow runs of the head and the checks of the merge commit: the mirror holds the delivery that opened the pull request, and no delivery of the repository with such a fact was lost since.
