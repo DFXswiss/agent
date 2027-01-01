@@ -1445,6 +1445,9 @@
    "MAX_ANSWERS": "retry",
    "SCAN_PAGE_LIMIT": "page"
   },
+  "src/agent_hub/notices/model_wake.py": {
+   "DUE_PAGE_LIMIT": "page"
+  },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
   },
@@ -1964,7 +1967,8 @@
    "RAISED_MAX": "page"
   },
   "src/agent_hub/sessions/model_wake.py": {
-   "HISTORY_LIMIT": "page",
+   "HISTORY_PAGE_LIMIT": "page",
+   "LOGIN_PAGE_LIMIT": "page",
    "PAGE_LIMIT": "page"
   },
   "src/agent_hub/sessions/of_task.py": {
