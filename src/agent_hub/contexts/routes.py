@@ -1249,7 +1249,7 @@ async def get_core_writer(
         raise HubError("not_found")
     named, numbered = act != device_writer.PULL, act != device_writer.CHANGE
     if branch is not None:
-        named = 1 <= len(branch.encode()) <= device_writer.BRANCH_MAX
+        named = 1 <= len(branch) <= device_writer.BRANCH_MAX
     if number is not None:
         numbered = pull_routes.NUMBER_RE.fullmatch(number) is not None and int(number) <= pull_routes.NUMBER_MAX
     checks = {

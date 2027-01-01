@@ -81,7 +81,8 @@ ACTS = (BRANCH, PULL, CHANGE)
 REASONS = ("session", "fork", "chosen", "author", "no_writer", "unknown")
 LOGIN_RE = re.compile(r"[A-Za-z0-9_-]{1,100}")
 BRANCH_MAX = 255
-"""The longest branch name in bytes, as the hub keeps one (`hub.core_pull.head`)."""
+"""The longest branch name in characters, above the 200 an operation takes (`contracts/ops/rules.json#/branch`): every
+branch an operation writes can be asked for, also one whose letters take several bytes."""
 _ENABLED: LiteralString = (
     " FROM hub.github_enablement e"
     " JOIN hub.credential c ON c.id = e.identity_id AND c.kind = 'github' AND c.owner_kind = 'org'"

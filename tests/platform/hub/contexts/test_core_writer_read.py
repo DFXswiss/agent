@@ -4,7 +4,9 @@ in a fork (`GET /v1/device/core-writer/{owner}/{name}`, `agent_hub.pulls.device_
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlencode
 
@@ -13,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.device.access import DeviceView
 from agent_hub.dfx_app import identity
+from agent_hub.pulls import device_writer
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
 from tests.platform.hub.contexts.test_core_pull_read import kept
 from tests.platform.hub.contexts.test_core_pull_task import SHA, CoreOrg, core_org, fresh_budget, link, ops, repo
@@ -22,6 +25,7 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 __all__ = ["core_org", "fresh_budget", "ops"]  # the fixtures of the module they come from
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 APP = identity.load()
 LOGIN = f"{APP.slug}[bot]"
 OTHER_APP = APP.app_id + 1
@@ -345,6 +349,20 @@ def test_only_the_account_that_opened_a_pull_request_is_named_to_change_it(ops: 
     ops.desk.execute("UPDATE hub.core_pull SET author = %s WHERE repo_id = %s", "other-app[bot]", repo_id)
     ops.desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", opener)
     assert error(client.get(ask)) == none("author")
+
+
+def test_every_branch_name_an_operation_takes_can_be_asked_for(ops: Ops) -> None:
+    """An operation counts characters (200), so a name of two-byte letters has more bytes than a limit in bytes of the
+    same number would let through after the branch was made."""
+    limit = json.loads((CONTRACTS / "ops" / "rules.json").read_text(encoding="utf-8"))["branch"]["max_length"]
+    writer = record(ops)
+    _task, session = ops.session()
+    name = "\u00e4" * 130 + "/" + "\u00e4" * (limit - 131)
+    assert (len(name), len(name.encode()) > device_writer.BRANCH_MAX) == (limit, True)
+    client = ops.fleet.client(ops.device)
+    assert error(client.get(path(session, branch=name))) == named(writer, installed=False)
+    longest = "\u00e4" * device_writer.BRANCH_MAX
+    assert error(client.get(path(session, branch=longest))) == named(writer, installed=False)
 
 
 @pytest.mark.parametrize(

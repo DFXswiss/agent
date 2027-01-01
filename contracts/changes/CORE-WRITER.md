@@ -28,6 +28,6 @@ Additive contract change (ADR-027 section 3), without a feature switch and witho
 
 ## Fixtures
 
-- `api/device-core-writer.request/valid/branch.json`, `valid/change.json`, `valid/pull.json`, `valid/passed.json`, `invalid/missing-session.json`, `invalid/unknown-act.json`, `invalid/fork-zero.json`, `invalid/login-of-an-app.json`.
+- `api/device-core-writer.request/valid/branch.json`, `valid/change.json`, `valid/pull.json`, `valid/passed.json`, `invalid/missing-session.json`, `invalid/unknown-act.json`, `invalid/fork-zero.json`, `invalid/login-of-an-app.json`, `invalid/pull-without-branch.json`, `invalid/change-without-number.json`.
 - `api/device-core-writer.response/valid/writer.json`, `valid/no-writer.json`, `valid/unknown.json`, `valid/not-installed-known.json`, `invalid/missing-installed.json`, `invalid/missing-reason.json`, `invalid/unknown-reason.json`, `invalid/person-login.json`.
 - `audit/read.device.core_writer/valid/basic.json`, `invalid/extra-field.json`, `invalid/wrong-type.json`.

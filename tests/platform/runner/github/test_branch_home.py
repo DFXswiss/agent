@@ -36,7 +36,7 @@ from ..credentials.kit import ALICE, ck
 from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, refused, run10, user_signing_key
-from .test_app_pipeline import BOT, Kit
+from .test_app_pipeline import BOT, LISTED, Kit
 from .test_fork import FORK, README, SUMMARY, advance, checked_out, ok, reader_world, refs, writes
 from .test_fork import READER as TOKEN
 from .test_merge_identity import acted, forked_world, message
@@ -221,6 +221,35 @@ def test_the_device_looks_whether_an_app_the_hub_knows_no_installation_of_writes
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
+@pytest.mark.parametrize("case", ["the repository is not selected", "it may open no pull request"])
+def test_an_installation_of_the_owner_that_does_not_carry_the_operation_is_passed_over(
+    store_dsn: str, start_github: Any, tmp_path: Path, case: str
+) -> None:
+    """The record names an installation of the repository's owner that may write contents. That says neither that the
+    repository is among the selected ones nor that the App may do what the operation writes: the next App is asked for
+    before a token is refused."""
+    world = forked_world()
+    installation = world["installations"][-1]
+    if case == "the repository is not selected":
+        installation["repositories"] = ["octo-org/second"]
+    else:
+        installation["permissions"] = {"metadata": "read", "contents": "write", "pull_requests": "read"}
+    github = start_github(world=world)
+    advance(github, REPO, "topic", {"later.txt": "later\n"})
+
+    async def body(r: R10) -> None:
+        kit, company, sid, hub = await started(r)
+        hub.installed = False
+        hub.writer = await kit.company(installations=LISTED)
+        await choose(kit.env.pool, enabled=[(company, WG), (hub.writer, WG)], session_id=sid, task_id=TASK)
+        op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
+        assert "fork" not in ok(op, PULL_TYPE)  # the acting account opens it from the repository's branch itself
+        assert acted(op) not in (company, hub.writer)
+        assert hub.asked[-1] == {"act": "pull", "branch": "topic", "here": "1", "passed": hub.writer}
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
 @pytest.mark.parametrize("route", ["GET /app", INSTALLATION])
 def test_a_look_github_does_not_answer_now_holds_the_operation(
     store_dsn: str, start_github: Any, tmp_path: Path, route: str
@@ -249,7 +278,7 @@ def test_an_app_that_github_does_not_take_is_passed_over(
             raise CheckFailed("identity_unavailable", message=identity.OTHER_APP)
         await checks(context, operation, data, version)
 
-    async def forbidden(_context: Any, _app: Any, _repo: str) -> bool:
+    async def forbidden(_context: Any, _app: Any, _operation: Any, _repo: str) -> bool:
         raise GitHubError("forbidden", status=403)
 
     github = start_github(world=forked_world())
@@ -260,7 +289,7 @@ def test_an_app_that_github_does_not_take_is_passed_over(
         if case == "another App's key":
             monkeypatch.setattr(identity, "check_account", other_app)
         else:
-            monkeypatch.setattr(identity, "app_writes", forbidden)
+            monkeypatch.setattr(identity, "app_operates", forbidden)
         assert ok(await r.run(sid, BRANCH_TYPE, CREATE), BRANCH_TYPE)["fork"] == FORK
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
