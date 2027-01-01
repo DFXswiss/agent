@@ -448,7 +448,7 @@
   "reason.not_mergeable": "Der Pull Request hat einen Konflikt mit seiner Basis, eine Regel von GitHub wie eine fehlende Freigabe hält ihn auf, oder GitHub hat ihn noch nicht beurteilt.",
   "reason.changes_requested": "Ein Review auf GitHub verlangt Änderungen.",
   "reason.pr_text": "Titel oder Text verletzen die Regel des Repositorys für Pull-Request-Texte.",
-  "reason.merge_criteria": "Die Merge-Kriterien sind nicht erfüllt.",
+  "reason.merge_criteria": "Der Hub hat keine aktuelle, unstrittige Kopie der Merge-Regeln der Workgroup. Veröffentliche sie auf der Einstellungsseite der Workgroup oder mit agent-platform wg settings publish erneut; sind sie strittig, speichere die Einstellungen neu.",
   "reason.not_admin": "Der Hub konnte nicht bestätigen, dass ein Task eines Admins den Pull Request erstellt hat, darum merget er ihn nicht von selbst: Eine Person merget ihn, oder ein Admin setzt einen Merge-Auftrag.",
   "reason.protected_path": "Der Head ändert einen geschützten Pfad, oder der Hub konnte das nicht ausschliessen.",
   "reason.rules_mixed": "Der Head ändert Regeldokumente (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) zusammen mit anderen Dateien, oder der Hub konnte nicht jede geänderte Datei lesen; teile ihn in zwei Pull Requests auf.",

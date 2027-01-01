@@ -448,7 +448,7 @@
   "reason.not_mergeable": "The pull request has a conflict with its base, a rule of GitHub such as a missing approval holds it, or GitHub has not judged it yet.",
   "reason.changes_requested": "A review on GitHub asks for changes.",
   "reason.pr_text": "The title or text breaks the repository's rule for pull request texts.",
-  "reason.merge_criteria": "The merge criteria do not hold.",
+  "reason.merge_criteria": "The hub holds no current, undisputed copy of the workgroup's merge rules. Publish them again on the workgroup's settings page or with agent-platform wg settings publish; if they are disputed, save the settings again.",
   "reason.not_admin": "The hub could not confirm that a task of an admin created the pull request, so it does not merge it by itself: a person merges it, or an admin sets a merge order.",
   "reason.protected_path": "The head changes a protected path, or the hub could not rule that out.",
   "reason.rules_mixed": "The head changes rules documents (rules/, CONTRIBUTING.md, REVIEW.md, AGENTS.md) together with other files, or the hub could not read every changed file; split it into two pull requests.",
