@@ -63,6 +63,9 @@ export interface GroupEntry<T> {
 
 export const entryKey = <T,>(entry: GroupEntry<T>): string => `${entry.group}|${entry.id}`;
 
+/** The task of an entry: the same one in every group it stands in. */
+export const entryTask = <T,>(entry: GroupEntry<T>): string => entry.id;
+
 /** The rows of the groups in the order shown; a collapsed group has none. */
 export const groupEntries = <T,>(
   groups: readonly Group<T>[],
