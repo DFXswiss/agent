@@ -352,4 +352,4 @@ Point 1 of the third amendment is replaced, its point 2 is extended; the rest st
      | with this point | 189 | 343 | 165 | 315 | 40 | 292 |
 
      The slowest statement beside the last version took 245 ms, and three measuring runs of it gave 373, 335 and 304 ms as their slowest wait.
-     A fourth one, after later changes of `develop` were merged, gave 424 ms; the list holds the newest.
+     Two more, after later changes of `develop` were merged, gave 424 and 483 ms; the list holds the newest.
