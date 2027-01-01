@@ -672,9 +672,11 @@ class Remote:
         """The children that began to end while they were `suspended` and that no `subagent.stop` of their parent ended:
         their device ended them for a VM move (`turns.Turns.release`, ADR-093 addendum PR-4761), or something else did
         that the hub's list does not tell apart and the parent does not know of either. Their end is pinged
-        with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. In memory only: after
-        a restart in between, the end repeats the ID of the last turn's ping, and `view` answers `stopped` all the
-        same."""
+        with an ID of its own (`turns.released_ping_id`) and wakes nobody, as for a local child. A child whose
+        `suspended` state no snapshot of the hub's list showed - `idle`, then `stopping` or `stopped` - is not in this
+        set; its end is told the same way once this daemon pinged its last turn (`_ping`), since the turn's ID, repeated,
+        would be dropped. In memory only: after a restart in between, the end repeats the ID of the last turn's ping,
+        and `view` answers `stopped` all the same."""
         self.asked: set[str] = set()
         """The children a `subagent.stop` of their parent ends (`stop`)."""
         self.restored = False
@@ -1069,10 +1071,15 @@ class Remote:
             return
         self.pinged.add(key)
         found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
+        # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`, `suspended`
+        # never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would be dropped as a
+        # repeat and the parent would never learn of the end: it is a release as well
+        told = instruction_id is not None and f"{child.session_id}:{instruction_id}" in self.pinged
         moved = (
             key == f"{child.session_id}:end"
             and child.state == "stopped"
-            and child.session_id in self.released - self.asked
+            and child.session_id not in self.asked
+            and (child.session_id in self.released or told)
         )
         if moved:
             found = released_ping_id(child.session_id, instruction_id or child.session_id)

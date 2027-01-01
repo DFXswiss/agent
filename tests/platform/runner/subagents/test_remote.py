@@ -492,6 +492,87 @@ def test_the_end_of_a_resting_remote_child_is_told_without_waking_its_parent(rig
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("snapshots", "asked"),
+    [
+        (("stopped",), False),  # `idle`, then `stopped`: neither `suspended` nor `stopping` was ever listed
+        (("stopping", "stopped"), False),  # `suspended` alone was skipped
+        (("stopped",), True),  # the parent's own stop, with the same skipped snapshots, is told as before
+    ],
+)
+def test_a_release_whose_suspended_snapshot_was_skipped_still_has_a_ping_of_its_own(
+    rig: Rig, snapshots: tuple[str, ...], asked: bool
+) -> None:
+    """Review 2 of #4761: the parent's device reads the hub's list in snapshots and may see the child `idle` and then
+    ended. The end's ping with the ID of the last turn, which was pinged, would be dropped as a repeat; it gets the ID
+    of a release and wakes nobody."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+        task = None
+        if asked:
+            op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+            async def stop_routed() -> bool:
+                return any(item["operation_id"] == op_id for item in await routed(found))
+
+            await until(stop_routed, "the routed stop")
+        for step in snapshots:
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        if task is not None:
+            await task
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        _turn, end = found.pinged
+        if asked:
+            assert (end.ping_id, end.wake) == (turns.ping_id(child, request), True)
+        else:
+            assert (end.ping_id, end.wake) == (turns.released_ping_id(child, request), False)
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 2  # once
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "The change looks good.")
+
+    run(rig, body)
+
+
+def test_an_end_before_the_last_turns_ping_keeps_the_turns_id_and_wakes_the_parent(rig: Rig) -> None:
+    """The other side of the skipped snapshots: the child ended before this device pinged its last turn. The end's ping
+    is then the first with that turn's ID, so it is delivered and wakes the parent, as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        assert found.pinged == []
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
