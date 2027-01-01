@@ -787,12 +787,13 @@ HELD_BY_PERSON = frozenset(
         "paths_protected",
         "fork",
         "base_not_allowed",
+        "rules_not_released",
         "waits_for_person",
     }
 )
 """The conditions of the hub's merge (`agent_hub.mergepolicy.tree.FOUND`) that never end by what the hub does: a member
 ends the freeze, an admin opens the hub's gates and gives its executor back its access, and a head the hub never merges
-is merged by a person (`agent_hub.mergepolicy.contract.BY_A_PERSON`) or waits for one."""
+by itself is merged or released by a person (`agent_hub.mergepolicy.contract.BY_A_PERSON`) or waits for one."""
 
 
 def actor(work: Json, *, ready: bool, release: bool, task: bool, held: str | None = None) -> str:
