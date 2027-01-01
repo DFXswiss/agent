@@ -855,7 +855,7 @@ def _named(monkeypatch: pytest.MonkeyPatch, named: bool) -> None:
 @pytest.mark.parametrize("named", [True, False], ids=["names the attempt", "older guest"])
 @pytest.mark.parametrize("storing", [False, True], ids=["stored", "being stored"])
 def test_a_refusal_read_while_the_retry_is_answered_releases_the_jobs(
-    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, named: bool, storing: bool
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, named: bool, storing: bool
 ) -> None:
     """The guest answers the second registration `id_conflict` and refuses the first one right after; the runner reads
     that refusal before it stored the answer, or is storing it just then. The prompt is refused, and its second job,
