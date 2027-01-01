@@ -9,6 +9,7 @@ Status of 2026-12-21 ([ADR-1932](1932-the-minimum-runner-version-rises-for-vm-op
 The device codes `checks_rule=<code>` of decision 1 remain only for the device's auto-merge attempt until #1938 (WP-29a) and for runners of version 6 or of version 7 before WP-29c.
 Corrected on 2026-12-21 by the owner's order (section "Correction of 2026-12-21 (owner order)"): no ruleset or branch rule of `develop` requires a status check, and the rule files of `develop` are withdrawn.
 Amended on 2026-12-27 by the owner's order ([amendment](#amendment-of-2026-12-27-red-light-checks-show-before-staging)): the light checks run and show on every feature pull request and on `develop`, also where no task leads the pull request; the correction of 2026-12-21 stands, GitHub holds nobody's merge by hand, and the rule file of `staging` is withdrawn as well.
+Extended on 2027-01-01 ([amendment](#amendment-of-2027-01-01-the-platforms-own-checks-without-a-task)): the hub's CI controller does the same where the platform runs the light checks itself.
 Point 6 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
 The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
@@ -82,11 +83,29 @@ Decision:
    That is a third narrow exception to "no CI before Review 1", because that rule is what kept them away; for every pull request of a task it stays as it is.
    - No task leads it when no open task is linked to it as the coordinator drives one and five minutes passed since it was opened, because the link of a task is stored a moment after the pull request.
    - The hub starts them on every new head while Review 1 of that head is missing, and starts red ones once more where it does so for every pull request.
-   - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
+   - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself: there the hub's CI controller runs them (amendment of 2027-01-01 below).
    - It orders no review for it and neither marks it ready nor merges it on this ground.
    - When no start helped, it records the question `ci_lost` as for every other pull request (#3643).
    - It holds in every coordinated repository, not in this one alone.
 8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
+
+## Amendment of 2027-01-01: the platform's own checks without a task
+
+Point 7 of the amendment of 2026-12-27 left out a repository whose light checks the platform runs itself: its checks started on the review record alone, and a pull request no task leads has none.
+The order of 2026-12-27 names every feature pull request and every repository that adopts A38, so the gap is closed.
+
+1. The hub's own CI controller (`agent_hub.cicontrol`) runs the light checks of a pull request no task leads without a Review 1, by the rule of point 7 (`prflow.unled.IS_ONE`): no open task is linked to it, and five minutes passed since it was opened.
+   As in point 7 a draft gets them too, and every new head does.
+   A held pull request and one with a merge conflict get them as well, because these checks read the head alone and their result holds and merges nothing.
+2. Only a head that is proven to lie in the repository itself gets them, by the kept facts or by the hub's mirror of GitHub.
+   A fork gets none, and neither does a head nobody has proven yet.
+3. The task the pull request still has bears them, also a closed one; where there is none the fixed task of the organization does, as for a release.
+   The audit row then has the basis `repository_task`.
+   An organization without a fixed task gets no such check.
+4. That extends D-12 of [spec 16](../spec/16-ci-runners.md) a second time, after the release rule; its security review stands there in section 18.1c.
+5. It changes nothing else: no review is ordered, nothing is marked ready or merged on this ground, and a start by hand still needs a task.
+6. The controller of a device keeps its rule.
+   While one still asks for its starts the hub takes no head, so the amendment takes effect by itself once none does.
 
 ## Context
 

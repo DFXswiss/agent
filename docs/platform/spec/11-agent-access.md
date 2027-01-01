@@ -936,6 +936,8 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
+    Every viewer of RFB 3.x is taken (ADR-106 section 4b).
+    A viewer whose handshake fails is named on stderr at once; when none was joined, the result says `local` `handshake_failed` and `handshake {step, reason, received?}`, while `local` `not_opened` means that nothing connected.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
@@ -1221,12 +1223,17 @@ commands and options as `agent-platform <group> --help` lists them):
     a task whose turn the model provider refused is `task_continues` with the `retry_at` of the next try, or `task_needs_person` when nothing continues it, each with the `cause` (the reason of the stop, null when unknown; `model_access_unavailable` while a subagent waits for an access that does not exist) and never healthy (ADR-4686);
     then the task's attention record decides, each finding with the record's `since`:
     `task_waking` for `wake_pending`, `task_wake_unknown` for `wake_unknown` and `task_wake_undelivered` for `wake_undelivered`, the last two not healthy (ADR-4685),
+    `task_confirmation` for `confirmation`, not healthy: a send of the task waits until a person confirms it (ADR-4759),
     and its own name for `pulls_unheard` (its computer is silent, so the state of its agent is unknown) and `pulls_unfinished` (the platform's wakes changed nothing), both not healthy (ADR-1517 section 10),
     and likewise its own name for every reason why the hub cannot prove the end of a resting task, none healthy (ADR-4681 section 9):
     `ended_early`, `end_unchecked`, `result_unread`, `pull_missing`, `terminal_open`, `files_unsaved` and `files_unknown`;
-    else `task_running`;
+    else the state of the task decides (ADR-4759): `task_running`, `task_pending` and `task_starting` with the `waits`, `device_silent` or `test_unreported`, of which only the first is healthy;
+    a resting task is named by what the hub does next with it (`hub_next`, ADR-4783): `task_idle`, healthy, for `nothing` and from an older hub, else `task_continues`, `task_needs_person`, `task_merges`, `task_watches_pull` or `task_unknown`, none healthy;
+    a task that works or waits is `task_needs_person` as well while its record asks a person, and `task_unknown` while the device its wait depends on is silent;
     the reason `model_quota_exhausted` alone holds nothing: it stays on a `suspended` session after the hub lifted its wait (2026-12-19);
     a task that neither failed nor is closed nor names the reason it waits for is `session_start_undecided`, before any other finding of it, while one of its sessions has been `requested` for more than 30 seconds although an online device has it, or while its main session has no device and names no reason;
+    an automatic attempt (the task's reason `recovering`) counts likewise from its time on (`recovery_not_before`);
+    `starts_unmeasured` (check `platform`, also without `--task`) for a platform admin while the alert rule `agent-hub-start-unmeasured` fires: the hub no longer looks for such starts (08-monitoring.md section 4);
     `access_decisions_late` (check `access`, also without `--task`) while `access_decisions` of `GET /v1/me` names a decision open for more than 60 seconds that has not failed: the platform is late with the live sessions' subscriptions, no start waits for it (ADR-818 section 6)
 - Command: `models [--org]`, `task model --task --model <model_id|default>`, `task create|start --model`, `window new --model` (ADR-641)
   - Effect: the task's model: `models` prints the hub's one list (`GET /v1/orgs/{org}/models`; without `--org` the only organization, else `org_ambiguous`): the default of the settings, every model of the list with label, `model_id`, its `provider_family` as the hub names it (null when the hub names none or a malformed one;
@@ -1387,6 +1394,8 @@ The answer of `task wait` is the newest output of a main session, never a subage
 A task that waits after a turn is waited for until its main session's final message of that turn (an output whose `stop_reason` does not hand the turn on to a tool) reached the hub, at most 300 seconds.
 When that message did not arrive in time, `timed_out` is true.
 `task wait` names `agent_state`, `agent_reason` (the record's `reason`: for `pull` what the pull request lacks) and `next_action` of the task's attention record, as `task show` does.
+Both also name `agent_since` (the record's `since`), `stands_since` (since when nothing of the task has worked), `wait_until` and `hub_next` (what the hub does next, ADR-4783) as the hub sends them, null from an older hub.
+`task show`, `task list --state` and `status --attention` also carry `pulls_unfinished` true of a failed task whose wakes for an open pull request are used up, and `diagnose` names it after `task_failed` (ADR-1517 section 10).
 A task that no longer works (`idle`, `waiting`, `failed`, `closed`) and whose record waits for a person's answer (`next_action` `answer` or `approve`: an open question or approval, ADR-076 addendum 2026-12-14) has settled at once and is not held for the final message of its turn.
 Its queue is read as for every waiting task: a prompt still in it holds the wait, and `prompt_pending` is true when the time runs out first.
 While the task still works with such an open question (its agent works on in a turn the platform started), `task wait` waits as for every task and names the two fields once the task settled.

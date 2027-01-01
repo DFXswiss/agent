@@ -23,6 +23,7 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 ## Decision
 
 1. While the hub leads, a head that replaces one whose Review 1 or Review 2 found defects counts one round, whoever pushed it.
+   So does a head that replaces one whose job for migrations that do not fit the base a session got: that job counts no round itself, and a base that moves on can bring it again and again.
    A head whose own job counted a round already counts no second one, and neither does one whose newer review is clean.
    Such a round raises the total of point 2 alone.
    The rounds of the cycle, after which the job `ask` comes, count the machine's own jobs as before: a head that converged late still gets the job for its conflict, its red check or its rows.
@@ -33,8 +34,10 @@ It amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.m
 3. From `ROUNDS` (10) rounds in all on a pull request counts as one that does not converge.
    That is the number of the machine's own jobs after which it gives the job `ask`: no job of the first cycle changes, and no second number has to be kept in step with it.
 4. From then on the first Review 1 of each new head waits with the reason `rounds_pause`: 15, 30, 60 and then every time 120 minutes after the head came, the growing times of an unconfirmed job (ADR-3370).
+   The state keeps when the head came (`arrived`), so a job withdrawn meanwhile does not begin the wait again; a state stored earlier has no such time and counts from the start of its step.
    Every job after that review follows from it, so this one wait slows the whole cycle.
-   A conflict waits for nothing, and neither does the job for migrations that do not fit the base ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 9).
+   The job for migrations that do not fit the base comes in place of that review, so it waits the same time once ([ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) point 9); otherwise such a series would go on without a pause.
+   A conflict waits for nothing.
    No number of rounds ends the work on a pull request.
 5. A job the hub orders again because nobody worked on it is named from the third time on: two times are the normal way of a session that ended.
    Its times grow already (ADR-3364), so nothing else changes for it.
@@ -50,7 +53,7 @@ There is no feature switch of its own.
 ## Consequences
 
 - A pull request with many rounds costs at most one cycle more every two hours, plus the time of the cycle itself.
-- The driver state gets four fields, each left out while it says nothing; no table, column or migration changes.
+- The driver state gets five fields, each left out while it says nothing; no table, column or migration changes.
 - A page loaded before the deployment refuses the whole list for a step it does not know.
   So the hub sends `rounds_pause` as the step `unknown` with its word (`agent_hub.pulls.every.LATER_STEPS`): that page shows a step it does not know and leaves `repeats` out, and the present one reads the word as the step.
 

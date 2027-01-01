@@ -10,9 +10,22 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
+from agent_hub.evaluation import decide
+from agent_hub.mergepolicy import engine
+from agent_hub.merging import routes as merging_routes
+from agent_hub.pulls import review_source
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.pulls.decisions import EARLIER, FAILED, UNJUDGED, UNREAD
+from tests.platform.hub.pulls.decisions import (
+    EARLIER,
+    FAILED,
+    FROZEN,
+    NO_EXECUTOR,
+    OTHER_POLICY,
+    UNJUDGED,
+    UNREAD,
+)
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 
 Json = dict[str, Any]
@@ -34,7 +47,6 @@ CLEAN: Json = {
     "class": "merge_ready",
 }
 """A row whose reviews, checks and merge state are clean."""
-FROZEN: Json = {"kind": "no_freeze", "found": {"code": "frozen", "values": {}}}
 
 
 @pytest.fixture
@@ -96,14 +108,15 @@ def test_a_pull_request_the_decision_does_not_hold_is_ready_to_merge(desk: Desk,
     ("values", "hold"),
     [
         ({"verdict": "wait", "blockers": ["checks"], "hold": EARLIER}, EARLIER),
-        ({"verdict": "blocked", "blockers": ["frozen", "checks"], "hold": FROZEN}, FROZEN),
+        # the freeze is over (there is no row of it): the decision is judged again
+        ({"verdict": "blocked", "blockers": ["frozen", "checks"], "hold": FROZEN}, UNREAD),
         ({"verdict": "unknown", "blockers": ["assessment_failed"]}, FAILED),
         # a decision of a hub from before it kept the condition: judged again within a cycle of the job
         ({"verdict": "wait", "blockers": ["checks"]}, UNJUDGED),
         ({"built_at": timedelta(seconds=600)}, None),
         ({"built_at": timedelta(seconds=601)}, UNREAD),
     ],
-    ids=["aggregate_earlier", "frozen", "failed", "no_condition_kept", "just_fresh", "stale"],
+    ids=["aggregate_earlier", "thawed", "failed", "no_condition_kept", "just_fresh", "stale"],
 )
 def test_every_read_names_what_holds_it_and_no_count_calls_it_ready(
     desk: Desk, seed: Seed, values: Json, hold: Json | None
@@ -129,7 +142,117 @@ def test_every_read_names_what_holds_it_and_no_count_calls_it_ready(
 def test_what_the_hub_has_not_judged_is_not_ready_and_says_so(desk: Desk, seed: Seed, change: str, hold: Json) -> None:
     world(seed)
     seed.run(change, {"b": SHA_B, "before": seed.now - timedelta(minutes=1)})
+    seed.settle()
     shows(desk, hold)
+
+
+FREEZE = (
+    "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%(org)s, %(frozen)s, %(org)s, %(now)s)"
+    " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen"
+)
+
+
+def test_a_freeze_after_the_decision_holds_every_pull_request_and_its_end_none(desk: Desk, seed: Seed) -> None:
+    """Red on the old state: the freeze changes no row and no decision, so both stayed ready to merge."""
+    world(seed)
+    seed.run(FREEZE, {"org": seed.org, "now": seed.now, "frozen": True})
+    seed.settle()
+    rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
+    assert [rows[number]["merge_hold"] for number in (1, 2, 3)] == [FROZEN, FROZEN, None]
+    assert get(desk, "/pulls/summary")["totals"]["merge_ready"] == 0
+    seed.run(FREEZE, {"org": seed.org, "now": seed.now, "frozen": False})
+    seed.settle()
+    shows(desk, None)
+
+
+def test_a_change_of_the_freeze_begins_the_next_pass_of_the_job(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """KONZEPT E-105: the pages say it at once, not with the job's interval."""
+    woken: list[str] = []
+    monkeypatch.setattr(merging_routes, "wake", woken.append)
+    path = f"/v1/orgs/{desk.scene.org}/merge-freeze"
+    for frozen in (True, False):
+        assert desk.scene.admin.browser.put(path, json={"frozen": frozen}).status_code == 200
+    assert woken == [review_source.HOLD_JOB] * 2
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "after", "hold"),
+    [("failure", 1, UNREAD), (None, 1, UNREAD), ("success", 1, None), ("failure", -1, None)],
+    ids=["failed", "running", "passed", "older"],
+)
+def test_a_check_of_githubs_merge_commit_newer_than_the_facts_ends_the_decision(
+    desk: Desk, seed: Seed, conclusion: str | None, after: int, hold: Json | None
+) -> None:
+    """Red on the old state: a check of the merge commit moves no row of the pull request, so it stayed ready."""
+    repo = world(seed)
+    facts = {"repo_id": repo, "number": 2, "org_id": seed.org, "head_sha": SHA_A, "base_ref": "develop"}
+    built = {"checks_read": True, "merge_sha": SHA_B, "built_at": seed.now, "source_read_at": seed.now}
+    seed.insert("core_pull_facts", {**facts, **built, "facts": Jsonb({})})
+    seed.insert(
+        "core_check",
+        {
+            "id": seed.id(),
+            "org_id": seed.org,
+            "repo_id": repo,
+            "head_sha": SHA_B,
+            "kind": "check_run",
+            "workflow": "CI",
+            "name": "tests",
+            "status": "in_progress" if conclusion is None else "completed",
+            "conclusion": conclusion,
+            "github_id": 1,
+            "read_at": seed.now + timedelta(seconds=after),
+        },
+    )
+    seed.settle()
+    shows(desk, hold)
+
+
+def test_a_decision_of_another_merge_policy_holds_until_the_hub_judges_again(desk: Desk, seed: Seed) -> None:
+    world(seed)
+    seed.run("UPDATE hub.core_pull_decision SET rule_version = 'mp-before' WHERE number = 2", {})
+    seed.settle()
+    shows(desk, OTHER_POLICY)
+
+
+@pytest.mark.parametrize(
+    ("closed", "found"),
+    [
+        ({"executor": False}, NO_EXECUTOR["found"]),
+        ({"orgs": frozenset()}, NO_EXECUTOR["found"]),
+        ({"gates": (decide.UNASSESSED,)}, {"code": "assessor_unavailable", "values": {}}),
+        ({"gates": (engine.CRITERIA,)}, {"code": "criteria_missing", "values": {}}),
+    ],
+    ids=["no_executor", "not_this_organization", "no_assessor", "no_criteria"],
+)
+def test_a_hub_that_merges_nothing_calls_nothing_ready(desk: Desk, seed: Seed, closed: Json, found: Json) -> None:
+    """Red on the old state: the decision alone made both ready, whether the hub could merge or not."""
+    world(seed)
+    seed.settle(**closed)
+    rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
+    assert [rows[number]["merge_ready"] for number in (1, 2)] == [False, False]
+    assert [rows[number]["merge_hold"]["found"] for number in (1, 2)] == [found, found]
+    seed.settle()
+    shows(desk, None)
+
+
+def test_a_blocked_decision_on_facts_that_are_too_old_names_no_blocker_of_before(desk: Desk, seed: Seed) -> None:
+    repo = world(seed)
+    built = seed.now - timedelta(seconds=600)
+    seed.judge(repo, 2, verdict="wait", blockers=["checks"], hold=EARLIER, built_at=built)
+    shows(desk, EARLIER)
+    seed.settle(seed.now + timedelta(seconds=1))
+    rows = {item["number"]: item for item in get(desk, "/pulls")["pulls"]}
+    assert rows[2]["merge_hold"] == UNREAD
+
+
+def test_a_request_shows_what_is_stored_whatever_changed_since(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: a request works nothing out. Red on the old state: each of these changes changed its answer
+    without a stored value."""
+    world(seed)
+    seed.run("UPDATE hub.core_pull_decision SET verdict = 'unknown', facts_built_at = NULL, assessed_sha = NULL", {})
+    desk.hub.clock.advance(3600)
+    shows(desk, None)
 
 
 def test_an_ignored_one_that_is_held_changes_no_count(desk: Desk, seed: Seed) -> None:

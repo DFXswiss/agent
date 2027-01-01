@@ -58,7 +58,9 @@ them:
   ends with the first facts whose proof reaches the time of the start plus `runs.KNOWN_AFTER`, not with the next fresh
   build as such: a build that asked GitHub for the workflow runs proves up to its own time, but one the mirror answered
   only as far as the delivery ledger had compared, so while a long comparison goes on several builds may prove too
-  little. Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
+  little. The recovery keeps the time its facts prove (`PROVEN`), and it is not sent on facts that prove less: a build
+  the mirror answered meanwhile may lack a run an earlier one had seen (`live._proves`).
+  Without usable facts (older than `hubfacts.MAX_AGE_S`) nothing is planned. In both cases the job of the
   coordinator ends the wait of a head the hub leads (`coordinator.machine.LIGHT_WAIT`).
   A run that ended with `startup_failure` ran no job and counts as none
   (`automerge.rules.checks.not_run`).
@@ -66,6 +68,7 @@ them:
   that only the time limit of its light jobs or a proven failure of a runner or of GitHub ended
   (`Assessment.light_timed_out`, `facts.time_limited`) gets one `ci_recover` of its own, with
   the detail `reason` = `TIME_LIMIT`, also in a repository whose other retries are a person's (`light.manual_retry`);
+  it leaves out the workflows that passed on the head (`live._passed`);
   that start is the head's one retry, so a head still red `RERUN_WAIT_SECONDS` after it is fixed without a `ci_rerun`.
   The cancel of a closed pull request, `ci_dispatch`, `ci_recover` and that `ask` carry the open cycle of the view
   (`View.cycle`) in their attempt, and every `ci_cancel` in its detail `cycle`: a pull request closed (its runs
@@ -86,17 +89,18 @@ them:
   re-run (`Assessment.light_red_after_rerun`), `RERUN_WAIT_SECONDS` after the re-run was carried out
   (`Done.rerun_at`), or at once for a red run that may not be re-run. A run still going is `failed` as soon as one of
   its jobs is red; the re-run is then planned once that run has ended (`Assessment.light_rerun_waits`), and carried out
-  once every light run has (`runs.going`).
+  once every light run has (`runs.going`). It keeps the IDs of the runs the triage named (`RERUNS`).
   Review 2 waits for green light checks, as today. Once they are green and only the check of the rows of the heavy
   runs is not (`Assessment.heavy_rows_open`, ADR-3478), `fix_checks` with the attempt `HEAVY_ROWS` follows at once and
   without a re-run, never Review 2 or Ready: the session runs the heavy tests, and their rows make a new head. The same
   follows a row the pull request may not ignore (`Assessment.ignores_refused`, ADR-3374), never a re-run. While
   nobody judged those rows (`Assessment.heavy_rows_unjudged`), the light checks count as `pending`, so nothing follows.
   An unreadable light state records the question `light_unreadable` (`ask`).
-- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost` and `ci_rerun` for a repository whose light checks the
-  platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own checks of
-  `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, and a red check of
-  the platform is fixed (`fix_checks`), never re-run on GitHub.
+- None of `ci_dispatch`, `ci_recover`, its `ask` of `ci_lost`, `ci_rerun` and `ci_approve` for a repository whose light
+  checks the platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): the CI controller starts its own
+  checks of `.agent/ci.json` on the clean Review 1 record, no runner takes that repository's GitHub workflows, so an
+  approval would only release runs that never start (Review 2 of #2494), and a red check of the platform is fixed
+  (`fix_checks`), never re-run on GitHub.
 - `ready`: a draft whose assessment allows Ready (ADR-1298) and holds nothing. It is only ever a record
   (`store.record_new`): the hub marks a pull request ready through `prflow.ready` alone.
 - `merge_request`: a Ready pull request whose assessment allows the merge, handed to the single merge executor, which
@@ -227,6 +231,15 @@ its time limit or a proven failure of a runner or of GitHub ended (module docstr
 NO_RUN = "no_run"
 """The detail of a `ci_recover` in a repository whose retries are a person's (`light.manual_retry`): `true`, planned
 only once the facts prove a light workflow without a run after the start (`Assessment.proven_at`)."""
+PROVEN = "proven_at"
+"""The detail of the same `ci_recover`: the time until which the facts it was planned on prove that
+(`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`)."""
+RERUNS = "runs"
+"""The detail of a `ci_rerun`: GitHub's IDs of the runs the triage of the head named when it was planned
+(`Assessment.light_reruns`), with `,` between them; empty where it named none at its first attempt. Only the parity
+comparison reads it (`parity._selected`): the write takes what the triage names at its claim (`live._allowed`)."""
+RERUNS_LIMIT = 40
+"""The most IDs `RERUNS` keeps: the column takes 1024 octets. A re-run of more keeps none, never a part of them."""
 TRY = "try"
 """The detail with the number of an attempt after the first (`_standing`), from which the next one counts on once the
 hub no longer reads the first (`Done.tried`)."""
@@ -266,8 +279,9 @@ class Assessment:
     older head, not cancelled by somebody); the facts say so only where their triage names runs to re-run
     (`facts.assessment_of`). For a run still going the live job waits (`runs.going`)."""
     light_reruns: tuple[int, ...] = ()
-    """GitHub's IDs of the workflow runs the triage names to re-run: a re-run takes no other red run of the head, such
-    as the failure of an older head beside them (`runs.rerun`), and none while this is empty."""
+    """GitHub's IDs of the workflow runs the triage names to re-run at their first attempt: a re-run takes no other red
+    run of the head, such as the failure of an older head beside them or a run somebody re-ran already (`runs.rerun`),
+    and none while this is empty."""
     light_rerun_waits: bool = False
     """A red run of the head is still going, so its triage names no run to re-run yet (`coordinator.checks`, "Going"):
     neither a re-run nor the fix is planned before it ended."""
@@ -539,7 +553,9 @@ def plan(
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
-        if view.fork and step.kind == "ordinary" and assessment.fork_approval_allowed and not assessment.holds:
+        # not where the platform runs the light checks itself: no runner takes the GitHub runs an approval releases
+        approvable = view.fork and step.kind == "ordinary" and not light.platform_runs(view.repo)
+        if approvable and assessment.fork_approval_allowed and not assessment.holds:
             want("ci_approve", attempt=cycle, cycle=str(view.cycle))
     if _status_wanted(explanation, done):
         want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
@@ -704,7 +720,8 @@ def _light(view: View, assessment: Assessment, done: Done, now: datetime, want: 
                 kind = None
             elif assessment.proven_at is None or assessment.proven_at < done.dispatched_at + KNOWN_AFTER:
                 return
-            marked[NO_RUN] = "true"
+            else:
+                marked |= {NO_RUN: "true", PROVEN: assessment.proven_at.isoformat()}
     if kind is None or standing_key(view, view.head_sha, kind, attempt, done, marked=done.records) is None:
         # nothing helped, or every attempt of the start or the recovery was lost (`TRIES`): no other one follows
         want("ask", attempt=f"ci_lost{attempt}", reason="ci_lost", cycle=str(view.cycle))
@@ -728,7 +745,10 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
         return
     if rerun not in done.keys:
         if not assessment.light_rerun_waits:
-            want("ci_rerun" if assessment.light_rerunnable else "fix_checks")
+            if assessment.light_rerunnable:
+                want("ci_rerun", **_named(assessment.light_reruns))
+            else:
+                want("fix_checks")
         return
     open_ = assessment.light_rerunnable or assessment.light_rerun_waits
     if done.rerun_at is None and open_:
@@ -736,6 +756,11 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
     waited = done.rerun_at is not None and now - done.rerun_at >= timedelta(seconds=RERUN_WAIT_SECONDS)
     if assessment.light_red_after_rerun or waited or not open_:
         want("fix_checks")
+
+
+def _named(reruns: tuple[int, ...]) -> dict[str, str]:
+    """The detail `RERUNS` of a re-run of the runs `reruns`, empty without one; none for more than `RERUNS_LIMIT`."""
+    return {RERUNS: ",".join(map(str, reruns))} if len(reruns) <= RERUNS_LIMIT else {}
 
 
 def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> bool:

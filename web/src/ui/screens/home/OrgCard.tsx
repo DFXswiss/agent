@@ -1,9 +1,10 @@
 // The organization card of Home in the DFX Work design (the prototype's `PROTO.tileCard`, `pages/home.js`): the
 // heading "Organization <name>", the hub's number of the organization's open tasks beside it and the way to its
-// members, then the five task states as tiles in one row where they fit (at least 180 px each, 140 px below `md`):
-// "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", each with its ring, its word and the hub's
-// number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and `done_today` for the last
-// tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
+// members, then five task states as tiles, as many in a row as fit (at least 180 px each, 140 px below `md`):
+// "Waiting for merge", "Waiting", "Running", "No agent" and "Finished today", and below them one line with the two of
+// ADR-4759, "Goes on by itself" and "Not known" (the page's summary stays at six figures, C14), each with its ring, its
+// word and the hub's number (`counts.workStates` of `GET /v1/orgs/{org}/tasks/counts`: `by_work_state`, and
+// `done_today` for the last tile; rule E-58 - the client adds nothing up). A hub of before DFX-WORK-STATES names none: every tile then shows "–".
 // While the hub counts the tasks again (KEPT-COUNTS, `counting`) every tile shows "–" too, and the card says that the
 // tasks are being counted (`CountingNote`), never an earlier figure; after a failed read it says that they could not be
 // read (`CountsFailed`).
@@ -17,7 +18,7 @@ import { formatNumber } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
+import { WAIT_STATES, WORK_STATES, type WorkState } from '../../../core/tasks/workStates';
 import { RingMark } from '../../calm/ring';
 import { useI18n } from '../../i18n';
 import { CountingNote, CountsFailed, useTaskCounts } from '../tasks/TaskCounters';
@@ -26,6 +27,11 @@ import { CARD_BUTTON } from './HomeCards';
 import { useAcross } from './Overview';
 import { SummaryTile } from './SummaryTile';
 import '../../../core/i18n/lazy/tasks';
+
+/** The states of the line below the tiles (ADR-4759), and the five that are tiles: with the first tile of the page they
+ *  are its summary of six figures (C14). */
+const LINE_STATES = WORK_STATES.filter((name) => WAIT_STATES.includes(name));
+const TILE_STATES = WORK_STATES.filter((name) => !WAIT_STATES.includes(name));
 
 /** The word of a tile: "Finished today" for the finished tasks, else the state's word. */
 const tileLabel = (t: (key: string) => string, state: WorkState): string =>
@@ -89,12 +95,11 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
       <div
         role="group"
         aria-label={t('home.org.tiles')}
-        // as many tiles as fit (180 px each, 140 px below `md`); from `lg` the five in one row: beside the full sidebar
-        // the card is 762 px inside at 1100 px, too narrow for five of 180 px, so each takes a fifth (139 px there)
+        // as many tiles as fit (180 px each, 140 px below `md`); from `lg` the five stand in one row
         className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 pt-2 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4 lg:grid-cols-5"
         data-testid="home.org-card.tiles"
       >
-        {WORK_STATES.map((name) => (
+        {TILE_STATES.map((name) => (
           <SummaryTile
             key={name}
             label={tileLabel(t, name)}
@@ -105,6 +110,27 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
           />
         ))}
       </div>
+      <p
+        className="-mt-2 flex min-w-0 flex-wrap items-center gap-x-4 px-4 pb-4 text-sm text-gray-600"
+        data-testid="home.org-card.waits"
+      >
+        {LINE_STATES.map((name) => {
+          const found = count(name);
+          return (
+            <Link
+              key={name}
+              className="inline-flex min-h-11 items-center gap-2 hover:underline md:min-h-8"
+              to={tileList(org, name)}
+              data-testid={`home.org-card.line.${name}`}
+              data-count={found ?? ''}
+            >
+              <RingMark kind={WORK_RING[name]} />
+              {tileLabel(t, name)}
+              <span className="font-mono">{found === null ? '–' : formatNumber(found, locale)}</span>
+            </Link>
+          );
+        })}
+      </p>
       {/* every tile shows a dash while the hub counts the tasks again (KEPT-COUNTS) and after a failed read: the card
           says why */}
       <CountingNote loaded={loaded} testId="home.org-card.counting" className="-mt-2 px-4 pb-4" />

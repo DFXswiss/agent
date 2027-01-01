@@ -88,7 +88,7 @@ WHERE s.org_id = %(org)s AND s.wg_id = ANY(%(wgs)s::uuid[]) AND s.depth = 0 AND 
 _PROOFS = """
 UPDATE hub.session s SET checked_turn_seq = CASE WHEN k.found NOT IN ('end_unchecked', 'ended_early') THEN 2 END,
   rest_seq = CASE WHEN k.found <> 'files_unknown' THEN 2 END, rest_terminal = false, rest_at = s.created_at,
-  rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
+  rest_attaches = 0, rest_workspace = CASE k.found WHEN 'files_unsaved' THEN 'git_unsaved' ELSE 'git' END
 FROM unnest(%(tasks)s::uuid[], %(found)s::text[]) AS k(task_id, found) WHERE s.task_id = k.task_id AND s.depth = 0
 """
 """What the device reported of the rest of each rested task (ADR-4681 sections 7 and 8)."""
@@ -261,7 +261,9 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: Estat
                 assert expected == (category, item["attention"]["reason"])
                 total = CHILDREN * (1 + GRANDCHILDREN)
                 assert item["attention"]["subagents_total"] == total
-                assert item["attention"]["subagents_active"] == (total if item["task"]["state"] == "working" else 0)
+                # the ones in a turn: the first subagent of the main session and the first below each subagent
+                active = 1 + CHILDREN if item["task"]["state"] == "working" else 0
+                assert item["attention"]["subagents_active"] == active
             seen |= set(ids)
             counts[category] = len(ids)
             if category == "done":
@@ -294,6 +296,8 @@ def test_many_tasks_with_deep_subagent_trees(situation: Situation, estate: Estat
             "working": counts["working"],
             "done_since": counts["done"],
             "open_working": counts["working"],
+            "open_pending": 0,
+            "open_unknown": 0,
             "open_waiting": counts["needs_decision"],
             "open_no_agent": len(no_agent),
         }

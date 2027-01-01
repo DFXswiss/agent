@@ -16,9 +16,14 @@ tool made for this one connection.
    the session is never suspended for idleness, and its idle time restarts when it leaves (`terminal.attached`).
 2. The VM's host key for these connections (`agent-guest-attach.sh hostkey`, `agent_guest.attach`) and a fresh tunnel
    key go to the requester: `{step: "terminal", key, host_key}` (sealed to the requester like every response, never
-   logged). A host key that cannot be read is `failed` `upstream_error`.
+   logged). A host key that cannot be read is `failed` `upstream_error`. Before that answer the terminal of a main
+   session is counted in the device's store (`hold`, `contexts.store.terminal_attached`, ADR-4681 section 8); when that
+   fails no terminal is granted.
 3. The device joins the tunnel at the hub (`GET /v1/device/terminal/{request}`, signed like the device WebSocket) and
-   waits up to `pair_wait` for the window. The hub pairs it only after its own check of the person's right on the
+   waits up to `pair_wait` for the window. The header `ATTACH_HEADER` names the session and the number of this terminal:
+   the hub holds the session's task open from then on, before it pairs anybody, until a report of the session at rest
+   names that number. An older hub ignores the header.
+   The hub pairs it only after its own check of the person's right on the
    session's task and names both in its first message, `{"type":"paired","session","access"}`: `write` for a person
    who may write the task, else `read`. A message of another session, or no or a broken message, ends the connection
    (`refused`); nothing is started in the VM before it.
@@ -66,6 +71,7 @@ from websockets.exceptions import WebSocketException
 
 from agent_guest.attach import ACCESS, KEY_RE
 from agent_runner import spawner
+from agent_runner.contexts import store as context_store
 from agent_runner.contexts.env import existing as contexts_of
 from agent_runner.crypto import attachment as crypto_attachment
 from agent_runner.crypto.encoding import b64u_encode
@@ -91,6 +97,8 @@ from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, Tunne
 
 KIND = "terminal.attach"
 TARGET = "/v1/device/terminal/{request}"
+ATTACH_HEADER = "Agent-Terminal-Attach"
+"""`<session>:<number>` of the terminal the device joins the tunnel for (module docstring, 3)."""
 HELPER = "/usr/local/sbin/agent-guest-attach.sh"
 PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
 """Session states in which the agent's tmux pane exists (`agent_guest.tmux`)."""
@@ -110,6 +118,7 @@ CLOSED = {"local_closed": "closed", "peer_closed": "closed", "socket_closed": "c
 Locate = Callable[[Any, str], Awaitable[tuple[str, str | None] | None]]
 Wake = Callable[[Any, str], Awaitable[object]]
 Readable = Callable[[Any, str, str], Awaitable[bool]]
+Hold = Callable[[Any, str], Awaitable[int | None]]
 Shell = Callable[[Any, str, Sequence[str], float], Awaitable[tuple[int, bytes]]]
 Spawn = Callable[[Any, str, Sequence[str]], Awaitable[Any]]
 Place = Callable[[Any, str, str, Sequence[Mapping[str, Any]]], Awaitable[list[str]]]
@@ -164,6 +173,13 @@ async def readable(context: Any, session_id: str, user: str) -> bool:
         await book.ensure_loaded(conn)
     log = book.log(local.org_id)
     return log is not None and log.state.can_read(user, "wg", local.wg_id)
+
+
+async def hold(context: Any, session_id: str) -> int | None:
+    """Count the terminal about to be granted in the device's store and commit it
+    (`contexts.store.terminal_attached`); its number, None for a session that is never reported at rest."""
+    async with context.pool.connection() as conn, conn.transaction():
+        return await context_store.terminal_attached(conn, session_id)
 
 
 async def wake(context: Any, session_id: str) -> object:
@@ -263,6 +279,7 @@ class TerminalOptions:
     locate: Locate = locate
     wake: Wake = wake
     readable: Readable = readable
+    hold: Hold = hold
     shell: Shell = vm_shell
     spawn: Spawn = vm_spawn
     place: Place = place
@@ -309,11 +326,23 @@ async def _paired(socket: WsSocket) -> object:
         return None
 
 
-async def serve(flow: Flow, session: str, vm: str, *, public_key: str, key: bytes, opts: TerminalOptions) -> str:
-    """Join the tunnel, wait for the hub's pairing and then join one `sshd` of the VM with it (module docstring)."""
+async def serve(
+    flow: Flow,
+    session: str,
+    vm: str,
+    *,
+    public_key: str,
+    key: bytes,
+    opts: TerminalOptions,
+    number: int | None = None,
+) -> str:
+    """Join the tunnel, wait for the hub's pairing and then join one `sshd` of the VM with it (module docstring);
+    `number`: that of this terminal (`hold`)."""
     path = TARGET.format(request=flow.id)
     client = flow.service.sync.client
-    headers = client.signer.sign("GET", path, b"").headers
+    headers = dict(client.signer.sign("GET", path, b"").headers)
+    if number is not None:
+        headers[ATTACH_HEADER] = f"{session}:{number}"
     try:
         async with opts.connect(client.origin.ws_base_url + path, headers) as raw:
             socket = WsSocket(raw)
@@ -446,7 +475,6 @@ async def terminal_attach(flow: Flow) -> None:
     # from here on a person is connecting: the idle suspension leaves the session alone (wake, host key, pairing)
     try:
         with attached.held(session):
-            _report_rest(flow)
             await _attach(flow, session, public_key, opts)
     finally:
         _report_rest(flow)
@@ -470,9 +498,11 @@ async def _attach(flow: Flow, session: str, public_key: str, opts: TerminalOptio
         _line(flow, f"start_failed status={code}")
         await _fail(flow, "upstream_error")
         return
+    number = await opts.hold(flow.context, session)
+    _report_rest(flow)
     key = new_key()
     await flow.respond({"step": "terminal", "key": b64u_encode(key), "host_key": host_key})
-    reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts)
+    reason = await serve(flow, session, vm, public_key=public_key, key=key, opts=opts, number=number)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
 

@@ -135,10 +135,10 @@ def test_the_expiry_of_the_last_running_operation_wakes_the_agent_as_its_end_doe
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"  # nothing carries it out yet: a wait, no work (KONZEPT E-106)
     ops.hub.clock.advance(30 * 60 - 1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 0
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"
     ops.hub.clock.advance(1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 1
     assert ops.state(waiting) == "expired"

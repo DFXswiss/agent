@@ -450,12 +450,8 @@ def test_the_records_of_a_continuation_name_the_attempt_of_the_newest_registrati
     registration it took - once more without the mark the new one, marked `again` the bound one - and names it in its
     `prompt_accepted` and in its `prompt_refused` (here the acceptance of a newer turn withdrawing it), so the runner
     tells the refusal of an earlier registration from one of the row it created anew. A row registered without an
-    attempt, and text typed into the pane, name none; an attempt without `turn` is `request_invalid`. The newest
-    attempt of each prompt stays after its row went, until the session is forgotten (Review 2 of #2335 at 217e299,
-    point 2)."""
-    with pytest.raises(StateError) as error:
-        prompts.register(session_id(), PROMPT_ID, "Go on.", attempt=ATTEMPT)
-    assert error.value.code == "request_invalid"
+    attempt, and text typed into the pane, name none. The newest attempt of each prompt stays after its row went, until
+    the session is forgotten (Review 2 of #2335 at 217e299, point 2)."""
     _start(context, 3)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=ATTEMPT)
     prompts.register(session_id(), PROMPT_ID, "Go on.", None, 3, attempt=ATTEMPT_2)  # once more: the newest is kept
@@ -514,6 +510,29 @@ def test_a_first_registration_that_arrives_after_a_newer_attempt_was_refused_cre
     prompts.register(session_id(), PROMPT_ID_2, "Again.", None, 3)  # no attempt: as before
     assert prompts.decide(session_id(), "Go on.") == (True, None)
     accepted = bodies(context, "session.state")[-2]
+    named = (accepted["state"], accepted["prompt_id"], accepted.get("attempt"))
+    assert named == ("prompt_accepted", PROMPT_ID, NEWEST)
+
+
+def test_a_registration_without_a_turn_keeps_and_names_its_attempt_as_well(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Guest change `COORDINATOR-ATTEMPT` (#4786): a prompt with jobs of the coordinator has no turn. Its row keeps the
+    attempt of the newest registration it took, a refusal names it, an older one creates nothing, and a registration
+    after the refusal creates the row anew under its own attempt. The row holds no turn, so nothing withdraws it."""
+    prompts.register(session_id(), PROMPT_ID, "Two jobs.", attempt=OLDER)
+    prompts.register(session_id(), PROMPT_ID, "Two jobs.", attempt=NEWER)
+    with context.journal.transaction() as db:
+        assert prompts_module.attempt_of(db, session_id(), PROMPT_ID) == NEWER
+        assert prompts_module.holds_turn(db, session_id(), PROMPT_ID) is False
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID) is True  # the delivery's refusal
+    with pytest.raises(StateError) as error:
+        prompts.register(session_id(), PROMPT_ID, "Two jobs.", attempt=OLDER)
+    assert error.value.code == "state_conflict"
+    prompts.register(session_id(), PROMPT_ID, "Two jobs.", attempt=NEWEST)
+    assert prompts.decide(session_id(), "typed into the pane") == (True, None)
+    assert prompts.decide(session_id(), "Two jobs.") == (True, None)
+    accepted = bodies(context, "session.state")[-1]
     named = (accepted["state"], accepted["prompt_id"], accepted.get("attempt"))
     assert named == ("prompt_accepted", PROMPT_ID, NEWEST)
 
@@ -607,11 +626,11 @@ def test_register_route_passes_the_mark_of_a_registration_again(
     assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
 
 
-def test_register_route_keeps_the_attempt_of_a_registration_with_a_turn(
+def test_register_route_keeps_the_attempt_of_a_registration_with_and_without_a_turn(
     control_client: ControlClient, session: Session, context: ControlContext, schemas: SchemaSet
 ) -> None:
-    """Review 2 of #2335 at 25f020d, finding 3: the route passes `attempt` to the registry - kept with the row of a
-    registration with `turn`, and `400 request_invalid` without `turn`."""
+    """Review 2 of #2335 at 25f020d, finding 3: the route passes `attempt` to the registry, which keeps it with the
+    row - since the guest change `COORDINATOR-ATTEMPT` (#4786) also without `turn`."""
     with context.journal.transaction() as db:
         prompts_module.started(db, session.id, 3)
     target = f"/v1/sessions/{session.id}/prompts"
@@ -619,10 +638,13 @@ def test_register_route_keeps_the_attempt_of_a_registration_with_a_turn(
     assert schemas.errors("guest/session-prompts.request.json", request) == []
     reply = control_client.request("POST", target, request)
     assert (reply.status, reply.json()) == (200, {"state": "registered"})
+    without = {"prompt_id": PROMPT_ID_2, "text": "Two jobs.", "attempt": ATTEMPT_2}
+    assert schemas.errors("guest/session-prompts.request.json", without) == []
+    reply = control_client.request("POST", target, without)
+    assert (reply.status, reply.json()) == (200, {"state": "registered"})
     with context.journal.transaction() as db:
         assert prompts_module.attempt_of(db, session.id, PROMPT_ID) == ATTEMPT
-    reply = control_client.request("POST", target, {"prompt_id": PROMPT_ID_2, "text": "Again.", "attempt": ATTEMPT})
-    assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+        assert prompts_module.attempt_of(db, session.id, PROMPT_ID_2) == ATTEMPT_2
 
 
 def test_register_route_answers_an_older_attempt_409(

@@ -125,6 +125,7 @@
   "field.due_date": "due date",
   "text.deploy.attention": "A production deploy in workgroup “{wg}” of “{org}” waits for your approval",
   "text.measuring.standstill": "A measuring run of “{org}” makes no progress – its page says since when and why",
+  "text.measuring.standstill_over": "The standstill of a measuring run of “{org}” is over – its page shows how it goes on",
   "text.workgroup.merge_constraints.stale": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are not published – publish them on its settings page",
   "text.workgroup.merge_constraints.disputed": "The hub merges nothing for workgroup “{wg}” in “{org}”: the merge rules of its newest settings are disputed – save its settings again",
   "text.workgroup.merge_constraints.unknown": "The hub merges nothing for workgroup “{wg}” in “{org}” – its settings page names the cause",

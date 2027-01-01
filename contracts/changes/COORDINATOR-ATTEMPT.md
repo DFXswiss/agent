@@ -1,0 +1,30 @@
+# COORDINATOR-ATTEMPT – a refusal of a prompt with the coordinator's jobs names the registration it refuses
+
+ADR-027 section 3.
+Additive.
+Pull request #4786; decision: [ADR-3486](../../docs/platform/adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md), Consequences.
+It extends `WORK-THROUGH-HANDOVER.md`; everything it says of a continuation holds.
+
+## Guest: change `COORDINATOR-ATTEMPT`
+
+- `POST /v1/sessions/{id}/prompts` takes `attempt` also without `turn` (`guest/session-prompts.request.json`).
+  A guest without the change answers such a registration `400 request_invalid`.
+- The rest is as for a continuation: the row keeps the attempt of the newest registration it took and names it in its `prompt_accepted` and `prompt_refused` (`guest/journal/record.json`).
+  A registration with an older attempt is `409 state_conflict` and creates nothing.
+- A registration without `turn` and without `attempt` changes nothing of what is kept.
+
+## Runner
+
+- Every registration of a prompt with jobs of the coordinator gets an attempt later than the one before, bound in the transaction right before it is sent (`runner.platform_prompt.notice_attempt`, `agent_runner.notices.delivery._keeping`).
+  It is named only to a guest with the change (`guest_features.JOBS_ATTEMPT`).
+- While an attempt is bound, only a refusal that names it marks the prompt refused (`agent_runner.credentials.acting.prompt_refused`).
+  So the refusal of an earlier registration that the runner reads after the prompt was registered again releases none of its jobs.
+- When the guest refuses the registration itself, the attempt bound before it is bound again, since the guest took nothing of this one.
+- The runner version rises by the raise file `runner_raises/PR-4786.json` of both packages (kind `rule`); the minimum runner version stays.
+
+## Compatibility
+
+- Old runner, new guest: it names no attempt for such a prompt, and the guest behaves as before.
+- New runner, old guest: the first registration binds no attempt, so its refusal counts as before.
+  A later one binds an attempt that guest never names, so no refusal of the prompt counts any more, and its jobs are handed again after `PENDING_S` (15 minutes) of the session's rest at the latest.
+- Hub: unchanged.

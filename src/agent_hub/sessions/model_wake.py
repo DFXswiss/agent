@@ -28,11 +28,16 @@ person wrote. The hub continues such a session itself, by the same schedule.
 
 Every step is audited `session.model_wake`. `run` is the job (`agent_hub.models.jobs`): time passes without an event;
 while no task stands still and none is due it is two reads of partial indexes and no write. With tasks that stand still
-it reads their stops and their due continuations as well, and it writes only while a due one is held. `on_access` is
-the event path of a renewed login: after every change of an access the notification worker decided, it looks at the
-tasks that wait for a login; `logins` is its safety net, a job of its own every `LOGIN_JOB_SECONDS`. A subagent whose
+it reads their stops and their due continuations as well, and it writes only while a due one is held. A subagent whose
 login was refused is continued by its runner alone; `on_refused` tells the person who can renew it, also when its task
 never stood still for it. Each stop is decided in a transaction of its own under its task's lock.
+
+**The tasks that wait for a login** are looked at in one circle of the process (`_Look`), `LOGIN_PAGE_LIMIT` tasks per
+pass (`_look`). `on_access` is the event path of a renewed login: after the changes of the accesses were decided, the
+notification worker goes round once, however many events came (`signals.queue_last`), and page after page lets the
+decisions that came meanwhile go first. A change that falls into an open circle adds one further circle after it.
+`logins` is the safety net, a job of its own every `LOGIN_JOB_SECONDS`: it goes on with an open circle or begins one,
+and is woken again until the circle is closed. A restart of the hub loses the position alone: the job begins anew.
 
 No step waits long for a lock, neither in the jobs nor on the event path (`agent_hub.jobs.turns`, ADR-4716 section 7):
 one that finds a lock held longer is rolled back, and the job is woken after a second to do it first.
@@ -41,6 +46,7 @@ one that finds a lock held longer is rolled back, and the job is woken after a s
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -54,6 +60,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import turns
+from agent_hub.jobs.runner import wake as wake_job
 from agent_hub.models import limits, refusals, refused_login
 from agent_hub.notifications import signals as worker
 from agent_hub.notifications.rules import publish_rows
@@ -99,8 +106,10 @@ HINTED = timedelta(hours=1)
 """How long a due continuation its device has not handed is hinted by `_DUE`; one a limit held for longer is hinted once
 nothing holds it any more (`_holding`)."""
 PAGE_LIMIT = 100
-HISTORY_LIMIT = 2000
-"""The newest transitions of a session a chain is read from: more than the longest chain of `refusals.BOUNDS` makes."""
+LOGIN_PAGE_LIMIT = 25
+"""The tasks that wait for a login one pass looks at: each may take two transactions of its own."""
+HISTORY_PAGE_LIMIT = 500
+"""The transitions of a session one statement reads of its chain (`_history`), which ends at `refusals.LONGEST`."""
 _REASON_LIST = ", ".join(f"'{reason}'" for reason in REASONS)
 _STOP_LIST = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
 STOPPED_SQL = (
@@ -128,9 +137,10 @@ _STOPS = (
 )
 """The stops of some tasks the hub may continue (module docstring, "Which"), each by lookups of its own session."""
 _HISTORY = (
-    "SELECT state, reason, received_at FROM hub.session_transition WHERE session_id = %s AND seq < %s"
+    "SELECT seq, state, reason, received_at FROM hub.session_transition WHERE session_id = %s AND seq < %s"
     " ORDER BY seq DESC LIMIT %s"
 )
+"""One page of a session's transitions before one of them, newest first, by the primary key."""
 _INSERT = (
     "INSERT INTO hub.model_wake (id, wake_id, org_id, wg_id, task_id, session_id, stop_seq, event, reason, attempt,"
     " first_at, due_at, device_id, at) VALUES (%(id)s, %(wake)s, %(org)s, %(wg)s, %(task)s, %(session)s, %(seq)s,"
@@ -228,14 +238,25 @@ class Chain:
         return stop.at - self.same >= BOUNDS[stop.reason] or stop.at - self.first >= refusals.LONGEST
 
 
+def _history(connection: Connection, stop: Stop) -> Iterator[tuple[str, str | None, datetime]]:
+    """The transitions before `stop`, newest first, read page by page as far as the caller asks. No number bounds them:
+    a session whose device pauses in every wait writes several per refusal, and a chain cut short would begin anew."""
+    seq = stop.seq
+    while rows := connection.execute(_HISTORY, (stop.session, seq, HISTORY_PAGE_LIMIT)).fetchall():
+        yield from ((state, reason, at) for _seq, state, reason, at in rows)
+        seq = rows[-1][0]
+
+
 def chain(connection: Connection, stop: Stop) -> Chain:
     """The stops back to the last turn that ended without one, that a person started, or that ran at least
     `refusals.WORKED` before it was refused. An `idle` without a stop is the end of a turn only when the session worked
     right before it: a session that is resumed after a pause reports the same `idle` once its agent is ready, and that
-    ends nothing."""
+    ends nothing. What lies `refusals.LONGEST` before the stop is not read: the chain is at its bound by then."""
     first, before, ended, answered = stop.at, 0, stop.at, False
     same, other = stop.at, False
-    for state, reason, at in connection.execute(_HISTORY, (stop.session, stop.seq, HISTORY_LIMIT)):
+    for state, reason, at in _history(connection, stop):
+        if stop.at - first >= refusals.LONGEST:
+            break
         if state == "working":
             # `ended`: when the next transition ended this turn
             if answered or reason in (None, prompts.TYPED_TURN) or ended - at >= refusals.WORKED:
@@ -409,11 +430,12 @@ def _tell(context: Any, task_id: UUID, now: datetime, wait_ms: int) -> None:
         LOG.exception("model_wake tell task_id=%s failed", task_id)
 
 
-def tell_child(context: Any, session_id: UUID) -> None:
-    """Tell the person who can renew the login the provider refused a subagent (`refused_login.tell`: once per login);
-    nothing for a main session, whose task the attention record and `logins` cover. A notice a lock leaves over is
-    written by the job, which is woken soon (`CHILDREN`)."""
-    _tell_children(context, [refused_login.Stop(session_id, context.clock())])
+def tell_child(context: Any, stop: refused_login.Stop) -> None:
+    """Tell the person who can renew the login the provider refused a subagent at `stop` (`refused_login.tell`: once per
+    login); nothing for a main session, whose task the attention record and `logins` cover. However late the worker
+    comes, the login is the one of the order in effect at the stop, also when another order replaced it since. A notice
+    a lock leaves over is written by the job, which is woken soon (`CHILDREN`)."""
+    _tell_children(context, [stop])
 
 
 def _tell_children(context: Any, refused: Iterable[refused_login.Stop]) -> None:
@@ -429,7 +451,8 @@ def _tell_one(context: Any, stop: refused_login.Stop, wait_ms: int) -> None:
     try:
         with _step(context, wait_ms) as connection:
             child = connection.execute("SELECT depth > 0 FROM hub.session WHERE id = %s", (stop.session,)).fetchone()
-            told = refused_login.tell(connection, stop, stop.at, waited=False) if child and child[0] else None
+            now = context.clock()
+            told = refused_login.tell(connection, stop, now, waited=False) if child and child[0] else None
         publish_rows(told or [], context.pool)
     except turns.REFUSED:
         raise
@@ -438,14 +461,14 @@ def _tell_one(context: Any, stop: refused_login.Stop, wait_ms: int) -> None:
 
 
 def _page(
-    context: Any, reasons: Sequence[str], after: UUID, now: datetime, *, decided: Sequence[str]
+    context: Any, reasons: Sequence[str], after: UUID, now: datetime, *, decided: Sequence[str], limit: int
 ) -> tuple[UUID, list[UUID], dict[UUID, Stop]]:
-    """One page of the tasks that stand still for one of `reasons` after the task `after`: the last task read (`_FIRST`
-    after the last page), the tasks and, by task, their stops of the reasons `decided`. It only reads."""
+    """One page of at most `limit` tasks that stand still for one of `reasons` after the task `after`: the last task
+    read (`_FIRST` after the last page), the tasks and, by task, their stops of the reasons `decided`. It only reads."""
     with transaction(context.pool) as connection:
-        tasks = connection.execute(STOPPED_SQL, (list(reasons), after, PAGE_LIMIT)).fetchall()
+        tasks = connection.execute(STOPPED_SQL, (list(reasons), after, limit)).fetchall()
         found = stops(connection, [row[0] for row in tasks], decided, now) if tasks else []
-    last = tasks[-1][0] if len(tasks) == PAGE_LIMIT else _FIRST
+    last = tasks[-1][0] if len(tasks) == limit else _FIRST
     return last, [row[0] for row in tasks], {stop.task: stop for stop in found}
 
 
@@ -501,11 +524,24 @@ class _Cursor:
     last: UUID = _FIRST
 
 
+class _Look:
+    """The circle over the tasks that wait for a login in this process (module docstring), under `_LOOK_LOCK`: the job
+    and the event path go on with the same one."""
+
+    after: UUID = _FIRST
+    """The last task an open circle looked at; `_FIRST` while none is open."""
+    again: bool = False
+    """An access changed after the open circle began: another one follows it."""
+
+
+_LOOK_LOCK = threading.Lock()
+
+
 def run(context: Any) -> dict[str, int]:
     """The job: one page of the tasks that stand still, then a hint to every device with a continuation that is due;
     the number of steps written by step. A pass that a lock cut short reads the same page again."""
     now = context.clock()
-    after, tasks, found = _page(context, REASONS, _Cursor.last, now, decided=TIMED)
+    after, tasks, found = _page(context, REASONS, _Cursor.last, now, decided=TIMED, limit=PAGE_LIMIT)
     steps: list[str | None] = []
     with WOKEN.round() as pass_:
         for task in pass_.turns(found):
@@ -531,28 +567,32 @@ def _counted(steps: Sequence[str | None]) -> dict[str, int]:
 
 
 def _close(context: Any, wait_ms: int) -> None:
-    """The notices of the logins that work again end (`refused_login.close`); a failure is logged and stops no task."""
+    """The notices of the logins that work again end (`refused_login.close`), also on the open pages of their
+    recipients; a failure is logged and stops no task."""
     try:
         with _step(context, wait_ms) as connection:
-            refused_login.close(connection, context.clock())
+            ended = refused_login.close(connection, context.clock())
+        publish_rows(ended, context.pool)
     except turns.REFUSED:
         raise
     except Exception:
         LOG.exception("model_wake close failed")
 
 
-def logins(context: Any) -> dict[str, int]:
-    """The notices of the logins that work again end (the step `_FIRST`), then every task that waits for a login, read
-    page by page, and the notices of refused subagents a lock left over; the number of steps written by step."""
+def _look(context: Any) -> tuple[dict[str, int], bool]:
+    """One pass of the circle: at its beginning the notices of the logins that work again end (the step `_FIRST`), then
+    `LOGIN_PAGE_LIMIT` tasks that wait for a login, and the notices of refused subagents a lock left over. The number of
+    steps written by step, and whether the caller has to go on. A pass that a lock cut short stays at its page, and
+    the job goes on with it: it is woken for what was left over (`LOGINS`)."""
     now = context.clock()
-    after, tasks, found = _page(context, (LOGIN,), _FIRST, now, decided=(LOGIN,))
-    while after != _FIRST:
-        after, more, stopped = _page(context, (LOGIN,), after, now, decided=(LOGIN,))
-        tasks += more
-        found |= stopped
+    with _LOOK_LOCK:
+        start = _Look.after
+        if start == _FIRST:
+            _Look.again = False  # the circle that begins now sees every change until here
+    after, tasks, found = _page(context, (LOGIN,), start, now, decided=(LOGIN,), limit=LOGIN_PAGE_LIMIT)
     steps: list[str | None] = []
     with LOGINS.round() as pass_:
-        for task in pass_.turns([_FIRST, *tasks]):
+        for task in pass_.turns([_FIRST, *tasks] if start == _FIRST else tasks):
             with pass_.step(task) as wait_ms:
                 if task == _FIRST:
                     _close(context, wait_ms)
@@ -561,22 +601,44 @@ def logins(context: Any) -> dict[str, int]:
                 if task in found:
                     steps.append(_decide(context, found[task], now, wait_ms))
     _tell_children(context, CHILDREN.left())
-    return _counted(steps)
+    with _LOOK_LOCK:
+        if not pass_.cut and _Look.after == start:  # else the other path went on from the same page meanwhile
+            _Look.after = after
+        more = not pass_.cut and (_Look.after != _FIRST or _Look.again)
+    return _counted(steps), more
+
+
+def logins(context: Any) -> dict[str, int]:
+    """The job: one pass over the tasks that wait for a login (`_look`), woken again while the circle is open; the
+    number of steps written by step."""
+    counted, more = _look(context)
+    if more:
+        wake_job(LOGIN_JOB, after=turns.AGAIN_S)
+    return counted
 
 
 def after_access(context: Any) -> None:
-    """`logins` after an access was decided again, on the notification worker: what a lock leaves over there is done by
-    the job, which is woken soon."""
-    logins(context)
+    """After the accesses were decided again, on the notification worker: a circle that is open began before, so
+    another one follows it."""
+    with _LOOK_LOCK:
+        _Look.again = True
+    go_on(context)
+
+
+def go_on(context: Any) -> None:
+    """One pass of the circle on the notification worker, and the next one behind what was queued meanwhile."""
+    if _look(context)[1]:
+        worker.queue_last(go_on, worker.DECISIONS)
 
 
 def on_access(_name: str, _ids: Mapping[str, Any]) -> None:
-    """`access.pending` (`agent_hub.models.signals`): after the worker decided the open rows (`pending.on_pending`), so
-    on the thread of those decisions, which works in the order of the queue."""
-    worker.queue(after_access, worker.DECISIONS)
+    """`access.pending` (`agent_hub.models.signals`): once for all events whose look has not begun, after the worker
+    decided the open rows (`pending.on_pending`), the last of their drains included."""
+    worker.queue_last(after_access, worker.DECISIONS)
 
 
 def on_refused(_name: str, ids: Mapping[str, Any]) -> None:
-    """`session.login_refused` (`agent_hub.sessions.transitions`): the turn of a session ended with a refused login."""
-    session = UUID(str(ids["session_id"]))
-    worker.queue(lambda context: tell_child(context, session))
+    """`session.login_refused` (`agent_hub.sessions.transitions`): the turn of a session ended with a refused login, and
+    when the hub received that (`stopped_at`)."""
+    stop = refused_login.Stop(UUID(str(ids["session_id"])), datetime.fromisoformat(ids["stopped_at"]))
+    worker.queue(lambda context: tell_child(context, stop))

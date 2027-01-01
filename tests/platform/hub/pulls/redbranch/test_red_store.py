@@ -892,6 +892,18 @@ def test_a_list_of_an_older_head_says_nothing_about_the_new_one(world: World) ->
     assert set(world.causes()) == {"code"}
 
 
+def test_a_list_this_hub_has_not_read_says_nothing_until_it_has(world: World) -> None:
+    """Also when the rows are of this very file and a hub of other rules read them (`lists.mark`)."""
+    world.rule()
+    world.push("a")
+    world.runs(never=None)
+    [(seen, read)] = world.rows("SELECT seen_sha, blob_sha FROM hub.core_list")
+    for blob, known, rows in ((seen, False, 0), (sha("f"), False, 0), (read, True, 1)):
+        world.writer.execute("UPDATE hub.core_list SET blob_sha = %s", (blob,))
+        [one] = store.standings(world.writer, world.clock(), branch=world.id())
+        assert ("test-results" in one.facts.known, len(one.facts.entries)) == (known, rows)
+
+
 def test_rows_that_expired_before_a_new_head_came_blame_no_commit_of_it(world: World) -> None:
     """The night of 2026-12-31 as it began: `repository/contracts` expires while a green commit stands, and the check of
     the next one finds it."""

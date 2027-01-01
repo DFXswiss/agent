@@ -72,6 +72,7 @@ UIDS = [
     "agent-hub-device-start-failing",
     "agent-hub-device-prompts-late",
     "agent-hub-start-undecided",
+    "agent-hub-start-unmeasured",
     "agent-hub-access-queue-still",
     "agent-hub-device-operations-waiting",
     "agent-hub-restarts-unclean",

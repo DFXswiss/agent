@@ -30,7 +30,7 @@ show the hub's values and split nothing themselves.
 | `message.direct` | `<sender>:<message>` | `{from, message}` (ADR-1050) |
 | `milestone.at_risk`, `milestone.overdue`, `milestone.reached` | `<milestone>:<seq>` | `{milestone, seq}` (ADR-1049) |
 | `deploy.attention` | `deploy:<target>:<request ID>` | `{target, request}` (ADR-849 section 7) |
-| `measuring.standstill` | the measuring run | `{run}` (ADR-2852) |
+| `measuring.standstill`, `measuring.standstill_over` | the measuring run | `{run}` (ADR-2852) |
 | `workgroup.merge_constraints` | `<cause>:<settings event>` | `{cause, scope_seq}` (ADR-1316 D-7) |
 
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
@@ -38,7 +38,8 @@ The kinds of work management (ADR-906 section 9) are not in this table: each is 
 such a kind names its task and opens it (`task`), or its entry names the target (`target`: `branch.red` and
 `branch.green`, ADR-4979). The first four are those of `agent_hub.watchers.notification_kinds`.
 
-`detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
+`detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub); that of
+`branch.red` and `branch.green` is then not answered either (`reference`). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the
@@ -280,6 +281,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "message.direct": _direct,
     "deploy.attention": _deploy,
     "measuring.standstill": _id("run"),
+    "measuring.standstill_over": _id("run"),
     "workgroup.merge_constraints": _constraints,
     **dict.fromkeys(sorted(MILESTONE_KINDS), _milestone),
 }
@@ -292,6 +294,13 @@ def detail(kind: str, ref: str | None) -> Detail | None:
         registered = kinds.registered().get(kind)
         return None if registered is None else registered.detail(ref)
     return split(ref)
+
+
+def reference(kind: str, ref: str | None) -> str | None:
+    """The `ref` of a row as the API answers it: none for a kind with names from outside (`named`) whose `ref` has
+    another form, because no form of the contract admits it."""
+    registered = kinds.registered().get(kind)
+    return None if registered is not None and registered.named and registered.detail(ref) is None else ref
 
 
 def _text(value: UUID | None) -> str | None:
@@ -353,6 +362,7 @@ ORG_PAGES = {
     # the source is set on the page "Organization skills" of this organization (ADR-433, ADR-642)
     "skills.failed": "org_skills",
     "measuring.standstill": "measuring",
+    "measuring.standstill_over": "measuring",
 }
 """Kinds that open a page of the organization; every other kind opens the org's home (`org`)."""
 

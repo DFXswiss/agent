@@ -123,7 +123,7 @@ def handed(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     calls: list[Any] = []
 
     async def deliver(
-        context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str, sending: Any = None
+        context: Any, session_id: str, prompt_id: str, text: str, *, line: str, cause: str, **_kept: Any
     ) -> bool:
         calls.append((session_id, prompt_id, text, line, cause))
         return bool(calls[-1] and RESULTS.pop(0))

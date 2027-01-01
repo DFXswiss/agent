@@ -67,6 +67,8 @@ const EXPECTED: readonly (readonly [string, string, string])[] = [
   // a listed branch turned red, and it is green again: everything behind the red branches (ADR-4979)
   ['branch.red', 'notifications.text.branch.red.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
   ['branch.green', 'notifications.text.branch.green.causes', `/o/${O}/repos/dfxswiss/agent/branches`],
+  // the standstill of a measuring run is over: the page of its runs again (ADR-2852)
+  ['measuring.standstill_over', 'notifications.text.measuring.standstill_over', `/o/${O}/repos/measuring`],
 ];
 
 describe('the shared fixture of every kind', () => {

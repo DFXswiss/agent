@@ -1,6 +1,6 @@
-"""The tests a merge touches (HOT-43, `scripts/affected_tests.py`, `make platform-test-affected`): after a merge of the
-base into a branch the merge lane runs these first and the full suite only before the merge into the base. Red on the
-old state: there was no such selection, every develop merge into a branch was followed by the full suite."""
+"""The selection of the platform tests a change touches (HOT-43, `scripts/affected_tests.py`,
+`make platform-test-affected`): which tests it names for which changed paths. What a pull request has to run says
+`images/harness/topics/tests.md`. Red on the old state: there was no such selection."""
 
 from __future__ import annotations
 
