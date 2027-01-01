@@ -1779,7 +1779,7 @@ class SessionManager:
             raise OSError("Codex turn failed")
         moved: int | None = None
         early: dict[str, Any] | None = None
-        checked: int | None = None
+        checked: tuple[int, str] | None = None
         if result.failure is None:  # an interrupted turn has no final text to read
             # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for
             # a session whose start carried the early-stop rule: without it the turn ends as before #2194
@@ -1822,13 +1822,14 @@ class SessionManager:
         moved: int | None = None,
         early: dict[str, Any] | None = None,
         *,
-        checked: int | None = None,
+        checked: tuple[int, str] | None = None,
         record: Record | None = None,
     ) -> None:
         """``working`` -> ``idle`` after a turn of a piped program, with the version of the moved-target rule its final
         text matched (``moved_target``), the early stop it ended with (``early_stop``) and the version of the rule that
-        found none (``early_stop_checked``), as ``control.mark_idle`` names them for the first program. ``record``: the
-        turn's output, journaled in the same transaction, also when the session is no longer ``working``."""
+        found none with the turn's scope (``early_stop_checked``, ``early_stop_scope``), as ``control.mark_idle`` names
+        them for the first program. ``record``: the turn's output, journaled in the same transaction, also when the
+        session is no longer ``working``."""
         with self.context.journal.transaction() as db:
             if record is not None:
                 self.context.journal.insert(db, record.kind, record.body, session_id)
@@ -1842,7 +1843,7 @@ class SessionManager:
             if early is not None:
                 body["early_stop"] = early
             if checked is not None:
-                body["early_stop_checked"] = checked
+                body["early_stop_checked"], body["early_stop_scope"] = checked
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
