@@ -31,7 +31,7 @@ export function endMark(list: Element | null, end: Element, first: boolean): Ele
 }
 
 /** Whether `row` is in view or within one height of the visible part above or below it: such a row is never dropped,
- *  except by a table in an order of its own (`reorders` of `WindowedList.tsx`). */
+ *  except when the focus and with it the view go on to new rows (`move` of `WindowedList.tsx`). */
 export function nearView(row: Element): boolean {
   const { top, bottom, height } = row.getBoundingClientRect();
   if (!(height > 0)) return false;
@@ -133,20 +133,15 @@ export function rowHeldOn(view: View, key: string, now: (key: string) => number 
 export const settling = new WeakSet<Element | Window>();
 
 /** Watches the marks of the ends until the returned function is called. `onNear` says whether it did something: after
- *  that nothing more is reported, the list watches anew once the change is on screen. `onAway`: an end is not near. */
-export function watchEnds(
-  marks: ReadonlyMap<EndName, Element>,
-  onNear: (end: EndName) => boolean,
-  onAway: (end: EndName) => void,
-): () => void {
+ *  that nothing more is reported, the list watches anew once the change is on screen. */
+export function watchEnds(marks: ReadonlyMap<EndName, Element>, onNear: (end: EndName) => boolean): () => void {
   if (typeof IntersectionObserver === 'undefined') return () => undefined;
   let done = false;
   const observers = [...marks].map(([name, mark]) => {
     const box = scrollParent(mark);
     const observer = new IntersectionObserver(
       (entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) onAway(name);
-        else if (!done) done = onNear(name);
+        if (!done && entries.some((entry) => entry.isIntersecting)) done = onNear(name);
       },
       { root: box === window ? null : (box as Element), rootMargin: NEAR_END_MARGIN },
     );

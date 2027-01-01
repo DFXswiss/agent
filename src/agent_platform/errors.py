@@ -1243,7 +1243,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "ci_start_not_the_head"): (
         "This commit is not the head the hub keeps: the head moved, or the hub has not read the newest one yet; "
         "nothing was started. Run the command again with the pull request's current head (`agent-platform pr show "
-        "<pull>`); when that is the one you named, run it again in a few minutes."
+        "<pull>`); when that is the one you named, run it again in a few minutes. Outside the core repositories the "
+        "hub may read a quiet pull request only every half an hour, and one its GitHub App cannot read never: there a "
+        "session of the pull request's task or of an admin's task reads the pull request and records its Review 1 of "
+        "that head (`review.verdict`), which makes it the head the hub keeps, and the command then starts the checks."
     ),
     ("hub_refused", "ci_start_review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "

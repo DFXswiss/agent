@@ -11,6 +11,9 @@ conditions (`agent_hub.mergepolicy.tree`); no part of auto-merge's facts key or 
   a person cancelled; only its annotation says why (`agent_hub.coordinator.checks.ended_outside`).
 - `runner`: GitHub's IDs of the check runs a proven failure of their runner or of GitHub ended (the same function, only
   there when there is one). The flow starts such a head once more (`agent_hub.prflow.facts.time_limited`).
+- `passed`: the workflows that passed on the head, by their path, only there beside a run of `time_limit` or `runner`:
+  the newest run of the head that was not skipped succeeded, and none of its check runs is such an ended one. That
+  start leaves them out (`agent_hub.prflow.live._passed`).
 - `ignores` (`HELD`): what the hub judged itself and holds the head, as `[name, reason]`: the rows of the list of test
   runs the pull request ignores and may not (`agent_hub.automerge.ignores`, ADR-3374; only there when it ignores one
   longer than `develop` does), and, by a reason of `HUB_REASONS` (ADR-3826), the control check the hub judged and that
@@ -31,6 +34,8 @@ from typing import Any
 from agent_hub.automerge.rules import checks, database_notice
 
 KEY = "check_details"
+PASSED = "passed"
+"""The key of the workflows that passed beside a run something outside the change ended (module docstring)."""
 HELD = "ignores"
 """The key of what the hub judged itself and holds the head (module docstring; `agent_hub.automerge.ignores.KEY`)."""
 NOTICE_MISSING = database_notice.MISSING
@@ -82,6 +87,24 @@ def not_started(
         if not names and not own:
             found.append([path.rsplit("/", 1)[-1], False])
     return found
+
+
+def with_passed(
+    details: dict[str, Any], workflow_runs: Sequence[dict[str, Any]] | None, runs: Sequence[Mapping[str, Any]]
+) -> dict[str, Any]:
+    """The `details` with `PASSED` where it belongs (module docstring), by the workflow runs of the head alone (None:
+    they did not read) and its check `runs`."""
+    ended = {*details.get("time_limit", ()), *details.get("runner", ())}
+    if not ended or workflow_runs is None:
+        return details
+    stopped = {run["suite"] for run in runs if run["id"] in ended}
+    worked = [run for run in workflow_runs if not checks.skipped(run)]
+    found: list[str] = []
+    for path in sorted({str(run["path"]) for run in worked}):
+        last = checks.newest([run for run in worked if run["path"] == path])
+        if last is not None and last["status"] == "completed" and last["conclusion"] == "success":
+            found += [path] if last["suite"] not in stopped else []
+    return {**details, PASSED: found} if found else details
 
 
 def helpers(runs: Sequence[Mapping[str, Any]], ignored: Collection[int]) -> list[str]:

@@ -182,20 +182,33 @@ The first of these that holds keeps the task open and is the reason of its recor
 |---|---|---|
 | `pull_missing` | a session changed a repository, and no pull request of the task is open or merged | a pull request, or a person closes the task |
 | `files_unknown` | the device has not reported this rest, cannot say what git holds, or a subagent with files of its own is live | the report of the device, or the end of the subagent |
-| `terminal_open` | a terminal is attached | it is closed |
+| `terminal_open` | a terminal is attached, or was and the workspace is not checked since | it is closed, and the device reports the next check |
 | `files_unsaved` | files or commits git does not hold | they are pushed, or a person closes the task |
 
-- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal}`, once after the checkpoint of the turn's end and again when an answer changes.
+- The runner reports each rest of a task's newest main session: `session.rest {workspace, terminal, attaches}`, once after the checkpoint of the turn's end and again when an answer changes.
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
   A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
+  That holds only when no report is queued behind the transitions of a later turn.
+  So the runner queues each report in a transaction of its own that first locks the row of the session and reads it again; the begin and the end of a turn write the same row in the transaction of their transitions, and the outbox numbers its items in the order of the commits.
+  A number of the turn in the report was not chosen: it would repeat what the order already proves, and the hub would need a second count of turns.
+- An open terminal holds the task before anybody can type into it.
+  The device counts each terminal of a main session in its store before it grants it, and names the number when it joins the tunnel (header `Agent-Terminal-Attach`).
+  The hub stores that number under the lock every close takes, and only then pairs the two ends; a task that was closed first refuses the join.
+  The hold ends with a report that covers the number (`attaches`), which the runner sends only after the terminal is gone and the workspace was checked again.
+  So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
+  A time limit for the hold was not chosen, since a person may think longer than any limit.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
 - A task whose main sessions never worked has no files and needs no proof.
 - The booking of the agent's own report at the end of its turn stays as it is: the agent named the end while its session still ran, and no checkpoint of that rest can exist yet.
 - An older runner sends no report, so none of these closes happens on its device until it is updated; the runner sends the report only to a hub that takes it (`contexts.api` 3).
+  A runner whose report names no `attaches` proves nothing either: its tasks stay `files_unknown`.
+  A hub with `contexts.api` 3 holds no task for a terminal, so an updated runner tells it `unknown` instead of `git`, and reports the rest again once the hub names 4.
+- The update of a runner checks each resting session whose VM still exists once more, because the runner before may have forgotten a terminal.
+  A session whose VM is stopped stays `files_unknown` until the VM runs again.
 
 These four reasons, `result_unread` (section 2) and `end_unchecked` (section 7) are no result:
 
@@ -225,7 +238,7 @@ For every row a person can close the task at once, and the close by the hub foll
 | `wake_undelivered`: the hub gave that wake up | the delivered result | the next turn, begun by a prompt or by the wake the returning device still delivers; no limit, and the people are told |
 | `result_unread`: the agent has not read what its turn left at work | delivered result, ended pull requests | the wake and its turn, at the latest 75 minutes after the operation or the subagent ended |
 | `pull_missing` | every later close | a pull request of the task; no limit |
-| `terminal_open` | every later close | the person who closes the terminal; no limit |
+| `terminal_open` | every later close | the person who closes the terminal, and the check of the device after it; no limit |
 | `files_unsaved` | every later close | a push, or the removal of the files, in a next turn; no limit |
 | `files_unknown`, the report is on its way | every later close | the device, after the checkpoint of the turn's end |
 | `files_unknown`, a dropped checkpoint | every later close | the device, which asks again every hour while the VM exists |
