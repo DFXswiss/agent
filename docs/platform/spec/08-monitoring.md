@@ -1602,7 +1602,7 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   So a device that connects and is lost again between two passes waits for the whole `for` again, and the period in which it fired is kept until the pass that finds so.
   After a stop of the hub for ten minutes or longer a device that is not back at the first pass fires at once; after a crash, which stamps no end, up to 30 s later.
   The time of a pass is PostgreSQL's, one clock for all hub processes; the connections are stamped by the hub's, so the begin of a loss and the age of a heartbeat are off by the difference between the two.
-  Where a row it judges has a later time stored, the pass takes that one, so time never runs backwards for a stored alert.
+  Where a row it judges has a later time stored, the pass judges the states at that one, so time never runs backwards for a stored alert; the age of a heartbeat or a figure it always takes from the clock.
   A firing period that takes the place of another begins at the very time that one ended, or with its pass when that is later.
   In the first pass of a new release over the rows of the one before, a period that goes on can be split once into two; no device and no alert is lost by it.
   A pass reads each connection once: what is committed after that read belongs to the next pass as a whole, whatever its stamp ([ADR-4754](../adr/4754-the-hub-evaluates-and-shows-the-alert-rules.md) has the table of the orders).
