@@ -46,7 +46,9 @@ def test_start_names_one_repository_or_all(tool: Tool, hub: HubFake, org: str) -
 
 
 def test_list_reads_a_page(tool: Tool, hub: HubFake, org: str) -> None:
-    page = {"runs": [{"id": RUN, "state": "measuring"}], "next_before": RUN, "repositories": []}
+    stands = {"since": "2026-12-31T01:00:00.000Z", "at": "2026-12-31T03:15:00.000Z", "reason": "not_placed"}
+    run = {"id": RUN, "state": "measuring", "stands": stands}
+    page = {"runs": [run], "next_before": RUN, "repositories": []}
     asked = answer(hub, "GET", ROUTE, page)
     code, shown = tool.run("measure", "list", "--org", org)
     assert (code, {name: shown[name] for name in page}) == (0, page)

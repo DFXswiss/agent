@@ -15,11 +15,13 @@ from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import psycopg
 import pytest
 
-from agent_hub.automerge import hubfacts, mirrored, standing, unchanged
+from agent_hub.automerge import buildhours, hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.store import PROTECTED_PATHS
-from agent_hub.deliveryledger import ledger
+from agent_hub.deliveryledger import askstore, ledger, listing
+from agent_hub.deliveryledger import store as ledger_store
 from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci, sessionread
 from agent_hub.pulls import derive
@@ -211,6 +213,16 @@ class Scene:
                 self.stored.desk.hub.pool, connection, self.stored.repo, NUMBER, self.clock(), hooks=hooks
             )
 
+    def proof(self) -> buildhours.Proof:
+        """What the mirror proves of the pull request now and the first reason why it proves no more."""
+        found = buildhours.Proof()
+        with self.stored.desk.hub.pool.connection() as connection:
+            mirrored.load(
+                self.stored.desk.hub.pool, connection, self.stored.repo, NUMBER, self.clock(), hooks=(HOOK,),
+                proof=found,
+            )  # fmt: skip
+        return found
+
     def held(self) -> mirrored.Mirrored:
         found = self.load()
         assert isinstance(found, mirrored.Mirrored)
@@ -376,6 +388,130 @@ def test_a_hub_that_compares_no_webhook_or_misses_one_proves_nothing(
     assert isinstance(scene.load(), mirrored.Mirrored)
     scene.execute("UPDATE hub.gh_hook_health SET open_unstored = %s", ledger.MAX_MISSING)
     assert scene.load() is None  # more than are looked through
+
+
+@pytest.mark.parametrize(
+    "event", ["check_run", "status", "workflow_run", "pull_request_review", "push", "pull_request", None]
+)
+def test_an_open_gap_holds_the_pull_requests_of_its_repository_alone(
+    stored: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, event: str | None
+) -> None:
+    """A lost check run, review or push of repository A, and of any other fact of a merge, holds the builds of A until
+    its gap is closed and none of another repository on the same webhook. Red before 2026-12-31: every open gap held
+    every build of the hub."""
+    other = checks.REPO_ID + 1
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, event, repository=other)
+    assert scene.held().whole  # the pull request of the scene is of another repository than the gap
+    of(owner, checks.REPO_ID)
+    assert scene.load() is None  # and here of the same one
+    scene.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = 'stored'")
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 0")
+    assert scene.held().whole
+
+
+def test_an_open_gap_that_names_no_repository_holds_every_pull_request(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, "check_run", repository=None)
+    assert scene.load() is None
+    assert scene.proof() == buildhours.Proof(buildhours.NONE, buildhours.GAP)
+    with scene.stored.desk.hub.pool.connection() as connection:
+        for repository in (checks.REPO_ID, checks.REPO_ID + 1):
+            assert mirrored.gapless(connection, (HOOK,), repository, scene.clock()) is None
+
+
+def of(owner: psycopg.Connection[Any], repository: int) -> None:
+    """The gap of the scene names `repository` from now on: the scene's own one, or another one beside it. Written by
+    the database's owner, since the hub's writer may not change the column."""
+    owner.execute("UPDATE hub.gh_delivery_gap SET repository_id = %s", (repository,))
+
+
+@pytest.mark.parametrize(("closed_by", "reason"), [("expired", "failed"), ("settled", "owner")])
+@pytest.mark.parametrize("event", ["check_run", "pull_request_review", "push"])
+def test_a_lost_check_review_or_push_holds_its_repository_and_counts_as_lost_once_given_up(
+    stored: Desk,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    event: str,
+    closed_by: str,
+    reason: str,
+) -> None:
+    """A lost failed check run, review or push of repository A: while its gap is open the mirror answers no build of A,
+    and once the gap closed without the delivery A still counts it as lost, so GitHub is asked for what it may have
+    changed. Repository B on the same webhook stays on the mirror all along."""
+    own, other = checks.REPO_ID, checks.REPO_ID + 1
+    scene = Scene(stored, monkeypatch, STATES["reviewed"])
+    gap(scene, event)
+    assert scene.load() is None
+    assert scene.proof() == buildhours.Proof(buildhours.NONE, buildhours.GAP)
+    of(owner, other)
+    assert scene.proof() == buildhours.Proof(buildhours.WHOLE, "")
+    of(owner, own)
+    scene.execute("UPDATE hub.gh_delivery_gap SET closed_at = now(), closed_by = %s, reason = %s", closed_by, reason)
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = 0")
+    assert not scene.held().whole
+    given_up = scene.proof()
+    assert (given_up.mirror, given_up.reason) == (buildhours.PART, buildhours.LOST)
+    assert {"comments", "reviews", "timeline", "flows"} <= set(given_up.missing.split(","))
+    of(owner, other)
+    assert scene.proof() == buildhours.Proof(buildhours.WHOLE, "")
+
+
+@pytest.mark.parametrize("spent", [False, True])
+def test_a_delivery_of_a_repository_the_hub_does_not_read_never_holds_the_builds_of_another_one(
+    stored: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, spent: bool
+) -> None:
+    """The first try met a hub that was away and the route refuses every later one for its owner (`403`): the build of
+    the pull request of another repository stays whole while the gap is open and after it closed `settled`, by the
+    refusal GitHub lists or, with every ask spent before (`spent`), by the read of its content. Red before 2026-12-31:
+    the gap stayed open and held the build. The ledger's own pass is in `test_delivery_reserve`."""
+    whole = buildhours.Proof(buildhours.WHOLE, "")
+    scene, foreign = Scene(stored, monkeypatch, STATES["reviewed"]), checks.REPO_ID + 1
+    gap(scene, "push", repository=foreign)
+    pool, now = scene.stored.desk.hub.pool, scene.clock()
+    assert scene.proof() == whole
+    if spent:
+        asked = (askstore.MAX_ASKS, now)
+        owner.execute("UPDATE hub.gh_delivery_gap SET attempt_id = 1, asks = %s, asked_at = %s", asked)
+        with pool.connection() as connection:
+            assert askstore.arm_spent(connection, HOOK, now, wait=0, most=10) == 1
+            [due] = askstore.due(connection, HOOK, now, 1)
+            assert askstore.take_content(
+                connection, HOOK, due, identity=HOOK, bound=1, next_at=now + timedelta(hours=1),
+                hour=now.replace(minute=0, second=0, microsecond=0), rest=0.0, now=now,
+            )  # fmt: skip
+        assert scene.proof() == whole
+        with pool.connection() as connection:
+            closed = askstore.close_content(connection, HOOK, due.delivery_id, by="settled", reason="owner", now=now)
+            ledger_store.count_open(connection, HOOK, (), closed, now)
+    else:
+        [[delivery, sent]] = scene.stored.desk.rows("SELECT delivery_id, delivered_at FROM hub.gh_delivery_gap")
+        again = listing.Attempt(2, delivery, sent + timedelta(minutes=1), True, 403, "push", None, None, foreign)
+        with pool.connection() as connection:
+            closed = ledger_store.settle_listed(connection, HOOK, [again], now)
+            ledger_store.count_open(connection, HOOK, (), closed, now)
+            assert ledger_store.settle_listed(connection, HOOK, [again], now) == []  # a later refusal changes nothing
+    assert closed == ["failed"]
+    rows = scene.stored.desk.rows("SELECT reason, closed_by, repository_id FROM hub.gh_delivery_gap")
+    assert [tuple(row) for row in rows] == [("owner", "settled", foreign)]
+    [[left]] = scene.stored.desk.rows("SELECT open_failed FROM hub.gh_hook_health WHERE hook = %s", HOOK)
+    assert left == 0
+    assert scene.proof() == whole
+
+
+def test_more_open_gaps_than_are_looked_through_hold_every_repository(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also when every gap known names another repository: above the bound nobody looks at which ones they are."""
+    scene = Scene(stored, monkeypatch, State())
+    gap(scene, "check_run", repository=checks.REPO_ID + 1)
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = %s", ledger.MAX_MISSING)
+    assert isinstance(scene.load(), mirrored.Mirrored)
+    scene.execute("UPDATE hub.gh_hook_health SET open_failed = %s", ledger.MAX_MISSING + 1)
+    assert scene.load() is None
 
 
 def test_an_open_reason_of_the_pull_request_proves_nothing(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

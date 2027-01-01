@@ -10,17 +10,22 @@ of the core repositories, `/pulls/summary`, names the same ones as before."""
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import every, history, shown, states
+from agent_hub.pulls import every, frames, history, shown, states
+from agent_hub.pulls.covered import created
+from agent_hub.stream.bus import RELAY_JOB
+from agent_hub.webhooks import relay
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.covered_support import CoveredSeed
@@ -362,6 +367,191 @@ def test_what_the_hub_cannot_read_is_outside_the_totals_and_named_to_an_admin_on
     }
 
 
+def github_id_of(desk: Desk, name: str, unknown: int = 4711) -> int:
+    """GitHub's ID of the repository as the hub's row of it keeps it, which GitHub's deliveries of it carry; `unknown`
+    for a repository the hub has no row of, or none with an ID."""
+    rows = desk.fleet.rows(f"SELECT github_id FROM hub.covered_repo WHERE full_name = '{name}' ORDER BY id LIMIT 1")
+    return int(rows[0][0]) if rows and rows[0][0] is not None else unknown
+
+
+def repository_delivery(
+    desk: Desk, seed: CoveredSeed, hook: UUID, name: str, action: str, *, seq: int, github_id: int | None = None
+) -> None:
+    """A `repository` delivery of an owner webhook as `POST /v1/github/webhooks` stores it, received now. It carries
+    GitHub's ID of the repository, which is the one the hub's row keeps unless `github_id` names another."""
+    ident = github_id_of(desk, name) if github_id is None else github_id
+    body = json.dumps({"action": action, "repository": {"id": ident, "full_name": name}}).encode()
+    row = {"seq": seq, "delivery_id": f"told-{seq}", "hook_id": hook, "event": "repository", "action": action}
+    stored = {"repository": name, "headers": Jsonb({}), "body": body, "size": len(body), "digest": b"\x00" * 32}
+    seed.insert("github_delivery_raw", {**row, **stored, "received_at": desk.hub.clock()})
+
+
+def test_an_archived_repository_leaves_the_page_with_its_delivery_and_the_browsers_are_told(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4615 (the merge blocker): the archive state of a repository under the reader App changed only with
+    the list of what the installations reach, every 300 s, and the minute job. The relay takes GitHub's `repository`
+    delivery of the actions `archived` and `unarchived`: in the pass that relays it the repository's state, the stored
+    row of the repositories outside the figures and the figures change, and the organization's browsers get the frame
+    `pulls` of the live connection. No clock moves and no job with an interval runs between the delivery and the
+    answers; the frame is sent after the commit, so the read it asks for finds all of it."""
+    org = str(desk.scene.org)
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    seed.covered_pull(seed.covered("example-org/kept"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    before = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (before["total"], before["unreadable_total"], before["pending_total"]) == (2, 0, 0)
+    context = desk.hub.app.state.hub
+    sent: list[tuple[str, Any]] = []
+
+    def answered(_audience: Any, frame: str, body: Any) -> None:
+        """What a browser reads when the frame reaches it: the figures and the states, as they are at that moment."""
+        counts = get(desk, counts_path(desk), actor=desk.scene.admin)
+        states_now = ask(desk, "states", desk.scene.admin)
+        sent.append((frame, {"body": body, "counts": counts, "states": states_now}))
+
+    monkeypatch.setattr(frames, "publish", answered)
+    woken: list[str] = []  # the job `pulls.covered_created` (ADR-4675), woken for a delivery that changed a state
+    monkeypatch.setattr(created, "wake", lambda: woken.append("pulls.covered_created"))
+
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
+    assert relay.drain(context) == 1
+    # Review 1 of #4657 at `da769804`: the hub reads the repository no more, so the end a device reported of a pull
+    # request the platform created there counts from now on, and not only with that job's timed pass
+    assert woken == ["pulls.covered_created"]
+    [(frame, read)] = sent
+    assert (frame, read["body"]) == ("pulls", {"org_id": org})
+    counts, said = read["counts"], read["states"]
+    assert (counts["total"], [one["repo"] for one in counts["repos"]]) == (1, ["example-org/kept"])
+    named = [{"name": "example-org/tool", "reason": "archived"}]
+    assert (counts["unreadable_total"], counts["unreadable"], counts["pending_total"]) == (1, named, 0)
+    assert {row["repo"] for row in said["pulls"]} == {"example-org/kept"}
+    assert {field: said[field] for field in shown.OUTSIDE} == {field: counts[field] for field in shown.OUTSIDE}
+    assert get(desk, counts_path(desk))["unreadable_total"] == 1  # a member reads the number, without a name
+
+    sent.clear()
+    repository_delivery(desk, seed, hook, "example-org/tool", "unarchived", seq=2)
+    assert relay.drain(context) == 1
+    [(frame, read)] = sent
+    assert (frame, read["body"]) == ("pulls", {"org_id": org})
+    counts = read["counts"]
+    # read anew at once, and counted again only with its next complete reconciliation: until then it is pending
+    waiting = [{"name": "example-org/tool", "reason": "not_read_yet"}]
+    assert (counts["unreadable_total"], counts["unreadable"]) == (0, [])
+    assert (counts["pending_total"], counts["pending"], counts["total"]) == (1, waiting, 1)
+    row = desk.fleet.rows(
+        "SELECT state, archived, due_at, reconciled_at FROM hub.covered_repo WHERE full_name = 'example-org/tool'"
+    )
+    assert row == [("covered", False, desk.hub.clock(), None)]
+    # a delivery that changes no state tells nobody
+    sent.clear()
+    repository_delivery(desk, seed, hook, "example-org/tool", "unarchived", seq=3)
+    repository_delivery(desk, seed, hook, "example-org/tool", "edited", seq=4)
+    assert relay.drain(context) == 2
+    assert sent == []
+    assert woken == ["pulls.covered_created"] * 2  # the two that changed a state, and no other
+
+
+def test_a_late_delivery_of_the_repository_that_had_the_name_before_tells_nobody(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `da769804`: a name is not the repository. A late delivery of the repository that had this
+    name before, with another GitHub ID, archives neither the one that has the name now nor tells anybody."""
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    sent: list[Any] = []
+    monkeypatch.setattr(frames, "publish", lambda _audience, frame, body: sent.append((frame, body)))
+    other = github_id_of(desk, "example-org/tool") + 5000
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1, github_id=other)
+    assert relay.drain(desk.hub.app.state.hub) == 1
+    assert sent == []
+    state = "SELECT state, archived FROM hub.covered_repo WHERE full_name = 'example-org/tool'"
+    assert desk.fleet.rows(state) == [("covered", False)]
+    assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 0
+
+
+def test_figures_another_settlement_held_are_settled_by_the_relay_s_next_pass(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `da769804` (rule E-105): while another settlement held the figures of the organization,
+    the relay took that one for its own and sent the frame; the other one may have read before the delivery, so the
+    page kept the older figures until the timed pass of `coordinator.next_steps`. The relay keeps such an
+    organization (`relay.BEHIND`), begins its next pass itself and settles it there. Red before: nothing was kept,
+    no pass was begun, and the figures stayed."""
+    org = UUID(str(desk.scene.org))
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    seed.covered_pull(seed.covered("example-org/kept"), 1)
+    hook = uuid4()
+    made = {"id": hook, "owner": "example-org", "secret": b"\x01" * 32, "created_by": uuid4(), "kind": "owner"}
+    seed.insert("github_hook", {**made, "created_at": seed.now - timedelta(days=9)})
+    count(desk)
+    outside_pass(desk)
+    context = desk.hub.app.state.hub
+    sent: list[Any] = []
+    woken: list[str] = []
+    monkeypatch.setattr(relay, "BEHIND", {})
+    monkeypatch.setattr(relay, "wake_job", woken.append)
+    monkeypatch.setattr(nextstore, "_pause", lambda: None)
+    monkeypatch.setattr(frames, "publish", lambda _audience, frame, body: sent.append((frame, body)))
+    told = [("pulls", {"org_id": str(org)})]
+
+    repository_delivery(desk, seed, hook, "example-org/tool", "archived", seq=1)
+    with context.pool.connection() as other, shown.held(other, [org]):  # another settlement holds the figures
+        relay.run_job(context)
+        assert dict(relay.BEHIND) == {org: True}
+        assert woken == [RELAY_JOB]  # the next pass is begun, without a timer
+        assert sent == told  # the repository's state and the row of those outside the figures changed all the same
+        assert get(desk, counts_path(desk), actor=desk.scene.admin)["unreadable_total"] == 1
+        relay.run_job(context)  # held still: kept again
+        assert (relay.BEHIND, woken, sent) == ({org: True}, [RELAY_JOB] * 2, told * 2)
+    # Reviews of `e50980e8` and `54c571f6`: a settlement that fails keeps the organization too, as a whole (a lost
+    # connection) or for the one organization; the job begins no pass for it, so a failure that stays is tried by the
+    # timed pass and never in a loop, and no frame is sent for a try that settled nothing
+    settle = nextstore.settle_between
+    woken.clear()
+    sent.clear()
+    failures: list[Any] = [lambda _context, _orgs: 1 / 0, lambda _context, orgs: ([], list(orgs))]
+    for failing in failures:
+        monkeypatch.setattr(nextstore, "settle_between", failing)
+        relay.run_job(context)
+        assert (relay.BEHIND, woken, sent) == ({org: False}, [], [])
+    monkeypatch.setattr(nextstore, "settle_between", settle)
+    relay.run_job(context)  # no delivery waits: the pass settles what is behind
+    assert (relay.BEHIND, woken, sent) == ({}, [], told)
+    counts = get(desk, counts_path(desk), actor=desk.scene.admin)
+    assert (counts["total"], [one["repo"] for one in counts["repos"]]) == (1, ["example-org/kept"])
+    relay.run_job(context)  # nothing is behind: nobody is told again
+    assert (woken, sent) == ([], told)
+
+
+def test_an_organization_whose_settlement_fails_is_answered_beside_one_that_settles(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657 at `54c571f6`: a settlement that failed without a lost connection was logged and its
+    organization answered as settled, so the relay kept nothing. `settle_between` answers it as failed, beside an
+    organization of the same call that settles."""
+    org, failing = UUID(str(desk.scene.org)), uuid4()
+    seed.covered_pull(seed.covered("example-org/tool"), 1)
+    count(desk)
+    settle = shown.settle
+
+    def settled(connection: Any, org_id: UUID, now: Any, **more: Any) -> Any:
+        if org_id == failing:
+            raise ValueError("invented")
+        return settle(connection, org_id, now, **more)
+
+    monkeypatch.setattr(shown, "settle", settled)
+    assert nextstore.settle_between(desk.hub.app.state.hub, [org, failing]) == ([], [failing])
+
+
 def test_a_repository_the_hub_has_not_read_completely_yet_is_named_with_the_reason(
     desk: Desk, seed: CoveredSeed
 ) -> None:
@@ -589,6 +779,25 @@ def test_the_states_hold_every_open_pull_request_page_by_page(
         for table in ("core_pull", "covered_pull"):
             seed.run(f"UPDATE hub.{table} SET state = 'closed', closed_at = now() WHERE id = %(id)s", {"id": after})
     assert rows == whole["pulls"]
+
+
+def test_the_repositories_of_the_states_end_at_their_bound_with_the_core_ones_kept(
+    desk: Desk, seed: CoveredSeed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #4615: `repos` holds at most `REPOS_MAX` repositories. Every coordinated core repository stays, the
+    last other ones by name are left out, the answer is by name, and the pull requests of a repository that is left out
+    are on the pages all the same."""
+    world(seed)
+    seed.pull(seed.repo("example-org/extra", read_at=seed.now, reconciled_at=seed.now, coordinated=False), 1)
+    named = [one["repo"] for one in ask(desk, "states")["repos"]]
+    assert named == ["example-org/core", "example-org/extra", "example-org/other", "example-org/tool", "second-org/zoo"]
+    monkeypatch.setattr(states, "REPOS_MAX", 3)
+    cut = ask(desk, "states")
+    # the two coordinated ones first, then the first other one by name; the answer itself is by name
+    assert [one["repo"] for one in cut["repos"]] == ["example-org/core", "example-org/extra", "example-org/other"]
+    assert {repo for repo, _number in names(cut["pulls"])} == {*named}
+    monkeypatch.setattr(states, "REPOS_MAX", 2)
+    assert [one["repo"] for one in ask(desk, "states")["repos"]] == ["example-org/core", "example-org/other"]
 
 
 def test_the_states_refuse_an_unknown_place_and_a_stranger(desk: Desk, seed: CoveredSeed) -> None:

@@ -15,6 +15,7 @@ A work VM the hub placed on another device (`WorkVm.remote_placement`, migration
 of this device: `live` and every figure of the device's slots, memory and disk leave it out, `placed` names only such
 VMs, `every` both kinds; the lookups of one VM or of a scope (`get`, `for_scope`, `for_session`) find both.
 `runner.workvm_placement_end` keeps the end of a placement that has no such row until the hub took it.
+`runner.workvm_unheard` keeps a failure of a VM its session did not get for the next call (`manager.UnheardStore`).
 On the device that runs it, the row names the placement in `placement` (migration
 `20261227194730_workvm_kept_placement`), so the disk of a stopped one is found again after a restart, and in
 `kept_until` until when the hub has the disk kept (migration `20261228081500_workvm_kept_until`, `named`). `disk_proof`
@@ -644,6 +645,34 @@ async def placement_ends(db: Any) -> list[tuple[str, str]]:
 async def placement_end_remove(db: Any, placement: str) -> None:
     async with db.connection() as conn:
         await conn.execute("DELETE FROM runner.workvm_placement_end WHERE placement = %s", (placement,))
+
+
+async def unheard_read(db: Any, *, since: datetime, until: datetime) -> dict[tuple[str, str], tuple[str, datetime]]:
+    """The failures no session got (migration `20261231221100_workvm_unheard`, `manager.UnheardStore`) per VM and kind:
+    the message and when it failed. Those from outside the time are deleted; one from after `until` was written under
+    another clock, so its age is not known."""
+    async with db.connection() as conn:
+        await conn.execute("DELETE FROM runner.workvm_unheard WHERE failed_at < %s OR failed_at > %s", (since, until))
+        cursor = await conn.execute("SELECT workvm_id, kind, message, failed_at FROM runner.workvm_unheard")
+        return {(row[0], row[1]): (row[2], row[3]) for row in await cursor.fetchall()}
+
+
+async def unheard_write(
+    db: Any, gone: Sequence[tuple[str, str]], kept: Mapping[tuple[str, str], tuple[str, datetime]]
+) -> None:
+    """Delete the failures `gone` and store the `kept` ones, in one transaction; one of a VM without a row is left
+    out."""
+    async with db.connection() as conn:
+        for key in gone:
+            await conn.execute("DELETE FROM runner.workvm_unheard WHERE workvm_id = %s AND kind = %s", key)
+        for (workvm_id, kind), (message, failed_at) in kept.items():
+            await conn.execute(
+                "INSERT INTO runner.workvm_unheard (workvm_id, kind, message, failed_at)"
+                " SELECT id, %s::text, %s::text, %s::timestamptz FROM runner.workvm WHERE id = %s"
+                " ON CONFLICT (workvm_id, kind)"
+                " DO UPDATE SET message = excluded.message, failed_at = excluded.failed_at",
+                (kind, message, failed_at, workvm_id),
+            )
 
 
 async def wait_add(db: Any, ticket: str, slot: int | None, at: datetime) -> None:

@@ -1,6 +1,7 @@
 # ORG-MERGE-OWNERS – whose pull requests the hub merges at once is a setting
 
 Contract change of the addendum of 2026-12-28 of [ADR-695](../../docs/platform/adr/695-auto-merge-per-task-and-pull-request.md) (ADR-027 section 3): the persons whose finished pull requests the hub merges at once, without the holds `not_admin`, `not_eligible` and `protected_path`, are an organization's setting, no constant of the code.
+The holds `rules_mixed` and `rules_release` of [ADR-4767](ADR-4767.md) stay for them.
 No feature switch.
 No web page in this change: the routes and the agent tool carry the setting.
 
