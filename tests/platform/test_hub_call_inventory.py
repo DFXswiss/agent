@@ -270,6 +270,27 @@ def test_an_addition_to_a_former_entry_is_part_of_the_entry_that_took_it_over(tm
         inventory.load(_write(tmp_path / "none", {**files, "V58.PR4582.md": "# V58.PR4582\n\n- x\n"}))
 
 
+def test_the_file_of_a_former_entry_that_names_its_taker_is_read_with_that_entry(tmp_path: Path) -> None:
+    """ADR-4525: a pull request changed the file of a former entry after another entry took it over, so the file came
+    back with the merge. It names that entry in its first line and is then no entry of its own: its text and its
+    additions are read with the entry that lists it. One that names an entry that does not list it fails."""
+    own = "- Calls: those below.\n- V57: `GET /x`; largest recorded figure 219.6 ms."
+    former = "- Taken over by: [M-PR4525](M-PR4525.md)\n- Call: `GET /x`."
+    files = {
+        "M-PR4525.md": f"# M-PR4525\n\n{own}\n",
+        "V57.md": f"# V57\n\n{former}\n",
+        "V57.PR4630.md": "# V57.PR4630\n\n- Measured: 33.9 ms.\n",
+        "routes/GET_x_task.md": ROUTE_FILE,
+    }
+    assert inventory.load(_write(tmp_path / "good", files)).entries == {
+        "M-PR4525": f"{own}\n{former}\n- Measured: 33.9 ms.",
+    }
+    other = {**files, "V58.md": "# V58\n\n- Taken over by: [M-PR4525](M-PR4525.md)\n"}
+    reason = "V58.md: taken over by M-PR4525, which does not list it"
+    with pytest.raises(inventory.InventoryError, match=re.escape(reason)):
+        inventory.load(_write(tmp_path / "other", other))
+
+
 def _git(root: Path, *args: str) -> None:
     identity = ("-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false")
     subprocess.run(["git", "-C", str(root), *identity, *args], check=True, capture_output=True)

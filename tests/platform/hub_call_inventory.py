@@ -14,7 +14,8 @@ parses its files.
 - What a later pull request adds to an entry is a file of its own beside it, `<ID>.PR<pull request>.md`
   (`V7.PR3427.md`), with the line `# <ID>.PR<pull request>`, a blank line and the added text (ADR-3427). `load` appends
   it to the text of the entry, in the order of the numbers. So two pull requests that add to one entry never meet
-  either. An addition to a former entry that another entry took over (`TAKEN_OVER`) is appended to that entry.
+  either. An addition to a former entry that another entry took over (`TAKEN_OVER`) is appended to that entry, and so
+  is the file of such a former entry that a merge brought back and that names the entry (`TAKEN_BY`).
 - A route file is the table header, the separator and the route's one row (`ROW`), named by `route_file` of its method
   and path; its state names an entry as a link to the entry's file (`../V22.md`, `../M-PR2142.md`).
 - The index holds no entry heading and no table row (`index_problems`): those belong in their files.
@@ -55,6 +56,9 @@ TAKEN_OVER = re.compile(rf"^- ({ID}): ", re.MULTILINE)
 """A former entry whose calls another entry took over, as a list item of that entry (`- V57: ...` in `M-PR4525.md`,
 ADR-4525). An addition to such a former entry, which a pull request opened before the take-over still brings, is read
 with the entry that took it over, so it does not break the inventory of the branch it is merged into."""
+TAKEN_BY = re.compile(rf"\A- Taken over by: \[({ID})\]\(\1\.md\)$", re.MULTILINE)
+"""The first line of the file of a former entry that stays beside the entry that took it over, because a pull request
+changed it after the take-over: it is no entry of its own and is read with that entry, which lists it."""
 NUMBERED = {
     "V": frozenset({*range(1, 13), 14, *range(16, 68)}),
     "M": frozenset({4, 5, 9, 10, 23, 34, 37, 40, 42, 46, 47, 48, 49, *range(52, 56), *range(57, 74)}),
@@ -190,6 +194,13 @@ def load(directory: Path = DIRECTORY) -> Inventory:
             continue
         ident, text = read_entry(path)
         entries[ident] = text
+    for former in sorted(entries):
+        home = TAKEN_BY.match(entries[former])
+        if home is None:
+            continue
+        if former not in TAKEN_OVER.findall(entries.get(home[1], "")) or TAKEN_BY.match(entries[home[1]]):
+            raise InventoryError(f"{former}.md: taken over by {home[1]}, which does not list it")
+        entries[home[1]] += f"\n{entries.pop(former)}"
     taken = {
         former: ident for ident, text in entries.items() for former in TAKEN_OVER.findall(text) if former not in entries
     }

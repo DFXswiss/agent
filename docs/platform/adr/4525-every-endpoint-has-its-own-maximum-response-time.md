@@ -98,7 +98,7 @@ The hub times a WebSocket to its accept and a stream to the start of its answer,
 
 ## Consequences
 
-- The rule stands in [docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#response-times), and [CONTRIBUTING.md](https://github.com/DFXswiss/agent/blob/develop/CONTRIBUTING.md#every-hub-call-within-its-maximum) says how this repository applies it.
+- The rule stands in [docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#response-times), and [CONTRIBUTING.md](https://github.com/DFXswiss/agent/blob/develop/CONTRIBUTING.md) says how this repository applies it.
 - An earlier record, a measurement note or an entry of the inventory that names 100 ms or 50 ms as the bound keeps its text and its figures.
   Such a bound held at that time; since 2026-12-30 the maximum of the endpoint holds.
 - A violation leaves [the inventory](../hub-call-inventory.md) when none of its recorded figures is over the maximum, and git keeps its history.
