@@ -27,10 +27,11 @@ from agent_hub.mirror import LANE_JOBS, duty, link, quota
 from agent_hub.mirror.duty import HUB, MIRROR, Duty
 from agent_hub.mirror.lane import Lane
 from agent_hub.mirror.link import KEYS_PER_MESSAGE, Link
-from agent_hub.pulls import queue, reconciler, told
+from agent_hub.pulls import frames, queue, reconciler, told
 from agent_hub.pulls.github_app import PAUSE_BELOW, RateGuard
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.redbranch import told as red_told
+from agent_hub.pulls.review_source import HOLD_JOB
 from agent_hub.pulls.underway import UnderWay
 from agent_hub.stream import bus
 from agent_hub.stream.publish import Audience, Published, publish
@@ -130,9 +131,10 @@ def test_views_the_mirror_process_outdated_wake_their_job_in_the_hub_alone(
     mirror.detach()
     [text] = heard(writer, 1)
     Link(context, MIRROR).take(text)
-    assert looked == []
+    assert (looked, woken) == ([], [])
     hub.take(text)
-    assert (looked, woken, told.TOLD.known()) == (["views"], [], {})
+    # what holds the merges and the counts follow in the hub by the same event (KONZEPT E-105), and no build begins
+    assert (looked, woken, told.TOLD.known()) == (["views"], [HOLD_JOB, frames.COUNTS], {})
     hub.take(json.dumps({"i": "another", "k": "told", "p": []}))
     assert looked == ["views"] * 2
     assert told.JOB in woken
