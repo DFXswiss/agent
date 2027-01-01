@@ -54,6 +54,12 @@ export interface Standstill {
   readonly reason: string;
 }
 
+/** A run under way whose standstill the hub cannot write: since when it fails, and the code of the error. */
+export interface StandsFailure {
+  readonly since: string;
+  readonly reason: string;
+}
+
 export interface Run extends Measured {
   readonly id: string;
   readonly head: string;
@@ -70,6 +76,8 @@ export interface Run extends Measured {
   readonly endedAt: string | null;
   /** Null while it moves, once it ended, and from a hub that names none. */
   readonly stands: Standstill | null;
+  /** Null while the hub can write it, once the run ended, and from a hub that names none. */
+  readonly standsFailed: StandsFailure | null;
   readonly vms: Readonly<Record<'waiting' | 'placed' | 'done' | 'unfinished', number>>;
   readonly rows: Readonly<Record<'total' | 'passed' | 'failed', number>>;
 }
@@ -181,6 +189,11 @@ function standstill(value: unknown): Standstill {
   return { since: str(found.since), at: str(found.at), reason: str(found.reason) };
 }
 
+function standsFailure(value: unknown): StandsFailure {
+  const found = record(value);
+  return { since: str(found.since), reason: str(found.reason) };
+}
+
 function run(value: unknown): Run {
   const found = record(value);
   const state = RUN_STATES.find((name) => name === found.state);
@@ -197,6 +210,7 @@ function run(value: unknown): Run {
     createdAt: str(found.created_at),
     endedAt: orNull(found.ended_at, str),
     stands: orNull(found.stands ?? null, standstill),
+    standsFailed: orNull(found.stands_failed ?? null, standsFailure),
     vms: counts(found.vms, ['waiting', 'placed', 'done', 'unfinished']),
     rows: counts(found.rows, ['total', 'passed', 'failed']),
   };

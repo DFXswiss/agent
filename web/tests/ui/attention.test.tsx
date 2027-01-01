@@ -1838,6 +1838,31 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
     expect(within(group()).queryByTestId('attention.error.load')).toBeNull();
   });
 
+  it('reads the first page again when opened by title over a part of the list an earlier visit left', async () => {
+    const t = await taskWorld();
+    const all = ids(60);
+    putEvents(
+      t.store,
+      t.wg,
+      all.map((task, index) => title(t, index + 1, task, `Title ${task}`)),
+    );
+    // the earlier visit, in the hub's order, read the first page only
+    paged(t, all.slice(1), 50);
+    serve(t, () => SUMMARY);
+    mount(t, `/o/${t.org}/situation?show=answer`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '50'));
+    expect(further(t)).toHaveLength(0);
+    cleanupAll();
+    // meanwhile the hub lists one more task on the first page, and no frame told the client
+    paged(t, all, 50);
+    const earlier = t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
+    mount(t, `/o/${t.org}/situation?show=answer&sort=title`);
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    const asked = t.client.of(`GET /v1/orgs/${t.org}/attention`).slice(earlier);
+    expect(asked.map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'))).toEqual([null, '50']);
+    await waitFor(() => expect(shown()).toEqual(all.slice(0, 50)));
+  });
+
   it('keeps the window of the sub-page and reads every page of the hub while ordered by title', async () => {
     const t = await taskWorld();
     paged(t, ids(60), 50);

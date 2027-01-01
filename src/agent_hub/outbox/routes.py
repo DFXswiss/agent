@@ -28,7 +28,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -56,18 +56,29 @@ chains()  # a broken handler registration stops the start of the hub, never a pu
 
 
 @dataclass
+class _Part:
+    """What the runs of one part so far say of the next one (`agent_hub.outbox.process.process`)."""
+
+    apart: bool = False
+    audited: bool = False
+    limit: int | None = None
+    refused: tuple[int, ...] = ()
+    repeated: bool = False
+    """The part ran again as a deadlock's victim: it does so once."""
+
+
+@dataclass
 class _Run:
     """The work of one push: its parts one after the other (`agent_hub.outbox.process`, rule 2). `run_push` calls it
-    once, or again in its turn when it ended with `TurnFirst`: then it goes on with the part that was rolled back, and
-    the parts before, which are stored, keep their results and effects."""
+    once, or again in its turn when it ended with `TurnFirst`: then it goes on with the part that was rolled back and
+    with what its runs found (`part`), and the parts before, which are stored, keep their results and effects."""
 
     device: UUID
     items: int
     attempt: Callable[..., Outcome]
     turn: bool
     """Whether the call has a turn, so a part may wait for the audit lock (rule 2d)."""
-    sent_back: bool = False
-    """The part that runs next ended the call before: it takes the audit lock before its first item."""
+    part: _Part = field(default_factory=_Part)
     outcome: Outcome | None = None
     ran: int = 0
     stored: int = 0
@@ -76,7 +87,7 @@ class _Run:
         try:
             return self._parts()
         except TurnFirst:
-            self.turn = self.sent_back = True
+            self.turn = self.part.audited = True  # the audit lock before the first item of the part
             raise
 
     def _parts(self) -> Outcome:
@@ -111,26 +122,33 @@ class _Run:
     def _part(self, before: Outcome | None) -> Outcome:
         """The next part of the push, run again at most once as a deadlock's victim, once with its events apart and once
         with the audit lock first, and with half of its new items each time the database refuses their common rows."""
-        apart = repeated = False
-        audited, self.sent_back = self.sent_back, False
-        limit: int | None = None
-        refused: tuple[int, ...] = ()
+        part = self.part
         while True:
             try:
-                return self.attempt(before, apart=apart, audited=audited, turn=self.turn, limit=limit, refused=refused)
+                outcome = self.attempt(
+                    before,
+                    apart=part.apart,
+                    audited=part.audited,
+                    turn=self.turn,
+                    limit=part.limit,
+                    refused=part.refused,
+                )
             except psycopg.errors.DeadlockDetected:
-                if repeated:
+                if part.repeated:
                     raise
-                repeated = True
+                part.repeated = True
             except RowsRefused as rows:
                 if len(rows.origin_seqs) > 1:
-                    limit = len(rows.origin_seqs) // 2
+                    part.limit = len(rows.origin_seqs) // 2
                 else:
-                    limit, refused = 1, rows.origin_seqs
+                    part.limit, part.refused = 1, rows.origin_seqs
             except EventsFirst:
-                apart = True
+                part.apart = True
             except AuditFirst:  # a part without events; the same items again, or fewer of them, stay one
-                audited = True
+                part.audited = True
+            else:
+                self.part = _Part()
+                return outcome
 
 
 @router.post("/v1/device/outbox", auth="device", right="device", max_body=EVENT_BATCH_BYTES)

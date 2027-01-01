@@ -22,12 +22,12 @@
 - Four kinds of rows need a person (`waiting`): those given up, with the reason of the last run; those whose new result
   waits in an open pull request for its merge, whichever run measured them, as the hub merges none (point 16); those
   that are due while the hub does not hold the lists of develop, because it refused one or could not read them; and
-  those whose renewal is under way while no device took its VM for `PATIENT`.
+  those whose renewal is under way while its VM is not there for `PATIENT`.
 - `keep` stores these rows as the page shows them (`hub.measuring_setting.given_up`), so that a request only reads them
-  (E-101): in the transaction that ends a run, reads or refuses a list of develop, follows its head, moves such a pull
-  request, changes the list of repositories or the lead time, and right after the placement of a VM such a row waited
-  for (`placed`). The job keeps only what the passing of time changes, and logs what an event should have stored since
-  the hub last looked (`given_up_at`, E-105).
+  (E-101): in the transaction that ends a run or gives up a VM, reads or refuses a list of develop, follows its head,
+  moves such a pull request, changes the list of repositories or the lead time, and right after the VM such a row waited
+  for is there (`there`). The job keeps only what the passing of time changes, and logs what an event should have stored
+  since the hub last looked (`given_up_at`, E-105).
 - A change of these rows sends the browsers of the organization one content-free frame `pulls` with `measuring` after
   the commit, by which the open pages read them again.
 - One pass looks at a repository in one transaction, which holds the lock of its starts (`store.lock`) before it reads
@@ -72,7 +72,7 @@ TAKEN_OVER = timedelta(hours=1)
 """How long a merged pull request counts as the renewal of its rows, and one the hub did not read yet as open: by then
 the central synchronizer has read the new lists and the pull request."""
 PATIENT = timedelta(hours=1)
-"""How long the VM of a renewal waits for a device before its rows are named: a wait for the VMs before it is normal."""
+"""How long the VM of a renewal may not be there before its rows are named: a wait for the VMs before it is normal."""
 SHOWN = 10
 """The rows on one page, the first that is too old first. Every one is stored: each is a row of a list of develop, of
 which the hub takes `lists.MAX_ROWS` at most."""
@@ -122,18 +122,24 @@ _URGENT = (
     " JOIN hub.measuring_setting s ON s.org_id = m.org_id JOIN hub.measuring_row r ON r.run_id = m.id"
     " JOIN hub.core_list_row l ON l.repo_id = m.repo_id AND l.list = r.list AND l.entry = r.entry"
     f" AND {_SOUND} AND {_ENDS} <= %(now)s + make_interval(hours => s.renew_hours)"
-    " WHERE m.ended_at IS NULL AND m.night IS NULL AND m.started_by IS NULL GROUP BY 1"
+    " WHERE m.ended_at IS NULL AND m.night IS NULL AND m.started_by IS NULL"
+    " AND (r.enter_job_id IS NOT NULL OR r.report IS NULL) GROUP BY 1"
 )
-"""The VMs of the renewals under way that have a row within the lead time, and when the first of these is too old. A row
-that only came along (`TOGETHER`) makes none urgent, nor does one somebody renewed meanwhile."""
+"""The VMs of the renewals under way that have a row within the lead time still to measure or to enter, and when the
+first of these is too old. A row that only came along (`TOGETHER`) makes none urgent, nor does one somebody renewed
+meanwhile, nor, when a VM is repeated after a loss, one that has its result already."""
 _UNPLACED = (
-    "SELECT r.list, r.entry FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
+    "SELECT r.list, r.entry, CASE WHEN j.ended_at IS NULL THEN %(unplaced)s::text ELSE j.reason END"
+    " FROM hub.measuring_run m JOIN hub.measuring_row r ON r.run_id = m.id"
     " JOIN hub.measuring_job j ON j.id = coalesce(r.enter_job_id, r.job_id)"
     " WHERE m.id = %(run)s AND m.night IS NULL AND m.started_by IS NULL AND j.waits_since <= %(since)s"
-    " AND (j.state = 'waiting' OR j.reason = ANY(%(ended)s))"
+    " AND (j.state = 'waiting' OR (j.state = 'placed' AND NOT EXISTS (SELECT FROM hub.measuring_source v"
+    " WHERE v.job_id = j.id AND v.placement = j.attempts))"
+    " OR (j.reason = ANY(%(ended)s) AND (r.enter_job_id IS NOT NULL OR r.report IS NULL)))"
 )
-"""The rows of a renewal under way whose VM waited since then without a device, also one the hub ended for it: until the
-run ends with the reason of that VM, the row is named as before."""
+"""The rows of a renewal under way whose VM is not there although it waited since then, and why. A placement alone is no
+VM: until the device asks for its source (`sources.ask`), it may still give the VM back, as often as it is placed. A VM
+the hub ended for lack of a device is not tried again, so its rows without a result have the reason of that end."""
 _SHOWN = (
     "SELECT (given_up->>'total')::int, jsonb_path_query_array(given_up, '$.rows[$begin to $end]',"
     " jsonb_build_object('begin', %(begin)s::int, 'end', %(end)s::int))"
@@ -231,13 +237,14 @@ def tried(
     return {one.row: one for one in found}
 
 
-def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) -> set[publish.Entry]:
-    """The rows the renewal under way `run_id` cannot measure or enter yet, because no device took the VM for
-    `PATIENT`; none without a run and of any other one."""
+def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) -> dict[publish.Entry, str]:
+    """The rows the renewal under way `run_id` cannot measure or enter, because the VM is not there for `PATIENT`, and
+    why (`_UNPLACED`); none without a run and of any other one."""
     if run_id is None:
-        return set()
-    asked = {"run": run_id, "since": now - PATIENT, "ended": [rules.NO_DEVICE, rules.TOO_LATE]}
-    return {(name, entry) for name, entry in connection.execute(_UNPLACED, asked).fetchall()}
+        return {}
+    asked = {"run": run_id, "since": now - PATIENT, "unplaced": rules.NOT_PLACED}
+    asked["ended"] = [rules.NO_DEVICE, rules.TOO_LATE]
+    return {(name, entry): why for name, entry, why in connection.execute(_UNPLACED, asked).fetchall()}
 
 
 def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: datetime) -> list[dict[str, Any]]:
@@ -260,9 +267,13 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
             if one.spent and one.ended_at is not None and row not in held:
                 rows[row] = (one.due_at, one.tries, one.reason, one.number if one.pull == "open" else None)
         reason, unread = _unread(connection, org_id, repo, lead, now)
-        for named, why in ((unread, reason), (_unplaced(connection, repo.running, now), rules.NOT_PLACED)):
-            for row in (named & due.keys()) - held.keys() - rows.keys():
-                rows[row] = (due[row], counted[row].tries if row in counted else 0, why, None)
+        for row in (unread & due.keys()) - held.keys() - rows.keys():
+            rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
+        unplaced = _unplaced(connection, repo.running, now)
+        # a run measures no row whose open result is new enough, so the wait of its VM says more than that result; and
+        # it is a try, also of a row that was not within the lead time yet when the run began
+        for row in unplaced.keys() & due.keys():
+            rows[row] = (due[row], counted[row].tries if row in counted else 1, unplaced[row], None)
         for (name, entry), (due_at, tries, why, number) in rows.items():
             said = {"list": name, "entry": entry, "due_at": format_time(due_at), "tries": tries, "reason": why}
             found.append({**repo.named, **said, "number": number})
@@ -352,12 +363,15 @@ def seen(connection: store.Connection, org_id: UUID, now: datetime, *, changed: 
     keep(connection, org_id, now, effects=effects, only=None if changed else named)
 
 
-def placed(pool: Any, org_id: UUID, now: datetime) -> None:
-    """A device took an urgent VM: `keep` when a stored row waited for one. In a transaction of its own after the one
-    of the placement, which holds the placement lock and the audit lock."""
+def there(context: Any, job: UUID) -> None:
+    """The VM of a job is there, ended or was lost, and that is committed (`agent_hub.measuring.signals`): `keep` when a
+    stored row waited for one."""
     effects = Effects()
-    with transaction(pool) as connection:
-        keep(connection, org_id, now, effects=effects, only=(_NAMES_UNPLACED, (org_id, rules.NOT_PLACED)))
+    with transaction(context.pool) as connection:
+        found = connection.execute("SELECT org_id FROM hub.measuring_job WHERE id = %s", (job,)).fetchone()
+        if found is not None:
+            only = (_NAMES_UNPLACED, (found[0], rules.NOT_PLACED))
+            keep(connection, found[0], context.clock(), effects=effects, only=only)
     effects.flush()
 
 
