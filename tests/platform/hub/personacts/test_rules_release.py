@@ -16,6 +16,7 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.automerge import rulesrelease
@@ -119,7 +120,9 @@ def test_a_session_releases_nothing(checkpoints: Checkpoints, acts: Acts) -> Non
     assert acts.desk.rows(ROWS) == []
 
 
-def test_nobody_without_the_right_admin_releases(checkpoints: Checkpoints, acts: Acts) -> None:
+def test_nobody_without_the_right_admin_releases(
+    checkpoints: Checkpoints, acts: Acts, owner: psycopg.Connection[Any]
+) -> None:
     changing(checkpoints, ONLY)
     for role in ("none", "read", "triage", "write", "maintain"):
         right(checkpoints, role, name=NAME)
@@ -132,7 +135,8 @@ def test_nobody_without_the_right_admin_releases(checkpoints: Checkpoints, acts:
     right(checkpoints, "admin", ACCOUNT + 7, name=NAME)
     assert reason(release(acts, client=admin.browser)) == (409, "conflict", rights.UNCONFIRMED)
     # the right in another repository says nothing about this one
-    acts.desk.execute("DELETE FROM hub.github_right WHERE account_id = %s", ACCOUNT)
+    # (the hub's own role may not delete a right, so the database's owner makes it one that was never read)
+    owner.execute("DELETE FROM hub.github_right WHERE account_id = %s", (ACCOUNT,))
     right(checkpoints, "admin")
     assert reason(release(acts)) == (409, "conflict", rights.UNREAD)
     # nor a read that became too old
