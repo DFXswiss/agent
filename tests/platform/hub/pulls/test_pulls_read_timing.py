@@ -48,7 +48,7 @@ walked the organization's changes in time order read all 495,000 others first.""
 BOUND_SECONDS = 0.100
 LEFT = "dfxswiss/repo-26"
 """The repository on whose heads an earlier CI controller left the red status of a heavy check (ADR-4552): the
-reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.newest_superseding`), here a failed
+reconciliation judges every check of its red pull requests (`agent_hub.pulls.derive.superseding`), here a failed
 run and the newer one 21 that supersedes it."""
 ORG = UUID("01a2742e-0000-7000-8000-0000000000aa")
 USER = UUID("01a2742e-0000-7000-8000-0000000000bb")
