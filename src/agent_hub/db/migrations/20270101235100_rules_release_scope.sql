@@ -1,6 +1,5 @@
 -- 20270101235100_rules_release_scope: for which base and at which state of its head a release of rules documents was given (ADR-4767)
 -- requires: 20261231140500_rules_release
--- requires: 20261219081756_core_pull_change_head
 --
 -- `hub.rules_release` names the head a person released. A pull request that is moved to another base, or whose head
 -- leaves the released commit and comes back to it, still matches that row. `hub.rules_release_scope` keeps what the

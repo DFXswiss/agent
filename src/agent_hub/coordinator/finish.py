@@ -37,6 +37,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.automerge import conditions, holds, hubfacts, orders, selfmerge
+from agent_hub.automerge.rules.paths import RULES_NONE
 from agent_hub.mergepolicy import constraints
 from agent_hub.merging import conditions as merge_conditions
 from agent_hub.merging import policy
@@ -166,7 +167,7 @@ def _judged(found: conditions.Facts, kept: Mapping[str, Any]) -> conditions.Fact
     if found.migrations != "failure" or kept.get(hubfacts.MIGRATIONS_UNREAD) is True:
         found = replace(found, migrations="success")
     if not conditions.files_known(found):
-        found = replace(found, rules_files=conditions.RULES_NONE, protected=False)
+        found = replace(found, rules_files=RULES_NONE, protected=False)
     return replace(found, changes_requested=False) if kept.get(CHANGES_UNREAD) is True else found
 
 

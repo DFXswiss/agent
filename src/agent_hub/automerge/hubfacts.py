@@ -3789,8 +3789,8 @@ _UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}') OR {_UNMARKED} 
 """The kept facts are of a build that did not name the state of the rows of the heavy runs by the current judgement
 (`checks.ROWS`, whose name carries its version), or of one whose judged evidence is not of the current version
 (`_UNMARKED`, `EVIDENCE_CHECK`), or of a release one that did not ask who opened it (`_UNPROVEN`): no decision takes
-them (`fresh`), so they are due at once, as aged ones and ranked like them - after a deployment that changes the version, the facts a hub before it kept are rebuilt in the first passes
-instead of standing until `REBUILD_S`."""
+them (`fresh`), so they are due at once, as aged ones and ranked like them - after a deployment that changes the
+version, the facts a hub before it kept are rebuilt in the first passes instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
@@ -5543,9 +5543,9 @@ def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str
     version, ADR-3478), and they carry the evidence of the
     current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, which every deciding reader
     names, the assessor of Ready and the flow too, `agent_hub.prflow.facts`; None only where a caller reads no such
-    repository), and say of a release who opened it (`proven`). Facts of a build before either look like facts of rows found complete or of checks judged as the
-    current build judges them, so the decision waits for the next build, and `due` builds them anew at once
-    (`_UNNAMED`)."""
+    repository), and say of a release who opened it (`proven`). Facts of a build before either look like facts of rows
+    found complete or of checks judged as the current build judges them, so the decision waits for the next build, and
+    `due` builds them anew at once (`_UNNAMED`)."""
     named = current(row, now, records=records) and checks.ROWS in row[2]
     return named and evidenced(row[2], repo) and proven(row[2])
 

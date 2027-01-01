@@ -20,9 +20,9 @@ It is refused with `409 conflict` and a reason, in this order:
 
 A draft may be released: a release counts for its head, not for a state. The same release again changes nothing. It
 counts for the base and the state of the head it was given for (`hub.rules_release_scope`, `rulesrelease`): another base
-or a push ends it, and when the head comes back the person releases it again, which adds a row. A row is never changed or
-deleted. It lifts `rules_release`, `not_admin` and `not_eligible` for its head (`rulesrelease.LIFTED`): reviews, checks
-and every other condition hold the merge as before.
+or a push ends it, and when the head comes back the person releases it again, which adds a row. A row is never changed
+or deleted. It lifts `rules_release`, `not_admin` and `not_eligible` for its head (`rulesrelease.LIFTED`): reviews,
+checks and every other condition hold the merge as before.
 No request reads GitHub (E-93).
 """
 

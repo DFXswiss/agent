@@ -2160,8 +2160,8 @@ def test_a_reason_an_older_runner_has_no_text_for_is_told_once_its_runner_is_upd
 def test_a_mark_an_earlier_hub_left_without_telling_is_recovered_once(
     checkpoints: Checkpoints, rules_files: str, reason: str
 ) -> None:
-    """Red on the old state: a hub before `hold.files` marked the reason told although the runner dropped the notice, and
-    that mark kept the updated runner's task from ever learning why its pull request waits."""
+    """Red on the old state: a hub before `hold.files` marked the reason told although the runner dropped the notice,
+    and that mark kept the updated runner's task from ever learning why its pull request waits."""
     desk = checkpoints.outbox.desk
     by_default(checkpoints)
     held = merge_item(facts(rules_files=rules_files))

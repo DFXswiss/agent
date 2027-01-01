@@ -2516,8 +2516,8 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
 def _words(connection: Connection, device: UUID | None, tell: Mapping[str, Any], prefetched: Prefetched) -> bool:
     """The watching device has the right text for the `tell`: for `not_ready` only when it knows the hub's Ready
     (`_knows_hub_ready`), for a waiting reason of `FILE_HOLDS` only when it announced `hold.files` (read only for such a
-    reason, at most once per report: `_announced`), for everything else always. The hub's own pass has no `device`, so it
-    drops both; nothing is marked told, and the next report of such a device tells the waiting reason."""
+    reason, at most once per report: `_announced`), for everything else always. The hub's own pass has no `device`, so
+    it drops both; nothing is marked told, and the next report of such a device tells the waiting reason."""
     from agent_hub.device.features import HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
 
     if tell["event"] == NOT_READY:

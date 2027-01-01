@@ -29,9 +29,9 @@ request moved to another base has none there.
 whatever the assessment said (`agent_hub.merging.executor`).
 
 **Not asked**: a release pull request of the release automation (the kept fact `AUTOMATION`): a bot opened it from the
-repository's own branch, and it goes from one branch of the repository's release path into the next (`PAIRS`). It carries
-what was merged into the integration branch before, each change under these rules. One a person opened on the same pair,
-and one whose facts do not say so, is asked like every other.
+repository's own branch, and it goes from one branch of the repository's release path into the next (`PAIRS`). It
+carries what was merged into the integration branch before, each change under these rules. One a person opened on the
+same pair, and one whose facts do not say so, is asked like every other.
 
 **Outside the core repositories** the hub reads nobody's right in advance, so no release is possible there: such a pull
 request waits for a person who merges it with their own account (ADR-3726).
