@@ -23,8 +23,9 @@ will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss 
    asks, a higher 3.x such as the 3.889 of Screen Sharing as 3.8, VNC authentication with a fresh challenge of the
    tool); a connection that does not answer the one-time password is refused and closed, and the listener waits on
    (`Viewers`). Each failed handshake is told on stderr at once with its step and the version or type received. When no
-   connection was joined, the result says `local: handshake_failed` and the same under `handshake`; `not_opened` means
-   that nothing connected. After a viewer the tool started itself was refused, it waits only `RETRY_SECONDS` more.
+   connection was joined, the result names the same under `handshake`; `local` is `handshake_failed` when the time
+   for it ran out, `not_opened` when nothing connected in it, and `unpaired` or `refused` when the tunnel ended first.
+   After a viewer the tool started itself was refused, it waits only `RETRY_SECONDS` more.
    The tool opens the hub's tunnel at once (`GET /v1/vnc/{request}`, signed; the
    records are encrypted with the key of step 3, `agent_runner.vnc.tunnel`), so the device is paired while the viewer
    starts; the tool reads the tunnel meanwhile, so its socket answers the hub's pings, and a device stream
@@ -348,7 +349,7 @@ class Viewers:
         except TimeoutError:
             self.unfinished("timeout")
             raise
-        except (Refused, SocketClosed, TunnelBroken):
+        except Exception:  # the device's stream ended or did not open, or the network failed
             self.unfinished("ended")
             raise
         finally:
