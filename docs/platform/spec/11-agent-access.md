@@ -114,6 +114,8 @@ A session pairing's claim deadline is the confirmation + 120 s.
     A certificate of an older form names no kind, and nobody reads that as `full`
 - Item: Act of an agent **(ADR-4880)**
   - Definition: `Ed25519_agent(P‖"agent-act\0"‖canonical({"act","agent","challenge","content","expires","person","target"}))`; `challenge` = 32 random bytes the hub drew for this act, `content` = SHA-256 of its exact content, `expires` = five minutes later (`agent_hub/agents/proof.py`)
+- Item: Renewal of full access **(ADR-4880)**
+  - Definition: `{fresh_until, issued_at, sig}` with the signature of the user's identity, at most 24 hours from `issued_at` to `fresh_until` (`04-crypto.md` §4.20); a receiver that does not trust the hub accepts an act of the agent only with one that is not over (`access_not_fresh` otherwise)
 - Item: Sealed user anchor **(ADR-082)**
   - Definition: as the sealed identity, with `info = P‖"agent-user\0"‖ids` and the plaintext `canonical({"cert","kem","sig"})` (the user's public keys and the certificate): `user_ct`.
     The agent trusts its user's keys only from it, so a hub that does not know `r` cannot swap the user
@@ -174,7 +176,7 @@ implementations check them.
   - Auth / right: user
   - Request → Response: `?state=&before=&limit=&sort=` (all optional) →
     `{agents:[{agent_id,state:"confirmed"|"expired"|"active"|"revoked",label_ct,created_at,confirmed_at,claimed_at,last_used_at,revoked_at,replaces:<agent id>|null,remote}]}` of the user, newest first (`expired` = confirmed, never claimed, past the deadline; `replaces` = the main orchestrator this one replaced at its confirmation before ADR-432, or at a recovery;
-    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082).
+    null for every later confirmation); any number of rows may be `confirmed` or `active` (ADR-432); every row adds `own_identity`, `held_identity` (it held a copy of the user's identity), `pub:{kem,sig}`, `gen`, `cert` (own-identity agents, else null), `revoked_reason` and `session_id` (the orchestrator session on DFX hardware, §11; else null) (ADR-082), and `renewal` (the newest stored renewal of its full access, §3; else null) (ADR-4880).
     With a parameter one page newest first: `state` `live` (`active`, or `confirmed` before the claim deadline) or `ended` (`revoked` or `expired`), `limit` 1-200 (default 50), `before` the `next_before` of the previous page;
     it adds `next_before`, `total` (the agents of the caller under `state`, counted in the statement of the page up to 10001) and `live_held` (any live agent of the caller held a copy of the caller's identity, whatever the page holds) (`contracts/changes/LISTS-ACCOUNT.md`).
     `sort` asks for a page as well, by the creation, `newest` or `oldest` first; a cursor belongs to its order, and one of `oldest` to its `state` as well (`contracts/changes/LISTS-VIEWS-ACCOUNT.md`)
@@ -184,6 +186,11 @@ implementations check them.
 - Endpoint: `DELETE /v1/me/agents/{id}`
   - Auth / right: user
   - Request → Response: → `{}`; state `revoked`, sealed identity deleted; unknown or foreign → `404 not_found`; already revoked → `{}`
+- Endpoint: `PUT /v1/me/agents/{id}/renewal` **(ADR-4880)**
+  - Auth / right: user
+  - Request → Response: `{fresh_until,issued_at,sig}` → `{}`: stores the renewal of an active agent with an own identity (§3); one that ends no later than the stored one changes nothing; over, longer than 24 hours or from the future → `400 access_not_fresh`; not signed by the user's identity for exactly this agent → `401 signature_invalid`;
+    unknown, foreign or revoked, or an agent without an own identity → `404 not_found`.
+    The user's open client sends it by itself (`06-web.md` §8.3); an agent with an own identity cannot sign one
 - Endpoint: `POST /v1/agent/claim`
   - Auth / right: agent key, state `confirmed` (`agent:confirmed`)
   - Request → Response: `{claim}` (b64u 32 B, §3) → `{agent_id,user_id,bundle_ct,label_ct,created_at,claimed_at}`; wrong claim → `401 claim_invalid` (counted; the fifth wrong claim deletes the pairing); past the deadline → `404 pairing_unknown`; repeat when `active` with the right claim → the same answer;

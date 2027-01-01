@@ -90,6 +90,49 @@ The hub refuses a batch with a kind of access while an active device of the orga
 A rollback behind this decision is safe only for organizations whose log holds no kind of access, because an older verifier refuses such a log.
 Nothing writes one before issuing is turned on.
 
+### 7. The person's client renews the access for receivers that do not trust the hub
+
+Some receivers verify an approval without trusting the hub: the deploy gate of the other repository, the update service of the runner devices and the central executor for its writes on GitHub.
+For a passkey the signature is enough, since nobody but the person can use it.
+An agent's key can be revoked, and only the hub tells about a revocation, so a hub that keeps silent would keep a revoked agent alive there.
+
+Such a receiver therefore asks for a second signature beside the agent's: a **renewal** by the identity key of the person.
+
+1. It states that this agent, with this generation and this signing key, has full access from `issued_at` to `fresh_until` (`04-crypto.md` section 4.20).
+   It is a statement of its own and no log entry, so it adds nothing to a log.
+2. It holds for at most 24 hours.
+   The attack needs the agent's key and the control of the hub at once, so a day is short against it.
+   A shorter time would take the ability away overnight, and a longer one would only widen the window.
+3. An open client of the person renews it without a question as soon as less than 20 hours are left.
+   It renews only an agent that its own verified log calls active and of full access, that the hub lists as active, and that the person did not revoke in this browser.
+   The kind of access comes from the log alone; an agent whose log names none is never renewed.
+4. The hub stores the newest renewal and hands it out with the agent (`PUT /v1/me/agents/{id}/renewal`, `GET /v1/me/agents`).
+   It can neither make nor extend one.
+   It refuses one that does not verify, and clears the stored one when the agent is revoked.
+5. `require_fresh` checks a renewal in all three implementations, and `require_full_agent` checks it together with the log.
+   A missing renewal and one that is over have their own reason, `access_not_fresh`.
+6. When no client of the person was open for 24 hours, the agent cannot make acts that such a receiver verifies until one is opened again.
+   Acts that the hub decides do not need a renewal, because the hub checks the agent inside the act (section 2).
+
+**What the deploy gate of the other repository has to check** before it accepts an agent's act in place of a passkey; nothing of it is built there yet:
+
+1. The identity key of the person is pinned in the gate's own configuration, as the passkeys are, and never taken from the hub's answer.
+2. The certificate names exactly this agent, its key and its generation with `access: full`, signed by that identity key.
+3. The renewal verifies under the same identity key for the same agent, key and generation.
+   By the gate's own clock it is not over, holds at most 24 hours and was not issued more than 120 seconds ahead.
+4. The agent's signature verifies over the statement the gate builds itself from the act, the target and the content it is about to carry out.
+   The statement is not over, and its challenge was not used before.
+5. It refuses a renewal that is missing or over with a reason of its own, so that a person can tell "open a client" from "wrong signature".
+
+The vectors in `contracts/vectors/agent.json` (`fresh`, `require_fresh`) hold for that implementation as well.
+
+### 8. A request a device already fetched ends as well
+
+A device that fetched a sealed request before the revocation asks the hub again right before it does something that lasts on the device itself.
+When the agent was revoked in the meantime, the hub answers that the request is closed, and the device ends it without an effect.
+A device that gets no answer does not begin.
+A request whose effect is a write at the hub needs no such question, because the hub refuses that write.
+
 ## What stays open
 
 ### O1: the key of the hosted orchestrator can be copied by root of its device (severity high)
@@ -108,32 +151,35 @@ This needs a new key type in the log or a second signature beside Ed25519, and a
 Until then the acts of the hosted orchestrator are as safe as the platform device it runs on.
 A step that production depends on should not rest on this proof alone before the recommendation is built.
 
-### O2: a hub under foreign control can withhold a revocation (severity high)
+**What limits a stolen key.**
+Sections 2 and 4 end it: after the revocation the hub refuses every act and voids what was open.
+Section 7 ends it at the receivers that do not ask the hub, at the latest 24 hours after the last renewal.
+Section 5 makes its use visible to the person, and section 3 stops a replay and attributes the act to the agent; neither of the two stops a thief who holds the key.
+Until the person revokes the agent, nothing here stops the thief.
 
-Some receivers verify an approval without trusting the hub: the deploy gate of the other repository, the update service of the runner devices and the central executor for its writes on GitHub.
-For a passkey that is enough, since nobody but the person can use it.
-An agent's key can be revoked, and only the hub tells about a revocation, so a hub that keeps silent keeps a revoked agent alive for these receivers.
+### O2: a compromised hub can hide a revocation from the person's other clients (severity medium)
 
-What is needed is a signed and fresh statement of the state:
+The renewal of section 7 reduces this risk, which was high: a silent hub gains at most 24 hours, as long as every client that renews knows of the revocation.
+One case is left.
 
-- Form: `agent-revocation-state`, canonical, with the person, the active agents and their generations, a number that only grows, and `issued_at`.
-- Greatest age: 24 hours, which is the longest time an approval stays valid here.
-  A shorter one would stop production whenever the signer is away, and a longer one would outlive the approval.
-- A receiver without a statement that is valid, fresh and lists the agent refuses with `revocation_state_missing`, `revocation_state_stale` or `agent_revoked`.
-  It remembers the highest number it saw, so an older statement does not come back.
+1. The person is signed in on two clients, A and B, and revokes the agent on A.
+2. The attacker controls the hub and holds the agent's key.
+   The hub serves B the old log and a list in which the agent is still active.
+3. B cannot know better and goes on renewing silently, while it is open.
+   The devices accept the agent's acts for as long as that lasts.
 
-**The present trust model has nobody who can sign it.**
-The hub's signing key is exactly what the attack assumes to be lost.
-The platform root is offline and cannot sign every day.
-The person's key is only there when the person or an agent of the person is there, and the agent in question must not vouch for itself.
+Nothing between two clients of a person bypasses the hub today, so B cannot be told.
+A question to the person at each renewal would not help either, because B would ask about an agent that B shows as active.
+Limits that hold: A keeps its own note of the revocation and never renews that agent again, and the person can still see the agent in the list on B.
+Clearing the storage of A removes its note.
+After the revocation of a stolen agent a person who distrusts the hub signs out every other client.
 
-Two things are missing.
+Closing it fully needs a witness that does not run on the host of the hub, and a way for the revocation to reach it without the hub.
+Neither exists, and the change that lets a receiver accept an agent's act has to weigh this remainder for its step.
 
-1. A witness that does not run on the host of the hub, with a key the platform root certified for this purpose alone.
-2. A way on which the person's revocation reaches that witness without the hub.
-
-Therefore no code is built for O2, and the acts these three receivers verify themselves stay closed to an agent's proof until both exist.
-Acts that only the hub decides are not concerned, because the hub checks the agent inside the act (section 2).
+Two older remainders apply here as well.
+A hub that serves altered code to a browser can take the identity itself (`04-crypto.md` section 9).
+An agent that holds its person's identity (paired before ADR-082, or the agent of an account without a passkey) could sign a renewal for another agent.
 
 ### O3: a person confirms an agent they did not start (severity medium)
 
@@ -143,13 +189,15 @@ The page that turns issuing on has to show the kind before the confirmation.
 
 ### Smaller remainders
 
-- A device that already fetched a sealed request before the revocation can finish it (severity medium).
-  Work that asks the hub again before it writes is refused.
 - An agent whose person stated another kind than its certificate cannot come back to that log after a removal together with its person (severity low).
   It needs a new pairing.
 
 ## Rejected
 
+- **A revocation state signed by the hub or by the platform root.**
+  The hub's key is what the attack assumes to be lost, and the root is offline and cannot sign every day.
+- **A renewal as a log entry.**
+  Every agent would add several entries a day to every log, which every reader verifies forever.
 - **A second sign-in or a software passkey for the agent.**
   It would let an agent look like its person, in the records as well.
 - **The check in the request gate alone.**
