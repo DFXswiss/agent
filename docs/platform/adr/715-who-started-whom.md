@@ -87,7 +87,7 @@ None of them shows the start relation across tasks, nor who created a task.
    `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0096_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.
-   The hub does not delete (E-66): an unpin sets the
+   No pin is deleted (a choice of this design, not a demand of E-66): an unpin sets the
    pin's `unpinned_at` and keeps the row, a later pin adds a new row, and only open pins count; the table has no
    foreign key, so no deletion elsewhere deletes a pin.
 6. **One place** (E-61).

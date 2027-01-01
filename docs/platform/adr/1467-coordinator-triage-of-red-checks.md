@@ -57,6 +57,8 @@ It leaves a retry on the same head to a person and never asks the session to re-
 Amended on 2026-12-24: while the switch `hub_leads_pulls` is on, the hub's flow of [ADR-1661](1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md) starts a light run that only its time limit ended once more by itself; sessions still never retry.
 Amended on 2026-12-28 ([ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "Whether the hub leads is a setting of the workgroup"): that start follows the setting `hub_leads` of the workgroup of the pull request's responsible task, and the switch `hub_leads_pulls` is gone.
 Amended on 2026-12-31 (#4696): that start covers a proven failure of a runner or of GitHub as well, still once per head.
+Amended on 2027-01-01 ([ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md)): on a listed branch itself, `develop`, `staging` or `main`, the hub runs the failed jobs of a light check again once per commit and workflow when the cause is `infrastructure`.
+It needs no user and no setting; never a heavy check, a workflow outside the reviewed list or a release.
 
 - Proof is GitHub's own word on every red check run of the head: the conclusion `startup_failure`, or an annotation that the runner was lost, never came or was shut down, or that a job was stopped with no word of who cancelled it (`coordinator.checks.ended_outside`, the kept fact `runner`).
 - A step that ended by itself, a cancellation by a person or by a newer run, and annotations that do not read or fill the page read are no proof: the head gets `fix_checks` as before.

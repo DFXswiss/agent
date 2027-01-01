@@ -9,8 +9,10 @@
       "type": "string",
       "enum": [
         "browser",
-        "device"
-      ]
+        "device",
+        "hub"
+      ],
+      "description": "hub: the hub created it for the repair of a red branch (ADR-4983)"
     },
     "analysis": {
       "type": "string",

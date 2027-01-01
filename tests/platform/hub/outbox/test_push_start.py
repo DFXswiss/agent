@@ -91,7 +91,7 @@ def _waiting(outbox: Outbox, table: str = "device_stream") -> bool:
 
 def _shared(statement: str) -> bool:
     """The lock of an organization's row by the checks of a push's events."""
-    return "FROM hub.org WHERE" in statement and statement.endswith("FOR SHARE")
+    return "FROM hub.org WHERE" in statement and statement.endswith("FOR KEY SHARE")
 
 
 def test_the_checks_of_the_events_and_the_writes_of_the_metrics_wait_once_each(outbox: Outbox, sent: list[str]) -> None:

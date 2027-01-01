@@ -249,20 +249,46 @@ class TracedWriter:
         await self.writer.drain()
 
 
-def create(path: str) -> int:
-    """The trace's file, always a new one for its user alone, put at `path` in one step in the place of an earlier file;
-    `output_unwritable` when it cannot be, and then an earlier file stays as it was. Only a file is replaced, no link,
-    folder or device."""
+def _replaceable(path: str) -> bool:
+    """Whether an earlier file stands at `path`, False for nothing; `OSError` for a link, a folder or a device, and for
+    a file its user may not write."""
     try:
-        with contextlib.suppress(FileNotFoundError):
-            if not stat.S_ISREG(os.lstat(path).st_mode):
-                raise FileExistsError(path)
-        descriptor, temporary = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".vnc-trace-")  # mode 0600
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(found.st_mode):
+        raise FileExistsError(path)
+    os.close(os.open(path, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK))  # changes nothing in the file
+    return True
+
+
+def _discard(descriptor: int, name: str) -> None:
+    """Close the new file and remove its `name`, unless another program's file stands there by now (the system has no
+    call that looks and removes in one step). Only a failure leads here, and that is what the caller reports: a name
+    the system does not let go stays as an empty file."""
+    with contextlib.suppress(OSError):
+        if os.path.samestat(os.lstat(name), os.fstat(descriptor)):
+            os.unlink(name)
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
+def create(path: str) -> int:
+    """The trace's file, always a new one of the mode 0600; `output_unwritable` when it cannot be made. An earlier file
+    is replaced in one step and only when its user may write it (`_replaceable`), and stays as it was when that fails;
+    what another program puts in its place after that look is replaced with it. Where nothing stood, the name is taken
+    only while it is free: whatever appeared there meanwhile stays."""
+    try:
+        if _replaceable(path):
+            descriptor, name = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".vnc-trace-")
+        else:
+            descriptor, name = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), path  # follows no link
         try:
-            os.replace(temporary, path)
+            os.fchmod(descriptor, 0o600)  # whatever the umask took away
+            if name != path:
+                os.replace(name, path)
         except BaseException:
-            os.close(descriptor)
-            os.unlink(temporary)
+            _discard(descriptor, name)
             raise
         return descriptor
     except OSError:

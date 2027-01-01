@@ -89,8 +89,10 @@ record (`agent_hub.pulls.signals.on_recorded`), and the level by which Review 2 
 (`agent_hub.automerge.mergestore`). The next pass begins at once and decides these first; a running one does so before
 its next pull request (`_Pass.events`). For a pull request that is not open any more nothing is decided: the
 pass writes the entries of its reviews alone into the view it kept (`review_after_end`) and ends its decision (`end`).
-The names are kept in memory only, at most `ASKED_MAX`. An event that changes for many pull requests whether their
-facts decide names none and calls `outdated`.
+The names are kept in memory only, at most `ASKED_MAX`. None is ever dropped: where more come, the next pass begins at
+once and goes through every pull request a name can stand for (`_Pass.everything`), the open ones and the ended ones
+with a kept view, in pages of `BATCH`, with what is named meanwhile before the next one. An event that changes for many
+pull requests whether their facts decide names none and calls `outdated`.
 
 **When a pass begins** (`run`): the batch and the end of the ended decisions run once per `INTERVAL_SECONDS`, whatever
 woke the job. Between them a pass runs the ageing step and what `again` named alone: at once after `again`, when the
@@ -102,11 +104,13 @@ decision (`_Pass.due`): it asks for the next expiry `EXPIRY_SECONDS` after a loo
 it already (`_EXPIRY`), and looks again once that has passed, and every `LOOK_SECONDS` in any case. One that reaches its
 age during the last decision is found by the next pass: both the expiry and the spacing it waits for count from the last
 look and not from the end of the pass, so after a long pass it begins at once. The statement that reads the expiry takes
-time itself, so the expiry is compared with the clock after it (`_ask_expiry`), in the pass and in the wait after it. So
-a view that ages during a pass waits for `EXPIRY_SECONDS` and one decision at most, and one that another writer stored
-during the pass for `LOOK_SECONDS` and one decision, never for the sum of several; the statements that find and mark it
-come on top. The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what it finds
-changed in a view that called its facts current is logged.
+time itself, so the expiry is compared with the clock after it (`_ask_expiry`), in the pass and in the wait after it,
+and `ASK_SECONDS` after a look nobody asks any more: the step looks at once, before the next decision or, after the last
+one, with the next pass (`_look_due`). So a view that ages during a pass waits at most for `EXPIRY_SECONDS` and one
+decision, or for `ASK_SECONDS` and the statement that reads the expiry, whichever is longer, and one that another writer
+stored during the pass for `LOOK_SECONDS` and one decision, never for the sum of several; only the look that finds and
+marks it comes on top. The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what
+it finds changed in a view that called its facts current is logged.
 
 **The pages are told** by the live frame `pulls` of the organization (`agent_hub.pulls.frames`), after the commit and
 only when what they show changed: a decision that differs from the stored one (`_said`, `Decision.tell`, also the one of
@@ -189,12 +193,16 @@ EXPIRY_SECONDS = 0.1
 """How long after a look, or after a decision that changed a view, a running pass asks for the next expiry
 (`_Pass.due`): so the flag of a view that ages meanwhile waits for this and one decision at most, never for two
 (KONZEPT E-105), and a pass of many short decisions does not ask before each."""
+ASK_SECONDS = 0.35
+"""How long after a look the next expiry is still asked for, in a pass and after its decisions (`_look_due`). Later the
+step looks at once instead: the statement that reads the expiry takes as long as a look and marks nothing, so a view
+that aged right after the last look would wait for both."""
 TELL_SECONDS = 0.25
 """The longest a pass keeps a stored change from its pages while it decides on (`_Pass.tell`): one frame then names the
 changes of many pull requests of an organization, and a frame per pull request never floods its pages."""
 ASKED_MAX = 4096
-"""The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`), the oldest dropped
-first: a process without the job's loop never takes them, and the cycle finds a dropped one."""
+"""The most pull requests `again` keeps for the next pass (`tests/platform/fixed_limits.json`): a process without the
+job's loop never takes them. One more stands for all of them (`_EVERY`), so none is lost."""
 FIRST = (UUID(int=0), 0)
 """The position before every pull request."""
 ORIGIN = "evaluation"
@@ -525,12 +533,21 @@ _ENDED_REVIEWS = (
 )
 """The view kept of a pull request that is not open any more, its organization and the review columns of its head, by
 the key (`review_after_end`)."""
+_ENDED_VIEWS = (
+    "SELECT d.repo_id, d.number FROM hub.core_pull_decision d JOIN hub.core_pull p ON p.repo_id = d.repo_id"
+    " AND p.number = d.number AND p.state <> 'open' AND p.head_sha = d.head_sha"
+    " WHERE d.shown_rules IS NOT NULL AND (d.repo_id, d.number) > (%s, %s) ORDER BY d.repo_id, d.number LIMIT %s"
+)
+"""The next ended pull requests after a key whose kept view a review may still change (`_ENDED_REVIEWS`), by the primary
+key of the decisions (`_Pass.everything`)."""
 
 _after: list[tuple[UUID, int]] = [FIRST]
 """The position of the cycle (step 1), in this process's memory: a restart starts a new cycle."""
 _ASKED: dict[tuple[UUID, int], None] = {}
 """The pull requests the next pass decides before its batch (`again`), in this process's memory, the oldest first."""
 _ASKED_LOCK = threading.Lock()
+_EVERY = [False]
+"""Whether more were named than `ASKED_MAX` and no pass over all began since (`again`, under `_ASKED_LOCK`)."""
 _monotonic = time.monotonic
 """The clock of the spacing and of the batch (a test replaces it)."""
 _OUTDATED = [False]
@@ -1085,6 +1102,14 @@ def _ask_expiry(context: Any) -> float:
     return expires_at
 
 
+def _look_due() -> bool:
+    """Whether, by the clock of now, the ageing step is to look before anything else: the known expiry passed, the last
+    look is `LOOK_SECONDS` ago, or the expiry is to be asked for and that look is `ASK_SECONDS` ago."""
+    now, (expires_at, ask_at) = _monotonic(), _expiry()
+    since = now - _LOOKED[0][0]
+    return now > expires_at or since >= LOOK_SECONDS or (now >= ask_at and since >= ASK_SECONDS)
+
+
 def end(connection: Any, now: datetime, orgs: set[UUID] | None = None) -> int:
     """Step 4 in `connection`'s transaction; the number of decisions it ended, whose organizations it adds to `orgs`, to
     be told after the commit. A view that says its facts are current is stored as being read again (`tree.refreshed`):
@@ -1119,13 +1144,22 @@ def review_after_end(connection: Any, repo_id: UUID, number: int, now: datetime)
 def again(repo_id: UUID, number: int) -> None:
     """After the commit of an event that changes what the view of the pull request would say - facts of its head kept or
     failed, a change of it or its checks, a review record, its end or reopening -: the next pass begins at once and
-    decides it first, or the running one does before its next pull request (module docstring). Memory only, no
-    statement, so it costs the writer nothing (ADR-1191)."""
+    decides it first, or the running one does before its next pull request (module docstring). Above `ASKED_MAX` names
+    that pass decides every pull request instead (`_Pass.everything`), so none is lost. Memory only, no statement, so it
+    costs the writer nothing (ADR-1191)."""
     with _ASKED_LOCK:
         _ASKED[(repo_id, number)] = None
         if len(_ASKED) > ASKED_MAX:
-            del _ASKED[next(iter(_ASKED))]
+            _ASKED.clear()
+            _EVERY[0] = True
     wake(JOB)
+
+
+def _overrun() -> bool:
+    """Whether more were named than `ASKED_MAX` since the last call; taken."""
+    with _ASKED_LOCK:
+        found, _EVERY[0] = _EVERY[0], False
+    return found
 
 
 def outdated() -> None:
@@ -1162,13 +1196,17 @@ def run(context: Any) -> dict[str, int]:
     """The pass of the job (module docstring, "When a pass begins"): `sweep`, with its batch when that is due, and the
     wait until the next pass: until the next stored view ages or the next batch, whichever comes first, and at least
     what is left of `SPACING_SECONDS` since the last look, so neither the time the decisions took nor that of the
-    statement that reads the expiry is a wait on top."""
+    statement that reads the expiry is a wait on top. When a look is due after the decisions (`_look_due`), the next
+    pass begins with it and the expiry is read only then. A pass without a decision always reads it, so a slow look
+    never brings the next one by itself."""
     batch = _monotonic() >= _BATCH_AT[0] - _EARLY
     counted = sweep(context, batch=batch)
     if batch:
         _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS
     if context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
-        begins_at = max(_LOOKED[0][0] + SPACING_SECONDS, min(_BATCH_AT[0], _ask_expiry(context)))
+        begins_at = _LOOKED[0][0] + SPACING_SECONDS
+        if not (counted.keys() - {AGED, ENDED} and _look_due()):
+            begins_at = max(begins_at, min(_BATCH_AT[0], _ask_expiry(context)))
         next_pass(JOB, max(0.0, begins_at - _monotonic()))
     return counted
 
@@ -1187,19 +1225,13 @@ class _Pass:
         self.renewed: list[tuple[UUID, int]] = []
         """The pull requests a look between two decisions found beside newer facts, still to be decided."""
 
-    @staticmethod
-    def reached() -> bool:
-        """Whether, by the clock of now, the known expiry passed or the last look is `LOOK_SECONDS` ago."""
-        now = _monotonic()
-        return now - _LOOKED[0][0] >= LOOK_SECONDS or now > _expiry()[0]
-
     def due(self) -> bool:
         """Whether the ageing step looks again before the next decision: a stored view reached its age since the last
-        look, or that look is `LOOK_SECONDS` ago. The next expiry is asked for once after a look and once after
+        look, or that look is too long ago (`_look_due`). The next expiry is asked for once after a look and once after
         decisions that changed a view (`_expiry`), so it costs no statement per decision, and what was known before the
         pass is not asked for again. Both are compared with the time after that statement, so a view that ages while it
         runs does not wait for the next decision; a failure to read it is a reason to look."""
-        if self.reached():
+        if _look_due():
             return True
         if _monotonic() < _expiry()[1]:
             return False
@@ -1208,7 +1240,7 @@ class _Pass:
         except Exception:
             LOG.exception("evaluation.decide reading the next expiry failed")
             return True
-        return self.reached()
+        return _look_due()
 
     def age(self, *, look: bool) -> list[tuple[UUID, int]]:
         """The ageing step, whose failure never stops the decisions; the pull requests to decide after it: those beside
@@ -1270,6 +1302,28 @@ class _Pass:
         if named or renewed:
             self.tell()
 
+    def everything(self) -> None:
+        """After an overrun of the names (`again`): every pull request one of them can have named, the open ones and
+        then the ended ones whose kept view a review still changes, each as one an event named, in pages of `BATCH`
+        from the first key to the last. What is named meanwhile is decided before the next one. A page that cannot be
+        read leaves the overrun to the next pass."""
+        try:
+            for statement in (_OPEN, _ENDED_VIEWS):
+                after = FIRST
+                while True:
+                    with transaction(self.context.pool) as connection:
+                        rows = connection.execute(statement, (*after, BATCH)).fetchall()
+                    for repo_id, number in rows:
+                        self.events()
+                        self.decide((repo_id, number), named=True)
+                    if len(rows) < BATCH:
+                        break
+                    after = (rows[-1][0], rows[-1][1])
+        except Exception:
+            with _ASKED_LOCK:
+                _EVERY[0] = True
+            raise
+
     def tell(self) -> None:
         """Send the frame `pulls` of the organizations whose pages show something else since the last call, and begin
         the job that stores what holds their merges."""
@@ -1285,6 +1339,7 @@ def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
     the stored views first (`age`), whose failure never stops the decisions. Every pull request is decided through
     `decide_switched`, those an event named first (`again`), then those whose view aged beside newer facts or whose
     facts can decide again, then the batch; what an event names meanwhile goes before the next one (`_Pass.events`).
+    Where more were named than are kept, every pull request follows (`_Pass.everything`), with or without the batch.
     Without `batch` neither the batch follows nor, unless an event named an ended one, the end of the ended ones."""
     named, look = _asked()
     if not context.config.features.enabled(E93_AGENT_DB_AUTHORITY):
@@ -1309,6 +1364,8 @@ def sweep(context: Any, *, batch: bool = True) -> dict[str, int]:
             continue
         work.events()
         work.decide(key, named=key in found_old)
+    if _overrun():
+        work.everything()
     while work.renewed:  # found by the looks of the last decisions; each has newer facts, so it ends
         late, work.renewed = dict.fromkeys(work.renewed), []
         for key in late:
