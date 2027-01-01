@@ -596,6 +596,11 @@ def test_a_placed_vm_given_up_for_another_cause_does_not_count(two: Desk) -> Non
     assert counts(two) == {}
     unanswered(two, task, session, target, waited=health.REQUEST_SPAN_SECONDS - 1)
     assert counts(two) == {target: 1}
+    # a VM whose end the hub took late, still within `GIVEN_UP_WITHIN_SECONDS` of the request's end, counts
+    task2, session2 = started_now(two)
+    target2 = other(two, str(two.session(session2)["device_id"])).id
+    unanswered(two, task2, session2, target2, lasted=20 + health.GIVEN_UP_WITHIN_SECONDS - 1)
+    assert sum(counts(two).values()) == 2
 
 
 def test_a_session_whose_start_and_work_vm_failed_counts_once(two: Desk) -> None:

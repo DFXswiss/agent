@@ -110,7 +110,7 @@ PLACED_SQL = (
     f" WHERE p.state = 'cancelled' AND p.reason = '{GIVEN_UP}' AND p.started_at IS NOT NULL"
     " AND p.ended_at >= %(start_since)s AND {placements}"
     " AND EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = p.session_id"
-    " AND o.type = ANY(%(placed_types)s) AND o.state = 'failed'"
+    f" AND o.type IN ({', '.join(repr(kind) for kind in PLACED_TYPES)}) AND o.state = 'failed'"
     f" AND o.error_code = '{PLACED_UNANSWERED}' AND o.created_at <= p.started_at"
     " AND o.created_at >= p.started_at - %(request_span)s AND o.finished_at >= p.started_at"
     " AND o.finished_at >= p.ended_at - %(given_up_within)s)"
@@ -118,21 +118,26 @@ PLACED_SQL = (
 """SQL of the sessions whose placed VM started on a device and was given up inside a failed start (module docstring):
 the placements of the device given up in the window (partial index `work_placement_given_up` of migration
 `20261231202800_placed_start_failures`, whose predicate is written as the same constants), each with one probe of its
-session's operations (`operation_session`) for a failed start that was under way when the VM started. A VM given up
+session's failed starts without an answer (partial index `operation_placed_unanswered` of migration
+`20270101001218_placed_unanswered_requests`, likewise) for one that was under way when the VM started. A VM given up
 for another cause - a larger one replaced it, its keep time passed, a test run ended - has no such operation around
 its start and does not count, and neither does a VM that started while an unrelated start of its session was failing
 and was given up long after that one had ended (`GIVEN_UP_WITHIN_SECONDS`): the source gives the VM of a failed start
 up before it answers the request. Every normal end of a placed test VM is such a row as well, and for it the probe finds
-nothing: it reads the session's operations of `REQUEST_SPAN_SECONDS` before the start only, not the session's whole
-history."""
+nothing: it reads the session's failed starts of `REQUEST_SPAN_SECONDS` before the start only, inside that index, not
+the session's other operations and not its whole history."""
 REQUEST_SPAN_SECONDS = 7200
 """How long before the start of its placed VM a request may have been made to count as the start that was given up:
 above the time a request waits for a VM and the 90 minutes a test VM lives, so no request that was under way is
 left out, and it bounds the probe of `PLACED_SQL` to the session's operations of that time."""
-GIVEN_UP_WITHIN_SECONDS = 300
+GIVEN_UP_WITHIN_SECONDS = 900
 """How long after the failed request ended its placed VM may have been given up to count: the source ends the VM before
-it answers the request (`agent_runner.workvm.manager`, `obtain`), and the hub may store that end a little later than
-the answer. A VM that lived on after the request had failed belongs to another start."""
+it answers the request (`agent_runner.workvm.manager`, `obtain`), but a hub that does not take that end - the trouble
+the count is to show - hears it again only from the source's pass once a minute (`agent_runner.workvm.tasks`), so the
+end may be stored minutes after the answer; this covers about fifteen such passes. A VM that lived on longer after the
+request had failed belongs to another start. Inside this time the rows cannot tell the two apart: a VM that started
+while an unrelated start of its session was failing and ended within it counts as well, which the threshold of
+several sessions tempers."""
 START_WINDOW_SECONDS = 1800
 """How far back start failures count: long enough for a device that keeps failing, short enough for one that was
 repaired to take work again by itself."""
@@ -209,7 +214,6 @@ def params(now: datetime) -> dict[str, Any]:
         "access_causes": list(ACCESS_CAUSES),
         "device_refusals": list(DEVICE_REFUSALS),
         "refused_for": RUNNER_REFUSED_TIME,
-        "placed_types": list(PLACED_TYPES),
         "request_span": timedelta(seconds=REQUEST_SPAN_SECONDS),
         "given_up_within": timedelta(seconds=GIVEN_UP_WITHIN_SECONDS),
         "start_since": now - timedelta(seconds=START_WINDOW_SECONDS),

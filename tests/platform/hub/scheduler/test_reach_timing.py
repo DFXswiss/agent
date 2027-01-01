@@ -107,6 +107,9 @@ run ends."""
 REQUESTS_BEFORE = 100
 """Earlier failed starts of each of those sessions, all older than `health.REQUEST_SPAN_SECONDS` before the VM's start:
 the history the probe of `health.PLACED_SQL` must not read."""
+REQUESTS_INSIDE = 5
+"""Failed starts of each of those sessions inside that span that ended before the VM started: what the probe reads of
+a session that asked several times and finds no match in."""
 _PLACED_STARTS = """
 WITH d AS (SELECT array_agg(id ORDER BY id) AS a FROM hub.device),
   s AS (SELECT x.id, row_number() OVER (ORDER BY x.id) AS i FROM
@@ -364,6 +367,8 @@ def _seed(desk: Desk, owner: psycopg.Connection[Any], task: str, session: str) -
         owner.execute(_PLACED)
         span = health.REQUEST_SPAN_SECONDS
         owner.execute(_REQUESTS, {"count": REQUESTS_BEFORE, "before": span, "every": 600, "nth": 1})
+        # inside the span, but ended before the VM started: read by the probe and no match
+        owner.execute(_REQUESTS, {"count": REQUESTS_INSIDE, "before": 600, "every": 600, "nth": 1})
         owner.execute(_REQUESTS, {"count": 1, "before": 0, "every": 20, "nth": UNANSWERED_EVERY})
     _checkpoint()
     with owner.transaction():
@@ -610,6 +615,22 @@ def _reach_figures(
     }
 
 
+def _counted_by_index(connection: Any, now: Any, devices: list[str]) -> None:
+    """The count holds every failure in the window, none before it, and every placed VM given up inside a start
+    without an answer, and the probe of each placement of `health.PLACED_SQL` reads the partial index of the failed
+    starts without an answer. The placements themselves are all of the window here, so the planner may read their
+    table whole."""
+    counted = health.failures(connection, now, devices)
+    assert sum(counted.values()) == FAILED_NOW + PLACED // UNANSWERED_EVERY
+    chosen = "= ANY(%(devices)s::uuid[])"
+    statement = health.FAILURES_SQL.format(
+        sessions=f"f.device_id {chosen}", operations=f"o.device_id {chosen}", placements=f"p.target {chosen}"
+    )
+    asked = {**health.params(now), "devices": sorted(devices)}
+    plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {statement}", asked).fetchall())
+    assert "operation_placed_unanswered" in plan, plan
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
 def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_production_volume(
@@ -632,9 +653,7 @@ def test_the_subscription_reach_and_the_access_failures_answer_within_100_ms_at_
         candidates = load.refreshed(connection, load.candidates(connection, desk.wg, now, online), locked=False)
         devices = [item.device_id for item in candidates]
         assert len(devices) > 300
-        counted = health.failures(connection, now, devices)
-        # every failure in the window, none before it, and every placed VM given up inside a start without an answer
-        assert sum(counted.values()) == FAILED_NOW + PLACED // UNANSWERED_EVERY
+        _counted_by_index(connection, now, devices)
         figures["health.failures (candidates)"] = _slowest(lambda: health.failures(connection, now, devices))
         figures["health.failures (textfile)"] = _slowest(lambda: health.failures(connection, now))
         auto = reach.Walk(reach.AUTO)
