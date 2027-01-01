@@ -820,15 +820,56 @@ def test_a_pass_writes_only_the_rows_that_changed(watch: Watch) -> None:
 def test_a_pass_goes_through_every_identity_in_chunks(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     _at(watch, 20)
     monkeypatch.setattr(quota, "CHUNK", 2)
-    report(watch, watch.shared, *(item(watch, 675 * n, identity=f"account:{n}") for n in range(1, 6)))
+    report(watch, watch.shared, *(item(watch, 675 * (n + 4), identity=f"account:{n}") for n in range(1, 6)))
     found = _read(watch, "1h")
-    assert (found["free"]["live"], found["free"]["percent"], found["scarcest"]) == (5, 30, "account:1")
+    # 50, 60, 70, 80 and 90 %: a factor of every chunk
+    assert (found["free"]["live"], found["free"]["percent"], found["scarcest"]) == (5, 15.1, "account:1")
     assert _order(found["overview"]["identities"]) == [f"account:{n}" for n in range(1, 6)]
 
 
-def test_the_free_share_is_what_is_left_of_all_live_windows_together(watch: Watch) -> None:
-    """0 of 6,750, 6,000 of 6,750 and 450 of 5,000: 6,450 of 18,500. The one at 0 and the one below the hub's floor for
-    reads (10 % half an hour before the reset) are not usable; the reset is the one of the scarcest."""
+@pytest.mark.parametrize(
+    ("words", "shares", "percent"),
+    [
+        pytest.param(
+            [(1000, left) for left in (402, 926, 982, 996, 999, 1000, 1000, 1000, 1000)],
+            [40.2, 92.6, 98.2, 99.6, 99.9, 100, 100, 100, 100],
+            36.4,
+            id="the product of nine shares",
+        ),
+        pytest.param([(1000, 100), (15_000, 13_500)], [10, 90], 9, id="the small limit is the scarce one"),
+        pytest.param([(15_000, 1500), (1000, 900)], [10, 90], 9, id="the large limit is the scarce one"),
+        pytest.param([(15_000, 15_000), (5000, 0)], [100, 0], 0, id="one used up"),
+        pytest.param([(1000, 402)], [40.2], 40.2, id="one alone has its own share"),
+        # 60.4 % three times would be 22.0 %
+        pytest.param([(10_000, 6044)] * 3, [60.4] * 3, 22.1, id="only the product is rounded"),
+        pytest.param([(1000, 1)] * 3, [0.1] * 3, 0.1, id="nearly nothing is not none"),
+    ],
+)
+def test_the_free_share_is_the_product_of_the_shares_of_the_rows(
+    watch: Watch, words: list[tuple[int, int]], shares: list[float], percent: float
+) -> None:
+    """Each word is a limit and what is left of it: no limit weights its share, and the sums stand beside the figure."""
+    _at(watch, 20)
+    sent = [{**item(watch, left, identity=f"account:{n}"), "limit": limit} for n, (limit, left) in enumerate(words, 1)]
+    report(watch, watch.shared, *sent)
+    found = _read(watch, "1h")
+    rows = {row["identity"]: row["now"]["percent"] for row in found["overview"]["identities"]}
+    assert [rows[f"account:{n}"] for n in range(1, len(words) + 1)] == shares
+    assert (found["free"]["percent"], found["free"]["live"]) == (percent, len(words))
+    sums = (sum(limit for limit, _left in words), sum(left for _limit, left in words))
+    assert (found["free"]["limit"], found["free"]["remaining"]) == sums
+
+
+def test_the_product_of_very_many_shares_is_none_only_when_one_is() -> None:
+    """Half of the quota left at more identities than a float can hold the product of."""
+    assert 0.5**2000 == 0
+    assert quota.percent(quota.product([0.5] * 2000)) == 0.1
+    assert quota.percent(quota.product([0.5] * 2000 + [0.0])) == 0
+
+
+def test_the_free_share_names_the_sums_the_usable_ones_and_the_reset_of_the_scarcest(watch: Watch) -> None:
+    """0 of 6,750, 6,000 of 6,750 and 450 of 5,000: one is used up, so nothing is free. That one and the one below the
+    hub's floor for reads (10 % half an hour before the reset) are not usable."""
     now = _at(watch, 20)
     report(
         watch,
@@ -840,7 +881,7 @@ def test_the_free_share_is_what_is_left_of_all_live_windows_together(watch: Watc
     assert _read(watch, "1h")["free"] == {
         "limit": 18_500,
         "remaining": 6450,
-        "percent": 34.9,
+        "percent": 0,
         "usable": 1,
         "live": 3,
         "reset_at": format_time(now.replace(microsecond=0) + timedelta(seconds=1200)),
@@ -849,7 +890,7 @@ def test_the_free_share_is_what_is_left_of_all_live_windows_together(watch: Watc
 
 def test_the_free_share_counts_the_hub_s_own_word_and_no_ended_window(watch: Watch) -> None:
     """The same current figures as the rows: the word with the most used, also the hub's; a repeated word of an ended
-    window counts neither as free nor as used."""
+    window is no factor, though nothing was left in it."""
     _at(watch, 20)
     report(watch, watch.shared, item(watch, 6750), item(watch, 0, identity="account:7", reset_in=60))
     _hub(watch, 3375)
@@ -891,7 +932,7 @@ def test_a_kept_figure_whose_window_ended_is_not_the_current_one(watch: Watch) -
     now = _at(watch, 20)
     report(watch, watch.shared, item(watch, 0, reset_in=30), item(watch, 6750, identity="account:7"))
     before = _read(watch, "1h")
-    assert before["free"]["percent"] == 50
+    assert before["free"]["percent"] == 0
     # the first window that ends, and what the figures are from then on
     assert before["kept"] == _kept("current", now, now + timedelta(seconds=30), now, "renewing")
     watch.hub.clock.advance(29)
