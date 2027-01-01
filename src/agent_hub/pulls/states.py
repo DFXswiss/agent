@@ -10,7 +10,9 @@ name one without an outcome only grow in number, so a read of them had no bound 
 
 An open pull request the platform created has a row here in every repository, whatever the hub can read of it (ADR-4675,
 `agent_hub.pulls.covered.created`), and every member finds its repository in `repos` with the reason: the page shows
-that pull request to each of them already. An archived repository has the reader `failing`.
+that pull request to each of them already. An archived repository has the reader `failing`, and one of an organization
+whose own installation this hub has no reader for has the reader `not_configured` and no read error, unlike one no
+installation reaches (`read_error` `not_installed`).
 
 A repository stands here once: from the moment it is a listed core repository its rows are the core ones, also while
 the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pulls.covered.repos.UNLISTED`).
@@ -109,8 +111,9 @@ REPOS: LiteralString = (
     " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL UNION ALL"
     " SELECT c.full_name, true,"
     " CASE WHEN c.state = 'archived' THEN 'failing' WHEN c.read_failure IS NULL THEN 'ok'"
-    " WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' ELSE 'failing' END,"
-    " CASE WHEN c.state IN ('covered', 'archived') THEN NULL ELSE c.state END, c.read_at FROM hub.covered_repo c"
+    " WHEN c.read_failure = ANY(%(held)s) THEN 'throttled' WHEN c.read_failure = 'not_configured'"
+    " THEN 'not_configured' ELSE 'failing' END, CASE WHEN c.state NOT IN ('covered', 'archived')"
+    " AND c.read_failure IS DISTINCT FROM 'not_configured' THEN c.state END, c.read_at FROM hub.covered_repo c"
     " WHERE c.org_id = %(org)s AND ((c.state = ANY(%(states)s) AND (c.state <> 'covered' OR"
     " (c.reconciled_at IS NOT NULL AND NOT c.only_created))) OR (c.state <> 'retired' AND EXISTS (SELECT 1"
     " FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform AND p.state = 'open')))"

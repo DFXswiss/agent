@@ -5,18 +5,25 @@ GitHub takes one away."""
 
 from __future__ import annotations
 
+import logging
+import threading
 from datetime import datetime, timedelta
 from types import SimpleNamespace
+from typing import Any
 from uuid import UUID
 
+import httpx
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_access
 from agent_hub.dfx_app import shared
 from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.pulls import jobs, shown
-from agent_hub.pulls.covered import created, reader, repos, store
+from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.dfx_app.support import GitHub as AppGitHub
+from tests.platform.hub.dfx_app.support import provider as app_provider
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
 OWNERS = ("home-org", "second-org", "third-org", "fourth-org")
@@ -25,13 +32,16 @@ FACTS_OF = repos.facts_of
 
 
 class Installed:
-    """What `github_access.InstalledRepositories` is to a scope: the answer, and beside it the facts of that answer."""
+    """What `github_access.InstalledRepositories` is to a scope: the names, with the facts of the same answer."""
 
     def __init__(self, facts: dict[str, RepositoryFacts]) -> None:
         self.facts = facts
 
     def __call__(self) -> frozenset[str]:
         return frozenset(self.facts)
+
+    def answer(self) -> tuple[frozenset[str], dict[str, RepositoryFacts]]:
+        return frozenset(self.facts), self.facts
 
 
 @pytest.fixture
@@ -500,12 +510,186 @@ def test_a_repository_never_read_whole_is_pending_with_its_reason(covered: World
     assert covered.pending() == [("second-org/app", "not_read_yet")]
 
 
-def test_the_facts_come_from_the_process_s_provider(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(shared, "current", lambda: None)
-    assert repos.facts_of() == {}
+def test_the_facts_come_from_the_scope_and_never_from_the_provider_beside_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The one App of DFX Agent: the facts are those of the answer the scope accepted (`reach_answer`), whatever a
+    provider would say beside it."""
     held = {"a/b": fact()}
-    monkeypatch.setattr(shared, "current", lambda: SimpleNamespace(repository_facts=lambda: held))
-    assert repos.facts_of() == held
+    beside = SimpleNamespace(repository_facts=lambda: {"a/b": fact(archived=True)}, reach_answer=lambda: None)
+    monkeypatch.setattr(shared, "current", lambda: beside)
+    monkeypatch.setattr(github_access, "process_scope", lambda: None)
+    assert FACTS_OF() == {}
+    scope = github_access.Scope(ORG, reach=lambda: (frozenset(held), False, held))
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    assert FACTS_OF() == {}  # no answer accepted yet
+    scope.refresh_installed()
+    assert FACTS_OF() == held
+
+
+def archive_answer(archived: bool) -> tuple[int, Any, dict[str, str]]:
+    """GitHub's list of the installation's repositories, with the one repository in this archive state."""
+    listed = {"full_name": "DFXswiss/tool", "id": 70, "private": True, "archived": archived, "default_branch": "main"}
+    return 200, {"repositories": [listed]}, {}
+
+
+def test_two_refreshes_of_the_shared_app_that_end_in_reverse_order_leave_the_newer_archive_state(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4657, on the real path of the one App of DFX Agent (`DfxAppProvider.reach_answer` behind
+    `github_access.Scope`): the provider kept the facts of whichever ask ended last, before the scope accepted its
+    names, so an ask that began earlier and ended later left its older archive state behind names of a newer ask. Red
+    before: the reconciliation took the repository out of the archive again."""
+    path, name = ("GET", "/installation/repositories"), "dfxswiss/tool"
+    github = AppGitHub(selected=frozenset({"tool"}))
+    held, arrived, asks = threading.Event(), threading.Event(), [0]
+
+    def answered(request: httpx.Request) -> httpx.Response:
+        response = github.handler(request)  # what GitHub says at the moment it is asked
+        if request.url.path == path[1]:
+            asks[0] += 1
+            if asks[0] == 2:  # the answer of this ask is on its way for long
+                arrived.set()
+                assert held.wait(10)
+        return response
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    made = app_provider(github, key, transport=httpx.MockTransport(answered))
+    tick = [1000.0]
+    scope = github_access.Scope(ORG, reach=made.reach_answer, clock=lambda: tick[0])
+    world.scope = scope
+    monkeypatch.setattr(repos, "facts_of", FACTS_OF)  # the job's own, in place of the world's
+    monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    world.hook("dfxswiss")
+    world.writer.execute(
+        "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)", (ORG, [name], world.clock())
+    )
+    github.answers[path] = archive_answer(False)
+    scope.refresh_installed()
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), False)
+    world.pass_()
+    assert world.states() == {name: "covered"}
+    # the first ask begins while the repository is not archived, and its answer stays on its way
+    tick[0] += github_access.INSTALLED_SECONDS
+    first = threading.Thread(target=scope.refresh_installed)
+    first.start()
+    assert arrived.wait(10)
+    # GitHub archives the repository; the second ask begins later and ends first
+    github.answers[path] = archive_answer(True)
+    scope.refresh_installed()
+    assert scope.facts()[name].archived
+    held.set()
+    first.join(10)
+    assert not first.is_alive()
+    assert asks[0] == 3
+    # the first ask's answer came last and is dropped, names and facts alike
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), True)
+    assert not hasattr(made, "repository_facts")
+    world.pass_(60)
+    assert world.states() == {name: "archived"}
+    assert world.unreadable() == [(name, "archived")]
+    # a refresh that fails changes neither
+    tick[0] += github_access.INSTALLED_SECONDS
+    github.answers[path] = (502, {"message": "no"}, {})
+    scope.refresh_installed()
+    assert asks[0] == 4
+    assert (scope.seen().installed, scope.facts()[name].archived) == (frozenset({name}), True)
+    world.pass_(60)
+    assert world.states() == {name: "archived"}
+
+
+def corrections(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if "corrected" in record.getMessage()]
+
+
+def test_an_archive_state_the_job_corrects_is_logged_as_a_defect_of_the_event_path(
+    covered: World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Review 1 of #4657 (CONTRIBUTING.md, the hard rule of events, point 6): GitHub says the archive state with a
+    `repository` delivery, and this job's comparison is only the safety net. A state it has to correct is a lost
+    event and is logged as a defect of the event path, by GitHub's ID; a first sighting and a state a delivery told are
+    none."""
+    name, said = "second-org/app", "pulls.covered_repos github_id=71 archived=%s corrected from the list"
+    caplog.set_level(logging.WARNING, logger="agent_hub.pulls")
+    covered.facts = {name: fact(github_id=71), "third-org/app": fact(github_id=72, archived=True)}
+    covered.pass_()
+    assert covered.states()["third-org/app"] == "archived"
+    assert corrections(caplog) == []  # seen for the first time: no delivery could have said it
+    covered.facts[name] = fact(github_id=71, archived=True)
+    covered.pass_(60)
+    assert covered.states()[name] == "archived"
+    [line] = corrections(caplog)
+    assert line.startswith(said % "True")
+    assert "a defect of the event path" in line
+    assert name not in line  # never a name in a log
+    covered.pass_(60)
+    assert len(corrections(caplog)) == 1  # corrected once
+    # the delivery says the next change itself: nothing is corrected, also against an older list
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 71, "full_name": name}}
+        told = delivery.repository_told(covered.writer, "unarchived", payload, covered.clock(), covered.clock())
+    assert told == [UUID(ORG)]
+    covered.pass_(60)
+    assert covered.states()[name] == "covered"
+    assert len(corrections(caplog)) == 1
+    # no delivery says that it is archived again: the list of a later ask does, and that is logged
+    later = covered.clock() + timedelta(seconds=repos.TOLD_SECONDS + 60)
+    covered.facts[name] = fact(github_id=71, archived=True, asked_at=later)
+    covered.pass_(repos.TOLD_SECONDS + 120)
+    assert covered.states()[name] == "archived"
+    assert len(corrections(caplog)) == 2
+
+
+def test_the_word_of_a_delivery_is_not_carried_to_another_repository_that_takes_the_name(covered: World) -> None:
+    """Review 2 of #4657 at `54c571f6`: a `repository` delivery's word held against the list of the installations for
+    `TOLD_SECONDS`, by the row's name. Where the list names another GitHub ID under the name within that time, a new
+    repository took the name, and the old one's word made it archived and left it out of the page. The list's fact of
+    the new repository holds at once. Red before: `archived`."""
+    name = "second-org/app"
+    covered.facts = {name: fact(github_id=71)}
+    covered.pass_()
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 71, "full_name": name}}
+        assert delivery.repository_told(covered.writer, "archived", payload, covered.clock(), covered.clock())
+    assert covered.states()[name] == "archived"
+    covered.facts[name] = fact(github_id=73, asked_at=covered.clock() + timedelta(seconds=5))
+    covered.pass_(10)
+    assert covered.states()[name] == "covered"
+    row = "SELECT github_id, archived, archive_told_at FROM hub.covered_repo WHERE full_name = %s"
+    assert covered.one(row, name) == (73, False, None)  # the word of the repository before is forgotten with it
+    # the same repository keeps the delivery's word against a list of that time
+    with covered.writer.transaction():
+        payload = {"repository": {"id": 73, "full_name": name}}
+        assert delivery.repository_told(covered.writer, "archived", payload, covered.clock(), covered.clock())
+    covered.facts[name] = fact(github_id=73, asked_at=covered.clock() + timedelta(seconds=5))
+    covered.pass_(10)
+    assert covered.states()[name] == "archived"
+
+
+def test_a_state_a_delivery_wrote_while_the_job_s_pass_ran_is_no_lost_event(
+    covered: World, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4657 (hint): the job logged a correction before its write, so a delivery that archived the
+    repository after the pass had read its row was named a lost event, although the write then left the row to the
+    delivery. The line is logged only for a row the pass wrote. Red before: one line."""
+    name = "second-org/app"
+    caplog.set_level(logging.WARNING, logger="agent_hub.pulls")
+    covered.facts = {name: fact(github_id=71)}
+    covered.pass_()
+    assert covered.states()[name] == "covered"
+    read = repos._rows
+
+    def then_told(connection: Any, org_id: Any) -> Any:
+        rows = read(connection, org_id)  # the pass has read the row; now the delivery arrives and commits its word
+        payload = {"repository": {"id": 71, "full_name": name}}
+        assert delivery.repository_told(connection, "archived", payload, covered.clock(), covered.clock())
+        return rows
+
+    monkeypatch.setattr(repos, "_rows", then_told)
+    covered.facts[name] = fact(github_id=71, archived=True)  # the list says the same as the delivery
+    covered.pass_(60)
+    monkeypatch.setattr(repos, "_rows", read)
+    assert corrections(caplog) == []  # the delivery said it: nothing was lost
+    told = "SELECT archived, archive_told_at IS NOT NULL FROM hub.covered_repo WHERE full_name = 'second-org/app'"
+    assert covered.one(told) == (True, True)
 
 
 def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(
@@ -521,6 +705,8 @@ def test_the_facts_come_from_the_reader_app_s_scope_without_the_provider(
     installed = Installed({"third-org/app": fact(github_id=72, archived=True)})
     scope = github_access.Scope(ORG, installed)
     monkeypatch.setattr(github_access, "process_scope", lambda: scope)
+    assert repos.facts_of() == {}  # the scope holds the facts of the answer it took, and it took none yet
+    scope.refresh_installed()
     assert repos.facts_of() == installed.facts
     assert covered.pass_() > 0
     assert covered.states()["third-org/app"] == "archived"

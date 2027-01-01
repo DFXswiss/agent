@@ -362,6 +362,8 @@ PERSON_HOLDS = frozenset(
         "base_not_allowed",
         "draft_hold",
         "protected_path",
+        "rules_mixed",
+        "rules_release",
         "merge_method",
         "approvals",
         "named_checks",

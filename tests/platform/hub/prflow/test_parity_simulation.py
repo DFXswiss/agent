@@ -310,10 +310,14 @@ class World:
 
     def assessed(self) -> plan.Assessment:
         runs = self.newest()
-        red = any(run.conclusion in RED or (run.id, run.attempt) in self.red for run in runs)
+        failed = [run for run in runs if run.conclusion in RED or (run.id, run.attempt) in self.red]
+        red = bool(failed)
         passed = len(runs) == len(FILES) and all(run.conclusion == "success" for run in runs)
         light_checks = "success" if passed else "failure" if red else "pending"
         kept: dict[str, Any] = {checks.ROWS: "failure" if self.rows else "success"}
+        # nobody cancels a run here, so the triage names every red one; that the planner waits for the end of one still
+        # going (`going`) has its own tests (`test_plan.py`, `test_facts.py`)
+        kept["triage"] = {"rerun": [[run.id, run.attempt] for run in failed], "going": False}
         if self.rows:
             kept[checks.LIGHT_ALONE] = {"red": red, "checks": light_checks}
         given: dict[str, Any] = {

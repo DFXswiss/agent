@@ -12,7 +12,13 @@ from psycopg.types.json import Jsonb
 from agent_hub.device.features import ORCHESTRATOR_LOOKUPS
 from agent_hub.milestones.operations import TYPES as MILESTONE_TYPES
 from agent_hub.operations.types import OPERATION_TYPES
-from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_NOTES, ORCHESTRATOR_OPERATIONS
+from agent_hub.profiles.model import (
+    BUILTIN,
+    ORCHESTRATOR,
+    ORCHESTRATOR_NOTES,
+    ORCHESTRATOR_ONLY,
+    ORCHESTRATOR_OPERATIONS,
+)
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
 
@@ -48,6 +54,10 @@ def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     # a note type needs its pull request (tests/platform/hub/operations/test_pull_notes.py, ADR-2925)
     asking.update({"pull.note", "pull.note_list"})
     asking.add("ci.rerun")  # needs its checks (tests/platform/hub/operations/test_ci_rerun.py, ADR-889)
+    # denied to every session but a hosted orchestrator's, whatever its profile (ADR-4767)
+    asking |= ORCHESTRATOR_ONLY
+    for op_type in sorted(ORCHESTRATOR_ONLY):
+        assert ops.decide(session, op_type)[1] == {"state": "denied", "error_code": "rights_denied"}
     # a session's merge is the hub's merge request and answers it (ADR-1905, tests/platform/hub/merging/
     # test_session_merge.py); the scene's hub keeps no pull request, so the request is refused `not_found`
     merge = {"github.merge"}
@@ -127,7 +137,9 @@ def test_the_orchestrator_registers_only_its_lookups_and_the_writes_of_its_missi
     `not_found` instead of denied."""
     task, session = ops.session()
     _task_profile(ops, task, ORCHESTRATOR)
-    for op_type in sorted(ORCHESTRATOR_OPERATIONS - ORCHESTRATOR_NOTES):
+    # the release of a rules pull request needs the session itself to be a hosted orchestrator's, not only its profile
+    # (ADR-4767, tests/platform/hub/operations/test_release_rules.py)
+    for op_type in sorted(ORCHESTRATOR_OPERATIONS - ORCHESTRATOR_NOTES - ORCHESTRATOR_ONLY):
         assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
     for op_type in sorted(ORCHESTRATOR_NOTES):
         place = {"repo": "example-org/example-repo", "number": 42}

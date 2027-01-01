@@ -10,9 +10,10 @@ The App's key pair is generated per test session (a test-only key, never a real 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
 import io
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -230,6 +231,76 @@ def test_a_repository_the_app_is_not_installed_on_waits_for_its_installation(
         assert (op.state, op.held_reason, op.held_next) == ("received", "github_access", INSTALL), op
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+
+
+LISTED = [{"id": 41, "account": "octo-org"}]
+"""The record names the installation of `octo-org`, as a company record does: no lookup on the good path."""
+
+
+@pytest.mark.parametrize("installations", [LISTED, []], ids=["the record names it", "looked up"])
+def test_a_renamed_repository_is_refused_at_once_and_reached_under_its_new_name(
+    store_dsn: str, start_github: Any, tmp_path: Path, installations: list[dict[str, Any]]
+) -> None:
+    """GitHub mints no token for a former name and redirects it: never an App that is not installed, never held, for
+    the general pre-check (`precheck.repo_access`) and the one of a checkout (`access.client`) alike."""
+    github = start_github(world=app_world())
+    new = "octo-org/hello-new"
+    hello: Any = github.double.world.repo("octo-org", "hello")
+    github.double.world.rename(hello, "hello-new")
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=installations)
+        sid = await kit.started()
+        read = {"number": 1, "github_identity": company}
+        for op_type, params in (
+            ("github.get_pull_request", {"repo": REPO, **read}),
+            ("github.checkout", {"repo": REPO, "github_identity": company}),
+        ):
+            op = await r.run(sid, op_type, params)
+            assert refused(op) == "repo_not_accessible"
+            assert op.held_reason is None
+            assert op.answer is not None
+            assert op.answer["error"]["message"] == reach.RENAMED.format(repo=REPO)
+        found = await r.run(sid, "github.get_pull_request", {"repo": new, **read})
+        assert found.state == "succeeded", found.answer
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, new))
+
+
+def test_a_failed_read_of_the_installation_waits_and_never_asks_for_an_installation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """GitHub refuses the token and then does not answer where the App is installed: the operation is held as GitHub
+    that did not answer, without the step to install the App."""
+    github = start_github(world=app_world())
+    lookup = "GET /repos/{owner}/{repo}/installation"
+    github.faults({"route": lookup, "kind": "error", "status": 502, "times": 10})
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=LISTED)
+        sid = await kit.started()
+        op = await r.run(sid, "github.get_pull_request", {"repo": HIDDEN, "number": 1, "github_identity": company})
+        assert (op.state, op.held_reason, op.held_next) == ("received", "github_unavailable", None), op
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+
+
+def test_a_repository_outside_the_installation_the_record_names_waits_for_its_installation(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    github = start_github(world=app_world())
+
+    async def body(r: R10) -> None:
+        kit = Kit(r)
+        company = await kit.company(installations=LISTED)
+        sid = await kit.started()
+        op = await r.run(sid, "github.get_pull_request", {"repo": HIDDEN, "number": 1, "github_identity": company})
+        assert (op.state, op.held_reason, op.held_next) == ("received", "github_access", INSTALL), op
+
+    run10(store_dsn, github, tmp_path, body, allowed=(REPO, HIDDEN))
+    assert f"GET /repos/{HIDDEN}/installation" in github.paths()  # GitHub itself said so
 
 
 def test_the_app_as_default_and_as_the_preferred_signer(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
@@ -526,6 +597,41 @@ def test_an_executor_ends_repo_not_accessible_when_the_app_is_not_installed(
     with pytest.raises(OperationFailed) as failed:
         asyncio.run(ops.executor(unused)(ctx))  # type: ignore[arg-type]
     assert (failed.value.code, failed.value.message) == ("repo_not_accessible", reach.message(INSTALL, HIDDEN))
+
+
+@pytest.mark.parametrize(
+    ("path", "code"),
+    [("/issues", "repo_not_accessible"), ("/issues/1/comments", "upstream_error")],
+    ids=["renamed repository", "transferred issue"],
+)
+def test_an_executor_names_a_repository_renamed_after_its_pre_check(
+    start_github: Any, monkeypatch: pytest.MonkeyPatch, path: str, code: str
+) -> None:
+    """The executor's own request is redirected (renamed between the pre-check and the execution); the redirect of a
+    single issue GitHub transferred is no renamed repository."""
+    github = start_github(world=app_world())
+
+    async def redirected(_ctx: Any, _client: Any) -> dict[str, Any]:
+        async with mock_client(lambda _request: httpx.Response(307, json={})) as client:
+            await client.request("POST", f"/repos/{REPO}{path}", body={"title": "x"})
+        raise AssertionError  # never reached: the request is refused
+
+    @contextlib.asynccontextmanager
+    async def opened(*_args: Any) -> AsyncIterator[None]:
+        yield None
+
+    lines: list[str] = []
+    context = settings_of(github)
+    context.log = SimpleNamespace(write=lines.append)
+    operation = SimpleNamespace(id="op-1", type="github.comment")
+    ctx = SimpleNamespace(context=context, operation=operation, data={}, params={"repo": REPO})
+    monkeypatch.setattr(ops, "data_client", opened)
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(ops.executor(redirected)(ctx))  # type: ignore[arg-type]
+    assert failed.value.code == code
+    renamed = code == "repo_not_accessible"
+    assert (failed.value.message == reach.RENAMED.format(repo=REPO)) is renamed
+    assert any("status=307" in line for line in lines) is not renamed  # an ordinary refusal is logged with its status
 
 
 def test_a_missing_installation_and_a_missing_permission_of_an_app_token_have_their_own_sentences() -> None:

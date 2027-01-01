@@ -1,8 +1,0 @@
-186d00d3,2026-12-29T11:49:21.049Z,5.4,,DELETE /v1/subscriptions/{id}
-186d00d3,2026-12-29T11:49:25.331Z,1.9,,GET /v1/me/quotas
-186d00d3,2026-12-29T11:49:44.363Z,4.3,,GET /v1/me/subscriptions
-186d00d3,2026-12-29T11:50:20.104Z,0.9,,GET /v1/me/subscriptions/summary
-186d00d3,2026-12-29T11:50:31.515Z,2.7,,GET /v1/orgs/{org}/quotas
-186d00d3,2026-12-29T11:50:38.577Z,5.0,,GET /v1/orgs/{org}/subscriptions
-186d00d3,2026-12-29T11:50:44.457Z,61.4,,POST /v1/device/outbox
-186d00d3,2026-12-29T11:50:50.631Z,6.1,,PUT /v1/subscriptions/{id}

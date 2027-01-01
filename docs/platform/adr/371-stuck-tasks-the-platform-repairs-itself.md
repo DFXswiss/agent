@@ -612,10 +612,10 @@ The keys `frame` and `before`, the bound of 60 min, the 5 min of a device that w
 
 ### Decision
 - **`sessions` null in a heartbeat says that the device could not read its sessions** (03-api.md section 6.2, contracts/changes/HEARTBEAT-UNKNOWN.md).
-  An empty list says that it has none.
+  A complete heartbeat whose frames name no session says that it has none; an empty list in one frame of a split heartbeat says nothing by itself.
 - **Such a heartbeat takes no session's word away.**
   It is contact, carries the load measurement and proves the regular heartbeat before it complete, but is never complete itself (`presence.BACK` stays null) and does not count as the newest frame.
-  So after such heartbeats two regular ones that name the sessions are needed again for a proof.
+  So after such heartbeats a proof needs again a regular one whose list is known, also an empty one, and the next regular one with a measurement, whose list may be null.
 - The bound of the fifth addendum stays: once no heartbeat was complete for 60 min, a session no frame named for so long is judged by the hub's own times.
 
 ### Consequences
