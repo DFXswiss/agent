@@ -179,7 +179,7 @@ The identifiers `U1` to `U3` and `D1` to `D22` lead to the two sections below.
   - Verdict: `equal`.
 - `events/store.py:510`: stores `author_kind` `agent` and the agent's ID as author, and the user as the actor of the audit row.
   - Verdict: `attribution`.
-  - Note: every reader that accepts only `author_kind` `user` turns this into a restriction, as `mergepolicy/constraints.py` does.
+  - Note: every reader that accepts only `author_kind` `user` turns this into a restriction, as `mergepolicy/constraints.py` did before #4743.
 
 ### Packages without a restriction
 

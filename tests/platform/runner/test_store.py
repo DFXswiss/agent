@@ -736,6 +736,9 @@ TABLES = {
         "ended_at",
         # 20261215151501_subagent_retry (#1310): the first child of the chain of a subagent's attempts
         "retry_of",
+        # 20270101220501_remote_child_end_ping (#5218): the ID its end was told with, and the parent's own stop
+        "end_ping",
+        "stop_asked",
     ],
     "remote_child_event": [
         "event_id",

@@ -1205,7 +1205,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `platform source list`; `platform source add --kind --name [--origin] [--no-log-store] [--interval-seconds]` and `platform source retire <id>` are commands of platform operators alone, the page has no form for them
   - State: done
 - Action: platform-github-quota
-  - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the free share of all identities together, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
+  - Screen: screens/home (the section "GitHub quota" below the model availability on `/o/:org`, for platform admins, role operator or inviter: the product of the free shares of all identities with a live window, one row per App installation and account with the full list `/o/:org/github-quota`, and the free share over the section's period, one named line each; ADR-1914)
   - Command: `github quota [--range]`
   - State: done
 - Action: platform-operations

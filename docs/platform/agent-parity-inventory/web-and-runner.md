@@ -32,7 +32,7 @@ Unintended:
 
 - U1: `web/src/core/org/orgname.ts:70` (`selectOwnNames`) took only names the person signed; **repaired** by #4749.
 - U2: `web/src/core/tasks/send.ts:384` (`wrapCredentialKey`) took only key wraps the person signed; **repaired** by #4749.
-- U3: `web/src/core/wg-settings/settings.ts:462` (`publishConstraints`) hides the refusal of the merge constraints; repaired by #4743.
+- U3: `web/src/core/wg-settings/settings.ts:462` (`publishConstraints`) hid the refusal of the merge constraints; **repaired** by #4743.
 
 Named by an older decision (the entries at the end give each its verdict):
 
@@ -79,7 +79,7 @@ Attribution, in one line: the chat and queue marks for a prompt sent through an 
 ### Refusals and errors that disappear
 
 A write whose failure the person never saw.
-Each is repaired: #4743 repairs the first, #4749 the others.
+Each is repaired: the first by #4743, the others by #4749.
 A failed step now stands with its reason and "Try again" where the action was taken, or above the page (`core/store/slices/followups.ts`, `ui/followups/FailedStep.tsx`, `ui/shell/FollowUps.tsx`).
 
 | Place | Write | What the person saw |
@@ -221,13 +221,12 @@ All three are repaired; the entries describe the code before the repair.
 - Effect: after the agent rotated the credential key, the new device gets an older key or none until the catch-up job runs, and nobody is told.
 - **Repaired** by #4749: `wrapCredentialKey` uses `handOwnKey` of `web/src/core/jobs/catch-up.ts`, which accepts the key an active agent wrapped, and a failure is shown with "Try again".
 
-### U3: a refusal of the merge constraints is shown as saved
+### U3: a refusal of the merge constraints was shown as saved
 
 - Place: `web/src/core/wg-settings/settings.ts:474`, called at `:434`; the screen is `web/src/ui/screens/wg-settings/WgSettingsScreen.tsx:144`.
-- Difference: the function returns `false` for every error and the save ignores it.
-- Effect: the settings are shown as saved while the hub has no current constraints, so finished pull requests wait.
-- Repair: made in #4743 and only listed here.
-- Note: the comments at lines 32 to 37 and 457 to 461 say that a person has to save again.
+- Difference: the function returned `false` for every error and the save ignored it.
+- Effect: the settings were shown as saved while the hub had no current constraints, so finished pull requests waited.
+- **Repaired** by #4743: `saveSettings` answers with the publication and the reason of a refusal, the settings page shows the state the hub keeps, and `publishNewest` publishes again without a new save.
 
 ## Steps kept for the person today, and protections that stay
 
