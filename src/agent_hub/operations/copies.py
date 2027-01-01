@@ -54,8 +54,8 @@ _RUNNING: dict[tuple[int, UUID, str], _Registration] = {}
 async def joined(
     device: UUID, body: RegistrationRequest, registered: Callable[[], Coroutine[Any, Any, Answer]]
 ) -> Answer:
-    """The answer of `registered()`, or of the registration with the same body that still runs or whose answer is kept. The work is a task of
-    its own: a request that is cancelled leaves it running, with its frames and notices."""
+    """The answer of `registered()`, or of the registration with the same body that still runs or whose answer is kept.
+    The work is a task of its own: a request that is cancelled leaves it running, with its frames and notices."""
     loop = asyncio.get_running_loop()
     key = (id(loop), device, str(body.operation_id))
     running = _RUNNING.get(key)
