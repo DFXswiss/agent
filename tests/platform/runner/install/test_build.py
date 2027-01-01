@@ -566,7 +566,12 @@ def test_the_feed_of_the_stapled_package_is_signed_without_building_again(tmp_pa
     )
     assert (feed.package_sha256, feed.notarized) == (release.sha256_file(package), True)
     assert (out / "release.json").read_bytes() == manifest
-    assert sorted(item.name for item in out.iterdir()) == [package.name, "latest.json", "latest.json.sig", "release.json"]
+    assert sorted(item.name for item in out.iterdir()) == [
+        package.name,
+        "latest.json",
+        "latest.json.sig",
+        "release.json",
+    ]
 
 
 def test_a_feed_only_run_from_an_exported_tree_needs_no_git(tmp_path: Path, keys: Keys) -> None:

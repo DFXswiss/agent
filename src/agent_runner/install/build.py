@@ -4,8 +4,8 @@
 --root-key KEY --release-key-file FILE --work DIR --out DIR [--sign-identity ID] [--installer-identity ID] [--notarized]
 [--expires-days N] [--feed-only]`
 
-With `--feed-only` nothing is built: only step 7 runs again, over the package and `release.json` that a build of the same
-commit left in `--out` (after `xcrun stapler staple`, which changes the package's bytes; `feed_only`).
+With `--feed-only` nothing is built: only step 7 runs again, over the package and `release.json` that a build of the
+same commit left in `--out` (after `xcrun stapler staple`, which changes the package's bytes; `feed_only`).
 
 Everything comes from one commit (`git archive`) and its lock (`scripts/macos-package/lock.json`,
 `scripts/macos-package/requirements.lock`):
