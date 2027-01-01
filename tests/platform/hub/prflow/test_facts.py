@@ -72,16 +72,20 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
 @pytest.mark.parametrize(
     ("triage", "planned", "named"),
     [
-        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [[50, 1], [51, 1]], "going": False}, ["ci_rerun"], (50, 51)),
+        ({"rerun": [[50, 1], [51, 2]], "going": False}, ["ci_rerun"], (50,)),  # 51 had its re-run already
         ({"rerun": [], "going": False}, ["fix_checks"], ()),  # cancelled by a person, a gate, or not all read
         ({"rerun": [], "going": True}, [], ()),  # neither before the red run ended
         (None, ["fix_checks"], ()),  # facts without a triage prove nothing
-        ({"rerun": [[50, 1], ["51", 1]], "going": False}, ["fix_checks"], ()),  # nor does one out of form
-        ({"rerun": [[50, 1], []], "going": False}, ["fix_checks"], ()),
+        *(  # nor does a triage with an entry out of form
+            ({"rerun": [[50, 1], entry], "going": False}, ["fix_checks"], ())
+            for entry in (["51", 1], [], [51], [51, "1"], [51, None], [51, True], [51, 0], [51, 1, 1], 51)
+        ),
     ],
 )
 def test_only_a_run_the_triage_names_is_re_run(triage: object, planned: list[str], named: tuple[int, ...]) -> None:
-    """Red before: every red run counted as one the hub may re-run, also one a person had cancelled."""
+    """Red before: every red run counted as one the hub may re-run, also one a person had cancelled; and the attempt
+    was not read, so a run at its second one, or without any, was named as well."""
     red = replace(CLASSED, checks="failure", red_checks=True, draft=True)
     kept = {checks.ROWS: "success", **({} if triage is None else {"triage": triage})}
     found = facts.assessment_of(red, NOW, kept)

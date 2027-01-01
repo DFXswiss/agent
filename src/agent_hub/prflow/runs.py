@@ -11,10 +11,10 @@ write:
   of the event `workflow_dispatch`; every one is left running (`run_starter`), also one the hub started itself, as is
   one whose event the mirror does not know (`run_unread`);
 - `ci_rerun`: the red runs of a light workflow that belong to this pull request and that the triage of its head names
-  (`coordinator.checks`, "Re-run"), so never a `stale` one beside them, at their first attempt only: a run that a
-  person, a session or the CI already re-ran is never re-run a second time by the hub. It waits while a light run of
-  the pull request still goes (`going`): a job that is red already makes the head red before its run has ended, and the
-  head has one re-run only;
+  (`coordinator.checks`, "Re-run"), so never a `stale` one beside them, at their first attempt only, by the triage and
+  by the mirror: a run that a person, a session or the CI already re-ran is never re-run a second time by the hub, also
+  while one of the two does not show the later attempt yet. It waits while a light run of the pull request still goes
+  (`going`): a job that is red already makes the head red before its run has ended, and the head has one re-run only;
 - `ci_approve`: the runs GitHub holds that are proven to be this pull request's (`_unproven`), but one a newer run of
   its workflow that still goes has replaced; `awaited` says when none is held yet.
 
@@ -171,7 +171,8 @@ def going(found: PullRuns, number: int, workflows: Collection[str]) -> bool:
 
 def rerun(found: PullRuns, number: int, workflows: Collection[str], named: Collection[int]) -> Selection:
     """The red runs of the light workflows `workflows` (file names below `.github/workflows`) among those the triage of
-    the head names (`named`, `plan.Assessment.light_reruns`)."""
+    the head names at their first attempt (`named`, `plan.Assessment.light_reruns`). The mirror has to show the first
+    attempt too: either of the two may be behind, and a run one of them saw at a later attempt had its re-run."""
     files = _paths(workflows)
     return Selection(
         tuple(

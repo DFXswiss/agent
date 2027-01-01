@@ -82,6 +82,7 @@ The rules below for automatic retries still apply to other repositories.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
   The hub's own `ci_rerun` therefore takes only the runs `rerun` names, never another red run beside them.
+  Of these it takes only those at their first attempt, by `rerun` and by the webhook mirror alike (#4916).
 
 ### 3. Who carries out the re-run, and the gap
 

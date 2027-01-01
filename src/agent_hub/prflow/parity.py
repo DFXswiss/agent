@@ -2110,7 +2110,7 @@ def _selected(intent: Intent, runs: Sequence[Run], left: datetime | None, again:
     before = {run.id for run in runs if run.attempt > 1 and run.ended < intent.sent - CLOCKS}
     red = [run for run in runs if run.attempt == 1 and run.conclusion in RED and run.id not in before]
     if RERUNS in intent.detail:
-        named = {int(ident) for ident in intent.detail[RERUNS].split(",")}
+        named = {int(ident) for ident in intent.detail[RERUNS].split(",") if ident}
         red = [run for run in red if run.id in named or run.id in again]
     if intent.claimed is None:
         red = [run for run in red if left is None or run.ended < left or run.ended <= intent.sent + CLOCKS]

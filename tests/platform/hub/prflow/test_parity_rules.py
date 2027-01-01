@@ -1524,6 +1524,7 @@ def test_a_re_run_asks_for_every_red_run_of_the_pull_request_alone(
         ("1", (None, None), ("unexplained", "nothing_followed")),
         ("1,2", (5, None), ("unexplained", "partly_followed")),
         ("1,2", (5, 5), ("agree", "matched")),
+        ("", (None, None), ("not_judged", "state_not_kept")),  # the triage named later attempts only
         (None, (5, None), ("unexplained", "partly_followed")),  # recorded before the IDs were kept
     ],
 )

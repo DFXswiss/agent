@@ -235,8 +235,8 @@ PROVEN = "proven_at"
 (`Assessment.proven_at`, ISO 8601). It is sent only on facts that prove at least as much (`live._proves`)."""
 RERUNS = "runs"
 """The detail of a `ci_rerun`: GitHub's IDs of the runs the triage of the head named when it was planned
-(`Assessment.light_reruns`), with `,` between them. Only the parity comparison reads it (`parity._selected`): the write
-takes what the triage names at its claim (`live._allowed`)."""
+(`Assessment.light_reruns`), with `,` between them; empty where it named none at its first attempt. Only the parity
+comparison reads it (`parity._selected`): the write takes what the triage names at its claim (`live._allowed`)."""
 RERUNS_LIMIT = 40
 """The most IDs `RERUNS` keeps: the column takes 1024 octets. A re-run of more keeps none, never a part of them."""
 TRY = "try"
@@ -278,8 +278,9 @@ class Assessment:
     older head, not cancelled by somebody); the facts say so only where their triage names runs to re-run
     (`facts.assessment_of`). For a run still going the live job waits (`runs.going`)."""
     light_reruns: tuple[int, ...] = ()
-    """GitHub's IDs of the workflow runs the triage names to re-run: a re-run takes no other red run of the head, such
-    as the failure of an older head beside them (`runs.rerun`), and none while this is empty."""
+    """GitHub's IDs of the workflow runs the triage names to re-run at their first attempt: a re-run takes no other red
+    run of the head, such as the failure of an older head beside them or a run somebody re-ran already (`runs.rerun`),
+    and none while this is empty."""
     light_rerun_waits: bool = False
     """A red run of the head is still going, so its triage names no run to re-run yet (`coordinator.checks`, "Going"):
     neither a re-run nor the fix is planned before it ended."""
@@ -755,8 +756,8 @@ def _red(view: View, assessment: Assessment, done: Done, now: datetime, want: _W
 
 
 def _named(reruns: tuple[int, ...]) -> dict[str, str]:
-    """The detail `RERUNS` of a re-run of the runs `reruns`; none without one, or for more than `RERUNS_LIMIT`."""
-    return {RERUNS: ",".join(map(str, reruns))} if 0 < len(reruns) <= RERUNS_LIMIT else {}
+    """The detail `RERUNS` of a re-run of the runs `reruns`, empty without one; none for more than `RERUNS_LIMIT`."""
+    return {RERUNS: ",".join(map(str, reruns))} if len(reruns) <= RERUNS_LIMIT else {}
 
 
 def _restarted(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> bool:

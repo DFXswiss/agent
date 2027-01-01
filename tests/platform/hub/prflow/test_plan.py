@@ -194,14 +194,15 @@ def test_the_platform_runs_the_light_checks_only_of_the_listed_repositories() ->
 
 
 def test_a_re_run_keeps_the_runs_its_triage_names() -> None:
-    """All of them or none, within the octets the column of the detail takes; the key does not depend on them."""
+    """All of them or none, within the octets the column of the detail takes; the key does not depend on them. Where the
+    triage names only later attempts the list is empty, not absent: an absent one asks for every red run."""
 
     def rerun(*named: int) -> planner.Intent:
         red = assessment(light="failed", light_rerunnable=True, light_reruns=named)
         [found] = [i for i in plan(view(), red, FULL, Done(), now=NOW, budget=9).intents if i.kind == "ci_rerun"]
         return found
 
-    assert rerun().detail == {}
+    assert rerun().detail == {planner.RERUNS: ""}
     assert rerun(41, 42).detail == {planner.RERUNS: "41,42"}
     assert rerun(41).key == rerun(41, 42).key
     largest = [2**63 - 1] * planner.RERUNS_LIMIT
