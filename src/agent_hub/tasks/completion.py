@@ -1267,7 +1267,7 @@ CLOSES_LINKS = 50
 def closes_sql() -> str:
     """SQL, a boolean over a row `t` of `hub.task` that is idle: the hub books it as finished within its next passes
     (`agent_hub.attention.derive.Inputs.closes`, ADR-4783) - every pull request the task opened ended or was read as
-    merged (`settle_watched` books that), and no other step of the rule holds it open, as `_ENDED` asks them, at the time
+    merged (`settle_watched` books that), and no other step of the rule holds it open, as `_ENDED` asks them, at
     `%(now)s`. The booking decides again; a record is at most one pass behind it. What waits, an early stop, an unread
     result and what a close may lose (`agent_hub.tasks.pending`) are asked last, of a task everything else lets close.
 

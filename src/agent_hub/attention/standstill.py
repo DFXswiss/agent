@@ -22,9 +22,9 @@ unnamed at most per such change, and an unnamed one only when it lasted `STANDST
 
 Open work (`_OPEN`, the first that holds), each `STANDSTILL_AFTER` old itself: a pull request the task opened that is
 neither merged nor closed nor read as such (`pull`; not of a record of `derive.RESTS`, such as `idle`, which the hub
-derives only once it knows every one of them as ended), an open to-do (`todo`), an open obligation of a merge (`merge`), or a prompt that was
-not withdrawn and that no turn took (`prompt`, `agent_hub.sessions.prompts.untaken_sql`; a prompt the agent's program
-refused is consumed there and waits no more).
+derives only once it knows every one of them as ended), an open to-do (`todo`), an open obligation of a merge (`merge`),
+or a prompt that was not withdrawn and that no turn took (`prompt`, `agent_hub.sessions.prompts.untaken_sql`; a prompt
+the agent's program refused is consumed there and waits no more).
 
 The search holds no lock and reads the standing records by a partial index (`task_attention_standing`). What it found is
 read again under the audit lock, the first lock of every writer of a record, by the task's key alone. Every task has a
@@ -101,7 +101,8 @@ _OWED = (
     " WHERE m.task_id = t.id AND m.opened_at <= %(before)s)"
 )
 _OPEN = (
-    f"CASE WHEN a.reason NOT IN ({_words(RESTS)}) AND {_PULLED} THEN 'pull' WHEN t.open_todos > 0 AND {_TODO} THEN 'todo'"
+    f"CASE WHEN a.reason NOT IN ({_words(RESTS)}) AND {_PULLED} THEN 'pull'"
+    f" WHEN t.open_todos > 0 AND {_TODO} THEN 'todo'"
     f" WHEN {_OWED} THEN 'merge' WHEN {untaken_sql('%(before)s')} THEN 'prompt' END"
 )
 _STANDING = (

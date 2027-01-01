@@ -1074,8 +1074,8 @@ def hub_next(inputs: Inputs, record: Attention) -> str | None:
         # what it waits for depends on a device: of a silent one nobody knows whether it goes on
         untold = record.category == WORKING and word != "starting" and inputs.run_untold
         return HUB_CONTINUES if inputs.silent_since is None and not untold else HUB_UNKNOWN
-    # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it depends
-    # on the repository
+    # a blocked one is stuck, or its end is not proven (`UNPROVEN`): whether a guard of its pull request wakes it
+    # depends on the repository
     return HUB_PERSON if record.category == BLOCKED else _at_rest(inputs, record)
 
 
