@@ -103,6 +103,8 @@ The event is GitHub's `repository` delivery with the action `archived` or `unarc
   The registration of a release pull request (`POST /v1/device/pr-involvement`, ADR-4675) adds the row of a repository the hub has none of and takes no lock of a row that exists (`KEEP_NEW_REPO` in `src/agent_hub/pulls/covered/created.py`).
   A retired repository that got such a pull request is brought back by the job `pulls.covered_created`, which the request wakes (`REVIVED`).
   The holds take the lock of an update and not the one of a key change, so the insert of a pull request, by a delivery or a request, waits for none of them.
+  A registration of a pull request whose row a delivery wrote already sets `platform` in that row, so it can wait for one write transaction of that same pull request and for nothing else.
+  No writer asks GitHub inside such a transaction, and the row `WORK covered.release_kept` of the response times measures how long one lasts beside the registrations themselves.
 - The pull request of the same number in the repository that has the name now inherits nothing of the one before.
   The ended rows lose that the platform created them and their responsible task as well (`OTHER`), and the row of the repository keeps when the name was taken (`name_taken_at`, written with the new ID by the job and by the reader).
   A registration, a link and a review record name a pull request by the repository's name: one from before that time is of the repository before and gives the new pull request no creation by the platform (ADR-4675), no responsible task and no review result, also at the same head.

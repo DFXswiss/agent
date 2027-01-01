@@ -200,6 +200,40 @@ def test_the_reads_of_a_pass_use_the_indexes_of_open_pull_requests(
     assert "Seq Scan on covered_pull " not in plan, plan
 
 
+WRITTEN = (
+    "SELECT c.full_name, p.number FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
+    " WHERE p.state = 'open' AND NOT p.platform ORDER BY p.number LIMIT 20"
+)
+"""Open pull requests a delivery or a read wrote, which the platform did not create so far."""
+
+
+def writer_holds(full: World) -> dict[str, list[float]]:
+    """How long a write transaction of the other writers lasts at this size, from its first statement to its commit:
+    the reader's, which holds the row of the repository and that of the pull request (`store.write_gone`), and the
+    relay's with a `pull_request` delivery, which holds the row of the pull request. The registration of a pull
+    request whose row exists sets `platform` in that row and waits for such a transaction of the same pull request at
+    most; no writer asks GitHub inside one."""
+    now, org, holds = full.clock(), UUID(ORG), dict[str, list[float]]()
+    with full.pool.connection() as connection:
+        connection.autocommit = True
+        by_id = {repo.id: repo for repo in store.readable(connection, org)}
+        for repo_id, number in store.due(connection, org, list(by_id), now, 20):
+            repo = by_id[repo_id]
+            github = Repo("Second-Org", repo.full_name.partition("/")[2], 70, 70, "Organization", True, "main", None, 0)
+            changed = Pull(number, number, "Another title", None, "feature", "main", False, "open", "dev-one", 1000)
+            told = gh.pull_request(github, changed, "edited", int(now.timestamp()) + 60)
+            started = time.perf_counter()
+            with connection.transaction():
+                delivery.from_delivery(connection, "pull_request", told, now)
+            holds.setdefault("the relay", []).append(time.perf_counter() - started)
+            claim = store.claim(connection, repo, number, now)
+            started = time.perf_counter()
+            with connection.transaction():
+                assert store.write_gone(connection, repo, number, claim=claim, now=now)
+            holds.setdefault("the reader", []).append(time.perf_counter() - started)
+    return holds
+
+
 def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     full: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -208,7 +242,9 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     one it has no row of, as a replay, and while a write transaction of the reader holds the row of the repository
     (`store.hold`) - the request takes no lock of that row, so it does not wait for it. Every call and the slowest run
     of each statement go to the row `WORK covered.release_kept`; the statement of the job that brings a retired
-    repository back (`created.REVIVED`) is among them. A call that waited for the held row ends at its lock timeout."""
+    repository back (`created.REVIVED`) is among them. A call that waited for the held row ends at its lock timeout.
+    A pull request whose row a delivery wrote already gets `platform` in that row, the one lock of a row that exists;
+    how long another writer's transaction holds such a row is measured with it (`writer_holds`)."""
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     now, org, head = full.clock(), UUID(ORG), "c" * 40
@@ -225,6 +261,8 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
         kept("a covered repository", f"second-org/app-{number}", 900_000 + number)
         kept("a repository without a row", f"third-org/new-{number}", 1)
         kept("a replay", f"second-org/app-{number}", 900_000 + number, new=False)
+    for name, number in full.writer.execute(WRITTEN).fetchall():
+        kept("a pull request a delivery wrote already", name, number)
     with full.writer.transaction():
         store.hold(full.writer, full.repo("second-org/app-1"))
         for number in range(20):
@@ -236,6 +274,8 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
             assert connection.execute(created.REVIVED, given).fetchall() == []
     for kind, found in calls.items():
         measured("covered.release_kept", max(found), f"the slowest of {len(found)} registrations in {kind}")
+    for kind, found in writer_holds(full).items():
+        measured("covered.release_kept", max(found), f"the longest of {len(found)} write transactions of {kind}")
     for item in figures.snapshot().statements:
         measured("covered.release_kept", item.largest, "statement " + " ".join(item.shape.text.split())[:90])
 
