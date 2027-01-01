@@ -1125,6 +1125,10 @@ class Reader:
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
             if page.branches:  # last: it holds the row of the setting
                 renewal.seen(connection, repo.org_id, context.clock(), changed=seen, effects=effects)
+        if changed or outdated:
+            # a cleared read failure or a moved base decides which stored views are current: the pages follow this commit,
+            # whatever the other pages of the reconciliation take or whether they fail (KONZEPT E-105)
+            told.outdated()
         effects.flush()
         self.repeated.discard(repo.id)
         if page.guard is not None:

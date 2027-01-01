@@ -124,6 +124,7 @@ Each part that lived in the memory of one process, and its form between two:
   The times are those of the hub's clock; both processes run on one host.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
+  A change that names no pull request and only outdates stored views (`pulls.told.outdated`) says so in its message, and the hub wakes `evaluation.decide` alone (#5145).
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
 - **The repositories of which a listed branch changed** (`agent_hub.pulls.redbranch.told`, [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md)) go over the same channel, so the end of a workflow run or a reconciled branch begins the hub's job `pulls.red_branches` at once.
   A lost message leaves the branch to that job's sweep of every minute.

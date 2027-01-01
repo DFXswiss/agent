@@ -783,8 +783,9 @@ class Tree:
         fresh = self.current and "facts" not in _outcomes(rules) and bool(rules.get("rules"))
         # a row of the hub from before the flag holds no view: its decision alone counts until the next one is stored
         kept = shown.get("head") == source.head_sha and shown.get("base") == source.base and "refreshing" in shown
-        # a view without a time beside judged facts: the background found them built for another base
-        # (`agent_hub.evaluation.decide.view_of`), so nothing they say is shown, also not the stage
+        # a view without a time beside judged facts: the background found them built for another base, or could not
+        # build the view and not rule that out (`agent_hub.evaluation.decide.view_of`, `page_view`), so nothing they say
+        # is shown, also not the stage
         elsewhere = fresh and kept and source.shown_at is None
         self.fresh = fresh and not elsewhere
         """The decision judged fresh facts of the current commit for the current base."""
@@ -1279,7 +1280,8 @@ class Tree:
     def hub(self, others: Sequence[Node]) -> Node:
         """The point of the hub itself; `others` are the points before it (`driver`)."""
         source = self.source
-        fresh = self.fresh and not source.outdated
+        # the view says with its flag that its facts decide no more, before the next decision does
+        fresh = self.fresh and not self.refreshing and not source.outdated
         found = [
             self.flag("no_freeze", not source.frozen, "not_frozen", "frozen"),
             self.flag("fresh_facts", fresh, "facts_fresh", "facts_waiting", open_state=RUNNING),
