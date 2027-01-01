@@ -129,6 +129,7 @@ On 2026-12-31 #4670 moved to the hub when the controller may repeat a creation o
 On 2026-12-31 #4674 added the module line of `src/agent_runner/runplace/relay.py` (ADR-4674), which names WV-51: 605 items, 1079 module lines, of which 558 name no item.
 On 2027-01-01 #4989 added the item GB-51 (which maximum and which header of a generated list a merge keeps, in `src/agent_runner/github/merge_lists.py`, which the inventory had missed) with the verdict "moves" to WP-27; its line numbers refer to a70c4708, and the module line names it.
 It also added the module line of `src/agent_runner/operations/rules_release.py` (ADR-4767), which names no item, and counted the module table again, with module lines no count above included: 606 items, 1089 module lines, of which 566 name no item.
+On 2027-01-01 #4717 added the module lines of `src/agent_runner/github/gitmirror.py`, `src/agent_runner/github/gitmirror_facts.py` and `src/agent_runner/github/gitwhole.py`, none of which names an item: 606 items, 1092 module lines, of which 569 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -5759,10 +5760,16 @@ covers that.
   - Items: GA-13
 - Module: `src/agent_runner/github/gitfiles.py`
   - Items: none - reads files and directories by path and names the paths two trees differ in; who asks decides
+- Module: `src/agent_runner/github/gitmirror.py`
+  - Items: none - reads commits from the Git mirror with the hub's ticket and falls back to GitHub; the hub decides whether an operation gets a ticket (ADR-4717)
+- Module: `src/agent_runner/github/gitmirror_facts.py`
+  - Items: none - names the operation's repository to the hub and reads the form of the hub's answer (ADR-4717)
 - Module: `src/agent_runner/github/gitobj.py`
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitsend.py`
   - Items: GA-21
+- Module: `src/agent_runner/github/gitwhole.py`
+  - Items: none - checks that a pack holds everything its commits reach (ADR-4717)
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
 - Module: `src/agent_runner/github/graphql_fields.py`

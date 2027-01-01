@@ -2689,7 +2689,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_branch_head` **(new, ADR-4679)**
   - Columns: `branch_id` → `core_branch`, `org_id`, `head_sha`, `before_sha` NULL (the head a plain push named before it; NULL where the hub does not know it), `seen_at`,
     `kinds` text[] NULL (the kinds of cause its last verdict named, empty for a green head, NULL until there is one), `green_at` NULL (when it was green first),
-    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there)
+    `unsure` text[] (the kinds that verdict left open: no proof that the head was free of them; `rows` is in both where it named rows of a list the hub could not read there),
+    `green_kinds` text[] NULL (the kinds its green verdicts proved the head free of; NULL where none was green or the release before wrote it; hub migration `20270101043000_core_branch_green_kinds`)
   - Keys: PK (`branch_id`, `head_sha`)
   - Notes: a head the hub saw on a listed branch (hub migration `20261231070500_core_branch_red`), written by a delivered push (`agent_hub.pulls.redbranch.heads`) and by the judge.
     The hub deletes no row (E-66); every overwrite is kept by `hub.keep_row()`, as in the three tables below.

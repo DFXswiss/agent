@@ -69,7 +69,7 @@
   "empty.person": {"en": "No task waits for a person.", "de": "Kein Task wartet auf eine Person.", "web": "attention:overview.empty.person"},
   "empty.working": {"en": "No agent is running.", "de": "Kein Agent läuft.", "web": "attention:overview.empty.working"},
   "empty.pending": {"en": "No task waits to go on by itself.", "de": "Kein Task wartet darauf, von selbst weiterzulaufen.", "web": "attention:overview.empty.pending"},
-  "empty.unknown": {"en": "Every computer with a task answers.", "de": "Jeder Rechner mit einem Task antwortet.", "web": "attention:overview.empty.unknown"},
+  "empty.unknown": {"en": "Every computer with a task says whether it works.", "de": "Jeder Rechner mit einem Task sagt, ob daran gearbeitet wird.", "web": "attention:overview.empty.unknown"},
   "empty.stuck": {"en": "Nothing is stuck.", "de": "Nichts steckt fest.", "web": "attention:overview.empty.stuck"},
   "tasks.no-match": {"en": "No task matches the filters.", "de": "Kein Task passt zu den Filtern.", "web": "tasks:overview.no-match"},
   "tasks.whose": {"en": "Whose tasks", "de": "Wessen Tasks", "web": "tasks:whose.label"},

@@ -679,7 +679,7 @@ core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:t
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
   light_since:time delivered_pushes:number
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
-  green_at:time unsure:codes
+  green_at:time unsure:codes green_kinds:codes
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time

@@ -54,7 +54,7 @@ All changes are additive (ADR-027 section 3).
 
 ## Outbox of a runner (`operation_transition`)
 - New optional field `test_vm` (`waiting` or `running`), only with the state `executing` of a `test.run`: whether the command of a test the runner carries out itself runs in its VM, or the command of the run the operation joined.
-- A runner sends it only to a hub with `limits.api` 24, and repeats the item with `running` when the command starts.
+- A runner sends it only to a hub with `limits.api` 25, and repeats the item with `running` when the command starts.
 - A test without it and without an attempt the hub placed is `unknown` with the cause `test_unreported`.
 
 ## Device API

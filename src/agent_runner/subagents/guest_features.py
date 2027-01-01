@@ -94,6 +94,8 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   addendum of 2026-12-21): `without_hub_read_at(answer)` leaves it out; the rest of the answer is the same.
   A guest before `TODO_TEXTS` knows neither `text` nor `text_state` of a to-do in the result of `task.todo_list`
   (#4476): `without_todo_texts(answer)` leaves both out, so its sessions get the list they always got.
+  A guest before `MIRROR_SOURCE` knows neither `source` nor `mirror_fallback` in the results of `github.checkout`,
+  `github.bundle` and `github.merge_base` (ADR-4717): `without_mirror_source(answer)` leaves both out.
   A guest before `FORK_NOTICE` knows no `fork_notice` in the results of `github.create_branch` and
   `github.create_pull_request` (HOT-33 addendum of 2026-12-31): `without_fork_notice(answer)` leaves it out.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
@@ -314,7 +316,7 @@ async def answer_for(
     `QUESTION_RULE`, `without_app_logins` before
     `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`, `without_merge_request`
     without `MERGE_REQUESTS`, `without_hub_read_at` before `HUB_PULL_STATE`, `without_todo_texts` before `TODO_TEXTS`,
-    `without_fork_notice` before `FORK_NOTICE`), in the order of
+    `without_mirror_source` before `MIRROR_SOURCE`, `without_fork_notice` before `FORK_NOTICE`), in the order of
     `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
@@ -362,6 +364,7 @@ def older_forms(
         (MERGE_REQUESTS, without_merge_request),
         (HUB_PULL_STATE, without_hub_read_at),
         (TODO_TEXTS, without_todo_texts),
+        (MIRROR_SOURCE, without_mirror_source),
         (FORK_NOTICE, without_fork_notice),
     )
 
@@ -719,6 +722,23 @@ def without_todo_texts(answer: Mapping[str, Any]) -> dict[str, Any]:
     if isinstance(result, dict) and isinstance(listed, list):
         kept = [{key: value for key, value in todo.items() if key not in TODO_TEXT_FIELDS} for todo in listed]
         out["result"] = {**result, "todos": kept}
+    return out
+
+
+MIRROR_SOURCE = Change("ADR-4717")
+"""The guest change that knows where the commits of a `github.checkout`, `github.bundle` or `github.merge_base` were
+read (`MIRROR_FIELDS` of their results, ADR-4717)."""
+MIRROR_FIELDS = frozenset({"source", "mirror_fallback"})
+"""The fields of those results a guest before `MIRROR_SOURCE` does not know."""
+
+
+def without_mirror_source(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `MIRROR_SOURCE` accepts: a result that names the commits' source
+    (`github.gitmirror.Reads.result`) without `MIRROR_FIELDS`; every other answer stays as it is."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "repo" in result and result.get("source") in ("mirror", "github"):
+        out["result"] = {key: value for key, value in result.items() if key not in MIRROR_FIELDS}
     return out
 
 

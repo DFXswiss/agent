@@ -21,7 +21,7 @@ from typing import Any
 TYPE = "test.run"
 DATA = "test_vm"
 WAITING, RUNNING = "waiting", "running"
-HUB_API = 24
+HUB_API = 25
 """`limits.api` of a hub that takes `test_vm` in an `operation_transition`."""
 
 

@@ -223,7 +223,7 @@ The first passes after the release bring the stored tasks to the new states, and
   The lists of one category, overview or situation hold only values it knows and still load.
   A reload ends this, because the web client ships with the hub.
 - The web client of this release takes a word it does not know as "Not known" and a next step it does not know as none, so a later value of these fields never makes a list unreadable again.
-- `limits.api` 24 of the device state says that the hub takes `test_vm` in an `operation_transition`; the runner sends it to no older hub.
+- `limits.api` 25 of the device state says that the hub takes `test_vm` in an `operation_transition`; the runner sends it to no older hub.
 - An installed command line client keeps waiting on a task state it does not know, which is right for both.
 - The runner version rises with a raise of the kind `rule`; the hub's minimum runner version does not rise.
 - The migration `20261231131318_task_waits` only widens checks and adds a column with a default, so the previous hub version runs on the new schema.

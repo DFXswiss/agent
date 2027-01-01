@@ -811,7 +811,12 @@ HOST_PAGE = "ok error url title snapshot truncated value image"
 """The result of every `host.browser.*` (ADR-904 stage S4b): the page after the action."""
 SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
-    "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
+    "github.checkout": (
+        "repo ref github_identity",
+        "repo commit_sha dir files bytes source mirror_fallback",  # ADR-4717: where the commits were read
+        "repo ref session",
+        600,
+    ),
     "github.get_pull_request": (
         "repo number brief body_offset github_identity",
         "number title body state draft mergeable mergeable_state head base url files comments truncated brief checks"
@@ -931,7 +936,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_identities": ("", "acting_user current identities co_authors", "", None),
     "github.merge_base": (
         "repo number discard github_identity",
-        "repo number branch base head_sha base_sha merge_base_sha up_to_date conflicts conflicts_total dir files bytes",
+        "repo number branch base head_sha base_sha merge_base_sha up_to_date conflicts conflicts_total dir files bytes"
+        " source mirror_fallback",
         "",
         None,
     ),
@@ -993,7 +999,12 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         None,
     ),
     # contracts/changes/HOT-58.md: head and base commit as a Git bundle for the work VM
-    "github.bundle": ("repo ref base github_identity", "repo head_sha base_sha path objects bytes", "", None),
+    "github.bundle": (
+        "repo ref base github_identity",
+        "repo head_sha base_sha path objects bytes source mirror_fallback",
+        "",
+        None,
+    ),
     # contracts/changes/FIX-03.md: the commits of a pull request with GitHub's verification
     "github.list_commits": ("repo number github_identity", "commits truncated", "", None),
     # contracts/changes/ADR-552-actions.md: the logs of failed GitHub Actions jobs, and a re-run

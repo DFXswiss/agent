@@ -1981,6 +1981,10 @@
    "SESSIONS_MAX": "page",
    "TASKS_MAX": "page"
   },
+  "src/agent_hub/sessions/work.py": {
+   "OPERATIONS_MAX": "page",
+   "WAITS_MAX": "answer"
+  },
   "src/agent_hub/sessions/work_cap.py": {
    "WORK_MAX_CPUS": "setting"
   },
@@ -2731,11 +2735,17 @@
    "PATH_MAX": "size",
    "TREES_MAX": "size"
   },
+  "src/agent_runner/github/gitmirror_facts.py": {
+   "TICKET_MAX": "size"
+  },
   "src/agent_runner/github/gitsend.py": {
    "CONTENT_LIMIT": "size",
    "OFFER_LIMIT": "size",
    "REPORT_LIMIT": "size",
    "STALE_MAX": "answer"
+  },
+  "src/agent_runner/github/gitwhole.py": {
+   "LIMIT": "size"
   },
   "src/agent_runner/github/gitwire.py": {
    "MAX_PKT": "external",
@@ -3900,6 +3910,9 @@
   }
  },
  "sql": {
+  "src/agent_hub/attention/jobs.py": {
+   "LIMIT 100": "page"
+  },
   "src/agent_hub/autofix/delivery.py": {
    "LIMIT 100": "page"
   },
@@ -5101,6 +5114,7 @@
    "/$defs/task_row/properties/actions/maxItems": "answer",
    "/$defs/task_row/properties/modes/maxItems": "answer",
    "/$defs/task_row/properties/number/maximum": "integer",
+   "/$defs/task_row/properties/waits/maxItems": "answer",
    "/$defs/task_time/properties/spent/maximum": "integer",
    "/$defs/task_time_sums/properties/original/anyOf/0/maximum": "integer",
    "/$defs/task_time_sums/properties/remaining/anyOf/0/maximum": "integer",

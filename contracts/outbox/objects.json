@@ -337,7 +337,7 @@
               "const": "executing"
             },
             "test_vm": {
-              "description": "test.run only, of a runner that carries the test out on its own device, and only to a hub with limits.api 24 or more (ADR-4759): the test waits for its VM (waiting) or its command runs there now (running). The item is sent again with the state executing when this changes; absent: the runner does not say",
+              "description": "test.run only, of a runner that carries the test out on its own device, and only to a hub with limits.api 25 or more (ADR-4759): the test waits for its VM (waiting) or its command runs there now (running). The item is sent again with the state executing when this changes; absent: the runner does not say",
               "type": "string",
               "enum": [
                 "waiting",
