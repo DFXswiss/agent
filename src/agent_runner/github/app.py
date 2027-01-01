@@ -31,10 +31,10 @@ never written, logged or passed on):
   this installation"); either drops the kept installation and permissions (`AppTokens.forget`) and the mint is tried
   once more with fresh ones. Neither the first refusal nor a `404` of a listed installation says that the App is not
   installed: the record may name an outdated installation, and GitHub refuses the former name of a renamed repository
-  the same way. So GitHub is asked for the repository's installation first (`AppTokens.located`, on this failure path
+  the same way. So GitHub is asked for the repository's installation first (`AppTokens.located`, on a failure path
   only): another installation is used, a redirect is a renamed repository (`GitHubError.moved`, `reach.renamed`), any
   other failure is passed on, and an installation GitHub names but mints no token for is a failure of the moment
-  (`contradicted`).
+  (`contradicted`). A `404` of the repository itself after the mint is asked about the same way (`ops.app_client`).
 - a use without a repository takes the first installation of the record, else the first of `GET /app/installations`,
   with `metadata: read` alone and no repository narrowing (`GET /installation/repositories` needs no other
   permission); `github.list_repositories` reads every installation
@@ -651,8 +651,9 @@ def refusal(error: GitHubError) -> str | None:
 
 
 def contradicted(error: GitHubError) -> GitHubError:
-    """The failure of a mint GitHub refused for the repository (`error`) although it names an installation that covers
-    it: one of the two answers is outdated, so it is a failed read of the moment (retryable), never `NotInstalled`."""
+    """The failure of a mint GitHub refused for the repository, or of a read of the repository it answered `404`
+    (`ops.app_client`), although it names an installation that covers it: one of the two answers is outdated, so it is
+    a failed read of the moment (retryable), never `NotInstalled`."""
     return GitHubError("invalid_response", status=error.status, retryable=True, message=error.message, call=error.call)
 
 

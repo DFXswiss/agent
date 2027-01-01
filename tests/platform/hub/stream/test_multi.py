@@ -11,9 +11,11 @@ from collections.abc import Collection
 import psycopg
 import pytest
 
+from agent_hub.events.notify import CHANNEL as EVENT_CHANNEL
 from agent_hub.http.context import HubContext
+from agent_hub.stream import bus as bus_module
 from agent_hub.stream import service as service_module
-from agent_hub.stream.bus import GAP
+from agent_hub.stream.bus import GAP, wake_job
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.vnc import relay
 from tests.platform.hub.agents.support import stored_agent
@@ -61,7 +63,7 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
         socket = other.device(device)
         assert socket.hint()["type"] == HELLO_TYPE
         # an event stored anywhere reaches both hubs through hub_events
-        response = scene.post(scene.writer, scene.wg_event(scene.writer))
+        response = scene.post(scene.writer, scene.wg_event(scene.writer, "rules.workgroup"))
         seq = response.json()["results"][0]["scope_seq"]
         assert here.frame().data["scope_seq"] == seq  # type: ignore[union-attr]
         assert there.frame().data["scope_seq"] == seq  # type: ignore[union-attr]
@@ -85,6 +87,25 @@ def test_two_hubs_share_events_frames_and_hints(scene: Scene, hub: HubHarness, l
         live.service.publish(Published(org, "event", {}))
         assert here.quiet() == []
         assert there.quiet() == []
+
+
+def test_a_command_wakes_a_job_of_the_hub_with_its_commit(
+    hub: HubHarness, live: LiveHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`wake_job` of another process (ADR-4753): every hub that listens - here the harness and the live hub - wakes its
+    own job once in under a second, not before the commit and never after a rollback. It travels on a channel of its
+    own: on the shared one, a hub process of the release before would refuse it with an error in its log."""
+    assert bus_module.JOB_CHANNEL not in {bus_module.STREAM_CHANNEL, EVENT_CHANNEL}
+    woken: list[str] = []
+    monkeypatch.setattr(bus_module, "wake", woken.append)
+    with hub.pool.connection() as connection:
+        with connection.transaction(force_rollback=True):
+            wake_job(connection, "ops.lost")
+        with connection.transaction():
+            wake_job(connection, "ops.collect")
+            assert woken == []
+    wait_for(lambda: len(woken) >= 2, timeout=1.0)
+    assert woken == ["ops.collect", "ops.collect"]
 
 
 def test_a_gap_ends_the_streams_and_screens_of_ended_keys(

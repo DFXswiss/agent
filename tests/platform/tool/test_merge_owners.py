@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 from .conftest import Tool
-from .fakes.repo_overview import repos
+from .fakes.repo_overview import OWNERS_MAX, repos
 from .hubfake import HubFake, User
 from .seeding import default_wg, reader
 from .test_attention import org_of
@@ -72,6 +72,29 @@ def test_an_ordinary_member_reads_the_owners_and_changes_none(
     assert (code != 0, shown["hub_error"], shown["status"]) == (True, "forbidden", 403)
     code, shown = member.run("repo", "merge-owner", "list", "--org", team)
     assert (code, [row["merges"] for row in shown["owners"]]) == (0, [True])
+
+
+def test_the_double_answers_as_the_hubs_statement(tool: Tool, hub: HubFake, org: str) -> None:
+    """The double agrees with the hub (`agent_hub.automerge.owners._LIST` and `put`; Review 2 of #3829, to-do 27): the
+    current persons first and the newest save before older ones, a row counts only while its person is an admin, asked
+    at the answer, and a new person past `OWNERS_MAX` is refused. Red before: rows came in the order of their saves,
+    `counts` kept the value of the save, and no bound held."""
+    repos(hub).admins = [PERSON, OTHER]
+    save = ("repo", "merge-owner", "set", "--org", org, "--merges")
+    for person in (PERSON, OTHER):
+        assert tool.run(*save, "on", "--person", person)[0] == 0
+    code, shown = tool.run("repo", "merge-owner", "list", "--org", org)
+    assert (code, [row["person_id"] for row in shown["owners"]]) == (0, [OTHER, PERSON])  # the newest save first
+    assert tool.run(*save, "off", "--person", OTHER)[0] == 0
+    repos(hub).admins = [OTHER]  # PERSON is no admin any longer
+    code, shown = tool.run("repo", "merge-owner", "list", "--org", org)
+    rows = [(row["person_id"], row["merges"], row["counts"]) for row in shown["owners"]]
+    assert (code, rows) == (0, [(PERSON, True, False), (OTHER, False, False)])  # the current one first
+    full = [{**shown["owners"][0], "person_id": f"01a2bd00-0000-7000-8000-{n:012d}"} for n in range(100, 200)]
+    repos(hub).owners = full
+    repos(hub).admins = [PERSON]
+    code, refused = tool.run(*save, "on", "--person", PERSON)
+    assert (code != 0, refused["error"], len(repos(hub).owners)) == (True, "hub_refused", OWNERS_MAX)
 
 
 @pytest.mark.parametrize("owners", ["x", [1]])

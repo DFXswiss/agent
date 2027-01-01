@@ -1128,7 +1128,7 @@ def _left_by_the_hub(
 
 @pytest.mark.parametrize("held", ["limit", "person", "outdated"])
 def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held: str) -> None:
-    """The session believes that the hub leads (ADR-1517 section 12), so the word comes once, beyond the limit, while a
+    """The session believes that the hub leads (ADR-1517 section 13), so the word comes once, beyond the limit, while a
     person has the next step and while the stored step is outdated, as after every switch-off."""
     scene = _idle(ops)
     at = scene.ended + LATER
@@ -1153,7 +1153,7 @@ def test_a_pull_request_the_hub_left_is_told_whoever_has_its_step(ops: Ops, held
 @pytest.mark.parametrize("held", ["person", "runs", "outdated", "limit"])
 @pytest.mark.parametrize("closed", [False, True], ids=["an ended session", "a closed task"])
 def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops, held: str, *, closed: bool) -> None:
-    """It never believed that the hub leads (ADR-1517 section 12), so nothing starts for it while a person has the next
+    """It never believed that the hub leads (ADR-1517 section 13), so nothing starts for it while a person has the next
     step, while something runs, while the stored step is outdated or beyond the limit, and a closed task stays closed.
     Once a session has the step, the start does not wait for the hour. Red before: a new session at once."""
     scene = _idle(ops)
@@ -1190,7 +1190,7 @@ def test_a_new_session_of_a_left_pull_request_needs_a_step_of_a_session(ops: Ops
 @pytest.mark.parametrize("reader", ["a resting session", "an ended session", "a closed task"])
 def test_the_first_order_after_the_hub_left_waits_for_no_base_merge(ops: Ops, reader: str) -> None:
     """While the hub takes the base in (ADR-1517 section 11) nothing is ordered, but the first order after the hub
-    stopped leading is given all the same (section 12): the notice, or the start for a task without a session."""
+    stopped leading is given all the same (section 13): the notice, or the start for a task without a session."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     at = scene.ended + LATER

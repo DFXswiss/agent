@@ -14,7 +14,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from tests.platform.hub import statement_budget
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN, _request
@@ -31,8 +31,8 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_records as further
 
-BOUND = 0.1
-"""ADR-1191 section 1: every call within 100 ms, each single one."""
+BOUND = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 TRIES = 20
 REQUESTS = 500_000
 """Device requests of other users (`hub.device_request`), ended, never deleted (E-66)."""

@@ -382,7 +382,8 @@ def test_the_order_is_handed_again_only_after_the_hubs_rehand_time_and_only_to_a
 def test_an_order_waits_for_a_pause_a_start_and_a_resume_and_is_never_handed_elsewhere(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A credit or model pause holds the hand-over as it holds a person's prompt; a session in a start state before the
+    """A credit or model pause holds the hand-over as it holds a person's prompt, and so does a continuation the
+    platform still owes after a refusal of the model provider; a session in a start state before the
     agent came up, or a suspended one that cannot be resumed now, waits; a handed order of a session in such a state is
     still `handed`. An order of a session this device does not run, of another task or of a subagent hands nothing."""
     hub = OrderHub()
@@ -399,6 +400,15 @@ def test_an_order_waits_for_a_pause_a_start_and_a_resume_and_is_never_handed_els
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         await autofix.run_once(deliverer)
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: False)
+        async with r.ok.env.pool.connection() as conn:  # the model provider refused its last turn (`model.retry`)
+            await conn.execute(
+                "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                " VALUES (%s, 'rate_limit', now(), now())",
+                (sid,),
+            )
+        await autofix.run_once(deliverer)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("DELETE FROM runner.turn_retry")
         deliverer.answer = "retry"
         for waiting in ("vm_ready", "suspended"):
             await state(r, sid, waiting)

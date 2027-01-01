@@ -62,6 +62,7 @@ It wakes the reader for what it took in, so a new pull request is read at once a
 A release pull request is taken in by its registration itself (section 1), which wakes this job and the reader.
 Every 5 seconds it also runs as the safety net ([E-105](../KONZEPT.md#e-105)).
 What such a pass takes in or ends without a wake is logged as a loss of the event path (`metric pulls_covered_created_lost`).
+So is a retired repository it brings back without a wake for a release pull request a request kept there (ADR-4518 section 2).
 It walks over both tables from the oldest row on after every start of the hub, 500 rows a statement, so the open pull requests from before are taken in without a step of a person.
 What this first walk finds is no loss and is not logged.
 One the platform already knows as ended is left out: it has a link, and none of its links goes on.

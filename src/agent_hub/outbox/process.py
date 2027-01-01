@@ -46,6 +46,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    rows. When it cannot be kept after all - an event is refused or asks for a reseal, another call stored
    one of the events since the checks, a `usage` item wrote the limit of an access - the part is rolled back and run
    again shorter (`EventsFirst`, `apart`): the leading events alone, or the leading items without an event.
+   **An event of a session never shares a part with a transition before it that ended the session** (`_ends`): whether
+   the device may still write it (E7) is judged by the session as the queue left it, and the checks of a part run
+   before its items. Behind that transition the event begins the next part.
 2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them
    in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are
    refused, the checks alone find the refused ones, before any head is locked: the first event whose refusal is
@@ -53,6 +56,12 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    previous item, no later item is processed and none is answered); any other content refusal (as in rule 3) rejects
    that event. Resealing is only offered for E6: the checks of `append_events` stop at the first failing rule, and
    E7 comes after E6, so an event that also breaks E7 is rejected after its reseal.
+2c. **No wait for the audit lock behind a shared row.** An item of a part without events may write the limit of an
+   access, which other pushes write behind the audit lock (rule 2a). Before an item that may take that lock (`audits`)
+   and before a rejection such a part takes the lock without waiting (`behind_shared_row`), which also succeeds when an
+   earlier item took it. While another transaction holds it, the part is rolled back and runs again with the lock before
+   its first item (`AuditFirst`, `audited`). It happens only when a limit was written, so a part of measurements alone
+   takes no lock of the hub.
 3. **Handlers in order.** Every other new item up to the stop runs its handler chain (`agent_hub.outbox.chains`) in
    its own savepoint, with the checked body of its kind (`agent_hub.outbox.bodies`); the bodies of all new items are
    checked before the push takes its first lock (`parse_all`, ADR-1191), and a chain of handlers that run no statement
@@ -119,6 +128,7 @@ from agent_hub.outbox import handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PushContext
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
+from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, settle_all
 from agent_hub.sessions.transitions import TransitionRefused
@@ -532,7 +542,7 @@ def _unlogged(body: object) -> bool:
 PARTS = 4
 """The most parts one push runs (rule 2). A part costs about ten statements, so the time of a push that alternates
 between events and items that may wait stays bounded; what is left comes with the runner's next push. Eight parts took
-up to 130.3 ms in an idle test VM, over the 100 ms of a request."""
+up to 130.3 ms in an idle test VM, over the 100 ms a request had then."""
 REPORTS = frozenset({"audit", "child_prompt", "operation_transition", "session_transition"})
 """The items that share a part with events although they take locks (rule 2a): a part with events takes the audit lock
 before its first item when it holds one of them, and the scope heads last. A part without an event takes no lock ahead:
@@ -544,15 +554,44 @@ REPORTS_MOST = 16
 statements."""
 
 
+def audits(item: RawItem) -> bool:
+    """The item may append an audit row of its own or wait for the audit lock, as its unchecked body says. Only the
+    measurements surely do not - `metrics`, `job_memory`, `usage` and the `runtime` of a VM; a dedicated Mac's may start
+    a booking - and the events whose audit row is written for a batch of them later (`BATCHED_KINDS`) or that are not
+    kept."""
+    if item.item_kind == "event":
+        return _kind(item.body.get("event")) not in BATCHED_KINDS | UNLOGGED_KINDS
+    if item.item_kind == "runtime":
+        return item.body.get("vm_kind") == "mac"
+    return item.item_kind not in ("job_memory", "metrics", "usage")
+
+
+def _ends(item: RawItem) -> str | None:
+    """The session a `session_transition` ends, as its unchecked body says; None for every other item."""
+    state, session = item.body.get("state"), item.body.get("session_id")
+    if item.item_kind != "session_transition" or not isinstance(state, str) or state not in FINAL:
+        return None
+    return session if isinstance(session, str) else None
+
+
+def _session(event: object) -> str | None:
+    """The session an event's unchecked header names; None for a header without one."""
+    header = event.get("header") if isinstance(event, dict) else None
+    session = header.get("session") if isinstance(header, dict) else None
+    return session if isinstance(session, str) else None
+
+
 def part_of(
     items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool], unlogged: Callable[[RawItem], bool]
 ) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
-    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS`. A resend (at or
-    below `last`) and an `unlogged` event (rule 3a) take no lock at all."""
+    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS`, and never behind
+    the end of its session (`_ends`). A resend (at or below `last`) and an `unlogged` event (rule 3a) take no lock at
+    all."""
     events = alone = others = False
     reports = 0
+    ended: set[str] = set()
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
         if item.origin_seq <= last or unlogged(item):
@@ -561,6 +600,8 @@ def part_of(
             own = not _joins(item.body.get("event"))
             if (own and others) or reports > REPORTS_MOST or not all(free(before) for before in unasked):
                 return at
+            if ended and _session(item.body.get("event")) in ended:
+                return at
             events, alone = True, alone or own
             unasked.clear()
         else:
@@ -568,6 +609,8 @@ def part_of(
             if alone or (events and (reports > REPORTS_MOST or not free(item))):
                 return at
             others = True
+            if (session := _ends(item)) is not None:
+                ended.add(session)
             if not events:
                 unasked.append(item)
     return len(items)
@@ -927,6 +970,8 @@ def _run_items(
             stored = phase.stored.get(seq)
             item = ItemContext(push=push, origin_seq=seq, item_kind=entry.item.item_kind, stored=stored)
             if not (checked and entry.item.item_kind == "event"):
+                if audits(entry.item):
+                    push.behind_shared_row()
                 refusal = run_item(item, entry.item, parsed[seq])
             if refusal is None:
                 _leave_rows(item)
@@ -935,6 +980,7 @@ def _run_items(
         if refusal is None:
             outcome.results.append(Result(seq, "ok"))
         else:
+            push.behind_shared_row()  # its `outbox.rejected` row
             outcome.results.append(Result(seq, "rejected", refusal.code, refusal.state))
             handled.rejected.append((entry, refusal.code))
         status = "ok" if code is None else "rejected"
@@ -978,6 +1024,7 @@ def process(
     read_log: ReadLog | None = None,
     admin: bool = False,
     apart: bool = False,
+    audited: bool = False,
     limit: int | None = None,
     refused: Collection[int] = (),
     before: Outcome | None = None,
@@ -988,9 +1035,10 @@ def process(
     reaches the handlers through the push context (ADR-631), and so does the hub's `read_log` (the windows of read rows,
     `agent_hub.outbox.handlers_audit`), and `admin`, the switch `admin_private_accesses` (ADR-1907), to the `usage`
     items. It may raise `RowsRefused` (rule 5) and, without `apart`, `EventsFirst`: the caller rolls the part back and
-    runs it again shorter. With `apart` no event shares its part with another item. `limit` is the most new items the
-    part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the database
-    refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
+    runs it again shorter. With `apart` no event shares its part with another item. Without `audited` it may raise
+    `AuditFirst` (rule 2c), only for a part without events, which the caller runs again with it. `limit` is the most
+    new items the part takes (a resend does not count), and an item of `refused` is rejected without its handlers: the
+    database refused the rows it left when it was the only new item of the part. `clock`: `PushContext.clock`."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1042,8 +1090,10 @@ def process(
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    if checked is not None and any(entry.item.item_kind in REPORTS for entry in new):
-        # before the first item: whatever the items lock is behind the audit lock, the scope heads last
+    push.audited = audited or (checked is not None and any(entry.item.item_kind in REPORTS for entry in new))
+    if push.audited:
+        # before the first item: whatever the items lock is behind the audit lock, the scope heads last (a part run
+        # `audited` holds no event, so no head is taken yet)
         connection.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
     handled = _run_items(push, planned, parsed, phase, last=last, checked=checked is not None, unlogged=unlogged)
     outcome = handled.outcome

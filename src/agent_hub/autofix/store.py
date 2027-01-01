@@ -138,7 +138,7 @@ PULL_LOCK = 742181088
 """The advisory lock class of one pull request's auto-fix rows, with `hashtext(pull_id)` (`hold`)."""
 LOCK_WAIT_MS = 50
 """The longest a person's or a device's request waits for the pull request's lock and decision row (`hold`), well
-inside the 100 ms of ADR-1191: every other holder is one short transaction - one decision, one pull request of the
+inside the maximum of ADR-1191: every other holder is one short transaction - one decision, one pull request of the
 sweep (`jobs.sweep`) or another such request."""
 METRIC = "agent_auto_fix_total"
 COUNTS: Counter[str] = Counter()

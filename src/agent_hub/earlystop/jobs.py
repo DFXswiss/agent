@@ -2,8 +2,10 @@
 switch `work_through` is on, decides at most `DECIDE_LIMIT` undecided cases, oldest first after the last case of the
 pass before (`store.undecided` with the cursor `_after`, as `movedtarget.decide` goes on), each in a transaction of its
 own (`store.decide`), so it holds nothing a request needs longer than one decision (ADR-1191 section 3). A continuation
-it orders is told to the session's device after the commit (the hint `notice_now`, ADR-1316 P4). A case whose decision
-fails is logged with its ID and rolled back; the pass goes on with the next one, and a later pass takes it again. A
+it orders is told to the session's device after the commit (the hint `notice_now`, ADR-1316 P4). A final decision
+derives the task's attention record in its transaction and has the task looked at at once for its close
+(`agent_hub.tasks.looks`, ADR-4681). A case whose decision fails is logged with its ID and rolled back; the pass goes on
+with the next one, and a later pass takes it again. A
 case whose session's lock another decision holds (`store.Decided.locked`, ADR-2194 point 17) is neither decided nor
 failed and not counted: the job notes it (`_noted`, at most `NOTED_MAX`), and the next pass decides the noted cases
 that are still undecided first, whatever their age, before the cases of its scan (`store.noted`, ADR-2194 point 18).
@@ -18,12 +20,14 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from agent_hub.attention import store as attention
 from agent_hub.db.pool import transaction
 from agent_hub.features import WORK_THROUGH
 from agent_hub.jobs import Job
 from agent_hub.movedtarget import jobs as moved_jobs
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import looks
 
 from . import store
 
@@ -67,6 +71,8 @@ def _decide(context: Any, case: store.Case, now: datetime, counted: dict[str, in
     try:
         with transaction(context.pool) as connection:
             decided = store.decide(connection, case, now)
+            if decided.event == store.FINAL:  # what the record says of this turn's end changes with the decision
+                attention.refresh(connection, case.task_id, now, effects)
     except Exception:  # one case's failure never stops the others
         LOG.exception("earlystop.decide case=%s failed", case.id)
         return
@@ -77,6 +83,8 @@ def _decide(context: Any, case: store.Case, now: datetime, counted: dict[str, in
     if decided.event == store.ORDERED and decided.device is not None:
         effects.hint(decided.device, NOTICE_HINT, {})
     effects.flush()
+    if decided.event == store.FINAL:
+        looks.CLOSES.add([case.task_id])
     key = decided.event if decided.event == store.ORDERED else (decided.reason or "none")
     counted[key] = counted.get(key, 0) + 1
 

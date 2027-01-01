@@ -72,9 +72,9 @@ def _statements(monkeypatch: pytest.MonkeyPatch) -> list[tuple[float, str, str]]
     found: list[tuple[float, str, str]] = []
     kept = timing.TIMINGS.statement
 
-    def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
+    def statement(owner: str, shape: timing.Shape, seconds: float, *limit: float) -> None:
         found.append((seconds, owner, shape.text))
-        kept(owner, shape, seconds)
+        kept(owner, shape, seconds, *limit)
 
     monkeypatch.setattr(timing.TIMINGS, "statement", statement)
     return found

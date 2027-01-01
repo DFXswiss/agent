@@ -5181,6 +5181,127 @@
           "properties": {
             "action": {
               "type": "string",
+              "const": "session.turn_checked"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.turn_checked (pull request #4681, contracts/changes/ADR-4681-session-rest.md): the guest of a main session applied the hub's early-stop rule to the final text of the turn that just ended and found no early stop; rule = the version of the rule it applied. The runner enqueues it right after the idle transition of that turn end, so the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never the text.",
+              "type": "object",
+              "properties": {
+                "rule": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              },
+              "required": [
+                "rule"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
+              "const": "session.rest"
+            },
+            "result": {
+              "type": "string",
+              "enum": [
+                "ok",
+                "denied",
+                "rejected",
+                "duplicate",
+                "failed"
+              ]
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "target_kind": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            "target_id": {
+              "type": "string",
+              "description": "an ID (UUID, vm-..., key or code), never content",
+              "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
+            },
+            "detail": {
+              "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it. Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
+              "type": "object",
+              "properties": {
+                "workspace": {
+                  "type": "string",
+                  "enum": [
+                    "git",
+                    "git_unsaved",
+                    "unknown"
+                  ]
+                },
+                "terminal": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "workspace",
+                "terminal"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "action",
+            "result",
+            "target_kind",
+            "target_id",
+            "detail"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "action": {
+              "type": "string",
               "const": "vault.ssh"
             },
             "result": {

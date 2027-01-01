@@ -15,12 +15,12 @@ While the switch is on:
 - **At once** (the same decision): the reviews of exactly the head say that the work is finished, so neither a session
   that still works nor a prompt that waits for its delivery holds the draft or the merge. A new commit starts the
   conditions anew, since both reviews name exactly one head.
-- **Review 2 follows the merge** where the organization's setting for the repository and the base says so
-  (`review2_after`, `agent_hub.automerge.mergerules`; ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27):
-  such a pull request merges once Review 1 is clean and the light checks are green at its head, also while Review 2
-  still runs. As soon as any review of the head records a merge blocker it holds Ready and the merge
-  (`conditions.review2_holds`, `agent_hub.merging.executor`). The merge leaves the obligation of ADR-1153 decision 4
-  (`agent_hub.tasks.obligations`) on the task until Review 2 exists.
+- **Review 2 follows the merge** where an admin's release of the pull request or of its task, or the organization's
+  setting for the repository and the base, says so (`review2_after`, `agent_hub.automerge.mergerules`; ADR-1153,
+  amendments of 2026-12-24, 2026-12-26, 2026-12-27 and 2026-12-30): such a pull request merges once Review 1 is clean
+  and the light checks are green at its head, also while Review 2 still runs. As soon as any review of the head records
+  a merge blocker it holds Ready and the merge (`conditions.review2_holds`, `agent_hub.merging.executor`). The merge
+  leaves the obligation of ADR-1153 decision 4 (`agent_hub.tasks.obligations`) on the task until Review 2 exists.
 
 What holds a merge back stays as it is: a person's draft hold, the setting `off` of a link, the merge freeze, the
 workgroup's switch and every condition of `conditions.CHECKS` but the class.

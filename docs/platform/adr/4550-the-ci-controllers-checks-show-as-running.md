@@ -299,6 +299,11 @@ It also left a check run that was unfinished already beside that status for as l
 2. **Without that answer the controller does nothing by itself.**
    A refusal (`403`, `409` or any other), a hub that does not answer and one from before the route decide nothing: no check run is created, no report changes its form, and the controller asks again.
    So on a repository where the App lacks the right "Checks" the hub is released before the runner.
+   Since #4953 the controller keeps the report GitHub refused in its file (`refused`) and asks the hub about it before the next check run of that name is written, its end included.
+   Before, the refused write went to GitHub again every 10 seconds for as long as the hub did not answer, which was a repetition no hub had ordered.
+   So a right that comes back shows only once the hub answers.
+   Where the repository reports statuses as well, the last report of a name that waited for that answer is kept as owed and written as a check run by the next poll after it.
+   It is tried once: refused again, it stays a status until the next report, or a missing right would cost a write with every poll.
 3. **No check run stays unfinished beside a status.**
    A check run the controller knows, or one the hub's record names, says every phase of the report and ends with the result.
 
