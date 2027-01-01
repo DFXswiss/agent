@@ -909,6 +909,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `not_coordinated`: the hub reads the repository for its overview only; `no_task`: no task is linked; `other_workgroup`: another workgroup bears the checks, and `detail.wg_id` names it to an admin or a member who may read it.
     A pull request of a repository the organization does not list is judged by its row of `hub.pull_record_pull` (ADR-4463).
     Its checks are borne by the workgroup whose session created it, else by that of the row's task.
+    While no creation is known, an admin of the organization gives the start in the workgroup they name, and the controller compares it with the one that bears the run.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate`, each audited `pr.ci_start` with result `denied`.
     `duplicate`: a member's start of the head is open, also in another linked workgroup; `detail.wg_id` names that workgroup to whoever may read it.
     An open start past the review rule, or by the role org:admin alone, is none for a start or rerun with write rights in the workgroup (ADR-4463).
